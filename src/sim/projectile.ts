@@ -1,5 +1,5 @@
 import { Block, GRAVITY, MAP_D, MAP_W, MUZZLE_SPEED } from '../contract';
-import type { ProjectileState, ShellId, Side, Vec3, VehicleState } from '../contract';
+import type { ProjectileState, ShellId, Side, Terrain, Vec3, VehicleState } from '../contract';
 import { direction, launchPoint, MAX_STEP, scale, traceBeam } from './ballistics';
 import {
   applyDamage, BASE_DAMAGE, BLAST_RADIUS, BLAST_SHARE, blastVictims, dealDirect, igniteVehicle,
@@ -17,6 +17,7 @@ const PELLET_YAW_SPREAD = 3 * DEG;
 const PELLET_PITCH_SPREAD = 2 * DEG;
 
 export const BOMB_FUSE = 6;
+const BOMB_TICK = 1 / 60;
 const LANDING_SPEED_KEPT = 0.35;
 const WALL_BOUNCE = -0.25;
 const HULL_BOUNCE = -0.15;
@@ -34,6 +35,18 @@ interface Payload {
   damage: number;
   /** Sides that already got their burn stack from this throw; shared by all its pellets and fireballs. */
   ignited: Set<Side>;
+  /** bomb1910 only. */
+  track?: BombTrack;
+}
+
+type Moving = Pick<ProjectileState, 'pos' | 'vel'>;
+type BombBody = Moving & Pick<ProjectileState, 'fuse' | 'rolling'>;
+
+/** The 1910 shell moves in fixed ticks, so neither the frame rate nor the preview changes its path. */
+interface BombTrack {
+  body: BombBody;
+  /** Position one tick before the body's. */
+  from: Vec3;
 }
 
 export class Projectiles {
@@ -77,16 +90,20 @@ export class Projectiles {
     const count = split ? randInt(rng, 4, 6) : 1;
     const ignited = new Set<Side>();
     const chance = killChance(shooter.id, shell);
+    const bomb = shell === 'bomb1910';
     let anyProc = false;
     for (let i = 0; i < count; i++) {
       const yaw = shooter.yaw + (split ? (rng() * 2 - 1) * PELLET_YAW_SPREAD : 0);
       const pitch = shooter.pitch + (split ? (rng() * 2 - 1) * PELLET_PITCH_SPREAD : 0);
       const proc = chance > 0 && rng() < chance;
       anyProc ||= proc;
+      const vel = scale(direction(yaw, pitch), MUZZLE_SPEED);
       this.add({
-        owner: shooter.side, shell, pos: { ...from }, vel: scale(direction(yaw, pitch), MUZZLE_SPEED),
-        proc, fuse: shell === 'bomb1910' ? BOMB_FUSE : 0, rolling: false, fragment: false,
-      }, { damage: BASE_DAMAGE[shell] / count, ignited });
+        owner: shooter.side, shell, pos: { ...from }, vel,
+        proc, fuse: bomb ? BOMB_FUSE : 0, rolling: false, fragment: false,
+      }, {
+        damage: BASE_DAMAGE[shell] / count, ignited, track: bomb ? { body: newBomb(from, vel), from } : undefined,
+      });
     }
     emit({ type: 'fired', side: shooter.side, shell, proc: anyProc });
   }
@@ -200,67 +217,25 @@ export class Projectiles {
   }
 
   private stepBomb(p: ProjectileState, dt: number): void {
-    let left = dt;
-    while (left > 1e-9) {
-      const before = { ...p.pos };
-      const used = Math.min(p.rolling ? this.roll(p, left) : this.flyBomb(p, left, before), left);
-      left -= used;
-      p.fuse -= used;
-      if (p.fuse <= 1e-9) return this.explodeBomb(p);
-      if (p.pos.y < 0) {
-        this.remove(p);
-        return;
-      }
-    }
-  }
-
-  private flyBomb(p: ProjectileState, limit: number, before: Vec3): number {
     const { state } = this.arena;
-    const target = state[otherSide(p.owner)];
-    const used = moveInAir(p, Math.min(limit, p.fuse));
-    if (hitPart(target, p.pos)) {
-      const away = Math.atan2(before.x - target.x, before.z - target.z);
-      p.vel = scale(direction(away, 0), HULL_SLIDE);
-      const aside = { x: before.x + p.vel.x * used, y: before.y, z: before.z + p.vel.z * used };
-      p.pos = isSolid(state.terrain, aside.x, aside.y, aside.z) ? before : aside;
-    } else if (isSolid(state.terrain, p.pos.x, p.pos.y, p.pos.z)) {
-      const top = heightAt(state.terrain, p.pos.x, p.pos.z);
-      if (before.y >= top) {
-        p.pos.y = top;
-        p.rolling = true;
-        p.vel = { x: p.vel.x * LANDING_SPEED_KEPT, y: 0, z: p.vel.z * LANDING_SPEED_KEPT };
-      } else {
-        p.pos = before;
-        p.vel = { x: p.vel.x * WALL_BOUNCE, y: p.vel.y, z: p.vel.z * WALL_BOUNCE };
-      }
+    const track = this.payloads.get(p.id)?.track;
+    if (!track) throw new Error(`projectile ${p.id} has no track`);
+    const { body } = track;
+    p.fuse = Math.max(0, p.fuse - dt);
+    while (body.fuse > p.fuse + 1e-9) {
+      track.from = body.pos;
+      tickBomb(body, state[otherSide(p.owner)], state.terrain);
     }
-    return used;
-  }
-
-  private roll(p: ProjectileState, limit: number): number {
-    const { state } = this.arena;
-    const target = state[otherSide(p.owner)];
-    const speed = Math.hypot(p.vel.x, p.vel.z);
-    const used = Math.min(limit, p.fuse, MAX_STEP / Math.max(1, speed));
-    if (speed === 0) return used;
-
-    const x = p.pos.x + p.vel.x * used;
-    const z = p.pos.z + p.vel.z * used;
-    const top = heightAt(state.terrain, x, z);
-    const touches = (px: number, pz: number) =>
-      hitPart(target, { x: px, y: p.pos.y + BOMB_RADIUS, z: pz }) !== null;
-    if (!inMap(x, z)) {
-      p.vel = { x: 0, y: 0, z: 0 };
-    } else if (top > p.pos.y) {
-      p.vel = scale(p.vel, WALL_BOUNCE);
-    } else if (touches(x, z) && !touches(p.pos.x, p.pos.z)) {
-      p.vel = scale(p.vel, HULL_BOUNCE);
-    } else {
-      p.pos = { x, y: top, z };
-      const sinks = state.terrain.kind[cellAt(x, z)] === Block.Water;
-      p.vel = scale(p.vel, sinks ? 0 : Math.max(0, speed - ROLL_FRICTION * used) / speed);
-    }
-    return used;
+    // The body is up to one tick ahead: show the point in between.
+    const behind = Math.max(0, p.fuse - body.fuse) / BOMB_TICK;
+    p.pos = {
+      x: body.pos.x + (track.from.x - body.pos.x) * behind,
+      y: body.pos.y + (track.from.y - body.pos.y) * behind,
+      z: body.pos.z + (track.from.z - body.pos.z) * behind,
+    };
+    p.vel = body.vel;
+    p.rolling = body.rolling;
+    if (p.fuse <= 1e-9) this.explodeBomb(p);
   }
 
   private explodeBomb(p: ProjectileState): void {
@@ -279,7 +254,7 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 /** Moves one collision step along the parabola and returns the time used. */
-function moveInAir(p: ProjectileState, limit: number): number {
+function moveInAir(p: Moving, limit: number): number {
   const speed = Math.hypot(p.vel.x, p.vel.y, p.vel.z);
   const h = Math.min(limit, MAX_STEP / (speed + 1));
   p.pos = {
@@ -289,4 +264,73 @@ function moveInAir(p: ProjectileState, limit: number): number {
   };
   p.vel = { x: p.vel.x, y: p.vel.y - GRAVITY * h, z: p.vel.z };
   return h;
+}
+
+function newBomb(from: Vec3, vel: Vec3): BombBody {
+  return { pos: { ...from }, vel: { ...vel }, fuse: BOMB_FUSE, rolling: false };
+}
+
+/** Where a 1910 shell will be on every tick until it explodes, if the target stays where it is. */
+export function predictBomb(from: Vec3, vel: Vec3, target: VehicleState, terrain: Terrain): Vec3[] {
+  const body = newBomb(from, vel);
+  const path = [body.pos];
+  while (body.fuse > 1e-9) {
+    tickBomb(body, target, terrain);
+    path.push(body.pos);
+  }
+  return path;
+}
+
+function tickBomb(b: BombBody, target: VehicleState, terrain: Terrain): void {
+  let left = Math.min(BOMB_TICK, b.fuse);
+  while (left > 1e-9) {
+    const used = b.rolling ? rollBomb(b, left, target, terrain) : flyBomb(b, left, target, terrain);
+    left -= used;
+    b.fuse -= used;
+  }
+}
+
+function flyBomb(b: BombBody, limit: number, target: VehicleState, terrain: Terrain): number {
+  const before = b.pos;
+  const used = moveInAir(b, limit);
+  if (hitPart(target, b.pos)) {
+    const away = Math.atan2(before.x - target.x, before.z - target.z);
+    b.vel = scale(direction(away, 0), HULL_SLIDE);
+    const aside = { x: before.x + b.vel.x * used, y: before.y, z: before.z + b.vel.z * used };
+    b.pos = isSolid(terrain, aside.x, aside.y, aside.z) ? before : aside;
+  } else if (isSolid(terrain, b.pos.x, b.pos.y, b.pos.z) || b.pos.y < 0) {
+    // Off the map the ground is level 0.
+    const top = heightAt(terrain, b.pos.x, b.pos.z);
+    if (before.y >= top) {
+      b.pos = { ...b.pos, y: top };
+      b.rolling = true;
+      b.vel = { x: b.vel.x * LANDING_SPEED_KEPT, y: 0, z: b.vel.z * LANDING_SPEED_KEPT };
+    } else {
+      b.pos = before;
+      b.vel = { x: b.vel.x * WALL_BOUNCE, y: b.vel.y, z: b.vel.z * WALL_BOUNCE };
+    }
+  }
+  return used;
+}
+
+function rollBomb(b: BombBody, limit: number, target: VehicleState, terrain: Terrain): number {
+  const speed = Math.hypot(b.vel.x, b.vel.z);
+  const used = Math.min(limit, MAX_STEP / Math.max(1, speed));
+  if (speed === 0) return used;
+
+  const x = b.pos.x + b.vel.x * used;
+  const z = b.pos.z + b.vel.z * used;
+  const top = heightAt(terrain, x, z);
+  const touches = (px: number, pz: number) =>
+    hitPart(target, { x: px, y: b.pos.y + BOMB_RADIUS, z: pz }) !== null;
+  if (top > b.pos.y) {
+    b.vel = scale(b.vel, WALL_BOUNCE);
+  } else if (touches(x, z) && !touches(b.pos.x, b.pos.z)) {
+    b.vel = scale(b.vel, HULL_BOUNCE);
+  } else {
+    b.pos = { x, y: top, z };
+    const sinks = inMap(x, z) && terrain.kind[cellAt(x, z)] === Block.Water;
+    b.vel = scale(b.vel, sinks ? 0 : Math.max(0, speed - ROLL_FRICTION * used) / speed);
+  }
+  return used;
 }

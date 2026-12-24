@@ -87,18 +87,15 @@ export function traceBeam(from: Vec3, dir: Vec3, terrain: Terrain, target: Vehic
   return { time: 0, pos, hit: 'none' };
 }
 
-/** Seconds until a shot falls to the given height. */
-export function timeToHeight(from: Vec3, vel: Vec3, height: number): number {
-  const root = vel.y * vel.y + 2 * GRAVITY * (from.y - height);
-  return root <= 0 ? 0 : Math.max(0, (vel.y + Math.sqrt(root)) / GRAVITY);
-}
-
 /** Pitch that sends a shot from the vehicle's gun through the target point; 45 degrees when out of range. */
 export function solvePitch(v: VehicleState, target: Vec3, high: boolean): number {
   const def = VEHICLES[v.id];
   const reach = Math.hypot(target.x - v.x, target.z - v.z);
   const drop = target.y - (v.y + def.pivot[1]);
   const v2 = MUZZLE_SPEED * MUZZLE_SPEED;
+  // Close up, a small turn of the flat barrel swings the line to the target by more than itself;
+  // the shorter step keeps the repetition from overshooting back and forth.
+  const step = high ? 1 : Math.max(0.1, 1 - def.muzzleLen / reach);
   let pitch = high ? 1.2 : 0.2;
   // The muzzle moves with the pitch, so solve for a fixed muzzle and repeat.
   for (let i = 0; i < 12; i++) {
@@ -106,7 +103,7 @@ export function solvePitch(v: VehicleState, target: Vec3, high: boolean): number
     const h = drop - def.muzzleLen * Math.sin(pitch);
     const root = v2 * v2 - GRAVITY * (GRAVITY * d * d + 2 * h * v2);
     if (root < 0) return Math.PI / 4;
-    pitch = Math.atan((v2 + (high ? 1 : -1) * Math.sqrt(root)) / (GRAVITY * d));
+    pitch += (Math.atan((v2 + (high ? 1 : -1) * Math.sqrt(root)) / (GRAVITY * d)) - pitch) * step;
   }
   return pitch;
 }

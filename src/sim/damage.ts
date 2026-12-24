@@ -63,11 +63,23 @@ function defeat(arena: Arena, v: VehicleState): void {
     emit({ type: 'transform', side: v.side, to: bike.id });
     return;
   }
+  endMatch(arena, otherSide(v.side));
+}
+
+export function endMatch(arena: Arena, winner: Side): void {
+  const { state, emit } = arena;
   state.phase = 'over';
-  state.winner = otherSide(v.side);
+  state.winner = winner;
   state.projectiles.length = 0;
   emit({ type: 'phase', turn: state.turn, phase: 'over' });
-  emit({ type: 'over', winner: state.winner });
+  emit({ type: 'over', winner });
+}
+
+/** HP left after a loss. Pellet damage is a fraction, so rounding noise near a whole number is dropped. */
+function hpAfter(hp: number, amount: number): number {
+  const left = Math.max(0, hp - amount);
+  const whole = Math.round(left);
+  return Math.abs(left - whole) < 1e-6 ? whole : left;
 }
 
 interface DamageDetail {
@@ -77,11 +89,10 @@ interface DamageDetail {
 }
 
 export function applyDamage(
-  arena: Arena, v: VehicleState, raw: number, cause: DamageCause, detail: DamageDetail = {},
+  arena: Arena, v: VehicleState, amount: number, cause: DamageCause, detail: DamageDetail = {},
 ): void {
   if (arena.state.phase === 'over') return;
-  const amount = Math.round(raw);
-  v.hp = Math.max(0, v.hp - amount);
+  v.hp = hpAfter(v.hp, amount);
   arena.emit({
     type: 'damage', side: v.side, amount, cause, part: detail.part ?? null,
     crit: detail.crit ?? false, halved: detail.halved ?? false, hpAfter: v.hp,

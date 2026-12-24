@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import type { MapId, ShellId, SimEvent, VehicleId } from '../src/contract';
+import { MAP_W, MUZZLE_SPEED, PITCH_MAX, PITCH_MIN, SUDDEN_DEATH_TURNS } from '../src/contract';
+import type { MapId, ShellId, Sim, SimEvent, Vec3, VehicleId } from '../src/contract';
 import { createSim, SHELLS, VEHICLES } from '../src/sim';
+import { direction, flightAt, launchPoint, scale, solvePitch, traceShot } from '../src/sim/ballistics';
 import { computerAim, drawShell, drawVehicle, evadeDirection, exactAim } from '../src/sim/computer';
 import { mulberry32 } from '../src/sim/rng';
 import { MAP_IDS } from '../src/sim/terrain';
+import { bodyCentre } from '../src/sim/hit';
+import { createMatch } from '../src/sim/match';
 import { aimAt, IDLE, ofType, rig, runUntil, shoot } from './helpers';
 
 const NORTH = { x: 0, z: 1 };
@@ -99,6 +103,121 @@ describe('exact aim', () => {
   });
 });
 
+describe('exact aim close up', () => {
+  const pairs = [
+    ['ballista', 'howitzer'], ['howitzer', 'tiger2'], ['trebuchet', 'abrams'], ['tiger2', 'howitzer'],
+    ['abrams', 'mortar'],
+  ] as const;
+  it.each(pairs)('%s hits %s at 3.5, 5 and 8 blocks', (id, target) => {
+    for (const distance of [3.5, 5, 8]) {
+      const { sim } = rig(target, id);
+      const { player, computer, terrain } = sim.state;
+      Object.assign(player, { x: 30, energy: 0 });
+      computer.x = 30 + distance;
+      Object.assign(computer, exactAim(computer, player, 'lance', terrain));
+      const from = launchPoint(computer, player, terrain);
+      const shot = traceShot(from, scale(direction(computer.yaw, computer.pitch), MUZZLE_SPEED), terrain, player);
+      expect(shot.hit, `${distance} blocks`).toBe('vehicle');
+    }
+  });
+
+  it('settles on the closed-form arc instead of swinging around it', () => {
+    const { player, computer, terrain } = rig('howitzer', 'ballista').sim.state;
+    Object.assign(player, { x: 30 });
+    computer.x = 33.5;
+    const { pitch } = exactAim(computer, player, 'shell', terrain);
+    expect((pitch * 180) / Math.PI).toBeLessThan(-5);
+    expect((pitch * 180) / Math.PI).toBeGreaterThan(-15);
+  });
+
+  it('scans for the lowest pitch that hits when neither arc does', () => {
+    const { player, computer, terrain } = rig('trebuchet', 'trebuchet').sim.state;
+    Object.assign(player, { x: 30 });
+    computer.x = 33.5;
+    const goal = bodyCentre(player);
+    const fires = (pitch: number) => {
+      const v = { ...computer, yaw: -Math.PI / 2, pitch };
+      const vel = scale(direction(v.yaw, pitch), MUZZLE_SPEED);
+      return traceShot(launchPoint(v, player, terrain), vel, terrain, player).hit;
+    };
+    const clamp = (p: number) => Math.min(PITCH_MAX, Math.max(PITCH_MIN, p));
+    for (const high of [false, true]) expect(fires(clamp(solvePitch(computer, goal, high)))).not.toBe('vehicle');
+    const { pitch } = exactAim(computer, player, 'shell', terrain);
+    expect(fires(pitch)).toBe('vehicle');
+    for (let p = PITCH_MIN; p < pitch - 1e-6; p += Math.PI / 720) expect(fires(p)).not.toBe('vehicle');
+  });
+});
+
+describe('sudden death', () => {
+  /** A wall no shot can cross between the vehicles. */
+  function walled() {
+    const r = rig('abrams', 'quarryback', 'lance');
+    for (let i = 0; i < r.sim.state.terrain.height.length; i++) {
+      if (i % MAP_W >= 30 && i % MAP_W < 34) r.sim.state.terrain.height[i] = 200;
+    }
+    return r.sim;
+  }
+
+  function playTurn(sim: Sim): SimEvent[] {
+    const turn = sim.state.turnNumber;
+    if (sim.state.turn === 'player') {
+      sim.endMove();
+      sim.setAim(Math.PI / 2, 0.5);
+      sim.fire();
+    }
+    return runUntil(sim, () => sim.state.turnNumber !== turn || sim.state.phase === 'over');
+  }
+
+  it.each([
+    [9000, 8000, 'player'], [8000, 9000, 'computer'], [9000, 9000, 'player'],
+  ] as const)('player %d HP, computer %d HP: %s wins after 30 quiet turns', (mine, theirs, winner) => {
+    const sim = walled();
+    sim.state.player.hp = mine;
+    sim.state.computer.hp = theirs;
+    expect(sim.state.quietTurns).toBe(0);
+    for (let turn = 1; turn < SUDDEN_DEATH_TURNS; turn++) {
+      playTurn(sim);
+      expect(sim.state.quietTurns).toBe(turn);
+      expect(sim.state.phase).not.toBe('over');
+    }
+    const events = playTurn(sim);
+    expect(sim.state).toMatchObject({ phase: 'over', winner, quietTurns: SUDDEN_DEATH_TURNS, projectiles: [] });
+    expect(events.at(-1)).toEqual({ type: 'over', winner });
+  });
+
+  it('starts counting again after any damage, burn included', () => {
+    const sim = walled();
+    for (let i = 0; i < 4; i++) playTurn(sim);
+    expect(sim.state.quietTurns).toBe(4);
+    Object.assign(sim.state.computer, { burnStacks: 1, burnTurnsLeft: 1 });
+    playTurn(sim); // the fire burns at the start of the next turn
+    expect(sim.state.quietTurns).toBe(5);
+    playTurn(sim);
+    expect(sim.state.quietTurns).toBe(0);
+    playTurn(sim);
+    expect(sim.state.quietTurns).toBe(1);
+
+    const open = rig('abrams', 'tiger2').sim;
+    open.state.quietTurns = 7;
+    shoot(open);
+    runUntil(open, () => open.state.turn === 'computer');
+    expect(open.state.quietTurns).toBe(0);
+  });
+});
+
+it('nothing stays in the air when the match ends', () => {
+  const { sim, force } = rig('mangonel', 'abrams', 'lance');
+  sim.state.computer.hp = 100;
+  // No evading, 6 pellets, the first one straight and the others wide.
+  force(0.999, 0.99, ...Array.from({ length: 6 }, (_, i) => [0.5, i === 0 ? 0.5 : 1, 0.999]).flat());
+  sim.endMove();
+  aimAt(sim);
+  sim.fire();
+  expect(sim.state.projectiles).toHaveLength(6);
+  runUntil(sim, () => sim.state.phase === 'over');
+  expect(sim.state.projectiles).toEqual([]);
+});
+
 describe('turns', () => {
   it('runs move, aim, flight, then the computer aims 1.5 s and fires', () => {
     const { sim } = rig('abrams', 'tiger2');
@@ -173,6 +292,77 @@ describe('preview', () => {
     expect(Math.max(...points.map((p) => p.y)) - last.y).toBeLessThan(0.2);
   });
 
+  it('ends at half the time to first contact when a wall is in the way', () => {
+    const { sim } = rig('abrams', 'tiger2');
+    const { player, computer, terrain } = sim.state;
+    for (let z = 15; z < 25; z++) terrain.height[z * MAP_W + 25] = 20;
+    sim.endMove();
+    sim.setAim(Math.PI / 2, 0.3);
+    const from = launchPoint(player, computer, terrain);
+    const vel = scale(direction(player.yaw, player.pitch), MUZZLE_SPEED);
+    const contact = traceShot(from, vel, terrain, computer);
+    expect(contact.pos.x).toBeCloseTo(25, 0);
+    const { points } = sim.preview();
+    const last = points[points.length - 1];
+    const half = flightAt(from, vel, contact.time / 2);
+    expect(Math.hypot(last.x - half.x, last.y - half.y, last.z - half.z)).toBeLessThan(1e-9);
+  });
+
+  it('shows half of the beam without an end, and all of it for the trebuchet', () => {
+    for (const id of ['abrams', 'trebuchet'] as const) {
+      const { sim } = rig(id, 'tiger2', 'beam');
+      sim.endMove();
+      sim.setAim(Math.PI / 2 + 0.3, 0.1);
+      const { points, landing } = sim.preview();
+      sim.fire();
+      const [beam] = ofType(sim.step(0, IDLE), 'beam');
+      const length = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+      const share = length(points[0], points[points.length - 1]) / length(beam.from, beam.to);
+      expect(share).toBeCloseTo(id === 'trebuchet' ? 1 : 0.5, 6);
+      expect(landing).toEqual(id === 'trebuchet' ? beam.to : null);
+    }
+  });
+
+  it.each([
+    ['open ground', 1.4, 0.2], ['a wall', Math.PI / 2, 0.1], ['the enemy hull', Math.PI / 2, 0.42],
+    ['off the map', 0.2, 0.3],
+  ])('shows the trebuchet where the 1910 shell explodes: %s', (name, yaw, pitch) => {
+    // Uneven frames, as on a phone.
+    for (const frame of [1 / 60, 1 / 144, 0.023]) {
+      const { sim } = rig('trebuchet', 'tiger2', 'bomb1910');
+      const { terrain, computer } = sim.state;
+      if (name === 'a wall') for (let z = 15; z < 25; z++) terrain.height[z * MAP_W + 25] = 20;
+      sim.endMove();
+      if (name === 'the enemy hull') aimAt(sim);
+      else sim.setAim(yaw, pitch);
+      const { points, landing } = sim.preview();
+      expect(points[points.length - 1]).toEqual(landing);
+      sim.fire();
+      const events: SimEvent[] = [];
+      while (sim.state.projectiles.length > 0) events.push(...sim.step(frame, IDLE));
+      const [{ pos }] = ofType(events, 'impact');
+      expect(computer.x).toBe(54);
+      expect(Math.hypot(pos.x - landing!.x, pos.y - landing!.y, pos.z - landing!.z)).toBeLessThan(0.1);
+    }
+  });
+
+  it('changes nothing in the match and draws no random numbers', () => {
+    for (const shell of Object.keys(SHELLS) as ShellId[]) {
+      let draws = 0;
+      const seeded = mulberry32(5);
+      const sim = createMatch(
+        { playerVehicle: 'trebuchet', computerVehicle: 'tiger2', playerShell: shell, seed: 5, map: 'city' },
+        () => { draws += 1; return seeded(); },
+      );
+      sim.endMove();
+      const before = JSON.stringify(sim.state);
+      const drawn = draws;
+      expect(sim.preview()).toEqual(sim.preview());
+      expect(draws).toBe(drawn);
+      expect(JSON.stringify(sim.state)).toBe(before);
+    }
+  });
+
   it('shows the trebuchet where the shot really lands', () => {
     const { sim } = rig('trebuchet', 'tiger2');
     sim.endMove();
@@ -218,6 +408,8 @@ describe('full match', () => {
       const { sim, events } = play(seed, map, vehicle);
       expect(sim.state.phase).toBe('over');
       expect(sim.state.winner).not.toBeNull();
+      expect(sim.state.turnNumber).toBeLessThanOrEqual(400);
+      expect(sim.state.projectiles).toEqual([]);
       expect(events.at(-1)).toEqual({ type: 'over', winner: sim.state.winner });
       expect(sim.step(1, NORTH)).toEqual([]);
     }

@@ -3,6 +3,7 @@ import { MUZZLE_SPEED, PITCH_MAX, PITCH_MIN } from '../contract';
 import { direction, launchPoint, scale, solvePitch, traceShot } from './ballistics';
 import { VEHICLES } from './data';
 import { bodyCentre } from './hit';
+import { BOMB_FUSE } from './projectile';
 import { randInt } from './rng';
 import type { Rng } from './rng';
 
@@ -13,6 +14,7 @@ const OTHER_VEHICLES: readonly VehicleId[] = [
 const EVADE_BELOW = 0.7;
 const EVADE_CHANCE = 0.3;
 const MAX_DRIFT_DEG = 20;
+const SCAN_STEP = (0.25 * Math.PI) / 180;
 
 /** First entry has the given share; the rest of the list splits what is left evenly. */
 function draw<T>(rng: Rng, first: T, share: number, others: readonly T[]): T {
@@ -34,7 +36,10 @@ export function drawVehicle(rng: Rng): VehicleId {
 
 export interface Aim { yaw: number; pitch: number }
 
-/** Angles that hit the target's body: the flat arc, or the high one when something is in the way. */
+/**
+ * Angles that hit the target's body: the flat arc, or the high one when something is in the way.
+ * When neither hits, the lowest pitch that hits any part; the flat arc again if there is none.
+ */
 export function exactAim(v: VehicleState, target: VehicleState, shell: ShellId, terrain: Terrain): Aim {
   const goal = bodyCentre(target);
   const yaw = Math.atan2(goal.x - v.x, goal.z - v.z);
@@ -44,15 +49,24 @@ export function exactAim(v: VehicleState, target: VehicleState, shell: ShellId, 
     return clamped(Math.atan2(rise, Math.hypot(goal.x - v.x, goal.z - v.z)));
   }
 
-  const flat = clamped(solvePitch(v, goal, false));
-  // The 1910 shell would burn its fuse in the air on a high arc.
-  if (shell === 'bomb1910') return flat;
-  const high = clamped(solvePitch(v, goal, true));
+  const maxTime = shell === 'bomb1910' ? BOMB_FUSE : undefined;
   const reaches = (aim: Aim) => {
     const from = launchPoint({ ...v, ...aim }, target, terrain);
-    return traceShot(from, scale(direction(aim.yaw, aim.pitch), MUZZLE_SPEED), terrain, target).hit === 'vehicle';
+    return traceShot(from, scale(direction(aim.yaw, aim.pitch), MUZZLE_SPEED), terrain, target, maxTime).hit === 'vehicle';
   };
-  return !reaches(flat) && reaches(high) ? high : flat;
+  const flat = clamped(solvePitch(v, goal, false));
+  if (reaches(flat)) return flat;
+  // The 1910 shell would burn its fuse in the air on a high arc.
+  if (shell !== 'bomb1910') {
+    const high = clamped(solvePitch(v, goal, true));
+    if (reaches(high)) return high;
+  }
+  const steps = Math.floor((PITCH_MAX - PITCH_MIN) / SCAN_STEP + 1e-9);
+  for (let i = 0; i <= steps; i++) {
+    const aim = clamped(PITCH_MIN + i * SCAN_STEP);
+    if (reaches(aim)) return aim;
+  }
+  return flat;
 }
 
 /** Half of the shots are exact, the other half drift 1 to 20 whole degrees to either side. */

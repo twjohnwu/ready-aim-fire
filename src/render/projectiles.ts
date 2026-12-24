@@ -4,6 +4,7 @@ import { MAP_D, MAP_W, type ProjectileState, type ShellId, type Terrain } from '
 import type { Effects } from './effects';
 import { buildShot, type ShotKind } from './models';
 import type { Res } from './res';
+import type { TerrainView } from './terrain';
 
 const GLOW: Record<ShellId, number> = {
   lance: 0xfff1a8, boulder: 0xff7a1e, rooster: 0xffd23c, shell: 0xffffff,
@@ -20,7 +21,7 @@ const MIN_MARKER_PX = 8;
 const MARKER = 0.4;
 
 /** World length that covers one screen pixel at `at`. */
-function perPixel(camera: THREE.Camera, at: THREE.Vector3, viewHeight: number): number {
+export function perPixel(camera: THREE.Camera, at: THREE.Vector3, viewHeight: number): number {
   if ((camera as THREE.OrthographicCamera).isOrthographicCamera === true) {
     const o = camera as THREE.OrthographicCamera;
     return (o.top - o.bottom) / viewHeight;
@@ -89,7 +90,7 @@ export class Projectiles {
   }
 
   update(
-    list: ProjectileState[], terrain: Terrain, dt: number, time: number, scale: number,
+    list: ProjectileState[], terrain: Terrain, view: TerrainView, dt: number, time: number, scale: number,
     camera: THREE.Camera, viewHeight: number,
   ): void {
     this.tick++;
@@ -110,7 +111,7 @@ export class Projectiles {
         pitch = shot.spin;
       }
       shot.group.rotation.set(pitch, yaw, 0);
-      shot.shadow.position.set(x, terrainTop(terrain, x, z) + 0.05, z);
+      shot.shadow.position.set(x, view.shownTop(terrain, x, z) + 0.05, z);
       const marker = Math.max(MARKER, MIN_MARKER_PX * perPixel(camera, shot.shadow.position, viewHeight));
       shot.shadow.scale.set(marker, 0.04, marker);
       shot.glow.visible = p.proc;

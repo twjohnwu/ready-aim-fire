@@ -1,6 +1,8 @@
 // Wires the rules (src/sim), the scene (src/render) and the overlay (src/ui) into a playable loop.
-import type {
-  DriveInput, HudView, MatchState, Renderer, ShellId, Sim, Ui, VehicleId, ViewMode,
+import {
+  SUDDEN_DEATH_TURNS,
+  type DriveInput, type HudView, type MatchState, type Renderer,
+  type ShellId, type Sim, type Ui, type VehicleId, type ViewMode,
 } from '../contract';
 import { createRenderer } from '../render';
 import { createSim } from '../sim';
@@ -55,6 +57,7 @@ function hudView(state: MatchState): HudView {
     pitchDeg: degrees(me.pitch),
     canDrive: (moving || dodging) && me.energy > 0 && !me.brokenDown,
     canAim: state.turn === 'player' && state.phase === 'aim',
+    quietTurns: state.quietTurns ?? 0,
   };
 }
 
@@ -77,11 +80,8 @@ export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
     onChangeShell(id) {
       if (match && !match.sim.changeShell(id)) ui.toast('無法更換砲彈');
     },
-    onRestart() {
-      match = null;
-      renderer.setAimLine(null);
-      ui.showTitle();
-    },
+    onRestart: backToTitle,
+    onQuit: backToTitle, // no result screen, so nothing is recorded
     onMute: (muted) => sound.setMuted(muted),
   });
   ui.setMuted(sound.muted());
@@ -92,6 +92,13 @@ export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
     console.error(error);
     ui.showError('此裝置無法啟動 3D 繪圖，無法開始遊戲。');
     return;
+  }
+
+  /** Drops the current match, finished or not. */
+  function backToTitle(): void {
+    match = null;
+    renderer.setAimLine(null);
+    ui.showTitle();
   }
 
   function start(vehicle: VehicleId, shell: ShellId): void {
@@ -150,6 +157,12 @@ export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
     const events = sim.step(dt, drive());
     const { state } = sim;
     current.announcer.announce(events);
+    if (
+      (state.quietTurns ?? 0) >= SUDDEN_DEATH_TURNS &&
+      events.some((e) => e.type === 'over')
+    ) {
+      ui.toast('驟死判定：血量較高者獲勝');
+    }
     sound.play(events);
     renderer.setView(viewMode(state));
     renderer.handle(events, state);

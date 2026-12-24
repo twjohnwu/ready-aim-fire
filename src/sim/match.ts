@@ -1,15 +1,15 @@
-import { MUZZLE_SPEED, PITCH_MAX, PITCH_MIN } from '../contract';
+import { MUZZLE_SPEED, PITCH_MAX, PITCH_MIN, SUDDEN_DEATH_TURNS } from '../contract';
 import type {
   AimPreview, DriveInput, MatchConfig, MatchState, Phase, ShellId, Side, Sim, SimEvent, Vec3,
 } from '../contract';
-import { direction, flightAt, launchPoint, scale, timeToHeight, traceBeam, traceShot } from './ballistics';
+import { direction, flightAt, launchPoint, scale, traceBeam, traceShot } from './ballistics';
 import { computerAim, drawShell, drawVehicle, evadeDirection } from './computer';
 import type { Aim } from './computer';
-import { otherSide, tickBurn } from './damage';
+import { endMatch, otherSide, tickBurn } from './damage';
 import type { Arena } from './damage';
-import { BOMB_FUSE, Projectiles } from './projectile';
+import { BOMB_FUSE, predictBomb, Projectiles } from './projectile';
 import type { Rng } from './rng';
-import { generateMap, MAP_IDS, OPEN_GROUND } from './terrain';
+import { generateMap, MAP_IDS } from './terrain';
 import { createVehicle, drive } from './vehicle';
 
 const TICK = 1 / 60;
@@ -40,10 +40,18 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
     shellChangesLeft: SHELL_CHANGES,
     computerShell: 'shell',
     winner: null,
+    quietTurns: 0,
   };
 
   let events: SimEvent[] = [];
-  const arena: Arena = { state, world, rng, emit: (event) => { events.push(event); } };
+  let hpLost = false; // by either side, since the turn began
+  const arena: Arena = {
+    state, world, rng,
+    emit: (event) => {
+      if (event.type === 'damage' && event.amount > 0) hpLost = true;
+      events.push(event);
+    },
+  };
   const projectiles = new Projectiles(arena);
 
   let settleLeft = 0;
@@ -60,6 +68,7 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
   function beginTurn(side: Side): void {
     state.turn = side;
     state.turnNumber += 1;
+    hpLost = false;
     setPhase('move');
     tickBurn(arena, state.computer);
     tickBurn(arena, state.player);
@@ -69,6 +78,15 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
     v.brokenDown = v.id === 'tiger2' && rng() < BREAKDOWN_CHANCE;
     if (v.brokenDown) arena.emit({ type: 'breakdown', side });
     if (side === 'computer') beginComputerAim();
+  }
+
+  function endTurn(): void {
+    state.quietTurns = hpLost ? 0 : state.quietTurns + 1;
+    if (state.quietTurns >= SUDDEN_DEATH_TURNS) {
+      endMatch(arena, state.computer.hp > state.player.hp ? 'computer' : 'player');
+    } else {
+      beginTurn(otherSide(state.turn));
+    }
   }
 
   function beginComputerAim(): void {
@@ -105,7 +123,7 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
     const { player, computer, terrain } = state;
     if (state.projectiles.length === 0) {
       settleLeft -= dt;
-      if (settleLeft <= 0) beginTurn(otherSide(state.turn));
+      if (settleLeft <= 0) endTurn();
       return;
     }
     if (state.turn === 'computer') {
@@ -132,18 +150,22 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
     const { player, computer, terrain } = state;
     const from = launchPoint(player, computer, terrain);
     const dir = direction(player.yaw, player.pitch);
+    const full = player.id === 'trebuchet';
     if (state.playerShell === 'beam') {
       const { pos } = traceBeam(from, dir, terrain, computer);
-      return { points: [from, pos], landing: pos };
+      if (full) return { points: [from, pos], landing: pos };
+      const middle = { x: (from.x + pos.x) / 2, y: (from.y + pos.y) / 2, z: (from.z + pos.z) / 2 };
+      return { points: [from, middle], landing: null };
     }
 
     const vel = scale(dir, MUZZLE_SPEED);
+    if (full && state.playerShell === 'bomb1910') {
+      const path = predictBomb(from, vel, computer, terrain);
+      return { points: path, landing: path[path.length - 1] };
+    }
     const maxTime = state.playerShell === 'bomb1910' ? BOMB_FUSE : undefined;
     const end = traceShot(from, vel, terrain, computer, maxTime);
-    const full = player.id === 'trebuchet';
-    // Measured to flat ground, so the length of the line does not give away what is in the way.
-    const half = timeToHeight(from, vel, Math.min(OPEN_GROUND, player.y)) / 2;
-    const time = full ? end.time : Math.min(half, end.time);
+    const time = full ? end.time : end.time / 2;
     const points: Vec3[] = [];
     for (let i = 0; i <= PREVIEW_POINTS; i++) points.push(flightAt(from, vel, (time * i) / PREVIEW_POINTS));
     return { points, landing: full ? end.pos : null };

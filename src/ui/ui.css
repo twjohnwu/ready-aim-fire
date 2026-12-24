@@ -299,6 +299,7 @@
 }
 
 .raf-banner,
+.raf-countdown,
 .raf-angles {
   padding: 3px 10px;
   background: rgba(0, 0, 0, 0.6);
@@ -306,6 +307,11 @@
 
 .raf-banner {
   font-size: 16px;
+  font-weight: bold;
+}
+
+.raf-countdown {
+  color: #ffb02e;
   font-weight: bold;
 }
 
@@ -456,6 +462,47 @@
 
 .raf-picker-panel .raf-btn {
   touch-action: pan-y;
+}
+
+/* ---------- confirm dialog ---------- */
+
+.raf-confirm {
+  position: absolute;
+  inset: 0;
+  z-index: 3; /* above the HUD, the tools and the toasts */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(var(--safe-t) + 8px) calc(var(--safe-r) + 8px) calc(var(--safe-b) + 8px)
+    calc(var(--safe-l) + 8px);
+  background: rgba(0, 0, 0, 0.6);
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.raf-confirm-panel {
+  padding: 16px 20px;
+  border: 3px solid #000;
+  background: #23273a;
+  font-size: 18px;
+  font-weight: bold;
+  text-align: center;
+}
+
+.raf-confirm-row {
+  display: flex;
+  justify-content: center;
+  gap: 24px;
+  margin-top: 16px;
+}
+
+.raf-confirm-row .raf-btn {
+  min-width: 112px;
+}
+
+.raf-yes {
+  background: #b8332a;
+  box-shadow: inset 4px 4px 0 #e8685c, inset -4px -4px 0 #74201a;
 }
 
 /* ---------- toasts, sound and fullscreen, rotate, error ---------- */

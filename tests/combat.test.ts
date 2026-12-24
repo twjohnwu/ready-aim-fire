@@ -199,7 +199,17 @@ describe('Mangonel', () => {
     const events = runUntil(sim, () => sim.state.projectiles.length === 0);
     const damage = ofType(events, 'damage');
     expect(damage).toHaveLength(count);
-    for (const d of damage) expect(d.amount).toBe(Math.round((1000 / count) * (d.crit ? 1.5 : 1)));
+    for (const d of damage) expect(d.amount).toBe((1000 / count) * (d.crit ? 1.5 : 1));
+  });
+
+  it('6 pellets of a 1000-damage shell take exactly 1000', () => {
+    const { arena, v } = arenaFor('abrams');
+    const pellet = { shell: 'lance', damage: 1000 / 6, proc: false, pos: { x: 0, y: 0, z: 0 } } as const;
+    for (let i = 0; i < 6; i++) dealDirect(arena, v, { role: 'body' }, pellet);
+    expect(v.hp).toBe(9000);
+    for (let i = 0; i < 54; i++) dealDirect(arena, v, { role: 'body' }, pellet);
+    expect(v.hp).toBe(0);
+    expect(arena.state.winner).toBe('player');
   });
 
   it('rolls the instant kill per pellet and does not split the 1910', () => {
@@ -238,12 +248,10 @@ describe('beam', () => {
     sim.state.computer.x = 61;
     sim.endMove();
     sim.setAim(Math.PI / 2, 0);
-    const { landing } = sim.preview();
     sim.fire();
     const [beam] = ofType(sim.step(0, IDLE), 'beam');
     expect(beam.result).toBe('none');
     expect(Math.hypot(beam.to.x - beam.from.x, beam.to.y - beam.from.y, beam.to.z - beam.from.z)).toBeCloseTo(50, 5);
-    expect(landing).toEqual(beam.to);
   });
 
   it('is stopped by terrain', () => {
@@ -311,6 +319,48 @@ describe('1910', () => {
       expect(last.rolling, id).toBe(true);
       expect(last.pos.y, id).toBe(3);
     }
+  });
+
+  it.each([
+    ['flying', 0.7, 0], ['rolling', 0, 1],
+  ])('keeps going after leaving the map %s and explodes at 6 s', (_, pitch, edge) => {
+    const { sim } = rig('abrams', 'tiger2', 'bomb1910');
+    const { player, computer, terrain } = sim.state;
+    Object.assign(player, { x: edge ? 44 : 50 });
+    Object.assign(computer, { x: 60, z: 25 });
+    const before = terrain.height.slice();
+    sim.endMove();
+    sim.setAim(Math.PI / 2, pitch);
+    sim.fire();
+    const events: SimEvent[] = [];
+    let time = 0;
+    while (sim.state.projectiles.length > 0) {
+      events.push(...sim.step(1 / 60, IDLE));
+      time += 1 / 60;
+    }
+    expect(time).toBeCloseTo(6, 1);
+    const [impact] = ofType(events, 'impact');
+    expect(impact).toMatchObject({ shell: 'bomb1910', radius: 5 });
+    expect(impact.pos.x).toBeGreaterThan(MAP_W);
+    const reached = Math.hypot(impact.pos.x - computer.x, impact.pos.z - computer.z) < 5;
+    expect(ofType(events, 'damage')).toHaveLength(reached ? 1 : 0);
+    const changed = [...before.keys()].filter((i) => before[i] !== terrain.height[i]);
+    expect(ofType(events, 'terrainChanged').flatMap((e) => e.cells).sort((a, b) => a - b)).toEqual(changed);
+  });
+
+  it('hurts a vehicle at the edge from outside the map', () => {
+    const { sim } = rig('abrams', 'tiger2', 'bomb1910');
+    Object.assign(sim.state.player, { x: 38, z: 24 });
+    Object.assign(sim.state.computer, { x: 62, z: 21 });
+    sim.endMove();
+    sim.setAim(Math.PI / 2, 0);
+    sim.fire();
+    const events = runUntil(sim, () => sim.state.projectiles.length === 0);
+    const [impact] = ofType(events, 'impact');
+    expect(impact.pos.x).toBeGreaterThan(MAP_W);
+    expect(ofType(events, 'damage')).toMatchObject([{ side: 'computer', amount: 500, cause: 'blast' }]);
+    const { cells } = ofType(events, 'terrainChanged')[0];
+    expect(Math.min(...cells.map((c) => c % MAP_W))).toBeGreaterThan(MAP_W - 6);
   });
 
   it('does nothing beyond 5 blocks', () => {

@@ -7,6 +7,7 @@ import { VEHICLES } from '../sim/data';
 import { AimLine } from './aimline';
 import { CameraRig } from './camera';
 import { Effects } from './effects';
+import { Markers } from './markers';
 import { Projectiles } from './projectiles';
 import { Res } from './res';
 import { TerrainView } from './terrain';
@@ -43,7 +44,8 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
   const fx = new Effects(res);
   const shots = new Projectiles(res, fx);
   const aim = new AimLine(res);
-  const rig = new CameraRig();
+  const marks = new Markers(res);
+  const rig = new CameraRig(terrain);
   const ringGeo = res.own(new THREE.RingGeometry(0.85, 1, 24));
   const vehicles: Record<Side, VehicleView> = {
     player: new VehicleView(res, 'player', ringGeo),
@@ -51,6 +53,7 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
   };
   scene.add(
     hemi, sun, terrain.group, vehicles.player.root, vehicles.computer.root, shots.root, fx.root, aim.root,
+    marks.root,
   );
 
   let loaded = false;
@@ -58,6 +61,8 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
   let smokeIn = 0;
   const from = new THREE.Vector3();
   const at = new THREE.Vector3();
+  const eye = new THREE.Vector3();
+  const look = new THREE.Vector3();
 
   /** Canvas height in CSS pixels, for sizes that are set in screen pixels. */
   let viewHeight = 400;
@@ -80,7 +85,12 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
 
   function handleOne(e: SimEvent, state: MatchState): void {
     switch (e.type) {
+      case 'fired':
+        if (e.side === 'player') marks.newShot();
+        break;
       case 'impact':
+        // Molotov fireballs (the only molotov impacts with a radius) scatter after the landing.
+        if (state.turn === 'player' && !(e.shell === 'molotov' && e.radius > 0)) marks.landed(e.pos);
         fx.explode(e.pos, e.radius);
         if (e.shell === 'molotov') fx.spray(e.pos, 30, 5, 0.3, [0xff8a1e, 0xffc23c], 0.9, 9);
         if (e.on === 'vehicle') fx.spray(e.pos, 20, 8, 0.14, [0xffffff, 0xffe08a], 0.4, 10);
@@ -95,6 +105,8 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
       }
       case 'beam':
         fx.beam(e.from, e.to);
+        // The beam has no impact event; its end is where the shot landed.
+        if (e.side === 'player' && e.result !== 'none') marks.landed(e.to);
         break;
       case 'shield': {
         const v = state[e.side];
@@ -143,7 +155,6 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
         break;
       }
       case 'phase':
-      case 'fired':
       case 'dodged':
       case 'wheelHit':
       case 'burn':
@@ -168,6 +179,7 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
       shots.clear();
       fx.clear();
       aim.set(null);
+      marks.clear();
       rig.blend = rig.mode === 'barrel' ? 1 : 0;
       rig.reset();
       loaded = true;
@@ -187,11 +199,14 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
       }
       const camera = rig.update(state, dt, fx.shake);
       rig.fog(fog);
+      const barrel = rig.sight(state, eye, look);
+      terrain.clearView(state.terrain, barrel ? eye : null, look, state.player, state.computer);
       // Shots are drawn larger from high above.
       shots.update(
-        state.projectiles, state.terrain, dt, time, 1.8 - rig.blend * 0.8, camera, viewHeight,
+        state.projectiles, state.terrain, terrain, dt, time, 1.8 - rig.blend * 0.8, camera, viewHeight,
       );
       aim.update(time);
+      marks.update(state, camera, viewHeight, time, rig.mode === 'barrel');
       fx.update(dt, camera);
       gl.render(scene, camera);
     },

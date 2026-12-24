@@ -1,5 +1,5 @@
 // In-match overlay: HP bars, status, phase banner, buttons, stick, shell picker and keyboard.
-import type { HudView, ShellId, UiHandlers, VehicleId } from '../contract';
+import { SUDDEN_DEATH_TURNS, type HudView, type ShellId, type UiHandlers, type VehicleId } from '../contract';
 import { SHELLS, VEHICLES } from '../sim/data';
 import { createAimControls, FINE_STEP, type Turn } from './aim';
 import { button, el, onChange, shownOf, tap, textOf } from './dom';
@@ -30,6 +30,9 @@ const TURN_KEYS: Record<string, [number, number]> = {
   KeyR: [0, 1],
   KeyF: [0, -1],
 };
+
+/** The sudden-death countdown shows for this many last turns. */
+const COUNTDOWN_FROM = 10;
 
 const PHASE_NAMES = { move: '移動', aim: '瞄準', flight: '砲彈飛行中', over: '戰鬥結束' };
 
@@ -70,9 +73,10 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
       box,
       update(state: HudView['player']) {
         setName(state.id);
-        const amount = Math.max(0, Math.ceil(state.hp));
-        setWidth(Math.min(100, Math.round((amount / state.maxHp) * 1000) / 10));
-        setHp(`${amount} / ${state.maxHp}`);
+        // The bar follows the true value; the number is rounded up, so 0 means destroyed.
+        setWidth(Math.max(0, Math.min(100, (state.hp / state.maxHp) * 100)));
+        // The small subtraction hides floating-point dust (9000.000000000004 must show 9000).
+        setHp(`${Math.max(0, Math.ceil(state.hp - 1e-6))} / ${state.maxHp}`);
       },
     };
   }
@@ -97,6 +101,9 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
   const banner = el('div', 'raf-banner', '', centre);
   const setBanner = textOf(banner);
   const setUrgent = onChange<boolean>((v) => banner.classList.toggle('raf-urgent', v));
+  const countdown = el('div', 'raf-countdown', '', centre);
+  const setCountdown = textOf(countdown);
+  const showCountdown = shownOf(countdown);
   const angles = el('div', 'raf-angles', '', centre);
   const setAngles = textOf(angles);
   const showAngles = shownOf(angles);
@@ -225,6 +232,10 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
     setBanner(
       dodge ? '快閃！' : next.phase === 'over' ? PHASE_NAMES.over : `${owner}　${PHASE_NAMES[next.phase]}`,
     );
+    const left = SUDDEN_DEATH_TURNS - next.quietTurns;
+    const counting = next.phase !== 'over' && left > 0 && left <= COUNTDOWN_FROM;
+    showCountdown(counting);
+    if (counting) setCountdown(`驟死倒數：${left} 回合`);
     showAngles(next.canAim);
     if (next.canAim) {
       const range = Math.hypot(next.computer.x - me.x, next.computer.z - me.z);

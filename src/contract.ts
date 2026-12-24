@@ -226,6 +226,8 @@ export interface HudView {
   /** True when the stick should be shown (player may drive now). */
   canDrive: boolean;
   canAim: boolean;
+  /** MatchState.quietTurns, for the sudden-death countdown. */
+  quietTurns: number;
 }
 
 export interface UiHandlers {
@@ -238,6 +240,8 @@ export interface UiHandlers {
   onRestart(): void;
   /** The sound button was toggled. */
   onMute(muted: boolean): void;
+  /** "New match" pressed during play: back to the title, no result recorded. */
+  onQuit(): void;
 }
 
 export interface Ui {

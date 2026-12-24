@@ -1,5 +1,6 @@
 // HTML overlay and touch controls. Exports createUi (see CreateUi in ../contract).
 import type { CreateUi, Ui } from '../contract';
+import { createConfirm } from './confirm';
 import { button, el, tap } from './dom';
 import { createHud } from './hud';
 import { createMenus } from './menus';
@@ -23,9 +24,11 @@ export const createUi: CreateUi = (root, handlers): Ui => {
   el('div', 'raf-rotate-icon', '', rotate);
   el('p', '', '請將手機轉為橫向', rotate);
   const portrait = window.matchMedia(ROTATE_QUERY);
+  let confirming = false;
+  const syncBlock = () => hud.block(portrait.matches || confirming);
   const syncRotate = () => {
     rotate.hidden = !portrait.matches;
-    hud.block(portrait.matches);
+    syncBlock();
   };
   portrait.addEventListener('change', syncRotate);
   syncRotate();
@@ -53,6 +56,25 @@ export const createUi: CreateUi = (root, handlers): Ui => {
     });
   }
 
+  // New match: only while a match is running, and only after a yes.
+  const quitButton = button('raf-tool', '新對戰', tools);
+  quitButton.hidden = true;
+  const quitDialog = createConfirm(
+    wrap,
+    '確定要放棄這場對戰嗎？',
+    () => handlers.onQuit(),
+    (open) => {
+      confirming = open;
+      syncBlock();
+    },
+  );
+  tap(quitButton, () => quitDialog.open());
+
+  function setInMatch(on: boolean): void {
+    quitButton.hidden = !on;
+    if (!on) quitDialog.close();
+  }
+
   // No zoom or long-press menu from the overlay (iOS Safari ignores user-scalable=no).
   wrap.addEventListener('dblclick', (e) => e.preventDefault());
   wrap.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -68,6 +90,8 @@ export const createUi: CreateUi = (root, handlers): Ui => {
   return {
     showTitle() {
       resultShown = false;
+      setInMatch(false);
+      toasts.textContent = ''; // messages of an abandoned match
       hud.hide();
       menus.showTitle();
     },
@@ -75,17 +99,23 @@ export const createUi: CreateUi = (root, handlers): Ui => {
       resultShown = false;
       menus.close();
       hud.show();
+      setInMatch(true);
     },
-    updateHud: (view) => hud.update(view),
+    updateHud(view) {
+      hud.update(view);
+      // A decided match can no longer be abandoned: its result still has to be recorded.
+      if (view.phase === 'over') setInMatch(false);
+    },
     toast,
     showResult(winner) {
       if (resultShown) return; // one result, one count in the record
       resultShown = true;
+      setInMatch(false);
       hud.freeze();
       menus.showResult(winner);
     },
     stick: () => hud.stick(),
-    paused: () => !rotate.hidden,
+    paused: () => !rotate.hidden || confirming, // no shot may land behind the dialog
     showError(textZh) {
       el('p', '', textZh, el('div', 'raf-error', '', wrap)).setAttribute('role', 'alert');
     },
