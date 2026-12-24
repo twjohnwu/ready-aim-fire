@@ -11,8 +11,10 @@ export const MAP_W = 64;
 export const MAP_D = 40;
 export const GRAVITY = 5; // blocks / s^2
 export const MUZZLE_SPEED = 20; // blocks / s, same for every vehicle and ballistic shell
-export const PITCH_MIN = (-5 * Math.PI) / 180;
+export const PITCH_MIN = (-15 * Math.PI) / 180;
 export const PITCH_MAX = (80 * Math.PI) / 180;
+/** Sudden death: the match ends after this many turns in a row with no HP lost by either side. */
+export const SUDDEN_DEATH_TURNS = 30;
 
 export type Side = 'player' | 'computer';
 export type VehicleId =
@@ -126,6 +128,8 @@ export interface MatchState {
   shellChangesLeft: number; // player only, starts at 5
   computerShell: ShellId; // what the computer will fire / fired this turn
   winner: Side | null;
+  /** Turns in a row (both sides counted) in which no vehicle lost HP. */
+  quietTurns: number;
 }
 
 export type DamageCause = 'direct' | 'blast' | 'burn' | 'reflect' | 'kill';
@@ -232,6 +236,8 @@ export interface UiHandlers {
   onFire(): void;
   onChangeShell(id: ShellId): void;
   onRestart(): void;
+  /** The sound button was toggled. */
+  onMute(muted: boolean): void;
 }
 
 export interface Ui {
@@ -243,6 +249,12 @@ export interface Ui {
   showResult(winner: Side): void;
   /** Stick or keyboard, screen space: x right, y up, length <= 1. Zero when idle. */
   stick(): { x: number; y: number };
+  /** True while the game must not advance (rotate-phone prompt showing). Held inputs are released. */
+  paused(): boolean;
+  /** Full-screen message for a fatal start-up problem (for example no WebGL). */
+  showError(textZh: string): void;
+  /** Set the sound button's state at start-up. */
+  setMuted(muted: boolean): void;
 }
 
 /** Implemented in src/ui/index.ts */
