@@ -170,6 +170,7 @@ describe('sudden death', () => {
 
   it.each([
     [9000, 8000, 'player'], [8000, 9000, 'computer'], [9000, 9000, 'player'],
+    [7833.333333333333, 7833.333333333334, 'player'], // equal but for rounding dust
   ] as const)('player %d HP, computer %d HP: %s wins after 30 quiet turns', (mine, theirs, winner) => {
     const sim = walled();
     sim.state.player.hp = mine;
@@ -185,13 +186,22 @@ describe('sudden death', () => {
     expect(events.at(-1)).toEqual({ type: 'over', winner });
   });
 
+  it('clears the countdown as soon as a fire burns, not at the end of the turn', () => {
+    const sim = walled();
+    for (let i = 0; i < 4; i++) playTurn(sim);
+    Object.assign(sim.state.computer, { burnStacks: 1, burnTurnsLeft: 1 });
+    const events = playTurn(sim);
+    expect(ofType(events, 'damage')).toMatchObject([{ side: 'computer', cause: 'burn' }]);
+    expect(sim.state).toMatchObject({ turn: 'computer', phase: 'aim', quietTurns: 0 }); // this turn has only begun
+  });
+
   it('starts counting again after any damage, burn included', () => {
     const sim = walled();
     for (let i = 0; i < 4; i++) playTurn(sim);
     expect(sim.state.quietTurns).toBe(4);
     Object.assign(sim.state.computer, { burnStacks: 1, burnTurnsLeft: 1 });
     playTurn(sim); // the fire burns at the start of the next turn
-    expect(sim.state.quietTurns).toBe(5);
+    expect(sim.state.quietTurns).toBe(0);
     playTurn(sim);
     expect(sim.state.quietTurns).toBe(0);
     playTurn(sim);

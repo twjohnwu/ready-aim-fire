@@ -19,6 +19,7 @@ const COMPUTER_AIM_TIME = 1.5;
 const COMPUTER_TURN_TIME = 1.2; // the barrel is on target a moment before the shot
 const SETTLE_TIME = 1; // pause after the last impact, so the explosion is seen before the next turn
 const PREVIEW_POINTS = 32;
+const HP_TIE = 1e-6; // pellet damage is a fraction, so equal HP may differ by rounding
 
 const wrapAngle = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -48,7 +49,10 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
   const arena: Arena = {
     state, world, rng,
     emit: (event) => {
-      if (event.type === 'damage' && event.amount > 0) hpLost = true;
+      if (event.type === 'damage' && event.amount > 0) {
+        hpLost = true;
+        state.quietTurns = 0; // at once, so the countdown on the HUD is never stale
+      }
       events.push(event);
     },
   };
@@ -83,7 +87,7 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
   function endTurn(): void {
     state.quietTurns = hpLost ? 0 : state.quietTurns + 1;
     if (state.quietTurns >= SUDDEN_DEATH_TURNS) {
-      endMatch(arena, state.computer.hp > state.player.hp ? 'computer' : 'player');
+      endMatch(arena, state.computer.hp - state.player.hp >= HP_TIE ? 'computer' : 'player');
     } else {
       beginTurn(otherSide(state.turn));
     }

@@ -13,6 +13,8 @@ const NEAR_CAMERA = 3;
 const SIGHT_HALF_WIDTH = 2;
 /** Height of the leaf block at the top of a tree; the trunk fills the rest of the column. */
 const LEAF_HEIGHT = 1.6;
+/** Opacity of the outline left where a column is drawn cut down. */
+const GHOST_OPACITY = 0.18;
 
 const COLORS: Record<Block, number> = {
   [Block.Grass]: 0x6fae4a,
@@ -50,6 +52,8 @@ export class TerrainView {
   private trunks: Layer;
   private leaves: Layer;
   private water: Layer;
+  /** The removed upper part of each cut column: it still blocks shots and driving. */
+  private ghosts: THREE.InstancedMesh;
   private m = new THREE.Matrix4();
   private color = new THREE.Color();
   /** 1 where the column is drawn cut down to `cutLevel`; `want` is this frame's answer. */
@@ -72,12 +76,20 @@ export class TerrainView {
     this.water = make(res.own(new THREE.MeshLambertMaterial({
       color: 0x4a9be0, transparent: true, opacity: 0.6, depthWrite: false,
     })));
+    this.ghosts = res.own(new THREE.InstancedMesh(res.box, res.own(new THREE.MeshLambertMaterial({
+      color: 0xffffff, transparent: true, opacity: GHOST_OPACITY, depthWrite: false,
+    })), CELLS));
+    this.ghosts.frustumCulled = false;
+    this.ghosts.setColorAt(0, this.color); // allocates the colours now rather than in play
+    this.ghosts.count = 0;
+    this.group.add(this.ghosts);
     // A dark plinth so the map edge does not float in the sky.
     res.cube(this.group, res.solid(0x3b3028), MAP_W + 0.6, 1, MAP_D + 0.6, MAP_W / 2, -0.55, MAP_D / 2);
   }
 
   load(t: Terrain): void {
     this.cut.fill(0);
+    this.ghosts.count = 0;
     for (const layer of this.layers()) {
       layer.mesh.count = 0;
       layer.slot.fill(-1);
@@ -89,6 +101,7 @@ export class TerrainView {
   update(t: Terrain, cells: number[]): void {
     for (const i of cells) if (i >= 0 && i < CELLS) this.setCell(t, i);
     this.flush();
+    if (cells.some((i) => this.cut[i] === 1)) this.drawGhosts(t);
   }
 
   /** Height the column at a point is drawn at right now. */
@@ -153,7 +166,28 @@ export class TerrainView {
       this.setCell(t, i);
       changed = true;
     }
-    if (changed) this.flush();
+    if (!changed) return;
+    this.flush();
+    this.drawGhosts(t);
+  }
+
+  /** One see-through box per cut column, from the drawn top up to the real one. */
+  private drawGhosts(t: Terrain): void {
+    const { ghosts, cut } = this;
+    let k = 0;
+    for (let i = 0; i < CELLS; i++) {
+      const height = t.height[i] - this.cutLevel;
+      if (cut[i] !== 1 || height <= 0) continue;
+      const x = (i % MAP_W) + 0.5;
+      const z = Math.floor(i / MAP_W) + 0.5;
+      this.m.makeScale(1, height, 1).setPosition(x, this.cutLevel + height / 2, z);
+      ghosts.setMatrixAt(k, this.m);
+      ghosts.setColorAt(k, this.color.setHex(COLORS[t.kind[i] as Block] ?? COLORS[Block.Stone]));
+      k++;
+    }
+    ghosts.count = k;
+    ghosts.instanceMatrix.needsUpdate = true;
+    if (ghosts.instanceColor) ghosts.instanceColor.needsUpdate = true;
   }
 
   /** In a crater the open ground around is not in the way. */

@@ -81,7 +81,11 @@ export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
       if (match && !match.sim.changeShell(id)) ui.toast('無法更換砲彈');
     },
     onRestart: backToTitle,
-    onQuit: backToTitle, // no result screen, so nothing is recorded
+    // No result screen, so nothing is recorded. Ignored once the match is decided,
+    // so a quit cannot discard a result that is about to be shown.
+    onQuit: () => {
+      if (!match?.sim.state.winner) backToTitle();
+    },
     onMute: (muted) => sound.setMuted(muted),
   });
   ui.setMuted(sound.muted());

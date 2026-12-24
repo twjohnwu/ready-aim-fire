@@ -55,7 +55,7 @@ export class Markers {
     this.flag.visible = this.arrow.visible = false;
   }
 
-  /** The player fired: the flag stays where it is until this shot lands. */
+  /** The player fired: the flag stays where it is until this shot lands or misses. */
   newShot(): void {
     this.count = 0;
     this.sum.set(0, 0, 0);
@@ -73,6 +73,9 @@ export class Markers {
 
   update(state: MatchState, camera: THREE.Camera, viewHeight: number, time: number, barrel: boolean): void {
     const { flag, arrow } = this;
+    // The player's shot is over without a landing: an older flag would mislead.
+    const spent = state.turn === 'player' && state.phase === 'flight' && state.projectiles.length === 0;
+    if (spent && this.count === 0) flag.visible = false;
     if (flag.visible) {
       // Read every frame: the shot may dig a crater under the flag.
       flag.position.y = terrainTop(state.terrain, flag.position.x, flag.position.z);

@@ -109,6 +109,7 @@ export class CameraRig {
     this.hold = 0;
     this.mix = 1;
     this.drawnYaw = TOP_YAW;
+    this.swing = 0;
   }
 
   /** Distance beyond which the barrel view fades; pushed out of sight in the top view. */
@@ -134,6 +135,7 @@ export class CameraRig {
 
     if (this.blend === 0) {
       this.drawnYaw = TOP_YAW;
+      this.swing = 0; // the next blend takes the short way round
       this.ortho.position.set(MAP_W / 2 + sx, 100, MAP_D / 2 + sz);
       return this.ortho;
     }
