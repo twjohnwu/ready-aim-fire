@@ -36,7 +36,9 @@ function viewMode(state: MatchState): ViewMode {
 function hudView(state: MatchState): HudView {
   const me = state.player;
   const moving = state.turn === 'player' && state.phase === 'move';
-  const dodging = state.turn === 'computer' && state.phase === 'flight';
+  // The sim keeps phase 'flight' for 1 s after the last impact with no driving allowed.
+  const dodging =
+    state.turn === 'computer' && state.phase === 'flight' && state.projectiles.length > 0;
   const degrees = (radians: number) => (radians * 180) / Math.PI;
   return {
     turn: state.turn,

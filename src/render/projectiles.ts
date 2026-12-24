@@ -1,0 +1,152 @@
+// Meshes for the shots in the air, pooled by kind.
+import * as THREE from 'three';
+import { MAP_D, MAP_W, type ProjectileState, type ShellId, type Terrain } from '../contract';
+import type { Effects } from './effects';
+import { buildShot, type ShotKind } from './models';
+import type { Res } from './res';
+
+const GLOW: Record<ShellId, number> = {
+  lance: 0xfff1a8, boulder: 0xff7a1e, rooster: 0xffd23c, shell: 0xffffff,
+  beam: 0xb45cff, bomb1910: 0xff5533, molotov: 0xff8a1e,
+};
+
+/** Width of each model in blocks, as seen from behind. */
+const WIDTH: Record<ShotKind, number> = {
+  lance: 0.3, boulder: 0.7, rooster: 0.5, shell: 0.38,
+  beam: 0.3, bomb1910: 0.74, molotov: 0.3, fragment: 0.34,
+};
+const MIN_SHOT_PX = 11;
+const MIN_MARKER_PX = 8;
+const MARKER = 0.4;
+
+/** World length that covers one screen pixel at `at`. */
+function perPixel(camera: THREE.Camera, at: THREE.Vector3, viewHeight: number): number {
+  if ((camera as THREE.OrthographicCamera).isOrthographicCamera === true) {
+    const o = camera as THREE.OrthographicCamera;
+    return (o.top - o.bottom) / viewHeight;
+  }
+  const fov = THREE.MathUtils.degToRad((camera as THREE.PerspectiveCamera).fov);
+  return (2 * camera.position.distanceTo(at) * Math.tan(fov / 2)) / viewHeight;
+}
+
+interface Shot {
+  kind: ShotKind;
+  group: THREE.Group;
+  glow: THREE.Mesh;
+  shadow: THREE.Mesh;
+  spark: THREE.Object3D | undefined;
+  spin: number;
+  trail: number;
+  seen: number;
+}
+
+export function terrainTop(t: Terrain, x: number, z: number): number {
+  const cx = Math.max(0, Math.min(MAP_W - 1, Math.floor(x)));
+  const cz = Math.max(0, Math.min(MAP_D - 1, Math.floor(z)));
+  return t.height[cz * MAP_W + cx];
+}
+
+export class Projectiles {
+  readonly root = new THREE.Group();
+  private live = new Map<number, Shot>();
+  private free = new Map<ShotKind, Shot[]>();
+  private tick = 0;
+
+  constructor(private res: Res, private fx: Effects) {}
+
+  private take(kind: ShotKind, shell: ShellId): Shot {
+    let shot = this.free.get(kind)?.pop();
+    if (!shot) {
+      const group = buildShot(this.res, kind);
+      group.rotation.order = 'YXZ';
+      const glow = this.res.cube(group, this.res.add(GLOW[shell]), 1.3, 1.3, 1.5);
+      // Ground marker, so height and position read in the straight-down view.
+      const shadow = this.res.cube(this.root, this.res.flat(0x14110f), MARKER, 0.04, MARKER);
+      shot = {
+        kind, group, glow, shadow, spark: group.getObjectByName('spark'),
+        spin: 0, trail: 0, seen: 0,
+      };
+      this.root.add(group);
+    }
+    shot.group.visible = true;
+    shot.shadow.visible = true;
+    shot.spin = 0;
+    shot.trail = 0;
+    return shot;
+  }
+
+  private release(shot: Shot): void {
+    shot.group.visible = false;
+    shot.shadow.visible = false;
+    let list = this.free.get(shot.kind);
+    if (!list) this.free.set(shot.kind, (list = []));
+    list.push(shot);
+  }
+
+  clear(): void {
+    this.live.forEach((shot) => this.release(shot));
+    this.live.clear();
+  }
+
+  update(
+    list: ProjectileState[], terrain: Terrain, dt: number, time: number, scale: number,
+    camera: THREE.Camera, viewHeight: number,
+  ): void {
+    this.tick++;
+    for (const p of list) {
+      let shot = this.live.get(p.id);
+      if (!shot) this.live.set(p.id, (shot = this.take(p.fragment ? 'fragment' : p.shell, p.shell)));
+      shot.seen = this.tick;
+      const { x, y, z } = p.pos;
+      const flat = Math.hypot(p.vel.x, p.vel.z);
+      shot.group.position.set(x, y, z);
+      const px = perPixel(camera, shot.group.position, viewHeight);
+      const size = Math.max(scale, (MIN_SHOT_PX * px) / WIDTH[shot.kind]);
+      shot.group.scale.setScalar(size);
+      const yaw = Math.atan2(p.vel.x, p.vel.z);
+      let pitch = -Math.atan2(p.vel.y, flat);
+      if (p.rolling || shot.kind === 'boulder' || shot.kind === 'molotov' || shot.kind === 'fragment') {
+        shot.spin += dt * (p.rolling ? flat / 0.35 : 7);
+        pitch = shot.spin;
+      }
+      shot.group.rotation.set(pitch, yaw, 0);
+      shot.shadow.position.set(x, terrainTop(terrain, x, z) + 0.05, z);
+      const marker = Math.max(MARKER, MIN_MARKER_PX * perPixel(camera, shot.shadow.position, viewHeight));
+      shot.shadow.scale.set(marker, 0.04, marker);
+      shot.glow.visible = p.proc;
+
+      if (shot.spark) {
+        // Blinks faster as the fuse runs out.
+        const rate = p.fuse > 3 ? 4 : p.fuse > 1.5 ? 8 : 16;
+        shot.spark.visible = Math.floor(time * rate) % 2 === 0;
+      }
+
+      shot.trail -= dt;
+      const fiery = shot.kind === 'molotov' || shot.kind === 'fragment';
+      if (shot.trail <= 0) {
+        shot.trail = 0.025;
+        const color = p.proc ? GLOW[p.shell] : fiery ? 0xff8a1e : 0xe8e4dc;
+        this.fx.trail(x, y, z, color, Math.max(0.22, 5 * px), p.proc || fiery ? 0.45 : 0.25);
+      }
+    }
+    this.live.forEach((shot, id) => {
+      if (shot.seen === this.tick) return;
+      this.live.delete(id);
+      this.release(shot);
+    });
+  }
+
+  /** Position of the live shot closest to `from`, within `range`. */
+  nearest(from: THREE.Vector3, range: number, out: THREE.Vector3): boolean {
+    let best = range * range;
+    let found = false;
+    this.live.forEach((shot) => {
+      const d = shot.group.position.distanceToSquared(from);
+      if (d >= best) return;
+      best = d;
+      found = true;
+      out.copy(shot.group.position);
+    });
+    return found;
+  }
+}

@@ -1,0 +1,221 @@
+// Three.js scene of one match. The game calls frame() every tick; rendering happens there.
+import * as THREE from 'three';
+import type {
+  CreateRenderer, MapId, MatchState, Renderer, Side, SimEvent, VehicleState,
+} from '../contract';
+import { VEHICLES } from '../sim/data';
+import { AimLine } from './aimline';
+import { CameraRig } from './camera';
+import { Effects } from './effects';
+import { Projectiles } from './projectiles';
+import { Res } from './res';
+import { TerrainView } from './terrain';
+import { VehicleView } from './vehicle';
+
+/** Sky (also fog), sun colour, sun strength, ground bounce. */
+const MOODS: Record<MapId, [number, number, number, number]> = {
+  city: [0x9cc4ec, 0xfff2da, 2.0, 0x6a6a70],
+  downtown: [0x8fa9cf, 0xffe2c0, 1.9, 0x5c5c68],
+  battlefield: [0xb9b3a4, 0xffdcae, 1.8, 0x6a5540],
+  railway: [0xaec3d6, 0xfff0d0, 2.0, 0x665c50],
+  highway: [0xf0c795, 0xffc98a, 2.1, 0x70604c],
+  forest: [0x9fd0c8, 0xf4ffd8, 1.9, 0x3f5a34],
+  warehouse: [0x8e95a5, 0xe8ecff, 1.8, 0x4c4a48],
+  river: [0x92cdf2, 0xfff6e0, 2.1, 0x4f6a60],
+  beach: [0x8bd8f5, 0xfff0c0, 2.3, 0x9a8660],
+};
+
+const other = (side: Side): Side => (side === 'player' ? 'computer' : 'player');
+
+export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Renderer => {
+  const gl = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  const res = new Res();
+  const scene = new THREE.Scene();
+  const sky = new THREE.Color(MOODS.city[0]);
+  const fog = new THREE.Fog(sky.getHex(), 500, 900);
+  scene.background = sky;
+  scene.fog = fog;
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x666666, 1.6);
+  const sun = new THREE.DirectionalLight(0xffffff, 2);
+  sun.position.set(-0.5, 1, 0.35);
+
+  const terrain = new TerrainView(res);
+  const fx = new Effects(res);
+  const shots = new Projectiles(res, fx);
+  const aim = new AimLine(res);
+  const rig = new CameraRig();
+  const ringGeo = res.own(new THREE.RingGeometry(0.85, 1, 24));
+  const vehicles: Record<Side, VehicleView> = {
+    player: new VehicleView(res, 'player', ringGeo),
+    computer: new VehicleView(res, 'computer', ringGeo),
+  };
+  scene.add(
+    hemi, sun, terrain.group, vehicles.player.root, vehicles.computer.root, shots.root, fx.root, aim.root,
+  );
+
+  let loaded = false;
+  let time = 0;
+  let smokeIn = 0;
+  const from = new THREE.Vector3();
+  const at = new THREE.Vector3();
+
+  /** Canvas height in CSS pixels, for sizes that are set in screen pixels. */
+  let viewHeight = 400;
+
+  function resize(): void {
+    const width = canvas.clientWidth || canvas.width;
+    const height = canvas.clientHeight || canvas.height;
+    if (!width || !height) return;
+    viewHeight = height;
+    gl.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, 2));
+    gl.setSize(width, height, false);
+    rig.resize(width / height);
+  }
+  resize();
+
+  /** Middle of a vehicle, at turret height. */
+  function centre(v: VehicleState, lift = 0): { x: number; y: number; z: number } {
+    return { x: v.x, y: v.y + VEHICLES[v.id].pivot[1] + lift, z: v.z };
+  }
+
+  function handleOne(e: SimEvent, state: MatchState): void {
+    switch (e.type) {
+      case 'impact':
+        fx.explode(e.pos, e.radius);
+        if (e.shell === 'molotov') fx.spray(e.pos, 30, 5, 0.3, [0xff8a1e, 0xffc23c], 0.9, 9);
+        if (e.on === 'vehicle') fx.spray(e.pos, 20, 8, 0.14, [0xffffff, 0xffe08a], 0.4, 10);
+        break;
+      case 'damage': {
+        const v = state[e.side];
+        const pos = centre(v, 0.4);
+        fx.spray(pos, e.crit ? 60 : 34, e.crit ? 8 : 6, 0.3, [0xffc23c, 0xff5a1e, 0x4a4440, 0xd8d0c4], 0.8, 9);
+        fx.shake = Math.min(1.2, fx.shake + (e.crit ? 0.45 : 0.2));
+        fx.number(centre(v, 1.2), e.amount, e.crit);
+        break;
+      }
+      case 'beam':
+        fx.beam(e.from, e.to);
+        break;
+      case 'shield': {
+        const v = state[e.side];
+        const foe = state[other(e.side)];
+        const facing = Math.atan2(foe.x - v.x, foe.z - v.z);
+        const reach = VEHICLES[v.id].radius + 0.7;
+        fx.guard(
+          e.side === 'player' ? 0 : 1, v.id,
+          v.x + Math.sin(facing) * reach, v.y, v.z + Math.cos(facing) * reach, facing,
+        );
+        break;
+      }
+      case 'blocked': {
+        const v = state[e.side];
+        const foe = state[other(e.side)];
+        const gun = centre(v, 0.6);
+        from.set(gun.x, gun.y, gun.z);
+        if (!shots.nearest(from, 14, at)) {
+          // The shot is already gone: aim a few blocks out towards the enemy.
+          const facing = Math.atan2(foe.x - v.x, foe.z - v.z);
+          at.set(gun.x + Math.sin(facing) * 4, gun.y + 2, gun.z + Math.cos(facing) * 4);
+        }
+        fx.intercept(from, at);
+        break;
+      }
+      case 'procEffect':
+        if (e.shell === 'lance') fx.lightPillar(e.pos);
+        else if (e.shell === 'boulder') fx.meteor(e.pos);
+        else if (e.shell === 'rooster') fx.flock(e.pos);
+        else fx.explode(e.pos, 3);
+        break;
+      case 'transform':
+        vehicles[e.side].build(e.to);
+        fx.explode(centre(state[e.side]), 2);
+        break;
+      case 'terrainChanged':
+        terrain.update(state.terrain, e.cells);
+        break;
+      case 'over': {
+        const v = state[other(e.winner)];
+        const c = centre(v);
+        fx.explode(c, 5);
+        for (let i = 0; i < 7; i++) {
+          fx.later(0.15 + i * 0.14, c.x + Math.sin(i * 2.4) * 1.4, c.y + (i % 3) * 0.6, c.z + Math.cos(i * 2.4) * 1.4, 2.5);
+        }
+        break;
+      }
+      case 'phase':
+      case 'fired':
+      case 'dodged':
+      case 'wheelHit':
+      case 'burn':
+      case 'breakdown':
+        // No one-off effect: the UI announces these, and wheels, flames, shots and
+        // the breakdown smoke are drawn from the state in frame().
+        break;
+    }
+  }
+
+  return {
+    loadMatch(state) {
+      const [skyColor, sunColor, strength, bounce] = MOODS[state.map];
+      sky.setHex(skyColor);
+      fog.color.setHex(skyColor);
+      sun.color.setHex(sunColor);
+      sun.intensity = strength;
+      hemi.groundColor.setHex(bounce);
+      terrain.load(state.terrain);
+      vehicles.player.build(state.player.id);
+      vehicles.computer.build(state.computer.id);
+      shots.clear();
+      fx.clear();
+      aim.set(null);
+      rig.blend = rig.mode === 'barrel' ? 1 : 0;
+      rig.reset();
+      loaded = true;
+      resize();
+    },
+
+    frame(state, dt) {
+      if (!loaded) return;
+      time += dt;
+      smokeIn -= dt;
+      const smoke = smokeIn <= 0;
+      if (smoke) smokeIn = 0.12;
+      for (let i = 0; i < 2; i++) {
+        const v = i === 0 ? state.player : state.computer;
+        vehicles[v.side].update(v, dt, time);
+        if (smoke && v.brokenDown) fx.smoke(v.x, v.y + VEHICLES[v.id].pivot[1], v.z);
+      }
+      const camera = rig.update(state, dt, fx.shake);
+      rig.fog(fog);
+      // Shots are drawn larger from high above.
+      shots.update(
+        state.projectiles, state.terrain, dt, time, 1.8 - rig.blend * 0.8, camera, viewHeight,
+      );
+      aim.update(time);
+      fx.update(dt, camera);
+      gl.render(scene, camera);
+    },
+
+    handle(events, state) {
+      for (const e of events) handleOne(e, state);
+    },
+
+    setView(mode) {
+      rig.mode = mode;
+    },
+
+    setAimLine(preview) {
+      aim.set(preview);
+    },
+
+    cameraYaw: () => rig.yaw(),
+    resize,
+
+    dispose() {
+      loaded = false;
+      scene.clear();
+      res.dispose();
+      gl.dispose();
+    },
+  };
+};
