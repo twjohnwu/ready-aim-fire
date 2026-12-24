@@ -11,6 +11,8 @@ export interface Hud {
   hide(): void;
   /** Keep the HUD on screen but stop taking input (result screen). */
   freeze(): void;
+  /** While blocked (rotate prompt) held controls are dropped and no input is taken. */
+  block(on: boolean): void;
   update(view: HudView): void;
   stick(): { x: number; y: number };
 }
@@ -37,12 +39,13 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
 
   let view: HudView | null = null;
   let live = false;
+  let blocked = false;
   const held = new Set<string>();
 
   // The contract's yaw grows toward +x, which is screen LEFT when looking along the barrel,
   // so turning right on screen is a negative yaw delta.
   const turn: Turn = (right, up) => {
-    if (live && view?.canAim) handlers.onAimDelta(right ? -right : 0, up);
+    if (active() && view?.canAim) handlers.onAimDelta(right ? -right : 0, up);
   };
 
   // Order matters: the drag surface is first so every other control sits on top of it.
@@ -76,6 +79,7 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
 
   const player = fighter('player');
   const computer = fighter('computer');
+  const showComputerBroken = shownOf(el('span', 'raf-broken', '故障', computer.box));
 
   const status = el('div', 'raf-status', '', player.box);
   const energyBar = el('div', 'raf-bar raf-energy', '', status);
@@ -83,6 +87,7 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
   const energyText = el('b', '', '', energyBar);
   const setEnergyWidth = onChange<number>((v) => (energyFill.style.width = `${v}%`));
   const setEnergy = textOf(energyText);
+  const showBroken = shownOf(el('span', 'raf-broken', '故障：本回合無法移動', status));
   const setSpeed = textOf(el('span', '', '', status));
   const burn = el('span', 'raf-burn', '', status);
   const setBurn = textOf(burn);
@@ -151,24 +156,32 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
     for (const o of options) o.node.disabled = o.id === current; // no change spent on the same shell
   });
 
-  tap(shellButton, () => {
-    if (live && canChangeShell()) picker.hidden = false;
-  });
-  tap(endMove, () => {
-    if (live && canEndMove()) handlers.onEndMove();
-  });
-  tap(fire, () => {
-    if (live && view?.canAim) handlers.onFire();
-  });
+  /** Driving, aiming, firing and ending the move are off behind the picker or the rotate prompt. */
+  const active = () => live && !blocked && picker.hidden;
+
+  const releaseTaps = [
+    tap(shellButton, () => {
+      if (!active() || !canChangeShell()) return;
+      releaseAll();
+      picker.hidden = false;
+    }),
+    tap(endMove, () => {
+      if (active() && canEndMove()) handlers.onEndMove();
+    }),
+    tap(fire, () => {
+      if (active() && view?.canAim) handlers.onFire();
+    }),
+  ];
 
   function releaseAll(): void {
+    for (const release of releaseTaps) release();
     held.clear();
     stick.release();
     aim.release();
   }
 
   window.addEventListener('keydown', (e) => {
-    if (!live || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!live || blocked || e.ctrlKey || e.metaKey || e.altKey) return;
     if (!picker.hidden) {
       if (e.code === 'Escape') picker.hidden = true;
       return;
@@ -201,6 +214,8 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
     setEnergyWidth(energy);
     setEnergy(`能量 ${energy}`);
     setSpeed(`速度 ${me.speed}`);
+    showBroken(me.brokenDown);
+    showComputerBroken(next.computer.brokenDown);
     showBurn(me.burnStacks > 0);
     if (me.burnStacks > 0) setBurn(`燃燒 ${me.burnStacks} 層`);
 
@@ -212,7 +227,10 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
     );
     showAngles(next.canAim);
     if (next.canAim) {
-      setAngles(`方位 ${next.yawDeg.toFixed(1)}°　仰角 ${next.pitchDeg.toFixed(1)}°`);
+      const range = Math.hypot(next.computer.x - me.x, next.computer.z - me.z);
+      setAngles(
+        `方位 ${next.yawDeg.toFixed(1)}°　仰角 ${next.pitchDeg.toFixed(1)}°　距離 ${range.toFixed(1)} 格`,
+      );
     }
 
     showStick(next.canDrive);
@@ -243,9 +261,13 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
       root.hidden = true;
     },
     freeze,
+    block(on) {
+      blocked = on;
+      if (on) releaseAll();
+    },
     update,
     stick() {
-      if (!live) return { x: 0, y: 0 };
+      if (!active()) return { x: 0, y: 0 };
       let x = 0;
       let y = 0;
       for (const code of held) {

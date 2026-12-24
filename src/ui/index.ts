@@ -6,6 +6,7 @@ import { createMenus } from './menus';
 import './ui.css';
 
 const TOAST_MS = 1200;
+const ROTATE_QUERY = '(orientation: portrait) and (max-width: 699px)';
 
 export const createUi: CreateUi = (root, handlers): Ui => {
   const wrap = el('div', 'raf', '', root);
@@ -21,9 +22,29 @@ export const createUi: CreateUi = (root, handlers): Ui => {
   const rotate = el('div', 'raf-rotate', '', wrap);
   el('div', 'raf-rotate-icon', '', rotate);
   el('p', '', '請將手機轉為橫向', rotate);
+  const portrait = window.matchMedia(ROTATE_QUERY);
+  const syncRotate = () => {
+    rotate.hidden = !portrait.matches;
+    hud.block(portrait.matches);
+  };
+  portrait.addEventListener('change', syncRotate);
+  syncRotate();
+
+  const tools = el('div', 'raf-tools', '', wrap);
+  const soundButton = button('raf-tool', '', tools);
+  let muted = false;
+  function setMuted(value: boolean): void {
+    muted = value;
+    soundButton.textContent = value ? '音效關' : '音效開';
+  }
+  setMuted(muted);
+  tap(soundButton, () => {
+    setMuted(!muted);
+    handlers.onMute(muted);
+  });
 
   if (document.fullscreenEnabled) {
-    const full = button('raf-fullscreen', '全螢幕', wrap);
+    const full = button('raf-tool', '全螢幕', tools);
     tap(full, () => {
       const change = document.fullscreenElement
         ? document.exitFullscreen()
@@ -64,5 +85,10 @@ export const createUi: CreateUi = (root, handlers): Ui => {
       menus.showResult(winner);
     },
     stick: () => hud.stick(),
+    paused: () => !rotate.hidden,
+    showError(textZh) {
+      el('p', '', textZh, el('div', 'raf-error', '', wrap)).setAttribute('role', 'alert');
+    },
+    setMuted,
   };
 };

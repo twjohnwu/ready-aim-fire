@@ -18,6 +18,7 @@ declare global {
 
 const MAX_DT = 0.05; // s
 const RESULT_DELAY = 2.5; // s, so the final explosion shows
+const RESULT_FRAME = 0.1; // s between redraws behind the result screen
 
 interface Match {
   sim: Sim;
@@ -27,6 +28,8 @@ interface Match {
   /** Seconds left until the result screen, once the match is over. */
   resultIn: number;
   resultShown: boolean;
+  /** Seconds since the last redraw behind the result screen. */
+  sinceFrame: number;
 }
 
 function viewMode(state: MatchState): ViewMode {
@@ -57,7 +60,7 @@ function hudView(state: MatchState): HudView {
 
 export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
   const params = readParams(window.location.search);
-  const renderer = createRenderer(canvas);
+  let renderer: Renderer;
   const sound = createSound();
   let match: Match | null = null;
   let last: number | null = null;
@@ -79,7 +82,17 @@ export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
       renderer.setAimLine(null);
       ui.showTitle();
     },
+    onMute: (muted) => sound.setMuted(muted),
   });
+  ui.setMuted(sound.muted());
+
+  try {
+    renderer = createRenderer(canvas);
+  } catch (error) {
+    console.error(error);
+    ui.showError('此裝置無法啟動 3D 繪圖，無法開始遊戲。');
+    return;
+  }
 
   function start(vehicle: VehicleId, shell: ShellId): void {
     const sim = createSim({
@@ -95,6 +108,7 @@ export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
       aimKey: null,
       resultIn: RESULT_DELAY,
       resultShown: false,
+      sinceFrame: 0,
     };
     renderer.setView(viewMode(sim.state));
     renderer.loadMatch(sim.state);
@@ -125,6 +139,14 @@ export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
 
   function tick(current: Match, dt: number): void {
     const { sim } = current;
+    if (current.resultShown) {
+      // The match is over and covered: no rules, no HUD, only an occasional redraw.
+      current.sinceFrame += dt;
+      if (current.sinceFrame < RESULT_FRAME) return;
+      renderer.frame(sim.state, current.sinceFrame);
+      current.sinceFrame = 0;
+      return;
+    }
     const events = sim.step(dt, drive());
     const { state } = sim;
     current.announcer.announce(events);
@@ -135,7 +157,7 @@ export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
     renderer.frame(state, dt);
     ui.updateHud(hudView(state));
 
-    if (state.winner === null || current.resultShown) return;
+    if (state.winner === null) return;
     current.resultIn -= dt;
     if (current.resultIn <= 0) {
       current.resultShown = true;
@@ -146,6 +168,10 @@ export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
   function loop(time: number): void {
     requestAnimationFrame(loop);
     if (document.hidden) return;
+    if (ui.paused()) {
+      last = null; // the pause does not count
+      return;
+    }
     const dt = last === null ? 0 : Math.min((time - last) / 1000, MAX_DT);
     last = time;
     if (match) tick(match, dt);

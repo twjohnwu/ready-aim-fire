@@ -22,11 +22,12 @@ export function button(className: string, text: string, parent: Element): HTMLBu
 /**
  * Press-and-release on a HUD button. Browsers send `click` for the first finger only,
  * so this uses pointer events: the button works while another finger holds the stick.
+ * The first finger owns the press; the returned function drops it without acting.
  */
-export function tap(node: HTMLButtonElement, action: () => void): void {
+export function tap(node: HTMLButtonElement, action: () => void): () => void {
   let pressed: number | null = null;
   node.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || pressed !== null) return;
     pressed = e.pointerId;
     node.setPointerCapture(e.pointerId);
   });
@@ -38,11 +39,16 @@ export function tap(node: HTMLButtonElement, action: () => void): void {
       e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
     if (inside && !node.disabled) action();
   });
-  node.addEventListener('pointercancel', () => (pressed = null));
+  for (const type of ['pointercancel', 'lostpointercapture'] as const) {
+    node.addEventListener(type, (e) => {
+      if (e.pointerId === pressed) pressed = null;
+    });
+  }
   // detail 0 means the click came from the keyboard, not from a pointer.
   node.addEventListener('click', (e) => {
     if (e.detail === 0) action();
   });
+  return () => (pressed = null);
 }
 
 /** Wraps a DOM write so it only runs when the value differs from the last one. */
