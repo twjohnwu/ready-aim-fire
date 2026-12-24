@@ -1,0 +1,533 @@
+/* Blocky overlay. .raf covers the whole screen and lets touches through to the canvas;
+   each control takes its own touches back. */
+.raf,
+#ui > .raf {
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  color: #fff;
+  font-family: ui-monospace, 'Courier New', 'PingFang TC', 'Noto Sans TC', monospace;
+  font-size: 14px;
+  line-height: 1.3;
+  text-shadow: 2px 2px 0 #000;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.raf [hidden] {
+  display: none !important;
+}
+
+/* ---------- blocks and buttons ---------- */
+
+.raf-btn {
+  min-width: 48px;
+  min-height: 48px;
+  padding: 6px 12px;
+  border: 3px solid #000;
+  border-radius: 0;
+  background: #6f6f6f;
+  box-shadow: inset 3px 3px 0 #a9a9a9, inset -3px -3px 0 #454545;
+  color: #fff;
+  font: inherit;
+  font-weight: bold;
+  text-shadow: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.raf-btn:active:not(:disabled) {
+  box-shadow: inset 3px 3px 0 #454545, inset -3px -3px 0 #a9a9a9;
+}
+
+.raf-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.raf-primary {
+  min-width: 200px;
+  min-height: 60px;
+  font-size: 22px;
+  background: #4c8a34;
+  box-shadow: inset 4px 4px 0 #7fbf5f, inset -4px -4px 0 #2d5a1e;
+}
+
+/* ---------- menus ---------- */
+
+.raf-screen {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: calc(var(--safe-t) + 10px) calc(var(--safe-r) + 12px) calc(var(--safe-b) + 16px)
+    calc(var(--safe-l) + 12px);
+  background: rgba(20, 22, 32, 0.92);
+  pointer-events: auto;
+  touch-action: pan-y;
+}
+
+.raf-screen .raf-btn {
+  touch-action: pan-y;
+}
+
+.raf-title,
+.raf-result {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: 18px;
+  text-align: center;
+}
+
+.raf-title h1 {
+  font-size: clamp(30px, 7vw, 56px);
+  color: #ffd84a;
+  text-shadow: 4px 4px 0 #000;
+}
+
+.raf-title-zh {
+  display: block;
+  font-size: 0.6em;
+  color: #fff;
+}
+
+.raf-record {
+  font-size: 18px;
+}
+
+.raf-result h1 {
+  font-size: clamp(48px, 14vw, 96px);
+  text-shadow: 5px 5px 0 #000;
+}
+
+.raf-won h1 {
+  color: #ffd84a;
+}
+
+.raf-lost h1 {
+  color: #ff6b5a;
+}
+
+.raf-menu-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+/* room for the fullscreen button */
+.raf-screen .raf-menu-head {
+  padding-right: 84px;
+}
+
+.raf-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px;
+}
+
+.raf-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 3px;
+  padding: 10px 12px;
+  text-align: left;
+  font-weight: normal;
+  background: #3d4358;
+  box-shadow: inset 3px 3px 0 #646c8c, inset -3px -3px 0 #262a39;
+}
+
+.raf-card strong {
+  font-size: 17px;
+}
+
+.raf-card small {
+  color: #b9c0d8;
+}
+
+.raf-card em {
+  color: #ffe9a0;
+  font-style: normal;
+}
+
+.raf-stats {
+  color: #9fe27f;
+}
+
+.raf-shell-name::before {
+  content: '';
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 6px;
+  border: 2px solid #000;
+  background: var(--shell);
+}
+
+/* ---------- HUD ---------- */
+
+.raf-hud {
+  position: absolute;
+  inset: 0;
+}
+
+.raf-aim-surface {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.raf-fighter {
+  position: absolute;
+  top: calc(var(--safe-t) + 6px);
+  width: min(32%, 280px);
+}
+
+.raf-fighter.raf-player {
+  left: calc(var(--safe-l) + 8px);
+}
+
+.raf-fighter.raf-computer {
+  right: calc(var(--safe-r) + 8px);
+  text-align: right;
+}
+
+.raf-fighter-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.raf-fighter-title span {
+  margin-right: 6px;
+  color: #ffd84a;
+}
+
+.raf-fighter > small {
+  display: block;
+  font-size: 11px;
+  color: #c6cbe0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.raf-bar {
+  position: relative;
+  height: 20px;
+  border: 3px solid #000;
+  background: #33363f;
+}
+
+.raf-bar i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.3), inset 0 -3px 0 rgba(0, 0, 0, 0.3);
+}
+
+.raf-computer .raf-hp i {
+  left: auto;
+  right: 0;
+}
+
+.raf-bar b {
+  position: relative;
+  display: block;
+  font-size: 12px;
+  line-height: 14px;
+  text-align: center;
+}
+
+.raf-hp i {
+  background: #d63c32;
+}
+
+.raf-energy {
+  flex: 1 0 100%;
+}
+
+.raf-energy i {
+  background: #2f9bd6;
+}
+
+.raf-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin-top: 4px;
+}
+
+.raf-burn {
+  color: #ff9d2e;
+}
+
+.raf-centre {
+  position: absolute;
+  top: calc(var(--safe-t) + 60px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.raf-banner,
+.raf-angles {
+  padding: 3px 10px;
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.raf-banner {
+  font-size: 16px;
+  font-weight: bold;
+}
+
+.raf-banner.raf-urgent {
+  padding: 4px 24px;
+  border: 3px solid #000;
+  background: #d63c32;
+  font-size: 30px;
+  animation: raf-blink 0.4s steps(2, start) infinite;
+}
+
+@keyframes raf-blink {
+  to {
+    background: #ff9d2e;
+  }
+}
+
+.raf-stick {
+  position: absolute;
+  left: calc(var(--safe-l) + 18px);
+  bottom: calc(var(--safe-b) + 14px);
+  width: 136px;
+  height: 136px;
+  border: 4px solid rgba(0, 0, 0, 0.7);
+  background: rgba(255, 255, 255, 0.18);
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.raf-knob {
+  position: absolute;
+  top: 36px;
+  left: 36px;
+  width: 56px;
+  height: 56px;
+  border: 3px solid #000;
+  background: #8a8a8a;
+  box-shadow: inset 4px 4px 0 #c4c4c4, inset -4px -4px 0 #555;
+  pointer-events: none;
+}
+
+.raf-actions {
+  position: absolute;
+  right: calc(var(--safe-r) + 10px);
+  bottom: calc(var(--safe-b) + 12px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.raf-shell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 108px; /* narrow enough to stay clear of the fine-adjust pad */
+  padding: 4px;
+}
+
+.raf-shell small {
+  font-weight: normal;
+}
+
+.raf-main {
+  width: 96px;
+  height: 96px;
+  font-size: 24px;
+}
+
+.raf-end-move {
+  background: #2f6f9f;
+  box-shadow: inset 4px 4px 0 #5ea7d8, inset -4px -4px 0 #1d4666;
+}
+
+.raf-fire {
+  background: #b8332a;
+  box-shadow: inset 4px 4px 0 #e8685c, inset -4px -4px 0 #74201a;
+}
+
+.raf-pad {
+  position: absolute;
+  right: calc(var(--safe-r) + 122px);
+  bottom: calc(var(--safe-b) + 12px);
+  display: grid;
+  grid-template-columns: repeat(3, 50px);
+  grid-template-rows: repeat(3, 50px);
+  gap: 3px;
+}
+
+.raf-fine {
+  padding: 0;
+  font-size: 18px;
+}
+
+.raf-up {
+  grid-area: 1 / 2;
+}
+
+.raf-left {
+  grid-area: 2 / 1;
+}
+
+.raf-right {
+  grid-area: 2 / 3;
+}
+
+.raf-down {
+  grid-area: 3 / 2;
+}
+
+.raf-picker {
+  position: absolute;
+  inset: 0;
+  z-index: 2; /* above the fullscreen button */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(var(--safe-t) + 8px) calc(var(--safe-r) + 8px) calc(var(--safe-b) + 8px)
+    calc(var(--safe-l) + 8px);
+  background: rgba(0, 0, 0, 0.6);
+  pointer-events: auto;
+}
+
+.raf-picker-panel {
+  width: min(100%, 720px);
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px;
+  border: 3px solid #000;
+  background: #23273a;
+  touch-action: pan-y;
+}
+
+.raf-picker-panel .raf-btn {
+  touch-action: pan-y;
+}
+
+/* ---------- toasts, fullscreen, rotate ---------- */
+
+.raf-toasts {
+  position: absolute;
+  top: 38%;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: 90%;
+  pointer-events: none;
+}
+
+.raf-toast {
+  padding: 6px 16px;
+  border: 3px solid #000;
+  background: rgba(30, 30, 40, 0.88);
+  font-size: 20px;
+  font-weight: bold;
+  text-align: center;
+  animation: raf-fade 1.2s ease-in forwards;
+}
+
+@keyframes raf-fade {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  10%,
+  70% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-14px);
+  }
+}
+
+/* top centre during a match, between the two HP bars; top right corner over menus */
+.raf-fullscreen {
+  position: absolute;
+  top: calc(var(--safe-t) + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0 6px;
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+.raf-screen:not([hidden]) ~ .raf-fullscreen {
+  left: auto;
+  right: calc(var(--safe-r) + 8px);
+  transform: none;
+}
+
+.raf-rotate {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  background: #1b1f2a;
+  font-size: 22px;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.raf-rotate-icon {
+  width: 60px;
+  height: 100px;
+  border: 6px solid #fff;
+  animation: raf-turn 1.6s ease-in-out infinite;
+}
+
+@keyframes raf-turn {
+  50%,
+  90% {
+    transform: rotate(-90deg);
+  }
+}
+
+@media (orientation: portrait) and (max-width: 699px) {
+  .raf-rotate {
+    display: flex;
+  }
+}
+
+/* vehicle and shell descriptions carry their own line breaks */
+.raf-card span {
+  white-space: pre-line;
+}

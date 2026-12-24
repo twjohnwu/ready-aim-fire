@@ -1,0 +1,160 @@
+// Wires the rules (src/sim), the scene (src/render) and the overlay (src/ui) into a playable loop.
+import type {
+  DriveInput, HudView, MatchState, Renderer, ShellId, Sim, Ui, VehicleId, ViewMode,
+} from '../contract';
+import { createRenderer } from '../render';
+import { createSim } from '../sim';
+import { createUi } from '../ui';
+import { readParams } from './params';
+import { createSound } from './sound';
+import { createAnnouncer, type Announcer } from './toasts';
+
+declare global {
+  interface Window {
+    /** Debug handle, set when a match starts. */
+    __raf?: { sim: Sim; renderer: Renderer; ui: Ui };
+  }
+}
+
+const MAX_DT = 0.05; // s
+const RESULT_DELAY = 2.5; // s, so the final explosion shows
+
+interface Match {
+  sim: Sim;
+  announcer: Announcer;
+  /** What the aim line was last drawn for; null when there is none. */
+  aimKey: string | null;
+  /** Seconds left until the result screen, once the match is over. */
+  resultIn: number;
+  resultShown: boolean;
+}
+
+function viewMode(state: MatchState): ViewMode {
+  return state.turn === 'player' && state.phase === 'move' ? 'top' : 'barrel';
+}
+
+function hudView(state: MatchState): HudView {
+  const me = state.player;
+  const moving = state.turn === 'player' && state.phase === 'move';
+  const dodging = state.turn === 'computer' && state.phase === 'flight';
+  const degrees = (radians: number) => (radians * 180) / Math.PI;
+  return {
+    turn: state.turn,
+    phase: state.phase,
+    player: me,
+    computer: state.computer,
+    playerShell: state.playerShell,
+    shellChangesLeft: state.shellChangesLeft,
+    computerShell: state.computerShell,
+    yawDeg: ((degrees(me.yaw) % 360) + 360) % 360,
+    pitchDeg: degrees(me.pitch),
+    canDrive: (moving || dodging) && me.energy > 0 && !me.brokenDown,
+    canAim: state.turn === 'player' && state.phase === 'aim',
+  };
+}
+
+export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
+  const params = readParams(window.location.search);
+  const renderer = createRenderer(canvas);
+  const sound = createSound();
+  let match: Match | null = null;
+  let last: number | null = null;
+
+  const ui = createUi(root, {
+    onStart: start,
+    onEndMove: () => void match?.sim.endMove(),
+    onAimDelta(dYaw, dPitch) {
+      if (!match) return;
+      const { yaw, pitch } = match.sim.state.player;
+      match.sim.setAim(yaw + dYaw, pitch + dPitch);
+    },
+    onFire: () => void match?.sim.fire(),
+    onChangeShell(id) {
+      if (match && !match.sim.changeShell(id)) ui.toast('無法更換砲彈');
+    },
+    onRestart() {
+      match = null;
+      renderer.setAimLine(null);
+      ui.showTitle();
+    },
+  });
+
+  function start(vehicle: VehicleId, shell: ShellId): void {
+    const sim = createSim({
+      playerVehicle: vehicle,
+      playerShell: shell,
+      seed: params.seed ?? Date.now() >>> 0,
+      map: params.map,
+      computerVehicle: params.enemy,
+    });
+    match = {
+      sim,
+      announcer: createAnnouncer((text) => ui.toast(text)),
+      aimKey: null,
+      resultIn: RESULT_DELAY,
+      resultShown: false,
+    };
+    renderer.setView(viewMode(sim.state));
+    renderer.loadMatch(sim.state);
+    ui.showHud();
+    window.__raf = { sim, renderer, ui };
+  }
+
+  /** Screen-space stick to world space, relative to where the camera looks. */
+  function drive(): DriveInput {
+    const stick = ui.stick();
+    const yaw = renderer.cameraYaw();
+    const sin = Math.sin(yaw);
+    const cos = Math.cos(yaw);
+    return { x: -cos * stick.x + sin * stick.y, z: sin * stick.x + cos * stick.y };
+  }
+
+  /** The path is sampled again only when something it depends on has changed. */
+  function updateAimLine(current: Match): void {
+    const { state } = current.sim;
+    const me = state.player;
+    const key = state.turn === 'player' && state.phase === 'aim'
+      ? [state.turnNumber, me.yaw, me.pitch, state.playerShell].join()
+      : null;
+    if (key === current.aimKey) return;
+    current.aimKey = key;
+    renderer.setAimLine(key === null ? null : current.sim.preview());
+  }
+
+  function tick(current: Match, dt: number): void {
+    const { sim } = current;
+    const events = sim.step(dt, drive());
+    const { state } = sim;
+    current.announcer.announce(events);
+    sound.play(events);
+    renderer.setView(viewMode(state));
+    renderer.handle(events, state);
+    updateAimLine(current);
+    renderer.frame(state, dt);
+    ui.updateHud(hudView(state));
+
+    if (state.winner === null || current.resultShown) return;
+    current.resultIn -= dt;
+    if (current.resultIn <= 0) {
+      current.resultShown = true;
+      ui.showResult(state.winner);
+    }
+  }
+
+  function loop(time: number): void {
+    requestAnimationFrame(loop);
+    if (document.hidden) return;
+    const dt = last === null ? 0 : Math.min((time - last) / 1000, MAX_DT);
+    last = time;
+    if (match) tick(match, dt);
+  }
+
+  // Time spent hidden does not count.
+  document.addEventListener('visibilitychange', () => (last = null));
+  window.addEventListener('resize', () => renderer.resize());
+  window.addEventListener('orientationchange', () => renderer.resize());
+
+  if (params.vehicle) start(params.vehicle, params.shell ?? 'shell');
+  else ui.showTitle();
+  requestAnimationFrame(loop);
+}
