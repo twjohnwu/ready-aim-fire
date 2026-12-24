@@ -1,0 +1,249 @@
+// Shared contract between src/sim (rules), src/render (Three.js), src/ui (HTML overlay)
+// and src/game (wiring). Owned by the main session: builders must not change this file.
+// If something is missing, report it; do not work around it with a private copy.
+//
+// World: 1 unit = 1 block, y is up. The map is MAP_W (x) by MAP_D (z) cells.
+// Cell (cx, cz) covers x in [cx, cx+1), z in [cz, cz+1). Cell index = cz * MAP_W + cx.
+// Angles are radians. Yaw 0 points along +z; direction for (yaw, pitch) is
+// (sin(yaw)*cos(pitch), sin(pitch), cos(yaw)*cos(pitch)).
+
+export const MAP_W = 64;
+export const MAP_D = 40;
+export const GRAVITY = 5; // blocks / s^2
+export const MUZZLE_SPEED = 20; // blocks / s, same for every vehicle and ballistic shell
+export const PITCH_MIN = (-5 * Math.PI) / 180;
+export const PITCH_MAX = (80 * Math.PI) / 180;
+
+export type Side = 'player' | 'computer';
+export type VehicleId =
+  | 'ballista' | 'mangonel' | 'trebuchet' | 'howitzer' | 'mortar'
+  | 'tiger2' | 'abrams' | 'runner' | 'runnerBike' | 'quarryback';
+export type ShellId = 'lance' | 'boulder' | 'rooster' | 'shell' | 'beam' | 'bomb1910' | 'molotov';
+export type MapId =
+  | 'city' | 'downtown' | 'battlefield' | 'railway' | 'highway'
+  | 'forest' | 'warehouse' | 'river' | 'beach';
+/** move: turn owner drives. aim: turn owner aims. flight: shot in the air, the DEFENDER may drive. */
+export type Phase = 'move' | 'aim' | 'flight' | 'over';
+
+export interface Vec3 { x: number; y: number; z: number }
+
+export enum Block {
+  Grass, Dirt, Sand, Stone, Road, Rail, Wood, Leaf, Brick, Concrete, Metal, Water, Scorched,
+}
+
+export interface Terrain {
+  /** Solid column height per cell, in blocks. Open ground is 3; craters go lower. */
+  height: Uint8Array;
+  /** Block kind of the top of each column. */
+  kind: Uint8Array;
+  /** 1 where the cell is a crater (slows vehicles by 2). */
+  crater: Uint8Array;
+}
+
+/** One box of a vehicle's blocky model, in hull-local space (forward = +z, up = +y, origin on the ground). */
+export interface PartBox {
+  /** body/turret/barrel/wheel boxes are hit boxes as well as visuals; deco is visual only. */
+  role: 'body' | 'turret' | 'barrel' | 'wheel' | 'deco';
+  /** hull: fixed to the hull. turret: rotates with yaw about pivot. barrel: yaw and pitch about pivot. */
+  attach: 'hull' | 'turret' | 'barrel';
+  center: [number, number, number];
+  size: [number, number, number];
+  color: number; // 0xRRGGBB
+  /** For role 'wheel': index into VehicleState.wheelsHit. */
+  wheel?: number;
+}
+
+export interface VehicleDef {
+  id: VehicleId;
+  nameZh: string;
+  nameEn: string;
+  descZh: string; // one or two short lines for the select screen
+  speed: number; // blocks per second
+  wheels: number; // number of wheel / track hit zones
+  maxHp: number;
+  /** Turret and barrel pivot in hull-local space. */
+  pivot: [number, number, number];
+  /** Distance from pivot to the muzzle along the barrel. */
+  muzzleLen: number;
+  /** Collision radius for driving, in blocks. */
+  radius: number;
+  parts: PartBox[];
+  /** Offered on the vehicle select screen (false for runnerBike). */
+  selectable: boolean;
+}
+
+export interface ShellDef {
+  id: ShellId;
+  nameZh: string;
+  nameEn: string;
+  quoteZh: string;
+  descZh: string;
+  color: number;
+}
+
+export interface VehicleState {
+  side: Side;
+  id: VehicleId;
+  x: number; z: number; y: number; // y = ground height under the centre
+  heading: number; // hull yaw
+  yaw: number; // turret yaw, absolute (not relative to the hull)
+  pitch: number;
+  hp: number; maxHp: number;
+  energy: number; // 0..100
+  speed: number; // current speed after wheel hits and crater, >= 1
+  wheelsHit: boolean[];
+  burnStacks: number; // 0..3
+  burnTurnsLeft: number;
+  brokenDown: boolean; // Tiger II: cannot move until its next turn
+}
+
+export interface ProjectileState {
+  id: number;
+  owner: Side;
+  shell: ShellId;
+  pos: Vec3;
+  vel: Vec3;
+  /** Instant-kill effect rolled at launch (holy light / meteor / rooster glow). */
+  proc: boolean;
+  /** bomb1910 only: seconds until it explodes. */
+  fuse: number;
+  /** bomb1910 only: true once it is rolling on the ground. */
+  rolling: boolean;
+  /** Molotov fireball fragment (visual and burn carrier, no impact damage). */
+  fragment: boolean;
+}
+
+export interface MatchState {
+  map: MapId;
+  terrain: Terrain;
+  player: VehicleState;
+  computer: VehicleState;
+  turn: Side;
+  phase: Phase;
+  turnNumber: number;
+  projectiles: ProjectileState[];
+  playerShell: ShellId;
+  shellChangesLeft: number; // player only, starts at 5
+  computerShell: ShellId; // what the computer will fire / fired this turn
+  winner: Side | null;
+}
+
+export type DamageCause = 'direct' | 'blast' | 'burn' | 'reflect' | 'kill';
+
+export type SimEvent =
+  | { type: 'phase'; turn: Side; phase: Phase }
+  | { type: 'fired'; side: Side; shell: ShellId; proc: boolean }
+  | { type: 'beam'; side: Side; from: Vec3; to: Vec3; result: 'vehicle' | 'terrain' | 'none' | 'reflected' }
+  | { type: 'impact'; pos: Vec3; shell: ShellId; on: 'ground' | 'vehicle'; radius: number }
+  | { type: 'damage'; side: Side; amount: number; cause: DamageCause; part: PartBox['role'] | null;
+      crit: boolean; halved: boolean; hpAfter: number }
+  | { type: 'dodged'; side: Side }
+  | { type: 'blocked'; side: Side } // machine gun shot the shell down
+  | { type: 'shield'; side: Side } // shield soldier animation (ballista, mangonel, trebuchet)
+  | { type: 'wheelHit'; side: Side; wheel: number }
+  | { type: 'burn'; side: Side; stacks: number } // stacks 0 = fire went out
+  | { type: 'breakdown'; side: Side }
+  | { type: 'transform'; side: Side; to: VehicleId } // runner -> runnerBike
+  | { type: 'procEffect'; shell: ShellId; pos: Vec3 } // instant kill landed
+  | { type: 'terrainChanged'; cells: number[] }
+  | { type: 'over'; winner: Side };
+
+export interface MatchConfig {
+  playerVehicle: VehicleId;
+  playerShell: ShellId;
+  seed: number;
+  map?: MapId; // random when omitted
+  computerVehicle?: VehicleId; // random when omitted (20% tiger2, 10% each other)
+}
+
+/** World-space drive input for the human player; length is clamped to 1. */
+export interface DriveInput { x: number; z: number }
+
+export interface AimPreview {
+  points: Vec3[]; // sampled path from the muzzle
+  /** Landing point; null unless the vehicle shows the full path (trebuchet) or the shell is the beam. */
+  landing: Vec3 | null;
+}
+
+export interface Sim {
+  readonly state: MatchState;
+  /** Advance real time. drive applies to the player when the player may drive. Returns events in order. */
+  step(dt: number, drive: DriveInput): SimEvent[];
+  /** Player: finish driving and go to aim. False if not allowed now. */
+  endMove(): boolean;
+  /** Player: set turret angles (clamped). Ignored outside the player's aim phase. */
+  setAim(yaw: number, pitch: number): void;
+  /** Player: change shell during own move or aim phase. Costs one change. False if refused. */
+  changeShell(id: ShellId): boolean;
+  /** Player: fire. False if not in the player's aim phase. */
+  fire(): boolean;
+  /** Path of the player's current aim: first half of the flight, or full for the trebuchet. */
+  preview(): AimPreview;
+}
+
+/** Implemented in src/sim/index.ts */
+export type CreateSim = (config: MatchConfig) => Sim;
+
+// ---------- render ----------
+
+export type ViewMode = 'top' | 'barrel';
+
+export interface Renderer {
+  /** Build terrain and both vehicles for a new match. */
+  loadMatch(state: MatchState): void;
+  /** Call every frame after sim.step: moves vehicles, turrets, projectiles, camera; advances effects. */
+  frame(state: MatchState, dt: number): void;
+  /** Play effects for sim events (explosions, damage numbers, beam, shield soldier, terrain rebuild...). */
+  handle(events: SimEvent[], state: MatchState): void;
+  /** top: straight down over the player. barrel: at the player's gun, looking along it. */
+  setView(mode: ViewMode): void;
+  setAimLine(preview: AimPreview | null): void;
+  /** Current camera yaw, so the game can turn screen-space stick input into world space. */
+  cameraYaw(): number;
+  resize(): void;
+  dispose(): void;
+}
+
+/** Implemented in src/render/index.ts */
+export type CreateRenderer = (canvas: HTMLCanvasElement) => Renderer;
+
+// ---------- ui ----------
+
+export interface HudView {
+  turn: Side;
+  phase: Phase;
+  player: VehicleState;
+  computer: VehicleState;
+  playerShell: ShellId;
+  shellChangesLeft: number;
+  computerShell: ShellId;
+  yawDeg: number;
+  pitchDeg: number;
+  /** True when the stick should be shown (player may drive now). */
+  canDrive: boolean;
+  canAim: boolean;
+}
+
+export interface UiHandlers {
+  onStart(vehicle: VehicleId, shell: ShellId): void;
+  onEndMove(): void;
+  /** Drag on the play area or the fine-adjust buttons, in radians. */
+  onAimDelta(dYaw: number, dPitch: number): void;
+  onFire(): void;
+  onChangeShell(id: ShellId): void;
+  onRestart(): void;
+}
+
+export interface Ui {
+  showTitle(): void; // title -> vehicle select -> shell select -> handlers.onStart
+  showHud(): void;
+  updateHud(view: HudView): void;
+  /** Short message in the middle of the screen (e.g. dodged, blocked, critical hit). */
+  toast(textZh: string): void;
+  showResult(winner: Side): void;
+  /** Stick or keyboard, screen space: x right, y up, length <= 1. Zero when idle. */
+  stick(): { x: number; y: number };
+}
+
+/** Implemented in src/ui/index.ts */
+export type CreateUi = (root: HTMLElement, handlers: UiHandlers) => Ui;
