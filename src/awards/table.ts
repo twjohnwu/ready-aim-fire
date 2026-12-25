@@ -1,0 +1,127 @@
+// Every award, one row each. Levels are derived from the counts, so nothing but counts is stored.
+import type { Difficulty, ShellId, VehicleId } from '../contract';
+import { t, type MessageKey } from '../i18n';
+import { SHELLS, VEHICLES } from '../sim/data';
+import { DIFFICULTIES } from '../ui/difficulty';
+
+export type Counts = Readonly<Record<string, number>>;
+
+export type Section = 'modes' | 'vehicles' | 'shells' | 'effects';
+
+export type IconId =
+  | 'medal' | 'cross' | 'crown' | 'flag' | 'clock' | 'heart' | 'star' | 'vehicle' | 'shell' | 'lance'
+  | 'boulder' | 'rooster' | 'shield' | 'beam' | 'gun' | 'tower' | 'target' | 'barrel' | 'track'
+  | 'dodge' | 'burst';
+
+export interface AwardDef {
+  id: string;
+  section: Section;
+  icon: IconId;
+  /** The mode whose series it belongs to. */
+  mode?: Difficulty;
+  name: MessageKey;
+  /** The requirement; {goal} is the threshold to reach. */
+  need: MessageKey;
+  /** The other placeholders of both texts, in the current language. */
+  params?: () => Record<string, string>;
+  /** A counter's key, or a rule over all the counts. */
+  of: string | ((counts: Counts) => number);
+  /** Four for a counter, one for a combined or one-off award. */
+  levels: readonly number[];
+  /** The smaller the better (a record); 0 means none yet. */
+  lower?: boolean;
+}
+
+const VEHICLE_IDS = Object.keys(VEHICLES) as VehicleId[];
+const SHELL_IDS = Object.keys(SHELLS) as ShellId[];
+const SELECTABLE = VEHICLE_IDS.filter((id) => VEHICLES[id].selectable);
+const KILL_COUNTERS = ['kill.lance', 'kill.boulder', 'kill.rooster'];
+
+const USE_VEHICLE = [1, 10, 30, 100];
+const USE_SHELL = [1, 25, 100, 300];
+const RARE = [1, 3, 10, 30];
+const WINS: Record<Difficulty, number[]> = {
+  easy: [1, 10, 50, 200], hard: [1, 10, 30, 100], hell: [1, 5, 15, 50],
+};
+const WINS_ICON: Record<Difficulty, IconId> = { easy: 'medal', hard: 'cross', hell: 'crown' };
+
+/** How many of these counters have counted anything. */
+const reached = (keys: readonly string[]) => (counts: Counts) => keys.filter((key) => (counts[key] ?? 0) >= 1).length;
+
+function modeRows(mode: Difficulty): AwardDef[] {
+  const row = (
+    id: string, icon: IconId, name: MessageKey, need: MessageKey, of: AwardDef['of'], levels: number[],
+  ): AwardDef => ({
+    id: `mode.${mode}.${id}`, section: 'modes', mode, icon, name, need, of, levels,
+    params: () => ({ mode: t(`difficulty.${mode}`) }),
+  });
+  return [
+    row('wins', WINS_ICON[mode], `award.wins.${mode}`, 'award.need.wins', `wins.${mode}`, WINS[mode]),
+    row('matches', 'flag', 'award.matches', 'award.need.matches', `matches.${mode}`, [1, 10, 50, 200]),
+    { ...row('fastest', 'clock', 'award.fastest', 'award.need.fastest', `fastest.${mode}`, [20, 12, 7, 3]), lower: true },
+    row('healthy', 'heart', 'award.healthy', 'award.need.healthy', `healthy.${mode}`, [1, 5, 20, 75]),
+    row('all', 'star', 'award.allVehicles', 'award.need.allVehicles',
+      reached(SELECTABLE.map((v) => `won.${mode}.${v}`)), [SELECTABLE.length]),
+  ];
+}
+
+function effect(id: string, icon: IconId, name: MessageKey, need: MessageKey, levels: number[]): AwardDef {
+  return { id: `effect.${id}`, section: 'effects', icon, name, need, of: id, levels };
+}
+
+export const AWARDS: readonly AwardDef[] = [
+  ...DIFFICULTIES.flatMap(modeRows),
+  {
+    id: 'mode.hell.first', section: 'modes', mode: 'hell', icon: 'star',
+    name: 'award.hellFirst', need: 'award.need.hellFirst', of: 'wins.hell', levels: [1],
+  },
+  ...VEHICLE_IDS.map((id): AwardDef => ({
+    id: `use.vehicle.${id}`, section: 'vehicles', icon: 'vehicle', name: 'award.useVehicle',
+    need: 'award.need.useVehicle', params: () => ({ name: t(`vehicle.${id}.name`) }),
+    of: `vehicle.${id}`, levels: USE_VEHICLE,
+  })),
+  ...SHELL_IDS.map((id): AwardDef => ({
+    id: `use.shell.${id}`, section: 'shells', icon: 'shell', name: 'award.useShell',
+    need: 'award.need.useShell', params: () => ({ name: t(`shell.${id}.name`) }),
+    of: `shell.${id}`, levels: USE_SHELL,
+  })),
+  {
+    id: 'combo.shells', section: 'shells', icon: 'star', name: 'award.allShells', need: 'award.need.allShells',
+    of: reached(SHELL_IDS.map((id) => `shell.${id}`)), levels: [SHELL_IDS.length],
+  },
+  effect('kill.lance', 'lance', 'award.killLance', 'award.need.killLance', RARE),
+  effect('kill.boulder', 'boulder', 'award.killBoulder', 'award.need.killBoulder', RARE),
+  effect('kill.rooster', 'rooster', 'award.killRooster', 'award.need.killRooster', RARE),
+  {
+    id: 'combo.kills', section: 'effects', icon: 'star', name: 'award.allKills', need: 'award.need.allKills',
+    of: reached(KILL_COUNTERS), levels: [KILL_COUNTERS.length],
+  },
+  effect('reflect', 'shield', 'award.reflect', 'award.need.reflect', RARE),
+  effect('beamHit', 'beam', 'award.beamHit', 'award.need.beamHit', [1, 10, 50, 200]),
+  effect('roosterDown', 'gun', 'award.roosterDown', 'award.need.roosterDown', RARE),
+  effect('collapse', 'tower', 'award.collapse', 'award.need.collapse', [1, 5, 20, 75]),
+  effect('direct', 'target', 'award.direct', 'award.need.direct', [1, 25, 150, 500]),
+  effect('barrel', 'barrel', 'award.barrel', 'award.need.barrel', [1, 5, 25, 100]),
+  effect('wheel', 'track', 'award.wheel', 'award.need.wheel', [1, 10, 50, 200]),
+  effect('dodge', 'dodge', 'award.dodge', 'award.need.dodge', [1, 5, 20, 75]),
+  effect('damage', 'burst', 'award.damage', 'award.need.damage', [1000, 20000, 100000, 500000]),
+];
+
+/** What has been counted towards this award, in whole numbers. */
+export function valueOf(award: AwardDef, counts: Counts): number {
+  const value = typeof award.of === 'string' ? counts[award.of] ?? 0 : award.of(counts);
+  return Math.floor(value + 1e-6); // damage is a sum of fractions
+}
+
+/** 0 = not earned; else the number of thresholds reached. */
+export function levelOf(award: AwardDef, counts: Counts): number {
+  const value = valueOf(award, counts);
+  return award.levels.filter((goal) => (award.lower ? value > 0 && value <= goal : value >= goal)).length;
+}
+
+/** The metal it is shown in: an award with a single level is of the highest. */
+export const metalOf = (award: AwardDef, level: number): number => (level > 0 && award.levels.length === 1 ? 4 : level);
+
+export const awardName = (award: AwardDef): string => t(award.name, award.params?.());
+
+export const awardNeed = (award: AwardDef, goal: number): string => t(award.need, { ...award.params?.(), goal });

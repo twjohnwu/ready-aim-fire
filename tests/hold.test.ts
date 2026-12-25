@@ -56,7 +56,7 @@ vi.mock('../src/ui', () => ({
       toast: (text: string) => void seen.toasts.push(text),
       hitBanner: (banner: { label: string }) => void seen.banners.push(banner.label),
       showResult: (winner: string) => void seen.results.push(winner),
-      showError: nothing, setMuted: nothing, stick: () => seen.stick, paused: () => false,
+      showError: nothing, setMuted: nothing, awardNotice: nothing, stick: () => seen.stick, paused: () => false,
     };
   },
 }));

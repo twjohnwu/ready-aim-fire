@@ -32,7 +32,7 @@ vi.mock('../src/ui', async () => {
       return {
         showTitle: nothing, showHud: hud.show, updateHud: hud.update, stick: hud.stick,
         toast: (text: string) => void seen.toasts.push(text), hitBanner: nothing,
-        showResult: nothing, showError: nothing, setMuted: nothing, paused: () => false,
+        showResult: nothing, showError: nothing, setMuted: nothing, awardNotice: nothing, paused: () => false,
       };
     },
   };

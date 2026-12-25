@@ -29,7 +29,7 @@ const overlay = async () => {
       return {
         showTitle: menus.showTitle, showResult: (winner: Side) => menus.showResult(winner),
         showHud: hud.show, updateHud: hud.update, stick: hud.stick,
-        toast: nothing, hitBanner: nothing, showError: nothing, setMuted: nothing, paused: () => false,
+        toast: nothing, hitBanner: nothing, showError: nothing, setMuted: nothing, awardNotice: nothing, paused: () => false,
       };
     },
   };

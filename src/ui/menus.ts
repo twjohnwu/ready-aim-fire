@@ -1,7 +1,10 @@
-// Full-screen menus: title, vehicle select, shell select and result.
+// Full-screen menus: title, awards, vehicle select, shell select and result.
+import { resetAwards, type Earned } from '../awards/store';
 import type { Difficulty, ShellId, Side, VehicleId } from '../contract';
 import { onLangChange, t, type MessageKey } from '../i18n';
 import { SHELLS, VEHICLES } from '../sim/data';
+import { earnedLine, renderAwards } from './awards';
+import { createConfirm } from './confirm';
 import { DIFFICULTIES, getDifficulty, setDifficulty } from './difficulty';
 import { button, el } from './dom';
 import type { Installer } from './install';
@@ -9,7 +12,8 @@ import { addResult, loadRecord, type MatchRecord } from './record';
 
 export interface Menus {
   showTitle(): void;
-  showResult(winner: Side): void;
+  /** earned: the awards of the match that ended. */
+  showResult(winner: Side, earned?: readonly Earned[]): void;
   close(): void;
   /** Draws the open screen again, keeping the scroll position. */
   redraw(): void;
@@ -32,6 +36,10 @@ export function createMenus(
     screen.scrollTop = top;
   }
   onLangChange(redraw);
+  const resetDialog = createConfirm(parent, 'confirm.resetAwards', () => {
+    resetAwards();
+    redraw();
+  }, () => {}); // only on a menu, where nothing has to stand still
 
   function open(className: string): HTMLElement {
     screen.className = `raf-screen ${className}`;
@@ -41,12 +49,14 @@ export function createMenus(
   }
 
   function show(render: () => void): void {
+    resetDialog.close();
     current = render;
     render();
     screen.scrollTop = 0;
   }
 
   function close(): void {
+    resetDialog.close();
     current = null;
     screen.hidden = true;
     screen.textContent = '';
@@ -67,6 +77,7 @@ export function createMenus(
   const showTitle = () => show(renderTitle);
   const showVehicles = () => show(renderVehicles);
   const showShells = (vehicle: VehicleId) => show(() => renderShells(vehicle));
+  const showAwards = () => show(renderAwardsScreen);
 
   function renderTitle(): void {
     const root = open('raf-title');
@@ -77,6 +88,7 @@ export function createMenus(
     renderModes(root);
     const records = el('div', 'raf-record', '', root);
     for (const id of DIFFICULTIES) el('p', '', recordLine(id, loadRecord(id)), records);
+    button('raf-to-awards', t('menu.awards'), root).addEventListener('click', showAwards);
     if (installer.mode() !== 'none') {
       button('raf-install', t('menu.install'), root).addEventListener('click', installer.install);
     }
@@ -98,6 +110,13 @@ export function createMenus(
         redraw();
       });
     }
+  }
+
+  function renderAwardsScreen(): void {
+    const root = open('raf-awards');
+    header(root, 'awards.title', showTitle);
+    renderAwards(root);
+    button('raf-reset', t('awards.reset'), root).addEventListener('click', resetDialog.open);
   }
 
   function renderVehicles(): void {
@@ -134,17 +153,22 @@ export function createMenus(
     }
   }
 
-  function showResult(winner: Side): void {
+  function showResult(winner: Side, earned: readonly Earned[] = []): void {
     const won = winner === 'player';
     const mode = getDifficulty(); // the menus, where it can change, are closed during a match
     const record = addResult(mode, won); // once: a redraw must not count it again
-    show(() => renderResult(won, mode, record));
+    show(() => renderResult(won, mode, record, earned));
   }
 
-  function renderResult(won: boolean, mode: Difficulty, record: MatchRecord): void {
+  function renderResult(won: boolean, mode: Difficulty, record: MatchRecord, earned: readonly Earned[]): void {
     const root = open(`raf-result ${won ? 'raf-won' : 'raf-lost'}`);
     el('h1', '', t(won ? 'result.won' : 'result.lost'), root);
     el('p', 'raf-record', recordLine(mode, record), root);
+    if (earned.length > 0) {
+      const list = el('div', 'raf-result-awards', '', root);
+      el('h3', '', t('result.awards'), list);
+      for (const item of earned) earnedLine(item, list);
+    }
     button('raf-primary', t('result.again'), root).addEventListener('click', () => {
       close();
       onRestart();

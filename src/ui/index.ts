@@ -1,6 +1,9 @@
 // HTML overlay and touch controls. Exports createUi (see CreateUi in ../contract).
 import type { CreateUi, Ui } from '../contract';
-import { getLang, nextLang, setLang, switchLabel, t } from '../i18n';
+import type { Earned } from '../awards/store';
+import type { Side } from '../contract';
+import { getLang, nextLang, onLangChange, setLang, switchLabel, t } from '../i18n';
+import { earnedLine } from './awards';
 import { createBannerSlot, type HitBanner } from './banner';
 import { createConfirm } from './confirm';
 import { button, el, localized, tap, translated } from './dom';
@@ -17,6 +20,10 @@ const ROTATE_QUERY = '(orientation: portrait) and (max-width: 699px)';
 /** What the overlay offers on top of the contract's Ui. */
 export interface OverlayUi extends Ui {
   hitBanner(banner: HitBanner): void;
+  /** The notice of an earned award; null takes it away. The game decides when and how long. */
+  awardNotice(item: Earned | null): void;
+  /** earned: the awards of the match, listed on the result screen. */
+  showResult(winner: Side, earned?: readonly Earned[]): void;
 }
 
 export const createUi = (...[root, handlers]: Parameters<CreateUi>): OverlayUi => {
@@ -38,6 +45,18 @@ export const createUi = (...[root, handlers]: Parameters<CreateUi>): OverlayUi =
   const banners = createBannerSlot(wrap);
   const toasts = el('div', 'raf-toasts', '', wrap);
   toasts.setAttribute('aria-live', 'polite');
+  const noticeSlot = el('div', 'raf-award-slot', '', wrap);
+  noticeSlot.setAttribute('aria-live', 'polite');
+  let notice: Earned | null = null;
+  function awardNotice(item: Earned | null): void {
+    notice = item;
+    noticeSlot.textContent = '';
+    if (!item) return;
+    const box = el('div', 'raf-award-notice', '', noticeSlot);
+    el('em', '', t('awards.notice'), box);
+    earnedLine(item, box);
+  }
+  onLangChange(() => awardNotice(notice));
 
   const rotate = el('div', 'raf-rotate', '', wrap);
   el('div', 'raf-rotate-icon', '', rotate);
@@ -123,6 +142,7 @@ export const createUi = (...[root, handlers]: Parameters<CreateUi>): OverlayUi =
       setInMatch(false);
       toasts.textContent = ''; // messages of an abandoned match
       banners.clear();
+      awardNotice(null);
       hud.hide();
       menus.showTitle();
     },
@@ -139,13 +159,15 @@ export const createUi = (...[root, handlers]: Parameters<CreateUi>): OverlayUi =
     },
     toast,
     hitBanner: banners.show,
-    showResult(winner) {
+    awardNotice,
+    showResult(winner, earned) {
       if (resultShown) return; // one result, one count in the record
       resultShown = true;
       setInMatch(false);
       hud.freeze();
       banners.clear();
-      menus.showResult(winner);
+      awardNotice(null);
+      menus.showResult(winner, earned);
     },
     stick: () => hud.stick(),
     paused: () => !rotate.hidden || confirming || hinting, // no shot may land behind a dialog

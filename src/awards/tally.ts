@@ -1,0 +1,110 @@
+// What one match adds to the counts, read from the rules' events in the order they were emitted.
+// Only the player's own actions and results count.
+import type { Difficulty, Side, SimEvent, VehicleId } from '../contract';
+import { VEHICLES } from '../sim/data';
+
+export interface Delta {
+  add: Record<string, number>;
+  /** Records where the smaller value wins. */
+  min: Record<string, number>;
+}
+
+/** What of the state, after the step that returned the events, a finished match is judged by. */
+export interface MatchFacts {
+  turnNumber: number;
+  hp: number;
+  maxHp: number;
+}
+
+export interface TallyConfig {
+  vehicle: VehicleId;
+  computerVehicle: VehicleId;
+  mode: Difficulty;
+}
+
+export interface Tally {
+  /** Every event of the match goes in exactly once. */
+  count(events: readonly SimEvent[], facts: MatchFacts): Delta;
+}
+
+export function createTally({ vehicle, computerVehicle, mode }: TallyConfig): Tally {
+  /** Whose shot the events now come from; none between the start of a turn and its shot. */
+  let shooter: Side | null = null;
+  let enemyShell: string | null = null;
+  let enemyHp = VEHICLES[computerVehicle].maxHp;
+  /** The fire on the computer's vehicle was fed by the player's shot. */
+  let myFire = false;
+  /** Every vehicle the player drove: the chosen one, and what split off it. */
+  const driven = new Set<VehicleId>([vehicle]);
+
+  return {
+    count(events, facts) {
+      const delta: Delta = { add: {}, min: {} };
+      const add = (key: string, amount = 1) => void (delta.add[key] = (delta.add[key] ?? 0) + amount);
+      for (const e of events) {
+        switch (e.type) {
+          case 'phase':
+            if (e.phase === 'move') shooter = null;
+            break;
+          case 'fired':
+            shooter = e.side;
+            if (e.side === 'player') add(`shell.${e.shell}`);
+            else enemyShell = e.shell;
+            break;
+          case 'beam':
+            if (e.side === 'player' && e.result === 'vehicle') add('beamHit');
+            if (e.side === 'computer' && e.result === 'reflected') add('reflect');
+            break;
+          case 'blocked':
+            if (e.side === 'player' && enemyShell === 'rooster') add('roosterDown');
+            break;
+          case 'dodged':
+            if (e.side === 'player') add('dodge');
+            break;
+          case 'procEffect':
+            if (shooter === 'player') add(`kill.${e.shell}`);
+            break;
+          case 'collapse':
+            if (shooter === 'player') add('collapse');
+            break;
+          case 'burn':
+            if (e.side !== 'computer') break;
+            if (e.stacks === 0) myFire = false;
+            else if (shooter === 'player') myFire = true;
+            break;
+          case 'transform':
+            if (e.side === 'player') driven.add(e.to);
+            else {
+              enemyHp = VEHICLES[e.to].maxHp;
+              myFire = false; // the new vehicle is not on fire, and no burn event says so
+            }
+            break;
+          case 'damage': {
+            if (e.side !== 'computer') break;
+            const lost = Math.max(0, enemyHp - e.hpAfter); // the HP taken, not the overkill
+            enemyHp = e.hpAfter;
+            // A thrown-back beam was thrown back by the player's shields.
+            const mine = e.cause === 'reflect' || (e.cause === 'burn' ? myFire : shooter === 'player');
+            if (mine && lost > 0) add('damage', lost);
+            if (shooter !== 'player' || (e.cause !== 'direct' && e.cause !== 'kill')) break;
+            add('direct');
+            if (e.part === 'wheel') add('wheel');
+            if (e.part === 'barrel' && e.cause === 'direct') add('barrel'); // only then is it 1.5x
+            break;
+          }
+          case 'over':
+            add(`matches.${mode}`);
+            for (const id of driven) add(`vehicle.${id}`);
+            if (e.winner !== 'player') break;
+            add(`wins.${mode}`);
+            add(`won.${mode}.${vehicle}`);
+            delta.min[`fastest.${mode}`] = Math.ceil(facts.turnNumber / 2); // the player's own turns
+            // Nothing heals; a vehicle that split had lost all of its HP.
+            if (driven.size === 1 && facts.hp * 2 >= facts.maxHp) add(`healthy.${mode}`);
+            break;
+        }
+      }
+      return delta;
+    },
+  };
+}

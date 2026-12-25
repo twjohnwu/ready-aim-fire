@@ -4,11 +4,14 @@ import {
   type DriveInput, type HudView, type MatchState, type Phase, type Renderer,
   type ShellId, type Sim, type SimEvent, type Ui, type VehicleId, type ViewMode,
 } from '../contract';
+import { addCounts, loadCounts, type Earned } from '../awards/store';
+import { createTally, type Tally } from '../awards/tally';
 import { onLangChange, t } from '../i18n';
 import type { Screen } from '../pwa/update';
 import { createRenderer, heldUntil, type SceneRenderer } from '../render';
 import { createSim } from '../sim';
 import { createUi } from '../ui';
+import { BANNER_MS } from '../ui/banner';
 import { forceDifficulty, getDifficulty } from '../ui/difficulty';
 import { SceneHold } from './hold';
 import { readParams } from './params';
@@ -26,10 +29,21 @@ const MAX_DT = 0.05; // s
 const FINEST = 1 / 60; // s, the longest step in which the rules cannot move a shot they have just fired
 const RESULT_DELAY = 2.5; // s, so the final explosion shows
 const RESULT_FRAME = 0.1; // s between redraws behind the result screen
+const NOTICE_TIME = 2; // s each award's notice stays
 
 interface Match {
   sim: Sim;
   announcer: Announcer;
+  /** Counts the rules' events for the awards, as they come from the rules, shown or not. */
+  tally: Tally;
+  /** Awards reached in this match. */
+  earned: Earned[];
+  /** Those still to be announced. */
+  notices: Earned[];
+  /** The one on screen and the seconds it has left. */
+  notice: { item: Earned; left: number } | null;
+  /** Seconds the last hit banner still shows. */
+  bannerLeft: number;
   /** Stops the rules while the renderer plays a scene. */
   hold: SceneHold;
   /** Events the playing scene has not shown yet: announced and put on the HUD when it does. */
@@ -93,6 +107,7 @@ export function startGame(
   const sound = createSound();
   let match: Match | null = null;
   let last: number | null = null;
+  loadCounts(); // the first time, takes over the win records before a new result joins them
 
   /** The rules for the player's controls to act on; none while they wait for a scene. */
   const live = (): Sim | null => (match && !match.hold.on ? match.sim : null);
@@ -177,7 +192,7 @@ export function startGame(
     renderer.endScene();
     renderer.clearFalling();
     renderer.setAimLine(null);
-    ui.showTitle();
+    ui.showTitle(); // takes the notice away too
     onScreen('title');
   }
 
@@ -190,13 +205,21 @@ export function startGame(
       computerVehicle: params.enemy,
       difficulty: getDifficulty(),
     });
-    match = {
+    const created: Match = {
       sim,
       announcer: createAnnouncer(
         (text) => ui.toast(text),
         (side) => sim.state[side].id,
-        (banner) => ui.hitBanner(banner),
+        (banner) => {
+          created.bannerLeft = BANNER_MS / 1000;
+          ui.hitBanner(banner);
+        },
       ),
+      tally: createTally({ vehicle, computerVehicle: sim.state.computer.id, mode: sim.state.difficulty }),
+      earned: [],
+      notices: [],
+      notice: null,
+      bannerLeft: 0,
       hold: new SceneHold(() => renderer.inScene() || renderer.windingUp() || renderer.collapsing()),
       held: [],
       later: [],
@@ -207,6 +230,7 @@ export function startGame(
       resultShown: false,
       sinceFrame: 0,
     };
+    match = created;
     renderer.setView(viewMode(sim.state));
     renderer.loadMatch(sim.state);
     ui.showHud();
@@ -250,7 +274,45 @@ export function startGame(
       }
     }
     current.phase = sim.state.phase;
+    count(current, events);
     return events;
+  }
+
+  /** Adds these events, straight from the rules, to the counts behind the awards. */
+  function count(current: Match, events: SimEvent[]): void {
+    const { turnNumber, player } = current.sim.state;
+    const earned = addCounts(current.tally.count(events, { turnNumber, hp: player.hp, maxHp: player.maxHp }));
+    for (const item of earned) {
+      // Only the highest level of an award is told.
+      for (const list of [current.earned, current.notices]) {
+        const at = list.findIndex((e) => e.id === item.id);
+        if (at >= 0) list.splice(at, 1);
+        list.push(item);
+      }
+    }
+  }
+
+  /**
+   * Shows the earned awards one after another: not before the shot, its banner and its scene are
+   * over, and taken away again (to be shown anew) when a wind-up or a scene begins.
+   */
+  function announceAwards(current: Match, real: number): void {
+    current.bannerLeft -= real;
+    const held = renderer.inScene() || renderer.windingUp() || renderer.collapsing()
+      || current.held.length > 0 || current.later.length > 0;
+    const { notice } = current;
+    if (notice) {
+      notice.left -= real;
+      if (!held && notice.left > 0) return;
+      if (held && notice.left > 0) current.notices.unshift(notice.item);
+      current.notice = null;
+      ui.awardNotice(null);
+    }
+    if (held || current.bannerLeft > 0 || current.sim.state.projectiles.length > 0) return;
+    const item = current.notices.shift();
+    if (!item) return;
+    current.notice = { item, left: NOTICE_TIME };
+    ui.awardNotice(item);
   }
 
   /** Shows these events. Those after a shot that has to be loaded first are kept for later. */
@@ -281,6 +343,7 @@ export function startGame(
     }
     if (current.hold.pass(real)) {
       renderer.frame(sim.state, dt);
+      announceAwards(current, real);
       return;
     }
     renderer.endScene(); // only one that has reached the limit is still playing
@@ -306,12 +369,13 @@ export function startGame(
     updateAimLine(current);
     renderer.frame(state, dt);
     updateHud(current);
+    announceAwards(current, real);
 
     if (state.winner === null || current.later.length > 0) return;
     current.resultIn -= dt;
     if (current.resultIn <= 0) {
       current.resultShown = true;
-      ui.showResult(state.winner);
+      ui.showResult(state.winner, current.earned); // which lists what was not announced yet
       onScreen('result');
     }
   }
