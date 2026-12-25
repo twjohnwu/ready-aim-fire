@@ -8,14 +8,16 @@ import { Aftermath } from './aftermath';
 import { AimLine } from './aimline';
 import { BoxTerrain } from './boxes';
 import { CameraRig, hitVictim } from './camera';
-import { Cutscenes, isShownAt, type ResultCue, type SceneCue } from './cutscenes';
+import { Cutscenes } from './cutscenes';
 import { Effects } from './effects';
 import { Firing, type FireCue } from './firing';
 import { GroundMarks } from './ground';
+import { DESTROY_AFTER } from './killscenes';
 import { Markers } from './markers';
 import { Projectiles } from './projectiles';
 import { pickQuality } from './quality';
 import { Res } from './res';
+import { heldUntil, killAt, type ResultCue, type SceneCue } from './scene';
 import { Sky, type SkyKind } from './sky';
 import type { TerrainView } from './terrain';
 import { VehicleView } from './vehicle';
@@ -39,7 +41,7 @@ const SKY_OF: Record<Weather, SkyKind> = {
   clear: 'clear', leaves: 'clear', snow: 'overcast', rain: 'overcast', dust: 'haze',
 };
 
-export { isShownAt, type FireCue, type ResultCue, type SceneCue };
+export { heldUntil, type FireCue, type ResultCue, type SceneCue };
 
 /** What the scene offers on top of the contract's Renderer. */
 export interface SceneRenderer extends Renderer {
@@ -118,8 +120,12 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   let haveStrike = false;
   const point = new THREE.Vector3();
   const burnAt = new THREE.Vector3();
-  /** The shooter's own damage from a thrown-back beam, shown once the beam is back. */
+  /** What the playing scene shows at its cue: the damage of a thrown-back beam, or all of an instant kill. */
   const held: SimEvent[] = [];
+  /** The instant kill that is or was filmed for this shot, and its victim as it was before. */
+  let kill: { effect: SimEvent; victim: VehicleState } | null = null;
+  /** The events being handled hold an instant kill: that is what gets the scene. */
+  let killAhead = false;
   /** One shot, one scene: the other pellets of a volley that are stopped get the plain effect. */
   let filmed = false;
   /** The shot being loaded is a beam: the state already has its result, which is not to be seen yet. */
@@ -169,13 +175,35 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
 
   /** Shows a rooster being shot down as a slow-motion scene; false if it has to be the plain effect. */
   function filmInterception(side: Side, state: MatchState): boolean {
-    if (filmed) return false;
+    if (filmed || killAhead) return false;
     const v = state[side];
     const floor = (x: number, z: number) => terrain.shownTop(state.terrain, x, z);
     const shot = shots.stoppedRooster(state.projectiles, other(side), v.x, v.z);
     if (!shot || state.phase === 'over' || !cuts.intercept(shot, v, state[other(side)], floor)) return false;
     film(state);
     return true;
+  }
+
+  /** Shows the first instant kill of a shot as a slow-motion scene; false if it has to be the plain effect. */
+  function filmKill(events: SimEvent[], state: MatchState): boolean {
+    const effect = events.find((e) => e.type === 'procEffect');
+    const hurt = events.find((e) => e.type === 'damage' && e.cause === 'kill');
+    if (kill || effect?.type !== 'procEffect' || hurt?.type !== 'damage') return false;
+    const v = state[hurt.side];
+    const shot = shots.struckAt(effect.pos, effect.shell);
+    // The state already has the bike of a runner that was struck; the runner is still what is drawn.
+    const id = vehicles[v.side].id ?? v.id;
+    const victim = { ...v, id, hp: hurt.hpAfter + hurt.amount, maxHp: VEHICLES[id].maxHp };
+    const floor = (x: number, z: number) => terrain.shownTop(state.terrain, x, z);
+    if (!shot || !cuts.kill(shot, victim, state[other(v.side)], floor)) return false;
+    kill = { effect, victim };
+    film(state);
+    return true;
+  }
+
+  /** The vehicle as the picture may show it: a kill that has yet to be seen leaves no trace on it. */
+  function asSeen(v: VehicleState): VehicleState {
+    return kill && held.includes(kill.effect) && kill.victim.side === v.side ? kill.victim : v;
   }
 
   function handleOne(e: SimEvent, state: MatchState): void {
@@ -189,6 +217,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         rig.newShot();
         if (firing.shot) rig.stageGun(firing.shot, state);
         filmed = false;
+        kill = null;
         break;
       case 'impact':
         strike.set(e.pos.x, e.pos.y, e.pos.z);
@@ -258,6 +287,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         break;
       }
       case 'procEffect':
+        if (cuts.killing && e === kill?.effect) break; // drawn by the scene
         if (e.shell === 'lance') fx.lightPillar(e.pos);
         else if (e.shell === 'boulder') fx.meteor(e.pos);
         else if (e.shell === 'rooster') fx.flock(e.pos);
@@ -273,14 +303,20 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         after.crater(state.terrain, e.cells);
         break;
       case 'over': {
-        cuts.cancel();
+        // An instant kill ends the match in the middle of its own scene.
+        if (!cuts.killing) cuts.cancel();
+        const wait = cuts.killing ? DESTROY_AFTER : 0;
         const v = state[other(e.winner)];
         const c = centre(v);
         const debris = VEHICLE_DEBRIS.get(v.id);
-        fx.explode(c, 5, debris);
-        fx.later(0.5, c.x, c.y + 0.5, c.z, 6, debris);
+        if (wait > 0) fx.later(wait, c.x, c.y, c.z, 5, debris);
+        else fx.explode(c, 5, debris);
+        fx.later(wait + 0.5, c.x, c.y + 0.5, c.z, 6, debris);
         for (let i = 0; i < 7; i++) {
-          fx.later(0.15 + i * 0.14, c.x + Math.sin(i * 2.4) * 1.4, c.y + (i % 3) * 0.6, c.z + Math.cos(i * 2.4) * 1.4, 2.5, debris);
+          fx.later(
+            wait + 0.15 + i * 0.14, c.x + Math.sin(i * 2.4) * 1.4, c.y + (i % 3) * 0.6, c.z + Math.cos(i * 2.4) * 1.4,
+            2.5, debris,
+          );
         }
         break;
       }
@@ -316,6 +352,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       firing.cancel();
       held.length = 0;
       filmed = false;
+      kill = null;
       after.clear();
       aiming = false;
       aim.set(null);
@@ -329,11 +366,12 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     frame(state, dt) {
       if (!loaded) return;
       const slow = cuts.advance(dt);
-      if (rig.staged ? !cuts.playing : !firing.onShow) rig.unstage();
+      // After a kill that ended the match the camera stays for the last explosions.
+      if (rig.staged ? !cuts.playing && state.phase !== 'over' : !firing.onShow) rig.unstage();
       time += slow;
       // Before the vehicles, so that a model switched on the beam's return is placed at once.
       cuts.update(slow);
-      if (held.length > 0 && !cuts.bouncing) {
+      if (held.length > 0 && cuts.awaits === null) {
         struck.player = struck.computer = haveStrike = false;
         for (const e of held.splice(0)) handleOne(e, state);
       }
@@ -344,7 +382,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       if (smoke) smokeIn = 0.12;
       for (let i = 0; i < 2; i++) {
         const v = i === 0 ? state.player : state.computer;
-        // A vehicle that the returning beam will change keeps its old model until then.
+        // A vehicle that the held events will change keeps its old model until then.
         const changes = held.some((e) => e.type === 'transform' && e.side === v.side);
         if (!secret && !changes) vehicles[v.side].update(v, slow, time);
         // Shaken from outside: the root is otherwise at the origin.
@@ -376,7 +414,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       aim.update(time);
       marks.root.visible = !rig.filming; // the flag would stand in the middle of the picture
       marks.update(state, camera, viewHeight, time, rig.mode === 'barrel' && !rig.hitting);
-      if (!secret) after.update(state.player, state.computer, slow, time);
+      if (!secret) after.update(asSeen(state.player), asSeen(state.computer), slow, time);
       fx.update(slow, camera);
       fx.glow.end();
       gl.render(scene, camera);
@@ -385,9 +423,15 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     handle(events, state) {
       struck.player = struck.computer = false;
       haveStrike = false;
-      for (const e of events) {
-        if (cuts.bouncing && isShownAt(e, 'returned')) held.push(e);
-        else handleOne(e, state);
+      const at = killAt(events);
+      killAhead = at >= 0 && kill === null;
+      for (let i = 0; i < events.length; i++) {
+        if (i === at && filmKill(events, state)) {
+          held.push(...heldUntil('killed', events));
+          break;
+        }
+        if (cuts.bouncing && heldUntil('returned', [events[i]]).length > 0) held.push(events[i]);
+        else handleOne(events[i], state);
       }
       // After the events, so that a shot fired in this batch does not end its own close look.
       const victim = hitVictim(events, state);

@@ -1,17 +1,22 @@
-// The two slow-motion scenes: a shield squad throws the beam back, and a machine gun shoots the
-// rooster down. They only show what the rules have already decided; the game holds the rules until
+// The slow-motion scenes and their director. Two are here: a shield squad throws the beam back, and a
+// machine gun shoots the rooster down; those of an instant kill are in killscenes.ts. They only show what the rules have already decided; the game holds the rules until
 // a scene is over, so nothing it shows can move meanwhile. Everything is built once and
 // belongs to Res; a scene's objects are in the scene graph only while it plays.
 import * as THREE from 'three';
-import { GRAVITY, type ProjectileState, type SimEvent, type Vec3, type VehicleId, type VehicleState } from '../contract';
+import {
+  GRAVITY, type ProjectileState, type ShellId, type SimEvent, type VehicleId, type VehicleState,
+} from '../contract';
 import { VEHICLES } from '../sim/data';
 import type { StageView } from './camera';
-import type { Effects } from './effects';
-import type { Glow } from './glow';
+import { BoulderScene, FlockScene, KillScene, LanceScene } from './killscenes';
 import { armorColor, buildRooster } from './models';
 import { voxelGeometry } from './projectiles';
 import { pickQuality, type Quality } from './quality';
 import type { Res } from './res';
+import {
+  between, flownFor, groundBy, onArc, roof, share, view,
+  type Cues, type Floor, type ResultCue, type Scene, type SceneCue, type SceneFx,
+} from './scene';
 import { SlowMotion } from './slowmo';
 import { ammoFrames } from './voxmodels/ammo';
 import {
@@ -21,45 +26,7 @@ import {
 /** Real seconds from the event until time runs normally again; the feathers fall for a moment longer. */
 export const SLOW_SECONDS = 2.4;
 
-/** The effects the scenes borrow. */
-export type SceneFx = Pick<Effects, 'spray' | 'haze'> & { glow: Pick<Glow, 'bloom' | 'sprite'> };
-/** Height of the drawn ground at a point. */
-export type Floor = (x: number, z: number) => number;
 type BeamEvent = Extract<SimEvent, { type: 'beam' }>;
-
-/** The moments of a scene the game is told of: the beam meets the barrier or is back, the rooster bursts. */
-export type SceneCue = 'deflected' | 'returned' | 'burst';
-/** The cues that show what the rules have already decided. */
-export type ResultCue = Exclude<SceneCue, 'deflected'>;
-/** When each cue of a scene happens, in slowed seconds, in order. */
-type Cues = readonly (readonly [number, SceneCue])[];
-
-/** True for an event whose result a scene shows only at `cue`. */
-export function isShownAt(e: SimEvent, cue: ResultCue): boolean {
-  if (cue === 'burst') return e.type === 'blocked';
-  return (e.type === 'damage' && e.cause === 'reflect') || e.type === 'transform';
-}
-
-interface Scene {
-  readonly group: THREE.Group;
-  /** The two sides the camera may look from. */
-  readonly views: [StageView, StageView];
-  /** Slowed seconds the scene lasts. */
-  readonly length: number;
-  readonly cues: Cues;
-  /** Draws the scene `t` slowed seconds after its start. */
-  draw(t: number): void;
-}
-
-const view = (): StageView => ({ at: new THREE.Vector3(), yaw: 0, back: 0, lift: 0 });
-/** Share of the way from time `a` to time `b`, eased. */
-const between = (t: number, a: number, b: number) => THREE.MathUtils.smoothstep(t, a, b);
-const share = (t: number, a: number, b: number) => THREE.MathUtils.clamp((t - a) / (b - a), 0, 1);
-/** The ground at a point, or the vehicle's own level next to a wall or a drop. */
-const groundBy = (v: VehicleState, floor: Floor, x: number, z: number) => {
-  const h = floor(x, z);
-  return Math.abs(h - v.y) <= 1 ? h : v.y;
-};
 
 // ---------- the beam is thrown back; times in slowed seconds ----------
 
@@ -304,12 +271,6 @@ const GUN_SCALE = 1.6;
 
 interface Feather { dir: THREE.Vector3; speed: number; phase: number; spin: number; size: number }
 
-/** Height of a vehicle's turret roof above the ground. */
-function roof(id: VehicleId): number {
-  const tops = VEHICLES[id].parts.filter((p) => p.role === 'turret').map((p) => p.center[1] + p.size[1] / 2);
-  return Math.max(VEHICLES[id].pivot[1], ...tops);
-}
-
 class InterceptScene implements Scene {
   readonly group = new THREE.Group();
   readonly views: [StageView, StageView] = [view(), view()];
@@ -375,9 +336,7 @@ class InterceptScene implements Scene {
 
   /** Sets the scene up from the shot as the rules left it; false when it was fired point-blank. */
   set(shot: ProjectileState, defender: VehicleState, shooter: VehicleState, floor: Floor): boolean {
-    const speed = Math.hypot(shot.vel.x, shot.vel.z);
-    const gone = Math.hypot(shot.pos.x - shooter.x, shot.pos.z - shooter.z) - VEHICLES[shooter.id].muzzleLen;
-    this.flown = gone / Math.max(speed, 1e-6);
+    this.flown = flownFor(shot, shooter);
     if (this.flown < SHORT_OF * 2) return false;
     this.stop.set(shot.pos.x, shot.pos.y, shot.pos.z);
     this.vel.set(shot.vel.x, shot.vel.y, shot.vel.z);
@@ -400,7 +359,7 @@ class InterceptScene implements Scene {
     this.ground = groundBy(defender, floor, this.at.x, this.at.z);
     const facing = Math.atan2(shooter.x - defender.x, shooter.z - defender.z);
     // A shot from high above needs a wider picture.
-    const steep = Math.abs(shot.vel.y) / Math.max(1, Math.hypot(speed, shot.vel.y));
+    const steep = Math.abs(shot.vel.y) / Math.max(1, Math.hypot(shot.vel.x, shot.vel.y, shot.vel.z));
     this.views.forEach((v, i) => {
       v.at.set(
         defender.x + Math.sin(facing) * 2.6, this.swivel.y + (this.at.y - this.swivel.y) * 0.6,
@@ -416,9 +375,7 @@ class InterceptScene implements Scene {
 
   /** The rooster's own arc, `s` seconds after (or, below 0, before) the rules stopped it. */
   private pathAt(s: number, out: THREE.Vector3): THREE.Vector3 {
-    out.copy(this.stop).addScaledVector(this.vel, s);
-    out.y -= (GRAVITY * s * s) / 2;
-    return out;
+    return onArc(this.stop, this.vel, s, out);
   }
 
   draw(t: number): void {
@@ -513,6 +470,7 @@ export class Cutscenes {
   private readonly slow = new SlowMotion();
   private readonly reflection: ReflectScene;
   private readonly interception: InterceptScene;
+  private readonly kills: Partial<Record<ShellId, KillScene>>;
   private scene: Scene | null = null;
   /** Slowed seconds since the scene began. */
   private t = 0;
@@ -522,6 +480,11 @@ export class Cutscenes {
   constructor(res: Res, fx: SceneFx, quality: Quality = pickQuality()) {
     this.reflection = new ReflectScene(res, fx, quality);
     this.interception = new InterceptScene(res, fx, quality);
+    this.kills = {
+      lance: new LanceScene(res, fx, quality),
+      boulder: new BoulderScene(res, fx, quality),
+      rooster: new FlockScene(res, fx, quality),
+    };
   }
 
   /** The rules wait and the camera stays on the scene for as long as this is true. */
@@ -544,6 +507,11 @@ export class Cutscenes {
     return this.awaits === 'returned';
   }
 
+  /** True while the scene of an instant kill plays. */
+  get killing(): boolean {
+    return this.scene instanceof KillScene;
+  }
+
   get views(): readonly [StageView, StageView] | null {
     return this.scene?.views ?? null;
   }
@@ -556,6 +524,12 @@ export class Cutscenes {
   /** The defender's machine gun stops the rooster `shot`. False if the scene cannot be shown. */
   intercept(shot: ProjectileState, defender: VehicleState, shooter: VehicleState, floor: Floor): boolean {
     return this.interception.set(shot, defender, shooter, floor) && this.play(this.interception);
+  }
+
+  /** The shot `shot` kills the defender, given as it was before. False if the scene cannot be shown. */
+  kill(shot: ProjectileState, defender: VehicleState, shooter: VehicleState, floor: Floor): boolean {
+    const scene = this.kills[shot.shell];
+    return scene !== undefined && scene.set(shot, defender, shooter, floor) && this.play(scene);
   }
 
   private play(scene: Scene): true {

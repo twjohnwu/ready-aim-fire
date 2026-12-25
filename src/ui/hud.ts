@@ -54,6 +54,26 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
   // Order matters: the drag surface is first so every other control sits on top of it.
   const aim = createAimControls(root, turn);
 
+  /** The siege machines' shields: ready, or the opponent's turns until they are. */
+  function shieldText(turns: number): string {
+    if (turns === 0) return t('hud.shieldReady');
+    return t(turns === 1 ? 'hud.shieldDownLast' : 'hud.shieldDown', { turns });
+  }
+
+  /** The shield line of one side, hidden for a vehicle without shields. */
+  function shieldLine(parent: Element) {
+    const node = el('span', 'raf-shield', '', parent);
+    const show = shownOf(node);
+    const setText = textOf(node);
+    const setDown = onChange<boolean>((v) => node.classList.toggle('raf-down', v));
+    return ({ shieldTurns }: HudView['player']) => {
+      show(shieldTurns !== null);
+      if (shieldTurns === null) return;
+      setText(shieldText(shieldTurns));
+      setDown(shieldTurns > 0);
+    };
+  }
+
   function fighter(side: 'player' | 'computer') {
     const box = el('div', `raf-fighter raf-${side}`, '', root);
     const title = el('div', 'raf-fighter-title', '', box);
@@ -94,6 +114,7 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
   const showComputerBroken = shownOf(
     translated(el('span', 'raf-broken', '', computer.box), 'hud.broken'),
   );
+  const updateComputerShield = shieldLine(computer.box);
 
   const status = el('div', 'raf-status', '', player.box);
   const energyBar = el('div', 'raf-bar raf-energy', '', status);
@@ -106,6 +127,7 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
   const burn = el('span', 'raf-burn', '', status);
   const setBurn = textOf(burn);
   const showBurn = shownOf(burn);
+  const updateShield = shieldLine(status);
 
   const centre = el('div', 'raf-centre', '', root);
   const banner = el('div', 'raf-banner', '', centre);
@@ -127,13 +149,18 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
   const shellButton = button('raf-shell', '', actions);
   const shellName = el('strong', '', '', shellButton);
   const shellLeft = el('small', '', '', shellButton);
+  const cooling = el('small', 'raf-cooling', '', shellButton);
+  const setCooling = textOf(cooling);
+  const showCooling = shownOf(cooling);
   const setShellName = textOf(shellName);
   const setShellLeft = textOf(shellLeft);
   const setShellEnabled = onChange<boolean>((v) => (shellButton.disabled = !v));
   const endMove = translated(button('raf-main raf-end-move', '', actions), 'action.aim');
   const fire = translated(button('raf-main raf-fire', '', actions), 'action.fire');
+  const pass = translated(button('raf-main raf-pass', '', actions), 'action.pass');
   const showEndMove = shownOf(endMove);
   const showFire = shownOf(fire);
+  const showPass = shownOf(pass);
   const showAim = onChange<boolean>((v) => {
     aim.surface.hidden = !v;
     aim.pad.hidden = !v;
@@ -157,6 +184,7 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
     const main = el('strong', 'raf-shell-name', '', node);
     const second = el('small', '', '', node);
     const desc = el('span', '', '', node);
+    const wait = el('span', 'raf-cooling', '', node); // so no swap is spent on it unawares
     localized(() => {
       const name = t(`shell.${s.id}.name`);
       main.textContent = name;
@@ -167,7 +195,7 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
       picker.hidden = true;
       if (live && canChangeShell()) handlers.onChangeShell(s.id);
     });
-    return { id: s.id, node };
+    return { id: s.id, node, setWait: textOf(wait), showWait: shownOf(wait) };
   });
   closeButton.addEventListener('click', () => (picker.hidden = true));
 
@@ -176,6 +204,7 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
     view.turn === 'player' &&
     (view.phase === 'move' || view.phase === 'aim') &&
     view.shellChangesLeft > 0;
+  const canFire = () => !!view && view.canAim && !view.canPass;
   const canEndMove = () => !!view && view.turn === 'player' && view.phase === 'move';
 
   const markCurrent = onChange<ShellId>((current) => {
@@ -195,7 +224,10 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
       if (active() && canEndMove()) handlers.onEndMove();
     }),
     tap(fire, () => {
-      if (active() && view?.canAim) handlers.onFire();
+      if (active() && canFire()) handlers.onFire();
+    }),
+    tap(pass, () => {
+      if (active() && view?.canPass) handlers.onPass();
     }),
   ];
 
@@ -218,7 +250,9 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
       const [right, up] = TURN_KEYS[e.code];
       turn(right * FINE_STEP, up * FINE_STEP);
     } else if (e.code === 'Space') {
-      if (!e.repeat && view?.canAim) handlers.onFire();
+      if (!e.repeat && canFire()) handlers.onFire();
+    } else if (e.code === 'KeyP') {
+      if (!e.repeat && view?.canPass) handlers.onPass();
     } else if (e.code === 'Enter' || e.code === 'NumpadEnter') {
       if (!e.repeat && canEndMove()) handlers.onEndMove();
     } else return;
@@ -243,6 +277,8 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
     setSpeed(t('hud.speed', { speed: me.speed }));
     showBroken(me.brokenDown);
     showComputerBroken(next.computer.brokenDown);
+    updateShield(me);
+    updateComputerShield(next.computer);
     showBurn(me.burnStacks > 0);
     if (me.burnStacks > 0) setBurn(t('hud.burn', { stacks: me.burnStacks }));
 
@@ -262,10 +298,20 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
     showStick(next.canDrive);
     showAim(next.canAim);
     showEndMove(canEndMove());
-    showFire(next.canAim);
+    showFire(canFire());
+    showPass(next.canPass);
 
     setShellName(t(`shell.${next.playerShell}.name`));
     setShellLeft(t('picker.left', { count: next.shellChangesLeft }));
+    const coolingFor = (id: ShellId) => (id === 'beam' ? next.beamCooldown : 0);
+    const wait = coolingFor(next.playerShell);
+    showCooling(wait > 0);
+    setCooling(t('hud.cooling', { turns: wait }));
+    for (const o of options) {
+      const turns = coolingFor(o.id);
+      o.showWait(turns > 0);
+      o.setWait(t('hud.cooling', { turns }));
+    }
     setShellEnabled(canChangeShell());
     markCurrent(next.playerShell);
     if (!picker.hidden && !canChangeShell()) picker.hidden = true;

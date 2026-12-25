@@ -82,6 +82,12 @@ export function createAnnouncer(
     switch (e.type) {
       case 'fired':
         return e.side === 'computer' ? t('toast.fired', { shell: t(`shell.${e.shell}.name`) }) : null;
+      case 'passed':
+        return e.side === 'computer' ? t('toast.passed') : null;
+      case 'shieldDown':
+        return t('toast.shieldDown', { who, turns: e.turns });
+      case 'shieldReady':
+        return t('toast.shieldReady', { who });
       case 'wheelHit':
         return vehicleOf
           ? wheelText(who, vehicleOf(e.side), e.wheel)

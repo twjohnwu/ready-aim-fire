@@ -400,7 +400,7 @@ describe('full match', () => {
         for (let i = 0; i < 20; i++) events.push(...sim.step(1 / 30, { x: Math.sin(seed), z: Math.cos(seed) }));
         sim.endMove();
         aimAt(sim);
-        sim.fire();
+        if (!sim.fire()) sim.passTurn(); // the beam is cooling
       }
       events.push(...sim.step(1 / 30, NORTH));
       time += 1 / 30;

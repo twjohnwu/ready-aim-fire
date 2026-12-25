@@ -2,9 +2,11 @@ import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MatchState, ShellId, SimEvent, VehicleId } from '../src/contract';
 import { createRenderer, type SceneRenderer } from '../src/render';
-import { Cutscenes, FEATHER_COUNT, SLOW_SECONDS, type SceneFx } from '../src/render/cutscenes';
+import { Cutscenes, FEATHER_COUNT, SLOW_SECONDS } from '../src/render/cutscenes';
+import { CLOD_COUNT, FLOCK_COUNT, MOTE_COUNT } from '../src/render/killscenes';
 import type { Quality } from '../src/render/quality';
 import { Res } from '../src/render/res';
+import { heldUntil, type SceneFx } from '../src/render/scene';
 import { EASE_IN, EASE_OUT, SLOW_SCALE, SlowMotion } from '../src/render/slowmo';
 import { aimAt, IDLE, ofType, rig, runUntil, type Rig } from './helpers';
 
@@ -88,7 +90,10 @@ describe('Cutscenes', () => {
 
   function stage(quality: Quality) {
     const res = new Res();
-    const fx = { spray: vi.fn(), haze: vi.fn(), glow: { bloom: vi.fn(), sprite: vi.fn() } };
+    const fx = {
+      spray: vi.fn(), haze: vi.fn(), feather: vi.fn(), crash: vi.fn(),
+      glow: { bloom: vi.fn(), sprite: vi.fn(), ember: vi.fn() },
+    };
     const world = new THREE.Scene();
     const cuts = new Cutscenes(res, fx as unknown as SceneFx, quality);
     world.add(cuts.root);
@@ -108,7 +113,15 @@ describe('Cutscenes', () => {
       const { shots, state } = shootFor(rig('howitzer', 'abrams', 'rooster'), 'blocked', 0.5, 0);
       return { played: cuts.intercept(shots[0], state.computer, state.player, floor), state };
     },
+    lance: (cuts) => kill(cuts, 'ballista', 'lance'),
+    boulder: (cuts) => kill(cuts, 'trebuchet', 'boulder'),
+    rooster: (cuts) => kill(cuts, 'howitzer', 'rooster'),
   };
+  /** A roll of 0 at the launch gives the shot its instant kill. */
+  function kill(cuts: Cutscenes, shooter: VehicleId, shell: ShellId) {
+    const { shots, state } = shootFor(rig(shooter, 'tiger2', shell), 'procEffect', 0);
+    return { played: cuts.kill(shots[0], state.computer, state.player, floor), state };
+  }
 
   describe.each(QUALITIES)('on %s quality', (quality) => {
     it.each(Object.keys(start))('%s leaves nothing behind when it ends, within 3 s', (name) => {
@@ -149,6 +162,51 @@ describe('Cutscenes', () => {
       while (cuts.playing) cuts.update(cuts.advance(FRAME));
       expect(fx.glow.bloom).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('shows fewer things on low quality in the scenes of an instant kill', () => {
+    expect(FLOCK_COUNT.high).toBeGreaterThanOrEqual(12);
+    expect(FLOCK_COUNT.low).toBe(6);
+    for (const count of [MOTE_COUNT, CLOD_COUNT]) expect(count.low).toBeLessThan(count.high);
+  });
+
+  it.each(['lance', 'boulder', 'rooster'])('%s tells of the kill once, and strikes no earlier than half a second in', (name) => {
+    const { cuts, fx } = stage('low');
+    start[name](cuts);
+    const told: [string, number][] = [];
+    let real = 0;
+    cuts.onCue = (cue) => told.push([cue, real]);
+    expect([cuts.killing, cuts.awaits]).toEqual([true, 'killed']);
+    const struck = name === 'boulder' ? fx.crash : fx.spray;
+    while (cuts.playing) {
+      real += FRAME;
+      cuts.update(cuts.advance(FRAME));
+      expect(struck.mock.calls.length).toBe(told.length);
+      if (told.length > 0) expect(cuts.awaits).toBeNull();
+    }
+    expect(told).toEqual([['killed', expect.any(Number)]]);
+    expect(told[0][1]).toBeGreaterThan(0.5);
+    expect(told[0][1]).toBeLessThan(2.2);
+    expect(cuts.killing).toBe(false);
+  });
+
+  it('refuses an instant kill at point-blank range, and one of another shell', () => {
+    const { cuts } = stage('low');
+    const { shots: [shot], state } = shootFor(rig('ballista', 'tiger2', 'lance'), 'procEffect', 0);
+    const near = { ...state.player, x: shot.pos.x - 3, z: shot.pos.z };
+    expect(cuts.kill(shot, state.computer, near, floor)).toBe(false);
+    expect(cuts.kill({ ...shot, shell: 'shell' }, state.computer, state.player, floor)).toBe(false);
+    expect([cuts.playing, cuts.scale]).toEqual([false, 1]);
+  });
+
+  it('holds everything from the killing impact on, and nothing without a kill', () => {
+    const pos = { x: 1, y: 1, z: 1 };
+    const impact = { type: 'impact', pos, shell: 'rooster', on: 'vehicle', radius: 0 } as const;
+    const effect = { type: 'procEffect', shell: 'rooster', pos } as const;
+    const before: SimEvent[] = [{ ...impact }, { type: 'wheelHit', side: 'computer', wheel: 0 }];
+    const after: SimEvent[] = [{ ...impact }, { type: 'shield', side: 'computer' }, effect, { type: 'over', winner: 'player' }];
+    expect(heldUntil('killed', [...before, ...after])).toEqual(after);
+    expect(heldUntil('killed', before)).toEqual([]);
   });
 
   it('has 40 feathers or more on high quality and fewer on low', () => {

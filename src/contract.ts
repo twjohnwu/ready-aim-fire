@@ -97,6 +97,8 @@ export interface VehicleState {
   burnStacks: number; // 0..3
   burnTurnsLeft: number;
   brokenDown: boolean; // Tiger II: cannot move until its next turn
+  /** Turns of the opponent for which the shields cannot reflect a beam: 0 = ready, null = no shields. */
+  shieldTurns: number | null;
 }
 
 export interface ProjectileState {
@@ -130,6 +132,10 @@ export interface MatchState {
   winner: Side | null;
   /** Turns in a row (both sides counted) in which no vehicle lost HP. */
   quietTurns: number;
+  /** Own turns, the current one included, on which a side cannot fire the beam; 0 = ready. */
+  beamCooldown: Record<Side, number>;
+  /** What the computer has left to swap a cooling beam for another shell, starts at 5. */
+  computerShellChangesLeft: number;
 }
 
 export type DamageCause = 'direct' | 'blast' | 'burn' | 'reflect' | 'kill';
@@ -144,6 +150,9 @@ export type SimEvent =
   | { type: 'dodged'; side: Side }
   | { type: 'blocked'; side: Side } // machine gun shot the shell down
   | { type: 'shield'; side: Side } // shield soldier animation (ballista, mangonel, trebuchet)
+  | { type: 'shieldDown'; side: Side; turns: number } // after a reflection; turns of the opponent
+  | { type: 'shieldReady'; side: Side } // the shields can reflect again
+  | { type: 'passed'; side: Side } // turn ended without a shot
   | { type: 'wheelHit'; side: Side; wheel: number }
   | { type: 'burn'; side: Side; stacks: number } // stacks 0 = fire went out
   | { type: 'breakdown'; side: Side }
@@ -167,6 +176,8 @@ export interface AimPreview {
   points: Vec3[]; // sampled path from the muzzle
   /** Landing point; null unless the vehicle shows the full path (trebuchet) or the shell is the beam. */
   landing: Vec3 | null;
+  /** Beam only: true when it would now be thrown back by the target's shields. */
+  reflected?: boolean;
 }
 
 export interface Sim {
@@ -179,8 +190,10 @@ export interface Sim {
   setAim(yaw: number, pitch: number): void;
   /** Player: change shell during own move or aim phase. Costs one change. False if refused. */
   changeShell(id: ShellId): boolean;
-  /** Player: fire. False if not in the player's aim phase. */
+  /** Player: fire. False if not in the player's aim phase, or if the equipped shell is cooling down. */
   fire(): boolean;
+  /** Player: end the turn without a shot. Only in the aim phase with a cooling shell equipped; else false. */
+  passTurn(): boolean;
   /** Path of the player's current aim: first half of the flight, or full for the trebuchet. */
   preview(): AimPreview;
 }
@@ -228,6 +241,10 @@ export interface HudView {
   canAim: boolean;
   /** MatchState.quietTurns, for the sudden-death countdown. */
   quietTurns: number;
+  /** The player's entry of MatchState.beamCooldown. */
+  beamCooldown: number;
+  /** The player may only pass, not fire: the equipped shell is cooling down. */
+  canPass: boolean;
 }
 
 export interface UiHandlers {
@@ -236,6 +253,8 @@ export interface UiHandlers {
   /** Drag on the play area or the fine-adjust buttons, in radians. */
   onAimDelta(dYaw: number, dPitch: number): void;
   onFire(): void;
+  /** "Pass turn", offered instead of fire while the equipped shell is cooling down. */
+  onPass(): void;
   onChangeShell(id: ShellId): void;
   onRestart(): void;
   /** The sound button was toggled. */

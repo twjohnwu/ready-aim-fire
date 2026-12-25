@@ -6,7 +6,7 @@ import {
 } from '../contract';
 import { onLangChange, t } from '../i18n';
 import type { Screen } from '../pwa/update';
-import { createRenderer, isShownAt, type SceneRenderer } from '../render';
+import { createRenderer, heldUntil, type SceneRenderer } from '../render';
 import { createSim } from '../sim';
 import { createUi } from '../ui';
 import { SceneHold } from './hold';
@@ -73,6 +73,9 @@ function hudView(state: MatchState): HudView {
     canDrive: (moving || dodging) && me.energy > 0 && !me.brokenDown,
     canAim: state.turn === 'player' && state.phase === 'aim',
     quietTurns: state.quietTurns ?? 0,
+    beamCooldown: state.beamCooldown.player,
+    canPass: state.turn === 'player' && state.phase === 'aim'
+      && state.playerShell === 'beam' && state.beamCooldown.player > 0,
   };
 }
 
@@ -101,14 +104,19 @@ export function startGame(
       sim.setAim(yaw + dYaw, pitch + dPitch);
     },
     onFire: () => void live()?.fire(),
+    onPass: () => void live()?.passTurn(),
     onChangeShell(id) {
       if (live()?.changeShell(id) === false) ui.toast(t('toast.noShellChange'));
     },
     onRestart: backToTitle,
     // No result screen, so nothing is recorded. Ignored once the match is decided,
-    // so a quit cannot discard a result that is about to be shown.
+    // so a quit cannot discard a result that is about to be shown; it only cuts a scene short.
     onQuit: () => {
       if (!match?.sim.state.winner) backToTitle();
+      else if (renderer.inScene()) {
+        renderer.endScene();
+        reveal(match);
+      }
     },
     onMute: (muted) => sound.setMuted(muted),
   });
@@ -127,10 +135,11 @@ export function startGame(
   /** Puts the match on the HUD; a side with a result still held keeps what was last shown. */
   function updateHud(current: Match): void {
     const view = hudView(current.sim.state);
-    // The match goes on until its last shot has left.
-    if (current.later.some((e) => e.type === 'over')) view.phase = 'flight';
-    for (const e of [...current.held, ...current.later]) {
-      if (e.type !== 'damage' && e.type !== 'transform') continue;
+    const unseen = [...current.held, ...current.later];
+    // The match goes on until its last shot has left, or its last scene has shown the kill.
+    if (unseen.some((e) => e.type === 'over')) view.phase = 'flight';
+    for (const e of unseen) {
+      if (e.type !== 'damage' && e.type !== 'transform' && e.type !== 'shieldDown') continue;
       view[e.side] = current.shown[e.side];
       view.quietTurns = current.shown.quietTurns; // the countdown would give the hit away
     }
@@ -276,7 +285,8 @@ export function startGame(
     renderer.setView(viewMode(state));
     show(current, events);
     const cue = renderer.sceneAwaits();
-    if (cue) current.held.push(...events.filter((e) => isShownAt(e, cue)));
+    if (cue) current.held.push(...heldUntil(cue, events));
+    if (cue === 'returned') current.held.push(...events.filter((e) => e.type === 'shieldDown'));
     const visible = events.filter((e) => !current.held.includes(e));
     report(current, visible);
     // A rooster shot down without a scene is heard at once; a filmed one, when it bursts.

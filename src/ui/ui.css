@@ -283,6 +283,14 @@
   color: #ff9d2e;
 }
 
+.raf-shield {
+  color: #9fe27f;
+}
+
+.raf-shield.raf-down {
+  color: #ffb02e;
+}
+
 .raf-broken {
   display: block;
   color: #ff6b5a;
@@ -515,6 +523,12 @@
   font-weight: normal;
 }
 
+.raf .raf-cooling {
+  color: #ffb02e;
+  font-size: 11px;
+  font-weight: bold;
+}
+
 .raf-main {
   width: 96px;
   height: 96px;
@@ -529,6 +543,11 @@
 .raf-fire {
   background: #b8332a;
   box-shadow: inset 4px 4px 0 #e8685c, inset -4px -4px 0 #74201a;
+}
+
+.raf-pass {
+  background: #8a6a1f;
+  box-shadow: inset 4px 4px 0 #c79c3a, inset -4px -4px 0 #574213;
 }
 
 .raf-pad {

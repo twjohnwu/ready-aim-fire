@@ -1,11 +1,15 @@
 import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { HudView, Side, Sim, UiHandlers, VehicleId } from '../src/contract';
+import { MUZZLE_SPEED, type HudView, type Side, type Sim, type UiHandlers, type Vec3, type VehicleId } from '../src/contract';
 import { startGame } from '../src/game/game';
 import { HOLD_LIMIT, SceneHold } from '../src/game/hold';
 import type { SceneRenderer } from '../src/render';
 import { Cutscenes } from '../src/render/cutscenes';
+import { Effects } from '../src/render/effects';
 import { windUpOf } from '../src/render/firing';
+import { direction, solvePitch } from '../src/sim/ballistics';
+import { bodyCentre } from '../src/sim/hit';
+import { aimAt } from './helpers';
 
 /** What the stand-ins for the GPU and the overlay were last given. */
 const seen = vi.hoisted(() => ({
@@ -336,7 +340,7 @@ describe('what the game shows of a reflected beam', () => {
     expect(seen.toasts).toEqual([]);
     until(() => renderer.sceneAwaits() === null);
     expectTrueHud(sim);
-    expect(seen.toasts).toHaveLength(1);
+    expect(seen.toasts).toHaveLength(2); // the shields are down, and the bike
   });
 
   it('is shown at once when there is no scene', () => {
@@ -627,5 +631,283 @@ describe('the game loop while a machine is loaded', () => {
     const told = seen.sounds.filter((s) => ['fired', 'beam', 'deflect', 'damage', 'blocked', 'shotDown'].includes(s));
     expect(told).toEqual(name === 'reflect' ? ['fired', 'beam', 'deflect', 'damage'] : ['fired', 'blocked', 'shotDown']);
     expectTrueHud(sim);
+  });
+});
+
+/** The shells with an instant kill, and who fires each. */
+const KILLS = { lance: 'ballista', boulder: 'trebuchet', rooster: 'howitzer' } as const;
+type Killer = keyof typeof KILLS;
+const KILLERS = Object.keys(KILLS) as Killer[];
+
+describe.each(KILLERS)('an instant kill by the %s', (shell) => {
+  interface Setup { kills?: boolean; quality?: string; enemy?: VehicleId; high?: boolean; prepare?: (sim: Sim) => void }
+
+  /**
+   * Hits the computer with the shell and plays until the scene begins or the shot is over. The kill is
+   * forced where the rules put it when they roll it at the launch: in the shot's own `proc`.
+   */
+  function hit({ kills = true, quality = 'low', enemy = 'tiger2', high = false, prepare }: Setup = {}) {
+    const { sim, renderer } = begin(`vehicle=${KILLS[shell]}&shell=${shell}&enemy=${enemy}&map=battlefield&seed=1`, quality);
+    prepare?.(sim);
+    frames(1);
+    const old = structuredClone(hud());
+    seen.banners.length = seen.toasts.length = seen.sounds.length = 0;
+    const filmed = vi.spyOn(Cutscenes.prototype, 'kill');
+    sim.endMove();
+    aimAt(sim);
+    if (high) sim.setAim(sim.state.player.yaw, solvePitch(sim.state.player, bodyCentre(sim.state.computer), true));
+    sim.fire();
+    for (const p of sim.state.projectiles) p.proc = kills;
+    let before = objects();
+    for (let i = 0; i < 1500 && !renderer.inScene() && sim.state.phase !== 'move' && !sim.state.winner; i++) {
+      before = objects();
+      frames(1);
+    }
+    const added = [...objects()].filter((o) => !before.has(o));
+    return {
+      sim, renderer, old, handlers: seen.handlers as UiHandlers, step: vi.spyOn(sim, 'step'), added,
+      left: () => added.filter((o) => objects().has(o)).length,
+      shot: () => filmed.mock.calls[0][0],
+    };
+  }
+
+  /** Nothing on the HUD, to the ear or on the result screen tells of the hit. */
+  function expectSecret(old: HudView): void {
+    expect(fighter('computer', hud())).toEqual(fighter('computer', old));
+    expect(hud().phase).toBe('flight');
+    expect([heard('impact'), heard('damage'), seen.banners, seen.toasts, seen.results]).toEqual([0, 0, [], [], []]);
+  }
+  /** Each part of it has been told exactly once. */
+  function expectTold(sim: Sim): void {
+    expectTrueHud(sim);
+    expect(hud()).toMatchObject({ phase: 'over', computer: { hp: 0 } });
+    expect([heard('impact'), heard('damage'), heard('over'), seen.banners]).toEqual([1, 1, 1, ['banner.kill']]);
+  }
+
+  it('plays its scene, and the match waits for that', () => {
+    const { sim, renderer, step, left, added } = hit();
+    expect([renderer.inScene(), sim.state.winner]).toEqual([true, 'player']);
+    expect(added.length).toBeGreaterThan(5);
+    let n = 0;
+    for (; renderer.inScene(); n++) frames(1);
+    expect(n * FRAME).toBeGreaterThan(2500);
+    expect(n * FRAME).toBeLessThan(3050);
+    expect(step).not.toHaveBeenCalled();
+    expect(left()).toBe(0);
+    frames(1);
+    expect(step).toHaveBeenCalledTimes(1);
+  });
+
+  it('gets no scene when the same hit does not kill', () => {
+    const { sim, renderer } = hit({ kills: false });
+    expect([renderer.inScene(), sim.state.winner]).toEqual([false, null]);
+    expect(sim.state.computer.hp).toBeLessThan(sim.state.computer.maxHp);
+    expect(vi.mocked(Cutscenes.prototype.kill)).not.toHaveBeenCalled();
+    expectTrueHud(sim);
+  });
+
+  it('is told at the cue, and the result comes after the scene', () => {
+    const { sim, renderer, old } = hit();
+    let n = 0;
+    for (; renderer.sceneAwaits() !== null; n++) {
+      expect(renderer.sceneAwaits()).toBe('killed');
+      expectSecret(old);
+      frames(1);
+    }
+    expect(n * FRAME).toBeGreaterThan(500);
+    expect(renderer.inScene()).toBe(true);
+    expectTold(sim);
+    for (; renderer.inScene(); ) {
+      expect(seen.results).toEqual([]);
+      frames(1);
+    }
+    frames(60);
+    expect(seen.results).toEqual([]);
+    frames(120);
+    expect(seen.results).toEqual(['player']);
+    expectTold(sim);
+  });
+
+  it('shows the final explosion in the scene and once only', () => {
+    const { renderer } = hit();
+    const explode = vi.spyOn(Effects.prototype, 'explode');
+    const plain = [vi.spyOn(Effects.prototype, 'lightPillar'), vi.spyOn(Effects.prototype, 'meteor'), vi.spyOn(Effects.prototype, 'flock')];
+    until(() => renderer.sceneAwaits() === null);
+    const large = () => explode.mock.calls.filter(([, radius]) => radius === 6).length;
+    until(() => !renderer.inScene());
+    frames(120);
+    expect(large()).toBe(1);
+    for (const effect of plain) expect(effect).not.toHaveBeenCalled();
+  });
+
+  it('shows the plain effect and the result when there is no scene', () => {
+    vi.spyOn(Cutscenes.prototype, 'kill').mockReturnValue(false);
+    const plain = vi.spyOn(Effects.prototype, ({ lance: 'lightPillar', boulder: 'meteor', rooster: 'flock' } as const)[shell]);
+    const { sim, renderer } = hit();
+    expect(renderer.inScene()).toBe(false);
+    expect(plain).toHaveBeenCalledTimes(1);
+    expectTold(sim);
+    frames(200);
+    expect(seen.results).toEqual(['player']);
+  });
+
+  it.each([0, 100])('loses nothing when the limit cuts the scene off after %i frames', (played) => {
+    const { sim, renderer, left } = hit();
+    frames(played);
+    vi.spyOn(Cutscenes.prototype, 'update').mockImplementation(() => {});
+    until(() => !renderer.inScene());
+    expect(left()).toBe(0);
+    expectTold(sim);
+    frames(200);
+    expect(seen.results).toEqual(['player']);
+    expectTold(sim);
+  });
+
+  it.each([10, 130])('quit after %i frames cuts the scene short and keeps the result', (played) => {
+    const { sim, renderer, handlers, step, left } = hit();
+    frames(played);
+    handlers.onQuit();
+    expect([renderer.inScene(), left()]).toEqual([false, 0]);
+    expectTold(sim);
+    frames(1);
+    expect(step).toHaveBeenCalledTimes(1);
+    frames(200);
+    expect(seen.results).toEqual(['player']);
+    expectTold(sim);
+  });
+
+  it('is dropped by a new match, which shows its own state and runs at once', () => {
+    const { renderer, handlers, left } = hit();
+    frames(10);
+    handlers.onStart('howitzer', 'shell');
+    expect([renderer.inScene(), left()]).toEqual([false, 0]);
+    const { sim } = (window as unknown as { __raf: { sim: Sim } }).__raf;
+    const step = vi.spyOn(sim, 'step');
+    frames(200);
+    expect(step).toHaveBeenCalled();
+    expectTrueHud(sim);
+    expect([heard('impact'), heard('damage'), seen.banners, seen.results]).toEqual([0, 0, [], []]);
+  });
+
+  it('keeps the runner as it was until the cue, then shows the bike and goes on', () => {
+    const { sim, renderer, old } = hit({ enemy: 'runner' });
+    expect([old.computer.id, sim.state.computer.id, sim.state.winner]).toEqual(['runner', 'runnerBike', null]);
+    while (renderer.sceneAwaits() !== null) {
+      expectSecret(old);
+      frames(1);
+    }
+    expectTrueHud(sim);
+    expect([seen.banners, seen.toasts.length]).toEqual([['banner.kill'], 1]);
+    until(() => !renderer.inScene());
+    frames(300);
+    expect(seen.results).toEqual([]);
+    expect(sim.state.turn).toBe('computer');
+  });
+
+  it.each([['high', false], ['low', false], ['high', true], ['low', true]] as const)(
+    'has the target and the shot in the picture, %s quality, high arc %s', (quality, high) => {
+      const { sim, renderer, added, shot } = hit({ quality, high });
+      const foe = sim.state.computer;
+      const { pos, vel } = shot();
+      if (high) expect(vel.y).toBeLessThan(-12);
+      const flying = added.find((o) => o.rotation.order === 'YXZ')!;
+      const onScreen = ({ x, y, z }: Vec3) => {
+        const camera = seen.camera as THREE.PerspectiveCamera;
+        expect(camera.isPerspectiveCamera).toBe(true);
+        camera.updateMatrixWorld();
+        const at = new THREE.Vector3(x, y, z).project(camera);
+        expect(Math.max(Math.abs(at.x), Math.abs(at.y), Math.abs(at.z))).toBeLessThan(0.97);
+      };
+      const away = () => flying.position.distanceTo(new THREE.Vector3(pos.x, pos.y, pos.z));
+      const first = away();
+      expect(first).toBeGreaterThan(3);
+      let last = first;
+      while (renderer.sceneAwaits() !== null) {
+        for (const up of [0, 1, 2]) onScreen({ x: foe.x, y: foe.y + up, z: foe.z });
+        onScreen(flying.position);
+        // Straight in; the rooster then pecks where it struck until its flock has done its work.
+        expect(away()).toBeLessThanOrEqual(last < 0.4 ? 0.4 : last);
+        last = away();
+        frames(1);
+      }
+      expect(last).toBeLessThan(0.4);
+    },
+  );
+
+  it('follows the loading of the machine, each told once and in order', () => {
+    const { sim, renderer } = begin(`vehicle=${KILLS[shell]}&shell=${shell}&enemy=tiger2&map=battlefield&seed=1`);
+    seen.sounds.length = 0;
+    sim.endMove();
+    aimAt(sim);
+    sim.fire();
+    sim.state.projectiles[0].proc = true;
+    load(renderer);
+    let scenes = 0;
+    for (let i = 0, was = false; i < 1200 && seen.results.length === 0; i++) {
+      frames(1);
+      if (renderer.inScene() && !was) scenes++;
+      was = renderer.inScene();
+      expect(renderer.windingUp()).toBe(false);
+    }
+    expect([scenes, seen.results]).toEqual([1, ['player']]);
+    expect(seen.sounds.filter((s) => s !== 'phase' && s !== 'shield')).toEqual(['fired', 'impact', 'procEffect', 'damage', 'over']);
+  });
+});
+
+describe('an instant kill', () => {
+  it('films only the first killing pellet of a volley', () => {
+    const { sim, renderer } = begin('vehicle=mangonel&shell=lance&enemy=runner&map=battlefield&seed=1');
+    const filmed = vi.spyOn(Cutscenes.prototype, 'kill');
+    const plain = vi.spyOn(Effects.prototype, 'lightPillar');
+    sim.endMove();
+    aimAt(sim);
+    sim.fire();
+    // One pellet for the runner, and one for the bike it leaves, held back so that it comes later.
+    const { state } = sim;
+    state.projectiles.length = 2;
+    const [first, second] = state.projectiles;
+    first.proc = second.proc = true;
+    const { yaw, pitch } = state.player;
+    const { x: vx, y: vy, z: vz } = direction(yaw, pitch); // without the spread
+    first.vel = { x: vx * MUZZLE_SPEED, y: vy * MUZZLE_SPEED, z: vz * MUZZLE_SPEED };
+    second.pos = { ...second.pos, y: 60 };
+    second.vel = { x: 0, y: 0, z: 0 };
+    until(() => renderer.inScene());
+    expect(state.computer.id).toBe('runnerBike');
+    until(() => !renderer.inScene());
+    const { x, y, z } = bodyCentre(state.computer);
+    second.pos = { x: x - 4, y, z };
+    second.vel = { x: 20, y: 0.5, z: 0 };
+    let scenes = 0;
+    for (let i = 0; i < 300 && seen.results.length === 0; i++) {
+      frames(1);
+      if (renderer.inScene()) scenes++;
+    }
+    expect(seen.results).toEqual(['player']);
+    expect([scenes, filmed.mock.calls.length, plain.mock.calls.length]).toEqual([0, 1, 1]);
+    expectTrueHud(sim);
+  });
+
+  it('of the player by the computer is filmed as well', () => {
+    const { sim, renderer } = begin('vehicle=tiger2&shell=shell&enemy=ballista&map=battlefield&seed=1');
+    const { state } = sim;
+    for (let i = 0; i < 30000 && !renderer.inScene() && !state.winner; i++) {
+      if (state.turn === 'player' && state.phase === 'move') sim.endMove();
+      if (state.turn === 'player' && state.phase === 'aim') {
+        sim.setAim(-1.571, 0.3); // away from the computer
+        sim.fire();
+      }
+      // Beams are thrown back by some vehicles only, and other shells have no instant kill.
+      if (state.turn === 'computer' && state.phase === 'aim') state.computerShell = 'lance';
+      if (state.turn === 'computer') for (const p of state.projectiles) p.proc = true;
+      frames(1);
+    }
+    expect([renderer.inScene(), state.winner]).toEqual([true, 'computer']);
+    expect(hud().player.hp).toBeGreaterThan(0);
+    until(() => renderer.sceneAwaits() === null);
+    expect(hud()).toMatchObject({ phase: 'over', player: { hp: 0 } });
+    until(() => !renderer.inScene());
+    frames(200);
+    expect(seen.results).toEqual(['computer']);
   });
 });

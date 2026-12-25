@@ -1,6 +1,8 @@
 // Meshes for the shots in the air, pooled by kind.
 import * as THREE from 'three';
-import { MAP_D, MAP_W, type ProjectileState, type ShellId, type Side, type Terrain } from '../contract';
+import {
+  MAP_D, MAP_W, type ProjectileState, type ShellId, type Side, type Terrain, type Vec3,
+} from '../contract';
 import type { Effects } from './effects';
 import { buildShot, type ShotKind } from './models';
 import { pickQuality } from './quality';
@@ -228,6 +230,15 @@ export class Projectiles {
       found = state;
     });
     return found;
+  }
+
+  /** The instant-kill shot of that kind which struck at `pos` since the last update(), as the rules left it. */
+  struckAt(pos: Vec3, shell: ShellId): ProjectileState | null {
+    for (const { state } of this.live.values()) {
+      const { x, y, z } = state.pos;
+      if (state.proc && state.shell === shell && Math.hypot(x - pos.x, y - pos.y, z - pos.z) < 1e-6) return state;
+    }
+    return null;
   }
 
   /** Position of the live shot closest to `from`, within `range`. */

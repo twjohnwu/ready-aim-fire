@@ -3,9 +3,9 @@ import type {
   AimPreview, DriveInput, MatchConfig, MatchState, Phase, ShellId, Side, Sim, SimEvent, Vec3,
 } from '../contract';
 import { direction, flightAt, launchPoint, scale, traceBeam, traceShot } from './ballistics';
-import { computerAim, drawShell, drawVehicle, evadeDirection } from './computer';
+import { computerAim, drawShell, drawShellButBeam, drawVehicle, evadeDirection } from './computer';
 import type { Aim } from './computer';
-import { endMatch, otherSide, tickBurn } from './damage';
+import { endMatch, otherSide, reflectsBeam, tickBurn } from './damage';
 import type { Arena } from './damage';
 import { BOMB_FUSE, predictBomb, Projectiles } from './projectile';
 import type { Rng } from './rng';
@@ -14,6 +14,7 @@ import { createVehicle, drive } from './vehicle';
 
 const TICK = 1 / 60;
 const SHELL_CHANGES = 5;
+const BEAM_COOLDOWN = 1; // own turns, after the one of the shot
 const BREAKDOWN_CHANCE = 0.1;
 const COMPUTER_AIM_TIME = 1.5;
 const COMPUTER_TURN_TIME = 1.2; // the barrel is on target a moment before the shot
@@ -42,10 +43,15 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
     computerShell: 'shell',
     winner: null,
     quietTurns: 0,
+    beamCooldown: { player: 0, computer: 0 },
+    computerShellChangesLeft: SHELL_CHANGES,
   };
 
   let events: SimEvent[] = [];
   let hpLost = false; // by either side, since the turn began
+  // A cooldown that began this turn starts to count with the side's next one.
+  let beamFired = false;
+  let beamReflected = false;
   const arena: Arena = {
     state, world, rng,
     emit: (event) => {
@@ -53,6 +59,7 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
         hpLost = true;
         state.quietTurns = 0; // at once, so the countdown on the HUD is never stale
       }
+      if (event.type === 'shieldDown') beamReflected = true;
       events.push(event);
     },
   };
@@ -62,6 +69,7 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
   let aimTime = 0;
   let aimFrom: Aim = { yaw: 0, pitch: 0 };
   let aimTo: Aim = { yaw: 0, pitch: 0 };
+  let computerPasses = false;
   let evade: DriveInput | null = null;
 
   function setPhase(phase: Phase): void {
@@ -73,6 +81,8 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
     state.turn = side;
     state.turnNumber += 1;
     hpLost = false;
+    beamFired = false;
+    beamReflected = false;
     setPhase('move');
     tickBurn(arena, state.computer);
     tickBurn(arena, state.player);
@@ -84,11 +94,31 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
     if (side === 'computer') beginComputerAim();
   }
 
+  function isCooling(side: Side, shell: ShellId): boolean {
+    return shell === 'beam' && state.beamCooldown[side] > 0;
+  }
+
+  /** Both cooldowns count the turns of the side that shoots, whatever it did with them. */
+  function coolDown(): void {
+    const { turn } = state;
+    if (!beamFired && state.beamCooldown[turn] > 0) state.beamCooldown[turn] -= 1;
+    const target = state[otherSide(turn)];
+    if (beamReflected || !target.shieldTurns) return;
+    target.shieldTurns -= 1;
+    if (target.shieldTurns === 0) arena.emit({ type: 'shieldReady', side: target.side });
+  }
+
+  function pass(): void {
+    arena.emit({ type: 'passed', side: state.turn });
+    endTurn();
+  }
+
   function endTurn(): void {
     state.quietTurns = hpLost ? 0 : state.quietTurns + 1;
     if (state.quietTurns >= SUDDEN_DEATH_TURNS) {
       endMatch(arena, state.computer.hp - state.player.hp >= HP_TIE ? 'computer' : 'player');
     } else {
+      coolDown();
       beginTurn(otherSide(state.turn));
     }
   }
@@ -96,10 +126,15 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
   function beginComputerAim(): void {
     const { computer, player } = state;
     state.computerShell = drawShell(rng);
+    if (isCooling('computer', state.computerShell) && state.computerShellChangesLeft > 0) {
+      state.computerShell = drawShellButBeam(rng);
+      state.computerShellChangesLeft -= 1;
+    }
+    computerPasses = isCooling('computer', state.computerShell);
     aimTime = 0;
     aimFrom = { yaw: computer.yaw, pitch: computer.pitch };
     // The player cannot move until the shot is fired, so this is also the position at firing.
-    aimTo = computerAim(rng, computer, player, state.computerShell, state.terrain);
+    aimTo = computerPasses ? aimFrom : computerAim(rng, computer, player, state.computerShell, state.terrain);
     setPhase('aim');
   }
 
@@ -107,6 +142,10 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
     settleLeft = SETTLE_TIME;
     evade = side === 'player' ? evadeDirection(rng, state.computer, state.player) : null;
     setPhase('flight');
+    if (shell === 'beam') {
+      state.beamCooldown[side] = BEAM_COOLDOWN;
+      beamFired = true;
+    }
     projectiles.fire(state[side], shell);
   }
 
@@ -120,7 +159,9 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
     const share = Math.min(1, aimTime / COMPUTER_TURN_TIME);
     computer.yaw = share === 1 ? aimTo.yaw : aimFrom.yaw + wrapAngle(aimTo.yaw - aimFrom.yaw) * share;
     computer.pitch = share === 1 ? aimTo.pitch : aimFrom.pitch + (aimTo.pitch - aimFrom.pitch) * share;
-    if (aimTime >= COMPUTER_AIM_TIME) fireShot('computer', state.computerShell);
+    if (aimTime < COMPUTER_AIM_TIME) return;
+    if (computerPasses) pass();
+    else fireShot('computer', state.computerShell);
   }
 
   function tickFlight(dt: number, input: DriveInput): void {
@@ -156,10 +197,11 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
     const dir = direction(player.yaw, player.pitch);
     const full = player.id === 'trebuchet';
     if (state.playerShell === 'beam') {
-      const { pos } = traceBeam(from, dir, terrain, computer);
-      if (full) return { points: [from, pos], landing: pos };
+      const { pos, hit } = traceBeam(from, dir, terrain, computer);
+      const reflected = hit === 'vehicle' && reflectsBeam(computer);
+      if (full) return { points: [from, pos], landing: pos, reflected };
       const middle = { x: (from.x + pos.x) / 2, y: (from.y + pos.y) / 2, z: (from.z + pos.z) / 2 };
-      return { points: [from, middle], landing: null };
+      return { points: [from, middle], landing: null, reflected };
     }
 
     const vel = scale(dir, MUZZLE_SPEED);
@@ -207,8 +249,13 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
       return true;
     },
     fire() {
-      if (!playerIn('aim')) return false;
+      if (!playerIn('aim') || isCooling('player', state.playerShell)) return false;
       fireShot('player', state.playerShell);
+      return true;
+    },
+    passTurn() {
+      if (!playerIn('aim') || !isCooling('player', state.playerShell)) return false;
+      pass();
       return true;
     },
     preview,

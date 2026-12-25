@@ -29,6 +29,11 @@ export function drawShell(rng: Rng): ShellId {
   return draw<ShellId>(rng, 'shell', 0.4, OTHER_SHELLS);
 }
 
+/** The same draw without the beam, for a turn on which it is cooling: 40% Shell, 12% each other. */
+export function drawShellButBeam(rng: Rng): ShellId {
+  return draw<ShellId>(rng, 'shell', 0.4, OTHER_SHELLS.filter((id) => id !== 'beam'));
+}
+
 /** 20% Tiger II, 10% each other. */
 export function drawVehicle(rng: Rng): VehicleId {
   return draw<VehicleId>(rng, 'tiger2', 0.2, OTHER_VEHICLES);

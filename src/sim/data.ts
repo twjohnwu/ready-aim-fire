@@ -554,7 +554,7 @@ export const SHELLS: Record<ShellId, ShellDef> = {
     nameZh: '玄岩稜光',
     nameEn: 'Basalt Prism Beam',
     quoteZh: '看到紫光鎖定沒多久就射過來了，躲都躲不掉QwQ',
-    descZh: '傷害 3000，直線射程 50，無法閃避。\n會被盾兵反彈，自己受 2000 傷害。',
+    descZh: '傷害 3000，直線射程 50，無法閃避；發射後冷卻 1 回合。\n會被盾兵反彈，自己受 2000 傷害；盾牌反彈後失效 2 回合。',
     color: 0xa24bff,
   },
   bomb1910: {

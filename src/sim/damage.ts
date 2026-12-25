@@ -6,7 +6,7 @@ import { distanceToHull } from './hit';
 import type { PartHit } from './hit';
 import type { Rng } from './rng';
 import type { World3 } from './terrain';
-import { refreshVehicle } from './vehicle';
+import { HAS_SHIELD, refreshVehicle } from './vehicle';
 
 /** Everything the rules need to read or change during a match. */
 export interface Arena {
@@ -24,6 +24,7 @@ export const BLAST_RADIUS: Record<ShellId, number> = {
 };
 export const BLAST_SHARE = 0.5;
 const REFLECT_DAMAGE = 2000;
+const SHIELD_COOLDOWN = 2; // turns of the opponent, after the one of the reflection
 const DODGE_COST = 10;
 const CRIT = 1.5;
 const BURN_TURNS = 4;
@@ -31,7 +32,6 @@ const MAX_BURN_STACKS = 3;
 
 const DODGE_CHANCE: Partial<Record<VehicleId, number>> = { howitzer: 0.1, mortar: 0.3 };
 const HALVES_DIRECT: ReadonlySet<VehicleId> = new Set<VehicleId>(['tiger2', 'quarryback']);
-const HAS_SHIELD: ReadonlySet<VehicleId> = new Set<VehicleId>(['ballista', 'mangonel', 'trebuchet']);
 
 function blockChance(id: VehicleId, shell: ShellId): number {
   if (id === 'abrams') return shell === 'rooster' ? 0.3 : 0.1;
@@ -143,13 +143,15 @@ export function dealDirect(
   emit({ type: 'wheelHit', side: v.side, wheel });
 }
 
-/** Shield soldiers throw the beam back at the shooter. */
+/** Shield soldiers throw the beam back at the shooter, unless they did so a short while ago. */
 export function reflectsBeam(v: VehicleState): boolean {
-  return HAS_SHIELD.has(v.id);
+  return v.shieldTurns === 0;
 }
 
 export function reflectBeam(arena: Arena, shooter: VehicleState, target: VehicleState): void {
   arena.emit({ type: 'shield', side: target.side });
+  target.shieldTurns = SHIELD_COOLDOWN;
+  arena.emit({ type: 'shieldDown', side: target.side, turns: SHIELD_COOLDOWN });
   applyDamage(arena, shooter, REFLECT_DAMAGE, 'reflect');
 }
 

@@ -480,7 +480,7 @@ export class Effects {
   }
 
   meteor(pos: Vec3): void {
-    // A column of fire falling onto the target, then a ring of secondary blasts.
+    // A column of fire falling onto the target.
     for (let i = 0; i < 60; i++) {
       const t = Math.random();
       this.spawn(
@@ -488,6 +488,11 @@ export class Effects {
         0.25 + t * 0.35, 0.3 + (1 - t) * 0.9, FIRE[(Math.random() * FIRE.length) | 0], 0,
       );
     }
+    this.crash(pos);
+  }
+
+  /** The meteor hits the ground: a large blast and a ring of smaller ones. */
+  crash(pos: Vec3): void {
     this.explode(pos, 5);
     for (let i = 0; i < 5; i++) {
       const a = (i / 5) * Math.PI * 2;

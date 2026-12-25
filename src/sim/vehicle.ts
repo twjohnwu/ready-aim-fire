@@ -4,6 +4,8 @@ import { VEHICLES } from './data';
 import { cellAt, COMPUTER_SPAWN_X, heightAt, PLAYER_SPAWN_X, SPAWN_Z } from './terrain';
 
 export const START_ENERGY = 100;
+/** Shield soldiers: they can throw a beam back. */
+export const HAS_SHIELD: ReadonlySet<VehicleId> = new Set<VehicleId>(['ballista', 'mangonel', 'trebuchet']);
 const TURN_RATE = 8; // radians per second
 const DRIVE_STEP = 0.1; // blocks per collision check
 const START_PITCH = (15 * Math.PI) / 180;
@@ -56,6 +58,7 @@ export function createVehicle(side: Side, id: VehicleId, terrain: Terrain): Vehi
     energy: START_ENERGY, speed: def.speed,
     wheelsHit: new Array<boolean>(def.wheels).fill(false),
     burnStacks: 0, burnTurnsLeft: 0, brokenDown: false,
+    shieldTurns: HAS_SHIELD.has(id) ? 0 : null,
   };
 }
 
