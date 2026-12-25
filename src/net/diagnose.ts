@@ -35,6 +35,10 @@ export interface Report {
   /** How many changes were left out of the middle. */
   missed: number;
   samples: readonly Sample[];
+  /** From networkLines(). */
+  networks: readonly string[];
+  /** The latest pairs seen while it was trying: some browsers forget them all on failure. */
+  lastPairs: { at: number; pairs: readonly PairStats[] } | null;
   /** Taken when the try failed and, as a guest, again when the reply expired. */
   stats: Measured[];
 }
@@ -60,8 +64,8 @@ export interface Sample {
 export interface End {
   type: string;
   protocol: string;
-  family: 'v4' | 'v6' | 'name' | '?';
-  vpn: boolean;
+  /** From addressClass(). */
+  network: string;
 }
 
 export interface PairStats {
@@ -191,20 +195,81 @@ export function addSample(samples: Sample[], next: Sample): void {
   samples.splice(least, 1);
 }
 
-function endOf(candidate: Entry = {}): End {
-  const address = candidate.address ?? candidate.ip; // the older name
-  const known = typeof address === 'string' && address !== '' ? address : null;
-  const family = !known ? '?' : known.includes(':') ? 'v6' : /^\d+(\.\d+){3}$/.test(known) ? 'v4' : 'name';
+/** The eight numbers of an IPv6 address, or null. */
+function groupsOf(address: string): number[] | null {
+  const plain = address.replace(/%.*$/, '').replace(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/, (_, a, b, c, d) => (
+    `${(a * 256 + Number(b)).toString(16)}:${(c * 256 + Number(d)).toString(16)}`));
+  const [head, tail] = plain.split('::').map((half) => (half ? half.split(':') : []));
+  const missing = 8 - head.length - (tail?.length ?? 0);
+  if (tail ? missing < 1 : missing !== 0) return null;
+  const groups = [...head, ...Array<string>(missing).fill('0'), ...(tail ?? [])];
+  return groups.every((g) => /^[0-9a-f]{1,4}$/i.test(g)) ? groups.map((g) => parseInt(g, 16)) : null;
+}
+
+/** What kind of network an address belongs to, without the address. */
+export function addressClass(address: string): string {
+  if (/\.local$/i.test(address)) return 'name';
+  if (/^\d+(\.\d+){3}$/.test(address)) {
+    const [a, b] = address.split('.').map(Number);
+    if (a === 192 && b === 168) return 'v4-192.168';
+    if (a === 10) return 'v4-10';
+    if (a === 172 && b >= 16 && b < 32) return 'v4-172.16';
+    if (a === 169 && b === 254) return 'v4-link-local';
+    return a === 100 && b >= 64 && b < 128 ? 'v4-cgnat' : 'v4-public';
+  }
+  const groups = groupsOf(address);
+  if (!groups) return '?';
+  if ((groups[0] & 0xffc0) === 0xfe80) return 'v6-link-local';
+  if ((groups[0] & 0xfe00) === 0xfc00) return 'v6-ula';
+  return groups.slice(0, 6).join() === [0x64, 0xff9b, 0, 0, 0, 0].join() ? 'v6-nat64' : 'v6-global';
+}
+
+/** Whether the two could be in one network, going by their codes. there: null without the other one's code. */
+export function networkLines(here: readonly Candidate[], there: readonly Candidate[] | null): string[] {
+  const list = (all: readonly Candidate[]) => all.map((c) => `${c.type} ${addressClass(c.address)}`).join(', ') || 'none';
+  const hosts = (all: readonly Candidate[] | null, kind: Candidate['kind']) => (
+    (all ?? []).filter((c) => c.type === 'host' && c.kind === kind).map((c) => c.address));
+  const linkLocal = (address: string) => addressClass(address) === 'v6-link-local';
+  const v4 = (all: readonly Candidate[] | null) => hosts(all, 'v4').map((a) => a.split('.').slice(0, 3).join());
+  const v6 = (all: readonly Candidate[] | null) => (
+    hosts(all, 'v6').filter((a) => !linkLocal(a)).map((a) => groupsOf(a)?.slice(0, 4).join() ?? ''));
+  const same = (a: string[], b: string[]) => (
+    a.length === 0 || b.length === 0 ? 'none to compare' : yes(a.some((net) => net !== '' && b.includes(net))));
+  return [
+    `this: ${list(here)}`,
+    `other: ${there ? list(there) : 'no code'}`,
+    `same IPv4 /24: ${same(v4(here), v4(there))}`,
+    `same IPv6 /64: ${same(v6(here), v6(there))}`,
+    `fe80 on both: ${yes([here, there].every((all) => hosts(all, 'v6').some(linkLocal)))}`,
+  ];
+}
+
+/** The class of an address that the browser keeps to itself, by what else it says of a candidate of the codes. */
+function classOf(entry: Entry, known: readonly Candidate[]): string {
+  const { address = entry.ip, candidateType: type, port, foundation } = entry; // ip: the older name
+  if (typeof address === 'string' && address !== '') return addressClass(address);
+  const alike = known.filter((c) => c.port === port && (c.type === type || type === 'prflx'));
+  const classes = new Set(alike.map((c) => addressClass(c.address)));
+  if (classes.size === 1) return [...classes][0];
+  // writeDescription() numbers the other device's candidates from 1.
+  const numbered = entry.type === 'remote-candidate' && typeof foundation === 'string' && /^[1-9]$/.test(foundation)
+    ? known[Number(foundation) - 1] : undefined;
+  return numbered && numbered.type === type ? addressClass(numbered.address) : '?';
+}
+
+function endOf(candidate: Entry = {}, known: readonly Candidate[] = []): End {
   return {
     type: word(candidate.candidateType),
     protocol: word(candidate.protocol),
-    family,
-    vpn: known !== null && (family === 'v4' || family === 'v6') && inVpnRange({ kind: family, address: known }),
+    network: classOf(candidate, known),
   };
 }
 
-/** The entries of getStats(), which every browser fills in its own way: whatever is not there is told as such. */
-export function statsOf(entries: readonly unknown[]): Stats {
+/**
+ * The entries of getStats(), which every browser fills in its own way: whatever is not there is told as such.
+ * here, there: the candidates in the two codes.
+ */
+export function statsOf(entries: readonly unknown[], here: readonly Candidate[] = [], there: readonly Candidate[] = []): Stats {
   const all = entries.filter(isEntry);
   const of = (type: string) => all.filter((e) => e.type === type);
   const byId = new Map(all.map((e) => [e.id, e]));
@@ -214,8 +279,8 @@ export function statsOf(entries: readonly unknown[]): Stats {
     state: word(e.state),
     nominated: typeof e.nominated === 'boolean' ? e.nominated : null,
     selected: e.selected === true || chosen.includes(e.id),
-    local: endOf(byId.get(e.localCandidateId)),
-    remote: endOf(byId.get(e.remoteCandidateId)),
+    local: endOf(byId.get(e.localCandidateId), here),
+    remote: endOf(byId.get(e.remoteCandidateId), there),
     counts: COUNTS.map((name) => count(e[name])),
   }));
   const activity = ({ counts }: PairStats) => counts.reduce<number>((sum, n) => sum + (n ?? 0), 0);
@@ -248,7 +313,7 @@ export function browserOf(userAgent: string): string {
 const seconds = (ms: number) => (ms / 1000).toFixed(1);
 const yes = (value: boolean) => (value ? 'yes' : 'no');
 const shown = (counts: readonly (number | null)[]) => counts.map((n) => n ?? '?');
-const endText = ({ type, protocol, family, vpn }: End) => [type, protocol, family, ...(vpn ? ['vpn'] : [])].join('/');
+const endText = ({ type, protocol, network }: End) => [type, protocol, network].join('/');
 
 function pairText({ state, nominated, selected, local, remote, counts }: PairStats, i: number): string {
   const [sent, answered, heard, answers, out, back] = shown(counts);
@@ -284,13 +349,16 @@ function statsLines({ at, stats }: Measured): string[] {
 
 /** What happened, for whoever looks for the cause. In English only; about: what names the browser and the build. */
 export function traceLines(report: Report, about: readonly string[]): string[] {
-  const { role, waited, accepts, hidden, changes, missed, samples, stats } = report;
+  const { role, waited, accepts, hidden, changes, missed, samples, networks, lastPairs, stats } = report;
   const parts = [...new Set(changes.map((c) => c.part))];
+  const newest = stats.at(-1)?.stats;
+  const told = typeof newest === 'object' && newest.pairs.length > 0;
   const wait = waited === null ? 'none' : `${seconds(waited)} s`;
   return [
     ...about,
     role === 'guest' ? `guest, since the reply was made: ${wait}`
       : `host, from invitation to reply: ${wait}, replies used: ${accepts}`,
+    ...networks,
     `page hidden: ${hidden ? 'yes' : 'never'}`,
     ...parts.map((part) => (
       `${part}: ${changes.filter((c) => c.part === part).map((c) => `${seconds(c.at)} ${c.state}`).join(', ')}`)),
@@ -298,5 +366,6 @@ export function traceLines(report: Report, about: readonly string[]): string[] {
     ...(samples.length > 0 ? ['second: checks sent/answered received/answered'] : []),
     ...samples.map(sampleText),
     ...stats.flatMap(statsLines),
+    ...(lastPairs && !told ? [`last pairs, at ${seconds(lastPairs.at)} s:`, ...lastPairs.pairs.map(pairText)] : []),
   ];
 }

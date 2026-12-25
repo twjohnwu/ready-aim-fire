@@ -1,7 +1,7 @@
 // A link straight from one device to the other (WebRTC). The two are joined by hand: each side's
 // description travels as a short code (signal.ts), not over a server.
 import {
-  addSample, errorText, reachOf, sampleOf, statsOf, Timeline, word, type Measured, type Report, type Sample, type StatsFault,
+  addSample, errorText, networkLines, reachOf, sampleOf, statsOf, Timeline, word, type Measured, type Report, type Sample, type Stats, type StatsFault,
 } from './diagnose';
 import type { Link, Role } from './link';
 import { decodeSignal, encodeSignal, readDescription, writeDescription, type Signal, type SignalFault } from './signal';
@@ -63,6 +63,7 @@ export class Dial {
   private open = false;
   private readonly timeline = new Timeline();
   private readonly samples: Sample[] = [];
+  private lastPairs: Report['lastPairs'] = null;
   private readonly followed = new Set<EventTarget>();
   private sampler: ReturnType<typeof setTimeout> | undefined;
   /** Neither linked nor given up. */
@@ -143,6 +144,8 @@ export class Dial {
       changes: [...this.timeline.changes],
       missed: this.timeline.missed,
       samples: [...this.samples],
+      networks: networkLines(this.here?.candidates ?? [], this.there && this.there.candidates),
+      lastPairs: this.lastPairs,
       stats: [],
     };
   }
@@ -152,7 +155,7 @@ export class Dial {
     const at = this.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const slow = new Promise<StatsFault>((resolve) => (timer = setTimeout(() => resolve('slow'), STATS_LIMIT)));
-    const ask = async () => (this.hasStats() ? statsOf(await this.entries()) : 'missing');
+    const ask = async () => (this.hasStats() ? this.read(await this.entries()) : 'missing');
     const stats = await Promise.race([ask().catch((): StatsFault => 'failed'), slow]);
     clearTimeout(timer);
     return { at, stats };
@@ -225,13 +228,21 @@ export class Dial {
     return all;
   }
 
+  private read(entries: unknown[]): Stats {
+    return statsOf(entries, this.here?.candidates, this.there?.candidates);
+  }
+
   /** One at a time: a browser that does not answer is not asked again. */
   private sample(left: number): void {
     if (!this.trying || left === 0 || !this.hasStats()) return;
     this.sampler = setTimeout(async () => {
       const at = this.now();
       const entries = await this.entries().catch(() => null);
-      if (entries && this.trying) addSample(this.samples, sampleOf(entries, at));
+      if (entries && this.trying) {
+        addSample(this.samples, sampleOf(entries, at));
+        const { pairs } = this.read(entries);
+        if (pairs.length > 0) this.lastPairs = { at, pairs };
+      }
       this.sample(left - 1);
     }, SAMPLE_EVERY);
   }

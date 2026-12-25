@@ -378,8 +378,11 @@ describe('the connection between two devices', () => {
     await pass(3500);
     expect(asked).toBe(3);
     expect(dial.report().samples.map((s) => [s.at, s.checks[0]])).toEqual([[1000, 1], [2000, 2], [3000, 3]]);
+    net.stats = async () => (++asked, []); // as Safari after a failure
     await pass(400_000);
     expect(asked).toBe(300);
+    expect(dial.report().lastPairs).toMatchObject({ at: 3000, pairs: [{ counts: [3, null, null, null, null, null] }] });
+    expect(dial.report().networks.slice(0, 2)).toEqual(['this: host v4-192.168, host v6-global, srflx v4-public', 'other: no code']);
     dial.close();
 
     asked = 0;
