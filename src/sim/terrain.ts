@@ -1,10 +1,13 @@
 import { Block, MAP_D, MAP_W } from '../contract';
 import type { MapId, Terrain } from '../contract';
 import { VEHICLES } from './data';
+import { Builder, OPEN_GROUND } from './maps/builder';
+import { type FirstMaps, MAPS } from './maps';
 import { randInt } from './rng';
 import type { Rng } from './rng';
+import * as trig from './trig';
 
-export const OPEN_GROUND = 3;
+export { OPEN_GROUND };
 export const SMALL_CRATER_RADIUS = 2;
 export const LARGE_CRATER_RADIUS = 5;
 export const SPAWN_Z = MAP_D / 2;
@@ -12,9 +15,7 @@ export const PLAYER_SPAWN_X = 10;
 export const COMPUTER_SPAWN_X = 54; // 44 blocks from the player
 const SPAWN_CLEAR_RADIUS = 5;
 
-export const MAP_IDS: readonly MapId[] = [
-  'city', 'downtown', 'battlefield', 'railway', 'highway', 'forest', 'warehouse', 'river', 'beach',
-];
+export const MAP_IDS = Object.keys(MAPS) as readonly MapId[];
 
 /** Terrain plus the ground level under each column, so structures can be told from ground. */
 export interface World3 {
@@ -38,53 +39,6 @@ export function heightAt(terrain: Terrain, x: number, z: number): number {
 
 export function isSolid(terrain: Terrain, x: number, y: number, z: number): boolean {
   return inMap(x, z) && y < terrain.height[cellAt(x, z)];
-}
-
-class Builder {
-  readonly world: World3;
-  /** Which structure each cell was built as; 0 for ground and trees. */
-  readonly footprint = new Uint16Array(MAP_W * MAP_D);
-  private footprints = 0;
-
-  constructor(top: Block) {
-    const size = MAP_W * MAP_D;
-    this.world = {
-      terrain: {
-        height: new Uint8Array(size).fill(OPEN_GROUND),
-        kind: new Uint8Array(size).fill(top),
-        crater: new Uint8Array(size),
-      },
-      ground: new Uint8Array(size).fill(OPEN_GROUND),
-    };
-  }
-
-  /** Drivable ground (or water): x0..x1 and z0..z1, both ends included. */
-  land(x0: number, x1: number, z0: number, z1: number, height: number, kind: Block): void {
-    this.fill(x0, x1, z0, z1, height, kind);
-    for (let z = Math.max(0, z0); z <= Math.min(MAP_D - 1, z1); z++) {
-      for (let x = Math.max(0, x0); x <= Math.min(MAP_W - 1, x1); x++) {
-        this.world.ground[z * MAP_W + x] = height;
-      }
-    }
-  }
-
-  /** A number for a structure that takes more than one fill(). */
-  newFootprint(): number {
-    return ++this.footprints;
-  }
-
-  /** Something standing on the ground: height is the top of the column. */
-  fill(
-    x0: number, x1: number, z0: number, z1: number, height: number, kind: Block, footprint = this.newFootprint(),
-  ): void {
-    for (let z = Math.max(0, z0); z <= Math.min(MAP_D - 1, z1); z++) {
-      for (let x = Math.max(0, x0); x <= Math.min(MAP_W - 1, x1); x++) {
-        this.world.terrain.height[z * MAP_W + x] = height;
-        this.world.terrain.kind[z * MAP_W + x] = kind;
-        this.footprint[z * MAP_W + x] = kind === Block.Leaf ? 0 : footprint;
-      }
-    }
-  }
 }
 
 // New York: both city maps keep open ground at the two ends, where the vehicles start.
@@ -148,7 +102,7 @@ function downtown(rng: Rng): Builder {
   const slope = 34 / (CITY_X1 + 1 - CITY_X0);
   const fromAvenue = (x: number, z: number) => {
     const across = mirrored ? MAP_D - z - 0.5 : z + 0.5;
-    return Math.abs(across - 3 - slope * (x + 0.5 - CITY_X0)) / Math.hypot(1, slope);
+    return Math.abs(across - 3 - slope * (x + 0.5 - CITY_X0)) / trig.hypot(1, slope);
   };
   // The plaza takes one of the blocks the avenue does not cross.
   const free: number[] = [];
@@ -238,7 +192,7 @@ function forest(rng: Rng): Builder {
     const x = randInt(rng, 2, MAP_W - 3);
     const z = randInt(rng, 2, MAP_D - 3);
     // Wide enough between trunks for the widest vehicle.
-    if (trees.some(([tx, tz]) => Math.hypot(tx - x, tz - z) < 5)) continue;
+    if (trees.some(([tx, tz]) => trig.hypot(tx - x, tz - z) < 5)) continue;
     if (nearSpawn(x + 0.5, z + 0.5, SPAWN_CLEAR_RADIUS + 1)) continue;
     trees.push([x, z]);
     b.fill(x, x, z, z, randInt(rng, 7, 10), Block.Leaf);
@@ -288,12 +242,12 @@ function beach(rng: Rng): Builder {
   return b;
 }
 
-const GENERATORS: Record<MapId, (rng: Rng) => Builder> = {
+const GENERATORS: Record<FirstMaps, (rng: Rng) => Builder> = {
   city, downtown, battlefield, railway, highway, forest, warehouse, river, beach,
 };
 
 function nearSpawn(x: number, z: number, radius: number): boolean {
-  return [PLAYER_SPAWN_X, COMPUTER_SPAWN_X].some((sx) => Math.hypot(x - sx, z - SPAWN_Z) <= radius);
+  return [PLAYER_SPAWN_X, COMPUTER_SPAWN_X].some((sx) => trig.hypot(x - sx, z - SPAWN_Z) <= radius);
 }
 
 export interface CoverObject {
@@ -317,7 +271,6 @@ export interface GeneratedMap extends World3 {
 const COVER_MIN = 6;
 const COVER_MAX = 12;
 const COVER_SPAWN_DISTANCE = SPAWN_CLEAR_RADIUS + 3;
-const CONTAINER_MAPS: readonly MapId[] = ['warehouse', 'railway', 'highway'];
 const WIDEST_RADIUS = Math.max(...Object.values(VEHICLES).map((v) => v.radius));
 
 /** Whether the widest vehicle can drive from one start to the other. */
@@ -336,7 +289,7 @@ export function pathExists(terrain: Terrain, start: number, goal: number, r: num
   const hull: [number, number, number][] = [];
   for (let dz = -reach; dz <= reach; dz++) {
     for (let dx = -reach; dx <= reach; dx++) {
-      const distance = Math.hypot(Math.max(Math.abs(dx) - 0.5, 0), Math.max(Math.abs(dz) - 0.5, 0));
+      const distance = trig.hypot(Math.max(Math.abs(dx) - 0.5, 0), Math.max(Math.abs(dz) - 0.5, 0));
       if (distance < r) hull.push([dx, dz, 1 + Math.floor(distance)]);
     }
   }
@@ -424,7 +377,7 @@ function tryCover(world: World3, rng: Rng, containers: boolean): CoverObject | n
 }
 
 function scatterCover(world: World3, map: MapId, rng: Rng): CoverObject[] {
-  const containers = CONTAINER_MAPS.includes(map);
+  const containers = MAPS[map].containers === true;
   const wanted = randInt(rng, COVER_MIN, COVER_MAX);
   const cover: CoverObject[] = [];
   for (let tries = 0; cover.length < wanted && tries < 2000; tries++) {
@@ -461,7 +414,8 @@ function listBuildings({ terrain, ground }: World3, footprint: Uint16Array): Bui
 }
 
 export function generateMap(map: MapId, rng: Rng): GeneratedMap {
-  const { world, footprint } = GENERATORS[map](rng);
+  const make = MAPS[map].make ?? GENERATORS[map as FirstMaps];
+  const { world, footprint } = make(rng);
   const { terrain, ground } = world;
   for (let i = 0; i < terrain.height.length; i++) {
     const x = (i % MAP_W) + 0.5;
@@ -488,7 +442,7 @@ export function digCrater(world: World3, x: number, z: number, large: boolean): 
   for (let cz = Math.max(0, Math.floor(z - radius)); cz <= Math.min(MAP_D - 1, Math.floor(z + radius)); cz++) {
     for (let cx = Math.max(0, Math.floor(x - radius)); cx <= Math.min(MAP_W - 1, Math.floor(x + radius)); cx++) {
       const cell = cz * MAP_W + cx;
-      const distance = Math.hypot(cx + 0.5 - x, cz + 0.5 - z);
+      const distance = trig.hypot(cx + 0.5 - x, cz + 0.5 - z);
       if (distance > radius || terrain.kind[cell] === Block.Water) continue;
       const structure = terrain.height[cell] > ground[cell];
       if (structure && !large) continue;

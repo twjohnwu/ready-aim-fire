@@ -42,8 +42,8 @@ export function blockChance(id: VehicleId, shell: ShellId): number {
 
 export function killChance(id: VehicleId, shell: ShellId): number {
   if (shell === 'lance') return id === 'ballista' ? 0.2 : 0.01;
-  if (shell === 'boulder') return id === 'trebuchet' ? 0.1 : 0.01;
-  if (shell === 'rooster') return id === 'mangonel' ? 0.2 : 0.01;
+  if (shell === 'boulder') return id === 'trebuchet' ? 0.2 : 0.01;
+  if (shell === 'rooster') return id === 'mangonel' ? 0.1 : 0.01;
   return 0;
 }
 

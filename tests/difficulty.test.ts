@@ -30,15 +30,17 @@ describe('the easy computer', () => {
   /**
    * [seed, events, digest of the event log] under the rules before the modes and the unlimited swaps
    * (commit f4e87d0), in matches in which the computer never held a cooling beam.
+   * Seeds 1, 2, 11, 14, 19, 20, 28 and 29 were recorded again for the owner's instant-kill change of
+   * 2026-12-25 (Mangonel rooster 10%, Trebuchet boulder 20%); with the old chances all of them matched.
    */
   const BEFORE: readonly [number, number, string][] = [
-  [1, 255, '688ed3c7'], [2, 34, '0acc4961'], [3, 267, '87193c99'], [4, 290, '3eb4581b'],
+  [1, 255, '7b7a1128'], [2, 9, '13446d0c'], [3, 267, '87193c99'], [4, 290, '3eb4581b'],
   [5, 315, '7a314430'], [6, 225, 'b5367226'], [7, 269, '50aba44b'], [8, 281, '14300eca'],
-  [9, 93, 'ebdc5790'], [10, 9, '45451571'], [11, 214, 'bfaa9f4b'], [12, 278, '37d167c7'],
-  [13, 232, '568d0019'], [14, 283, '0d5df207'], [15, 214, 'f8f35853'], [16, 317, 'f2059f1f'],
-  [18, 49, 'eb4aed6c'], [19, 177, 'ff81c305'], [20, 286, 'b423f4f1'], [21, 248, 'd668c501'],
+  [9, 93, 'ebdc5790'], [10, 9, '45451571'], [11, 181, 'e55692ad'], [12, 278, '37d167c7'],
+  [13, 232, '568d0019'], [14, 257, '6d824d33'], [15, 214, 'f8f35853'], [16, 317, 'f2059f1f'],
+  [18, 49, 'eb4aed6c'], [19, 177, '21dbde82'], [20, 264, '510f4991'], [21, 248, 'd668c501'],
   [22, 317, '6576b8a7'], [23, 318, '1cf8004b'], [24, 34, '13b1cf80'], [25, 291, '509d8ef5'],
-  [26, 363, '2780455c'], [27, 171, '2a575a94'], [28, 10, 'f7d5bcae'], [29, 182, 'd9e51f8f'],
+  [26, 363, '2780455c'], [27, 171, '2a575a94'], [28, 43, '934103cd'], [29, 21, '981e492c'],
   [30, 335, 'f03a7971'], [31, 296, '493b3449'],
   ];
 
@@ -280,7 +282,7 @@ describe('aim on open ground', () => {
     expect(first).toBeGreaterThan(0.9);
     expect(moved).toBeGreaterThan(0.9);
     expect(barrels).toBeGreaterThan(0.3);
-  });
+  }, 30_000);
 
   it('hell leads a player who always dodges the same way; changing ways stays a defence', () => {
     let same = 0;

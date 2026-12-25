@@ -6,7 +6,9 @@ import { applyDamage, dealDirect, igniteVehicle, isStopped, killChance } from '.
 import type { Arena } from '../src/sim/damage';
 import type { PartHit } from '../src/sim/hit';
 import { hitPart } from '../src/sim/hit';
-import { VEHICLES } from '../src/sim';
+import { Projectiles } from '../src/sim/projectile';
+import { mulberry32 } from '../src/sim/rng';
+import { SHELLS, VEHICLES } from '../src/sim';
 import { aimAt, IDLE, NEVER, ofType, rig, runUntil, shoot } from './helpers';
 
 function arenaFor(target: VehicleId, ...rolls: number[]) {
@@ -111,10 +113,36 @@ describe('hit order', () => {
   });
 
   it('kill chances follow the matching vehicle', () => {
-    expect([killChance('ballista', 'lance'), killChance('abrams', 'lance')]).toEqual([0.2, 0.01]);
-    expect([killChance('trebuchet', 'boulder'), killChance('ballista', 'boulder')]).toEqual([0.1, 0.01]);
-    expect([killChance('mangonel', 'rooster'), killChance('ballista', 'rooster')]).toEqual([0.2, 0.01]);
-    expect(killChance('ballista', 'shell')).toBe(0);
+    const matched: Partial<Record<ShellId, [VehicleId, number]>> = {
+      lance: ['ballista', 0.2], boulder: ['trebuchet', 0.2], rooster: ['mangonel', 0.1],
+    };
+    for (const id of Object.keys(VEHICLES) as VehicleId[]) {
+      for (const shell of Object.keys(SHELLS) as ShellId[]) {
+        const pair = matched[shell];
+        const chance = pair ? (pair[0] === id ? pair[1] : 0.01) : 0;
+        expect(killChance(id, shell), `${id} with ${shell}`).toBe(chance);
+      }
+    }
+  });
+
+  it.each<[VehicleId, ShellId, number]>([
+    ['mangonel', 'rooster', 0.1], ['trebuchet', 'boulder', 0.2],
+  ])('%s launching %s rolls the instant kill at about %d', (id, shell, chance) => {
+    const { arena, v } = arenaFor('abrams');
+    const shots = new Projectiles({ ...arena, rng: mulberry32(1) }, [], 1);
+    const shooter = { ...arena.state.player, id };
+    let rolled = 0;
+    let kills = 0;
+    for (let i = 0; i < 20_000; i++) {
+      shots.fire(shooter, shell);
+      for (const p of arena.state.projectiles.splice(0)) {
+        rolled++;
+        if (p.proc) kills++;
+      }
+    }
+    expect(rolled).toBeGreaterThanOrEqual(20_000);
+    expect(Math.abs(kills / rolled - chance)).toBeLessThan(0.015);
+    expect(v.hp).toBe(10000);
   });
 
   it('a wheel is knocked out once: speed -1, normal damage', () => {
@@ -225,7 +253,7 @@ describe('Mangonel', () => {
 
   it('rolls the instant kill per pellet and does not split the 1910', () => {
     const { sim, force } = rig('mangonel', 'abrams', 'rooster');
-    force(0, 0.5, 0.5, NEVER, 0.5, 0.5, 0.19, 0.5, 0.5, 0.2, 0.5, 0.5, NEVER);
+    force(0, 0.5, 0.5, NEVER, 0.5, 0.5, 0.09, 0.5, 0.5, 0.1, 0.5, 0.5, NEVER);
     sim.endMove();
     sim.fire();
     expect(sim.state.projectiles.map((p) => p.proc)).toEqual([false, true, false, false]);

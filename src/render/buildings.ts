@@ -1,7 +1,9 @@
-// New York buildings on the tall Brick, Concrete and Metal columns: a style per connected
-// footprint and the extra boxes that dress it. Drawing only; collision stays the plain column.
+// Buildings on the tall Brick, Concrete and Metal columns: a style per connected footprint and the
+// extra boxes that dress it, New York's unless the map has a look of its own (looks.ts). Drawing only; collision stays the plain column.
 import { Block, MAP_D, MAP_W, type Terrain } from '../contract';
 import { OPEN_GROUND } from '../sim/terrain';
+import { type Look, NEW_YORK } from './looks';
+import { shade } from './skins';
 import { Tile } from './textures';
 
 const CELLS = MAP_W * MAP_D;
@@ -31,6 +33,7 @@ export function hash(n: number): number {
 }
 
 export class Buildings {
+  look = NEW_YORK;
   /** Style of each cell as the match started. */
   readonly style = new Uint8Array(CELLS);
   /** Brightness of each cell's footprint, so neighbouring buildings differ a little. */
@@ -43,7 +46,8 @@ export class Buildings {
   /** Street face of a fire escape or stoop. */
   readonly face = new Uint8Array(CELLS);
 
-  load(t: Terrain): void {
+  load(t: Terrain, look: Look = NEW_YORK): void {
+    this.look = look;
     this.style.fill(0);
     this.props.fill(0);
     this.tone.fill(1);
@@ -73,6 +77,19 @@ export class Buildings {
       && t.kind[i] === this.kind[i];
   }
 
+  /** Wall colour of a building on a map with a look of its own, else null. */
+  wall(i: number): number | null {
+    const colors = this.look.walls?.[this.kind[i] as Block];
+    return colors ? colors[this.seed[i] % colors.length] : null;
+  }
+
+  /** Colour of the sign that hangs out from the cell on this side, else null. */
+  sign(i: number, side: number): number | null {
+    const { signs } = this.look;
+    const n = hash(i * 4 + side + 9000);
+    return signs && n % 5 === 0 ? signs[(n >>> 6) % signs.length] : null;
+  }
+
   /** Emits the decoration boxes of one intact cell. */
   decorate(t: Terrain, i: number, add: AddBox): void {
     const style = this.style[i];
@@ -87,17 +104,23 @@ export class Buildings {
         const x1 = x + 0.5 - (this.open(t, i, 0) ? inset : 0);
         const z0 = z - 0.5 + (this.open(t, i, 3) ? inset : 0);
         const z1 = z + 0.5 - (this.open(t, i, 2) ? inset : 0);
-        const g = Math.round(Math.min(1, tone) * 255);
+        const color = shade(this.look.mansard ?? this.wall(i) ?? 0xffffff, Math.min(1, tone));
         add((x0 + x1) / 2, h - 1.5 + level, (z0 + z1) / 2, x1 - x0, 1, z1 - z0,
-          (g << 16) | (g << 8) | g, Tile.Roof, Tile.Deco, Tile.Deco, 0.3);
+          color, Tile.Roof, Tile.Deco, Tile.Deco, 0.3);
       }
-    } else {
+    } else if (!(style === Style.Glass && this.look.sheds)) {
       for (let side = 0; side < 4; side++) {
         if (!this.open(t, i, side)) continue;
         // A dark cornice on brownstone, a louvred mechanical floor on a glass tower.
         if (style === Style.Brick) this.slab(add, x, z, side, h - 0.12, 0.56, 0.16, 0.26, 1.12, 0x3b2a24, Tile.Plain);
         else this.slab(add, x, z, side, h - 1.75, 0.52, 0.06, 0.5, 1.04, 0xffffff, Tile.Louvre);
       }
+    }
+    for (let side = 0; style !== Style.Glass && side < 4; side++) {
+      const sign = this.sign(i, side);
+      const j = this.next(i, side);
+      if (sign === null || j < 0 || t.height[j] > OPEN_GROUND) continue;
+      this.slab(add, x, z, side, OPEN_GROUND + 2.2, 0.62, 0.24, 1.4, 0.3, sign, Tile.Plain);
     }
     const props = this.props[i];
     if (props & Prop.Escape) this.fireEscape(add, x, z, this.face[i], h);
@@ -125,7 +148,8 @@ export class Buildings {
 
   private styleFor(t: Terrain, i: number): Style {
     if (t.height[i] < OPEN_GROUND + MIN_STOREYS || t.crater[i]) return Style.None;
-    const kind = t.kind[i];
+    const kind = t.kind[i] as Block;
+    if (this.look.low?.[kind] && t.height[i] <= OPEN_GROUND + MIN_STOREYS) return Style.None;
     return kind === Block.Brick ? Style.Brick : kind === Block.Concrete ? Style.Deco
       : kind === Block.Metal ? Style.Glass : Style.None;
   }
@@ -166,17 +190,19 @@ export class Buildings {
       const i = roof[hash(seed + n) % roof.length];
       if (this.props[i] === 0) this.props[i] = prop;
     };
-    if (style === Style.Deco) {
+    const { plain, sheds } = this.look;
+    if (style === Style.Glass && sheds) return;
+    if (style === Style.Deco && !plain) {
       let middle = cells[0];
       for (const i of cells) if (off(i) < off(middle)) middle = i;
       this.props[middle] = Prop.Spire;
     }
-    if (style === Style.Brick ? seed % 4 !== 0 : style === Style.Deco && seed % 3 === 0) put(Prop.Tank, 1);
+    if (!plain && (style === Style.Brick ? seed % 4 !== 0 : style === Style.Deco && seed % 3 === 0)) put(Prop.Tank, 1);
     if (seed % 5 !== 0) put(Prop.AirCon, 2);
     if (cells.length > 12) put(Prop.AirCon, 3);
     if ((seed >>> 3) % 2 === 0) put(Prop.Hut, 4);
 
-    if (style !== Style.Brick) return;
+    if (style !== Style.Brick || plain) return;
     // One street face: the first, from a hashed start, with ground in front of it.
     for (let n = 0; n < 4; n++) {
       const side = (seed + n) % 4;

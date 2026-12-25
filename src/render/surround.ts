@@ -5,12 +5,13 @@ import * as THREE from 'three';
 import { Block, MAP_D, MAP_W, type MapId, type Terrain } from '../contract';
 import { OPEN_GROUND } from '../sim/terrain';
 import { type Beyond, offMap, outBy } from './beyond';
-import { type Land, OUTSKIRTS, type Spot } from './outskirts';
+import type { Land, Spot } from './outskirts';
 import { pickQuality, type Quality } from './quality';
 import type { Res } from './res';
 import { bump, groundSkins, natural, rnd, shade, type Skin, skin, waterSkin } from './skins';
 import { COLORS, SWAY_REACH, WIND_X, WIND_Z } from './terrain';
 import { paintTiles, VERTEX_UNIT, voxelMaterial, type VoxelUniforms } from './textures';
+import { THEMES } from './themes';
 import { quadIndex, Quads } from './volume';
 
 /** How far the ground goes on past the border, in blocks. */
@@ -152,8 +153,8 @@ function edgeOf(t: Terrain, x: number, z: number): Spot {
   const i = cz * MAP_W + cx;
   const kind = t.kind[i] as Block;
   const h = t.height[i];
-  // Embankments are ground; anything else above the open ground stands on it.
-  if (h <= OPEN_GROUND || kind === Block.Stone || kind === Block.Rail) return { kind, h };
+  // Embankments and slopes are ground; anything else above the open ground stands on it.
+  if (h <= OPEN_GROUND || natural(kind) || kind === Block.Rail) return { kind, h };
   return { kind: kind === Block.Leaf ? Block.Grass : Block.Concrete, h: OPEN_GROUND };
 }
 
@@ -218,7 +219,7 @@ export class Surround implements Beyond {
     this.ground(add);
     this.pour((dir, at, u0, u1, v0, v1, look) => put(sheet, dir, at, u0, u1, v0, v1, look));
     this.border(add);
-    OUTSKIRTS[map].dress({
+    THEMES[map].dress({
       ...land,
       ground: (x, z) => this.level(x, z),
       box: (x0, x1, y0, y1, z0, z1, side, roof = side, bottom = false) => {
@@ -310,7 +311,7 @@ export class Surround implements Beyond {
     const { xs, zs, fine } = this;
     const seed = seedOf(t);
     const land: Land = { fine, seed, chance: (x, z, salt) => rnd(x, z, salt * 131 + seed) };
-    const outskirts = OUTSKIRTS[map];
+    const outskirts = THEMES[map];
     for (let j = 0, c = 0; j + 1 < zs.length; j++) {
       for (let i = 0; i + 1 < xs.length; i++, c++) {
         const x = (xs[i] + xs[i + 1]) / 2;

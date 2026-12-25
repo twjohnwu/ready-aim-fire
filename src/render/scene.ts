@@ -1,7 +1,7 @@
 // What the slow-motion scenes have in common: the cues they give, the events that wait for a cue, and
 // the arithmetic of time, arcs and heights they are drawn with.
 import * as THREE from 'three';
-import { GRAVITY, type ProjectileState, type SimEvent, type VehicleId, type VehicleState } from '../contract';
+import { GRAVITY, type ProjectileState, type Side, type SimEvent, type VehicleId, type VehicleState } from '../contract';
 import { VEHICLES } from '../sim/data';
 import type { StageView } from './camera';
 import type { Effects } from './effects';
@@ -15,9 +15,9 @@ export type Floor = (x: number, z: number) => number;
 
 /**
  * The moments of a scene the game is told of: the beam meets the barrier or is back, the rooster
- * bursts, an instant kill takes effect.
+ * bursts, an instant kill takes effect, the bike comes out of the runner (split.ts).
  */
-export type SceneCue = 'deflected' | 'returned' | 'burst' | 'killed';
+export type SceneCue = 'deflected' | 'returned' | 'burst' | 'killed' | 'split';
 /** The cues that show what the rules have already decided. */
 export type ResultCue = Exclude<SceneCue, 'deflected'>;
 /** When each cue of a scene happens, in slowed seconds, in order. */
@@ -42,6 +42,16 @@ export function killAt(events: readonly SimEvent[]): number {
   return impact < 0 ? kill : impact;
 }
 
+/** The changes from runner to bike that are shown as a sequence: not after an instant kill, nor at the end of the match. */
+function splits(events: readonly SimEvent[]): number[] {
+  if (events.some((e) => e.type === 'over')) return [];
+  return events.flatMap((e, i) => {
+    if (e.type !== 'transform') return [];
+    const last = events.slice(0, i).filter((d) => d.type === 'damage' && d.side === e.side).at(-1);
+    return last?.type === 'damage' && last.cause === 'kill' ? [] : [i];
+  });
+}
+
 /** The events of one step whose result a scene that began with them shows only at `cue`. */
 export function heldUntil(cue: ResultCue, events: readonly SimEvent[]): SimEvent[] {
   switch (cue) {
@@ -54,6 +64,11 @@ export function heldUntil(cue: ResultCue, events: readonly SimEvent[]): SimEvent
       return events.filter((e) => e.type === 'blocked');
     case 'returned':
       return events.filter((e) => (e.type === 'damage' && e.cause === 'reflect') || e.type === 'transform');
+    case 'split': {
+      // With the change waits what then happens to the bike.
+      const from = new Map(splits(events).map((i) => [(events[i] as { side: Side }).side, i]));
+      return events.filter((e, i) => 'side' in e && e.type !== 'fired' && i >= (from.get(e.side) ?? Infinity));
+    }
   }
 }
 

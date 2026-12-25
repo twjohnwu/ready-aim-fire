@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getLang, onLangChange, setLang, t, TABLES, type Lang, type MessageKey } from '../src/i18n';
 import { SHELLS, VEHICLES } from '../src/sim';
+import { MAP_IDS } from '../src/sim/terrain';
 
 const LANGS = Object.keys(TABLES) as Lang[];
 const keys = (lang: Lang) => Object.keys(TABLES[lang]).sort() as MessageKey[];
@@ -38,6 +39,14 @@ describe('tables', () => {
         }
       }
     }
+  });
+});
+
+describe('map names', () => {
+  it.each(LANGS)('%s has one of its own for every map', (lang) => {
+    const names = MAP_IDS.map((map) => TABLES[lang][`map.${map}.name`]);
+    for (const name of names) expect(name).toMatch(/\S/);
+    expect(new Set(names).size).toBe(MAP_IDS.length);
   });
 });
 

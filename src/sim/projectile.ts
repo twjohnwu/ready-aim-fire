@@ -12,6 +12,7 @@ import type { PartHit } from './hit';
 import { randInt } from './rng';
 import { cellAt, digCrater, heightAt, inMap, isOpenGround, isSolid } from './terrain';
 import type { Building } from './terrain';
+import * as trig from './trig';
 import { refreshVehicle } from './vehicle';
 
 const DEG = Math.PI / 180;
@@ -51,6 +52,14 @@ interface BombTrack {
   from: Vec3;
 }
 
+/** What has to be kept besides the match's state to go on with the shots in the air. */
+export interface ShotsRecord {
+  nextId: number;
+  /** The sides already set on fire, one list for each throw; a payload names its throw by index. */
+  throws: Side[][];
+  payloads: { id: number; damage: number; throw: number; track?: BombTrack }[];
+}
+
 export class Projectiles {
   private nextId = 1;
   private payloads = new Map<number, Payload>();
@@ -72,6 +81,24 @@ export class Projectiles {
       if (p.shell === 'bomb1910') this.stepBomb(p, dt);
       else this.stepShell(p, dt);
     }
+  }
+
+  save(): ShotsRecord {
+    const throws = [...new Set([...this.payloads.values()].map((payload) => payload.ignited))];
+    return {
+      nextId: this.nextId,
+      throws: throws.map((sides) => [...sides].sort()),
+      payloads: [...this.payloads].map(([id, { damage, ignited, track }]) => ({
+        id, damage, throw: throws.indexOf(ignited), ...(track && { track }),
+      })),
+    };
+  }
+
+  /** `record` must be a copy of its own: the shots go on in it. */
+  load({ nextId, throws, payloads }: ShotsRecord): void {
+    const ignited = throws.map((sides) => new Set(sides));
+    this.nextId = nextId;
+    this.payloads = new Map(payloads.map((p) => [p.id, { damage: p.damage, ignited: ignited[p.throw], track: p.track }]));
   }
 
   private fireBeam(shooter: VehicleState): void {
@@ -203,8 +230,8 @@ export class Projectiles {
     for (let i = 0; i < FIREBALLS; i++) {
       const angle = rng() * Math.PI * 2;
       const distance = FIREBALL_SCATTER * Math.sqrt(rng());
-      const x = clamp(from.x + Math.cos(angle) * distance, 0.1, MAP_W - 0.1);
-      const z = clamp(from.z + Math.sin(angle) * distance, 0.1, MAP_D - 0.1);
+      const x = clamp(from.x + trig.cos(angle) * distance, 0.1, MAP_W - 0.1);
+      const z = clamp(from.z + trig.sin(angle) * distance, 0.1, MAP_D - 0.1);
       const rise = heightAt(state.terrain, x, z) - from.y;
       this.add({
         owner: p.owner, shell: 'molotov', pos: { ...from },
@@ -264,7 +291,7 @@ function clamp(value: number, min: number, max: number): number {
 
 /** Moves one collision step along the parabola and returns the time used. */
 function moveInAir(p: Moving, limit: number): number {
-  const speed = Math.hypot(p.vel.x, p.vel.y, p.vel.z);
+  const speed = trig.hypot(p.vel.x, p.vel.y, p.vel.z);
   const h = Math.min(limit, MAX_STEP / (speed + 1));
   p.pos = {
     x: p.pos.x + p.vel.x * h,
@@ -303,7 +330,7 @@ function flyBomb(b: BombBody, limit: number, target: VehicleState, terrain: Terr
   const before = b.pos;
   const used = moveInAir(b, limit);
   if (hitPart(target, b.pos)) {
-    const away = Math.atan2(before.x - target.x, before.z - target.z);
+    const away = trig.atan2(before.x - target.x, before.z - target.z);
     b.vel = scale(direction(away, 0), HULL_SLIDE);
     const aside = { x: before.x + b.vel.x * used, y: before.y, z: before.z + b.vel.z * used };
     b.pos = isSolid(terrain, aside.x, aside.y, aside.z) ? before : aside;
@@ -323,7 +350,7 @@ function flyBomb(b: BombBody, limit: number, target: VehicleState, terrain: Terr
 }
 
 function rollBomb(b: BombBody, limit: number, target: VehicleState, terrain: Terrain): number {
-  const speed = Math.hypot(b.vel.x, b.vel.z);
+  const speed = trig.hypot(b.vel.x, b.vel.z);
   const used = Math.min(limit, MAX_STEP / Math.max(1, speed));
   if (speed === 0) return used;
 

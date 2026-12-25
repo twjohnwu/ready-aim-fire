@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MAP_D, MAP_W, type MapId, type ProjectileState, type ShellId, type Sim, type SimEvent } from '../src/contract';
+import { Block, MAP_D, MAP_W, type MapId, type ProjectileState, type ShellId, type Sim, type SimEvent } from '../src/contract';
 import { createRenderer, type SceneRenderer } from '../src/render';
 import { offMap, outBy, seenPreview } from '../src/render/beyond';
 import { BoxTerrain } from '../src/render/boxes';
@@ -11,7 +11,11 @@ import { Projectiles } from '../src/render/projectiles';
 import type { Quality } from '../src/render/quality';
 import { Res } from '../src/render/res';
 import { Surround } from '../src/render/surround';
+import { THEMES } from '../src/render/themes';
+import type { Landmark } from '../src/render/themes/parts';
+import { VoxelTerrain } from '../src/render/voxels';
 import { VEHICLES } from '../src/sim/data';
+import { MAPS } from '../src/sim/maps';
 import { createMatch } from '../src/sim/match';
 import { mulberry32 } from '../src/sim/rng';
 import { generateMap, MAP_IDS } from '../src/sim/terrain';
@@ -110,10 +114,14 @@ describe.each(QUALITIES)('surroundings on %s quality', (quality) => {
   });
 
   it.each(MAP_IDS)('%s: nothing tall stands where the camera behind a gun can be', (map) => {
-    const { surround } = surroundings(map, quality);
+    const { surround, world } = surroundings(map, quality);
+    /** Ground of the map's edge next to a point, a slope's included. */
+    const edge = (x: number, z: number) => (
+      world.ground[Math.max(0, Math.min(MAP_D - 1, Math.floor(z))) * MAP_W + Math.max(0, Math.min(MAP_W - 1, Math.floor(x)))]
+    );
     for (let z = -CLEAR + 0.5; z < MAP_D + CLEAR; z++) {
       for (let x = -CLEAR + 0.5; x < MAP_W + CLEAR; x++) {
-        if (offMap(x, z)) expect(surround.top(x, z), `${x}, ${z}`).toBeLessThanOrEqual(6);
+        if (offMap(x, z)) expect(surround.top(x, z), `${x}, ${z}`).toBeLessThanOrEqual(Math.max(6, edge(x, z) + 1));
       }
     }
   });
@@ -134,6 +142,7 @@ describe.each(QUALITIES)('surroundings on %s quality', (quality) => {
     let left = 0;
     for (const [x, z] of [
       [radius, radius], [MAP_W - radius, radius], [radius, MAP_D - radius], [MAP_W - radius, MAP_D - radius], [MAP_W / 2, MAP_D / 2],
+      [MAP_W / 2, radius], [MAP_W / 2, MAP_D - radius], [radius, MAP_D / 2], [MAP_W - radius, MAP_D / 2],
     ]) {
       for (let turn = 0; turn < 8; turn++) {
         player.x = x;
@@ -157,12 +166,126 @@ describe.each(QUALITIES)('surroundings on %s quality', (quality) => {
     expect(left).toBeGreaterThan(40);
   });
 
+  it('have a landmark on New York and on every later map', () => {
+    const marked = MAP_IDS.filter((map) => THEMES[map].landmarks);
+    expect(marked).toEqual(MAP_IDS.filter((map) => MAPS[map].make || map === 'city' || map === 'downtown'));
+  });
+
+  it.each(MAP_IDS.filter((map) => THEMES[map].landmarks))('%s: the landmarks show in the aim camera', (map) => {
+    const { surround, res } = surroundings(map, quality);
+    const { state } = createMatch({ playerVehicle: 'tiger2', computerVehicle: 'abrams', playerShell: 'shell', seed: 7, map }, mulberry32(7));
+    const { terrain, player } = state;
+    surround.load(map, terrain);
+    surround.group.updateMatrixWorld(true);
+    const view = new BoxTerrain(res);
+    view.load(terrain);
+    const rig = new CameraRig(view, surround);
+    rig.mode = 'barrel';
+    rig.resize(2);
+    const { radius } = VEHICLES[player.id];
+    const ray = new THREE.Raycaster();
+    const [eye, look] = [new THREE.Vector3(), new THREE.Vector3()];
+    let blocked = 0;
+    const landmarks = THEMES[map].landmarks!;
+    for (const { x, z, top } of landmarks) {
+      expect(outBy(x, z)).toBeGreaterThan(CLEAR);
+      let highest = 0;
+      for (let a = -6; a <= 6; a += 0.5) for (let b = -6; b <= 6; b += 0.5) highest = Math.max(highest, surround.top(x + a, z + b));
+      // Thin tips take no shots, so the listed top may stand out above.
+      expect(highest, `${x}, ${z}: drawn as high as listed`).toBeLessThanOrEqual(top);
+      expect(highest, `${x}, ${z}: drawn as high as listed`).toBeGreaterThan(top * 0.7);
+    }
+    /** How many of eight directions from a place show the point at this share of a landmark's height. */
+    const seen = (px: number, pz: number, { x, z, top }: Landmark, share: number, past: boolean) => {
+      const point = new THREE.Vector3(x, 3 + (top - 3) * share, z);
+      let n = 0;
+      for (let turn = 0; turn < 8; turn++) {
+        player.x = px;
+        player.z = pz;
+        player.yaw = (turn * Math.PI) / 4;
+        refreshVehicle(player, terrain);
+        rig.reset();
+        const camera = rig.update(state, 1, 0) as THREE.PerspectiveCamera;
+        camera.updateMatrixWorld(true);
+        const at = point.clone().project(camera);
+        if (Math.abs(at.x) > 0.95 || Math.abs(at.y) > 0.95 || at.z > 1) continue;
+        const depth = -point.clone().applyMatrix4(camera.matrixWorldInverse).z;
+        if (depth < 0 || depth > 28 + 82 * 0.7) continue; // the fog has left something of it
+        const dir = point.clone().sub(camera.position);
+        const far = dir.length();
+        dir.normalize();
+        ray.set(camera.position, dir);
+        ray.far = far - 9;
+        if (ray.intersectObjects(meshes(surround)).length > 0) continue;
+        // What stands between the camera and just past the own vehicle is cleared away.
+        rig.sight(state, eye, look);
+        if (past && hidden(camera.position, dir, terrain.height, Math.hypot(look.x - eye.x, look.z - eye.z))) {
+          blocked++;
+          continue;
+        }
+        n++;
+      }
+      return n;
+    };
+    for (const mark of landmarks) {
+      expect(seen(MAP_W / 2, MAP_D / 2, mark, 0.45, false), `${mark.x}, ${mark.z} from the middle`).toBeGreaterThan(0);
+    }
+    // From most of the map one of them shows over the buildings of the map as well.
+    let places = 0;
+    let good = 0;
+    for (let z = 2; z < MAP_D - 1; z += 4) {
+      for (let x = 2; x < MAP_W - 1; x += 4) {
+        const cell = z * MAP_W + x;
+        if (terrain.height[cell] > 3 + (map === 'hongkong' ? 5 : 2) || terrain.kind[cell] === Block.Water) continue;
+        places++;
+        if (landmarks.some((mark) => [0.45, 0.7].some((share) => seen(Math.max(radius, x + 0.5), z + 0.5, mark, share, true) > 0))) good++;
+      }
+    }
+    console.log(`${map}, ${quality}: a landmark in view from ${Math.round((good / places) * 100)}% of ${places} places, ${blocked} views blocked`);
+    expect(good / places).toBeGreaterThan(0.6);
+  });
+
+  it('cost of every map: triangles and draw calls', () => {
+    const rows = MAP_IDS.map((map) => {
+      const { surround, world, res } = surroundings(map, quality);
+      const view = quality === 'high' ? new VoxelTerrain(res) : new BoxTerrain(res);
+      view.load(world.terrain, THEMES[map].look);
+      let count = 0;
+      let draws = 0;
+      view.group.traverse((o) => {
+        const mesh = o as THREE.InstancedMesh;
+        if (!mesh.isMesh || !mesh.visible || (mesh.isInstancedMesh && mesh.count === 0)) return;
+        const { index, drawRange } = mesh.geometry;
+        count += (Math.min(index!.count, drawRange.count) / 3) * (mesh.isInstancedMesh ? mesh.count : 1);
+        draws++;
+      });
+      return { map, terrain: count, draws, around: triangles(surround), aroundDraws: meshes(surround).length };
+    });
+    console.log([`${quality}: map, terrain triangles / draw calls, surroundings triangles / draw calls`,
+      ...rows.map((r) => `${r.map}: ${r.terrain} / ${r.draws}, ${r.around} / ${r.aroundDraws}`)].join('\n'));
+    const first = rows.filter(({ map }) => !MAPS[map].make);
+    const most = (key: 'terrain' | 'draws') => Math.max(...first.map((r) => r[key]));
+    for (const r of rows) {
+      expect(r.terrain, r.map).toBeLessThanOrEqual(most('terrain') * 1.1);
+      expect(r.draws, r.map).toBeLessThanOrEqual(most('draws') + 1);
+    }
+  });
+
   it('are the same for the same map and differ between seeds', () => {
     const of = (seed: number) => bytes(surroundings('forest', quality, seed).surround);
     expect(of(5)).toEqual(of(5));
     expect(of(5)).not.toEqual(of(6));
   });
 });
+
+/** Whether something on the playable area stands in the way of a ray, from `start` on. */
+function hidden(from: THREE.Vector3, dir: THREE.Vector3, height: Uint8Array, start: number): boolean {
+  for (let s = start; s < 120; s += 0.25) {
+    const [x, y, z] = [from.x + dir.x * s, from.y + dir.y * s, from.z + dir.z * s];
+    if (!offMap(x, z) && y < height[Math.floor(z) * MAP_W + Math.floor(x)]) return true;
+  }
+  return false;
+}
 
 /** Whether a ray ends on the playable area. */
 function strikesMap(from: THREE.Vector3, dir: THREE.Vector3, height: Uint8Array): boolean {

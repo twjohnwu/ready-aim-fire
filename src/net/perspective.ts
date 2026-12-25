@@ -1,0 +1,70 @@
+// The match as one of its two humans sees it: whichever side of the rules is played on this device
+// is 'player', so that scene, overlay, banners and awards need not know which one it is.
+import type { MatchState, ProjectileState, Side, SimEvent, VehicleState } from '../contract';
+import { otherSide } from '../sim/damage';
+
+const copyOf = (v: VehicleState, side: Side): VehicleState => ({ ...v, side });
+
+/** Reads through to the rules' own shot, also after it is out of play: the scene looks at where it ended. */
+function seenShot(p: ProjectileState): ProjectileState {
+  return {
+    get id() { return p.id; },
+    get owner() { return otherSide(p.owner); },
+    get shell() { return p.shell; },
+    get pos() { return p.pos; },
+    get vel() { return p.vel; },
+    get proc() { return p.proc; },
+    get fuse() { return p.fuse; },
+    get rolling() { return p.rolling; },
+    get fragment() { return p.fragment; },
+  };
+}
+
+export class Perspective {
+  /** Stays the same object; brought up to date by refresh(). */
+  readonly state: MatchState;
+  private readonly shots = new WeakMap<ProjectileState, ProjectileState>();
+
+  constructor(private readonly rules: MatchState, readonly local: Side) {
+    this.state = {
+      ...rules,
+      player: copyOf(rules[local], 'player'),
+      computer: copyOf(rules[otherSide(local)], 'computer'),
+    };
+    this.refresh();
+  }
+
+  side(side: Side): Side {
+    return this.local === 'player' ? side : otherSide(side);
+  }
+
+  refresh(): void {
+    const { rules, state, local } = this;
+    const mine = local === 'player';
+    const { player, computer } = state;
+    Object.assign(state, rules, {
+      player: Object.assign(player, rules[local], { side: 'player' }),
+      computer: Object.assign(computer, rules[otherSide(local)], { side: 'computer' }),
+    });
+    if (mine) return;
+    state.turn = otherSide(rules.turn);
+    state.winner = rules.winner && otherSide(rules.winner);
+    state.playerShell = rules.computerShell;
+    state.computerShell = rules.playerShell;
+    state.shellChangesLeft = rules.computerChangesLeft ?? 0;
+    state.computerChangesLeft = rules.shellChangesLeft;
+    state.beamCooldown = { player: rules.beamCooldown.computer, computer: rules.beamCooldown.player };
+    state.projectiles = rules.projectiles.map((p) => {
+      let shot = this.shots.get(p);
+      if (!shot) this.shots.set(p, (shot = seenShot(p)));
+      return shot;
+    });
+  }
+
+  event(e: SimEvent): SimEvent {
+    if (this.local === 'player') return e;
+    if (e.type === 'phase') return { ...e, turn: otherSide(e.turn) };
+    if (e.type === 'over') return { ...e, winner: otherSide(e.winner) };
+    return 'side' in e ? { ...e, side: otherSide(e.side) } : e;
+  }
+}

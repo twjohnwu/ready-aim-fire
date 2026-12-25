@@ -110,6 +110,110 @@
   font-size: 18px;
 }
 
+.raf-notice {
+  max-width: 560px;
+  padding: 6px 14px;
+  border: 3px solid #000;
+  background: #23273a;
+  color: #ffe9a0;
+  font-size: 16px;
+}
+
+.raf-result-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+}
+
+.raf-versus .raf-menu-head {
+  align-self: stretch;
+}
+
+/* ---------- connecting two devices ---------- */
+
+.raf-pairing p {
+  max-width: 560px;
+}
+
+.raf-pair-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+/* The code takes the left side at full height; the rest scrolls beside it, below the tools. */
+.raf-pairing:has(> .raf-qr) {
+  --qr: min(100dvh - var(--safe-t) - var(--safe-b) - 16px, 50vw - var(--safe-l), 640px);
+  justify-content: flex-start;
+  padding-top: calc(var(--safe-t) + 62px);
+  padding-left: calc(var(--safe-l) + var(--qr) + 20px);
+}
+
+.raf-pairing:has(> .raf-qr) .raf-menu-head {
+  margin-bottom: 0;
+  padding-right: 0;
+}
+
+.raf-qr {
+  position: fixed;
+  top: calc(var(--safe-t) + 8px);
+  left: calc(var(--safe-l) + 8px);
+  width: var(--qr);
+  height: var(--qr);
+  background: #fff; /* the empty margin around the squares is part of the picture */
+}
+
+.raf-qr svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.raf-camera {
+  width: min(100%, 560px);
+  height: calc(100dvh - var(--safe-t) - var(--safe-b) - 170px);
+  min-height: 160px;
+  border: 3px solid #000;
+  background: #000;
+  object-fit: cover;
+}
+
+.raf-paste {
+  flex: 1 1 150px;
+  min-width: 0;
+  max-width: 100%;
+  height: 48px;
+  padding: 11px 8px;
+  border: 3px solid #000;
+  border-radius: 0;
+  background: #fff;
+  color: #000;
+  font: inherit;
+  font-size: 16px; /* smaller, and iPhones zoom in on it */
+  text-shadow: none;
+  resize: none;
+  pointer-events: auto;
+  touch-action: auto;
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+/* over the match, while the other device keeps it waiting */
+.raf-peer {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 8px 20px;
+  border: 3px solid #000;
+  background: rgba(30, 30, 40, 0.88);
+  font-size: 20px;
+  font-weight: bold;
+}
+
 .raf-modes {
   display: flex;
   flex-wrap: wrap;
@@ -251,6 +355,10 @@
   padding: 0 4px;
   background: rgba(0, 0, 0, 0.6);
   font-size: 11px;
+}
+
+.raf-mode-tag.raf-pvp {
+  color: #7ff3ff;
 }
 
 .raf-mode-tag.raf-hard {
@@ -1105,4 +1213,69 @@
   color: #ffe9a0;
   font-size: 12px;
   font-style: normal;
+}
+
+/* ---------- pictures on the vehicle and shell cards ---------- */
+
+/* The place is held while the picture is drawn. */
+.raf-picture {
+  display: block;
+  flex: none;
+}
+
+.raf-picture[hidden] {
+  display: none;
+}
+
+.raf-picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.raf-picture-vehicle {
+  align-self: stretch;
+  height: 120px;
+}
+
+.raf-picture-shell {
+  width: 56px;
+  height: 56px;
+}
+
+/* A shell's picture stands left of its names; the rest stays across the card. */
+.raf-card:has(> .raf-picture-shell:not([hidden])) {
+  display: grid;
+  grid-template-columns: 56px 1fr;
+  align-content: start;
+  column-gap: 8px;
+}
+
+.raf-card:has(> .raf-picture-shell:not([hidden])) > * {
+  grid-column: 1 / -1;
+}
+
+.raf-card > .raf-picture-shell {
+  grid-row: 1 / span 2;
+}
+
+.raf-card:has(> .raf-picture-shell:not([hidden])) > .raf-picture-shell {
+  grid-column: 1;
+}
+
+.raf-card:has(> .raf-picture-shell:not([hidden])) > strong {
+  grid-column: 2;
+  align-self: end;
+}
+
+.raf-card:has(> .raf-picture-shell:not([hidden])) > small {
+  grid-column: 2;
+  align-self: start;
+}
+
+@media (max-height: 419px) {
+  .raf-picture-vehicle {
+    height: 88px;
+  }
 }

@@ -4,19 +4,24 @@ import {
   type DriveInput, type HudView, type MatchState, type Phase, type Renderer,
   type ShellId, type Sim, type SimEvent, type Ui, type VehicleId, type ViewMode,
 } from '../contract';
-import { addCounts, loadCounts, type Earned } from '../awards/store';
-import { createTally, type Tally } from '../awards/tally';
-import { onLangChange, t } from '../i18n';
+import { addCounts, forPvp, loadCounts, type Earned } from '../awards/store';
+import { addTo, createTally, type Delta, type Tally } from '../awards/tally';
+import { onLangChange, t, type MessageKey } from '../i18n';
+import type { Lockstep } from '../net/lockstep';
 import type { Screen } from '../pwa/update';
-import { createRenderer, heldUntil, type SceneRenderer } from '../render';
+import { takeInvitation } from '../net/signal';
+import { createRenderer, heldUntil, type FireCue, type SceneCue, type SceneRenderer } from '../render';
+import { createPortraits } from '../render/portraits';
 import { createSim } from '../sim';
 import { createUi } from '../ui';
 import { BANNER_MS } from '../ui/banner';
 import { forceDifficulty, getDifficulty } from '../ui/difficulty';
+import { addResult, loadRecord } from '../ui/record';
 import { SceneHold } from './hold';
 import { readParams } from './params';
 import { createSound } from './sound';
 import { createAnnouncer, type Announcer } from './toasts';
+import { runLoopback, runSession, type Stage, type Versus } from './versus';
 
 declare global {
   interface Window {
@@ -33,6 +38,8 @@ const NOTICE_TIME = 2; // s each award's notice stays
 
 interface Match {
   sim: Sim;
+  /** Against another human. What it counts for the awards waits here for the result. */
+  pvp: { counted: Delta } | null;
   announcer: Announcer;
   /** Counts the rules' events for the awards, as they come from the rules, shown or not. */
   tally: Tally;
@@ -92,6 +99,7 @@ function hudView(state: MatchState): HudView {
     canPass: state.turn === 'player' && state.phase === 'aim'
       && state.playerShell === 'beam' && state.beamCooldown.player > 0,
     difficulty: state.difficulty,
+    pvp: state.pvp,
   };
 }
 
@@ -106,6 +114,8 @@ export function startGame(
   let renderer: SceneRenderer;
   const sound = createSound();
   let match: Match | null = null;
+  /** The session with another human, from the open link until it ends. */
+  let versus: Versus | null = null;
   let last: number | null = null;
   loadCounts(); // the first time, takes over the win records before a new result joins them
 
@@ -130,13 +140,26 @@ export function startGame(
     // No result screen, so nothing is recorded. Ignored once the match is decided,
     // so a quit cannot discard a result that is about to be shown; it only cuts a scene short.
     onQuit: () => {
-      if (!match?.sim.state.winner) backToTitle();
+      if (!match?.sim.state.winner) {
+        if (versus) versus.leave();
+        else backToTitle();
+      }
       else if (renderer.inScene()) {
         renderer.endScene();
         reveal(match);
       }
     },
     onMute: (muted) => sound.setMuted(muted),
+    picture: createPortraits(),
+    pairing: {
+      // The screens of two players count as a match: a new version must not reload the page under a link.
+      onPairing: (open) => onScreen(open ? 'match' : 'title'),
+      onLink(link, role) {
+        onScreen('match');
+        versus = runSession(ui, stage, link, role, { pickMatch });
+        versus.begin();
+      },
+    },
   });
   ui.setMuted(sound.muted());
 
@@ -172,9 +195,14 @@ export function startGame(
   }
 
   /** The visible moment of a scene has come or a loaded shot is released, or the scene has gone without reaching it. */
-  function reveal(current: Match): void {
+  function reveal(current: Match, cue: SceneCue | FireCue | null = null): void {
     if (current.held.length === 0) return;
-    const events = current.held.splice(0);
+    let events = current.held.splice(0);
+    if (cue && cue !== 'split') {
+      // After the hit the runner still has to come apart.
+      current.held = heldUntil('split', events);
+      events = events.filter((e) => !current.held.includes(e));
+    }
     report(current, events);
     if (events.some((e) => e.type === 'blocked')) sound.effect('shotDown');
     updateHud(current);
@@ -183,30 +211,43 @@ export function startGame(
   renderer.onSceneCue((cue) => {
     if (!match) return;
     if (cue === 'deflected') sound.effect('deflect');
-    else reveal(match);
+    else reveal(match, cue);
   });
 
   /** Drops the current match, finished or not. */
-  function backToTitle(): void {
+  function drop(): void {
     match = null;
+    if (versus) ui.offerSwitch(null);
+    versus = null;
     renderer.endScene();
     renderer.clearFalling();
     renderer.setAimLine(null);
-    ui.showTitle(); // takes the notice away too
+  }
+
+  function backToTitle(notice?: readonly MessageKey[]): void {
+    drop();
+    ui.showTitle(notice); // takes the award's notice away too
     onScreen('title');
   }
 
   function start(vehicle: VehicleId, shell: ShellId): void {
-    const sim = createSim({
+    open(createSim({
       playerVehicle: vehicle,
       playerShell: shell,
       seed: params.seed ?? Date.now() >>> 0,
       map: params.map,
       computerVehicle: params.enemy,
       difficulty: getDifficulty(),
-    });
+    }));
+  }
+
+  /** Puts a match on the screen, in place of the one before. */
+  function open(sim: Sim): void {
+    const { id: vehicle } = sim.state.player;
+    const pvp = sim.state.pvp === true;
     const created: Match = {
       sim,
+      pvp: pvp ? { counted: { add: {}, min: {} } } : null,
       announcer: createAnnouncer(
         (text) => ui.toast(text),
         (side) => sim.state[side].id,
@@ -215,7 +256,7 @@ export function startGame(
           ui.hitBanner(banner);
         },
       ),
-      tally: createTally({ vehicle, computerVehicle: sim.state.computer.id, mode: sim.state.difficulty }),
+      tally: createTally({ vehicle, computerVehicle: sim.state.computer.id, mode: pvp ? 'pvp' : sim.state.difficulty }),
       earned: [],
       notices: [],
       notice: null,
@@ -233,9 +274,59 @@ export function startGame(
     match = created;
     renderer.setView(viewMode(sim.state));
     renderer.loadMatch(sim.state);
-    ui.showHud();
+    ui.showHud(pvp);
+    ui.showMap(sim.state.map);
     onScreen('match');
     window.__raf = { sim, renderer, ui };
+  }
+
+  /** The host's choice for a match between two humans. */
+  const pickMatch = () => ({ seed: (params.seed ?? Math.random() * 2 ** 32) >>> 0, map: params.map });
+
+  const stage: Stage = {
+    play(sim: Lockstep) {
+      renderer.endScene();
+      renderer.clearFalling();
+      if (versus?.recorded) addCounts(forPvp({ add: { started: 1 }, min: {} }));
+      open(sim);
+    },
+    repaired() {
+      if (!match) return;
+      const { sim } = match;
+      // Nothing that was being shown belongs to the match as it is now.
+      match.held.length = match.later.length = 0;
+      match.aimKey = null;
+      match.phase = sim.state.phase;
+      match.resultIn = RESULT_DELAY;
+      renderer.endScene();
+      renderer.clearFalling();
+      renderer.loadMatch(sim.state);
+      updateHud(match);
+      ui.toast(t('pvp.repaired'));
+    },
+    decided: () => match !== null && match.sim.state.winner !== null,
+    title: backToTitle,
+    reconnect(notice) {
+      drop();
+      ui.showTwoPlayers(notice);
+    },
+  };
+
+  /** Opens the connection screen when the page was opened with an invitation link. A match goes first. */
+  function openInvitation(): void {
+    const code = takeInvitation(window.location, window.history);
+    if (code === null) return;
+    if (match || versus) ui.toast(t('pair.busy'));
+    else ui.showPairing('guest', code);
+  }
+
+  /** Counts a finished match against a human, and shows its result. */
+  function finishVersus(current: Match, counted: Delta, session: Versus): void {
+    const winner = current.sim.state.winner ?? 'computer';
+    const won = winner === 'player';
+    addTo(counted, tallied(current, [{ type: 'over', winner }]));
+    if (session.recorded) current.earned = addCounts(forPvp(counted));
+    session.showResult(won, session.recorded ? addResult('pvp', won) : loadRecord('pvp'), current.earned);
   }
 
   /** Screen-space stick to world space, relative to where the camera looks. */
@@ -263,6 +354,12 @@ export function startGame(
   function advance(current: Match, dt: number): SimEvent[] {
     const { sim } = current;
     const events: SimEvent[] = [];
+    if (current.pvp) { // it keeps its own time, and stops at a shot too
+      events.push(...sim.step(dt, drive()));
+      current.phase = sim.state.phase;
+      count(current, events);
+      return events;
+    }
     // A shot fired with the button since the last step waits to be told.
     const { turn, phase } = sim.state;
     const fired = turn === 'player' && phase !== current.phase && (phase === 'flight' || phase === 'over');
@@ -278,10 +375,19 @@ export function startGame(
     return events;
   }
 
+  function tallied(current: Match, events: SimEvent[]): Delta {
+    const { turnNumber, player } = current.sim.state;
+    return current.tally.count(events, { turnNumber, hp: player.hp, maxHp: player.maxHp });
+  }
+
   /** Adds these events, straight from the rules, to the counts behind the awards. */
   function count(current: Match, events: SimEvent[]): void {
-    const { turnNumber, player } = current.sim.state;
-    const earned = addCounts(current.tally.count(events, { turnNumber, hp: player.hp, maxHp: player.maxHp }));
+    if (current.pvp) {
+      // Nothing counts before the result, which the other device has to confirm.
+      addTo(current.pvp.counted, tallied(current, events.filter((e) => e.type !== 'over')));
+      return;
+    }
+    const earned = addCounts(tallied(current, events));
     for (const item of earned) {
       // Only the highest level of an award is told.
       for (const list of [current.earned, current.notices]) {
@@ -355,6 +461,7 @@ export function startGame(
     const cue = renderer.sceneAwaits();
     if (cue) current.held.push(...heldUntil(cue, events));
     if (cue === 'returned') current.held.push(...events.filter((e) => e.type === 'shieldDown'));
+    if (cue === 'burst') current.held.push(...heldUntil('split', events));
     const visible = events.filter((e) => !current.held.includes(e));
     report(current, visible);
     // A rooster shot down without a scene is heard at once; a filmed one, when it bursts.
@@ -372,9 +479,11 @@ export function startGame(
     announceAwards(current, real);
 
     if (state.winner === null || current.later.length > 0) return;
+    if (versus && !versus.confirmed()) return;
     current.resultIn -= dt;
     if (current.resultIn <= 0) {
       current.resultShown = true;
+      if (current.pvp && versus) return finishVersus(current, current.pvp.counted, versus); // the screen stays 'match'
       ui.showResult(state.winner, current.earned); // which lists what was not announced yet
       onScreen('result');
     }
@@ -390,15 +499,25 @@ export function startGame(
     const real = last === null ? 0 : (time - last) / 1000;
     last = time;
     if (match) tick(match, Math.min(real, MAX_DT), real);
+    versus?.frame(real, match?.hold.on === true);
   }
 
   // Time spent hidden does not count.
-  document.addEventListener('visibilitychange', () => (last = null));
+  document.addEventListener('visibilitychange', () => {
+    last = null;
+    versus?.away(document.hidden);
+  });
   window.addEventListener('resize', () => renderer.resize());
   window.addEventListener('orientationchange', () => renderer.resize());
 
-  if (params.vehicle) start(params.vehicle, params.shell ?? 'shell');
+  if (params.pvp === 'loopback') {
+    onScreen('match');
+    versus = runLoopback(ui, stage, { pickMatch });
+    versus.begin();
+  } else if (params.vehicle) start(params.vehicle, params.shell ?? 'shell');
   else ui.showTitle();
+  openInvitation();
+  window.addEventListener('hashchange', openInvitation); // a link opened in the page that is already there
   requestAnimationFrame(loop);
   return ui.toast;
 }

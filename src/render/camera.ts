@@ -244,6 +244,13 @@ export class CameraRig {
     this.standing = false;
   }
 
+  /** Keeps the close look at `side` for `seconds` more; false if the picture is not on it. */
+  dwell(side: Side, seconds: number): boolean {
+    if (!this.hitting || this.victim !== side || this.filming) return false;
+    this.hitLeft = Math.max(this.hitLeft, seconds);
+    return true;
+  }
+
   /** Runs the close look down. It gives way at once to the player's aiming, and to driving. */
   private tickHit(state: MatchState, dt: number): void {
     if (this.hitLeft === 0 || this.filming) return;

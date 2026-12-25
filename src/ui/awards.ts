@@ -1,7 +1,7 @@
 // The awards screen, the earned-award line and its pixel icons.
 import { loadCounts, type Earned } from '../awards/store';
 import {
-  AWARDS, awardName, awardNeed, levelOf, metalOf, valueOf,
+  AWARDS, awardName, awardNeed, levelOf, metalOf, pvpCounts, valueOf,
   type AwardDef, type Counts, type IconId, type Section,
 } from '../awards/table';
 import { t } from '../i18n';
@@ -79,7 +79,7 @@ function awardRow(award: AwardDef, counts: Counts, parent: Element): void {
   el('b', '', '', bar).setAttribute('style', `width: ${Math.round(Math.min(1, share) * 100)}%`);
 }
 
-const SECTIONS: readonly Section[] = ['modes', 'vehicles', 'shells', 'effects'];
+const SECTIONS: readonly Section[] = ['modes', 'vehicles', 'shells', 'effects', 'pvp'];
 
 /** Every award under its section; the mode awards one series after another. */
 export function renderAwards(root: HTMLElement): void {
@@ -87,6 +87,10 @@ export function renderAwards(root: HTMLElement): void {
   for (const section of SECTIONS) {
     const box = el('section', `raf-awards-${section}`, '', root);
     el('h3', '', t(`awards.${section}`), box);
+    if (section === 'pvp') {
+      const { started = 0 } = pvpCounts(counts);
+      el('p', '', t('awards.pvpStarted', { count: started }), box); // also those that had no result
+    }
     const rows = AWARDS.filter((a) => a.section === section);
     const groups = section === 'modes' ? DIFFICULTIES.map((mode) => rows.filter((a) => a.mode === mode)) : [rows];
     groups.forEach((group, i) => {

@@ -46,7 +46,8 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,png,svg,woff2}'],
+        // wasm: the QR reader of src/ui/decoder.ts, so that scanning works offline too.
+        globPatterns: ['**/*.{js,css,html,png,svg,woff2,wasm}'],
       },
     }),
   ],

@@ -6,7 +6,7 @@ import { DIFFICULTIES } from '../ui/difficulty';
 
 export type Counts = Readonly<Record<string, number>>;
 
-export type Section = 'modes' | 'vehicles' | 'shells' | 'effects';
+export type Section = 'modes' | 'vehicles' | 'shells' | 'effects' | 'pvp';
 
 export type IconId =
   | 'medal' | 'cross' | 'crown' | 'flag' | 'clock' | 'heart' | 'star' | 'vehicle' | 'shell' | 'lance'
@@ -69,12 +69,8 @@ function effect(id: string, icon: IconId, name: MessageKey, need: MessageKey, le
   return { id: `effect.${id}`, section: 'effects', icon, name, need, of: id, levels };
 }
 
-export const AWARDS: readonly AwardDef[] = [
-  ...DIFFICULTIES.flatMap(modeRows),
-  {
-    id: 'mode.hell.first', section: 'modes', mode: 'hell', icon: 'star',
-    name: 'award.hellFirst', need: 'award.need.hellFirst', of: 'wins.hell', levels: [1],
-  },
+/** What is counted alike in every match, whoever the opponent is. */
+const COMMON: readonly AwardDef[] = [
   ...VEHICLE_IDS.map((id): AwardDef => ({
     id: `use.vehicle.${id}`, section: 'vehicles', icon: 'vehicle', name: 'award.useVehicle',
     need: 'award.need.useVehicle', params: () => ({ name: t(`vehicle.${id}.name`) }),
@@ -107,6 +103,39 @@ export const AWARDS: readonly AwardDef[] = [
   effect('damage', 'burst', 'award.damage', 'award.need.damage', [1000, 20000, 100000, 500000]),
 ];
 
+/** Set before the key of every counter of the matches between two humans, which count for nothing else. */
+export const PVP = 'pvp.';
+
+/** The counts of the matches between two humans, under the plain keys. */
+export const pvpCounts = (counts: Counts): Counts => Object.fromEntries(
+  Object.entries(counts).flatMap(([key, n]) => (key.startsWith(PVP) ? [[key.slice(PVP.length), n]] : [])),
+);
+
+/** The same award for the matches between two humans. */
+function versus(award: AwardDef): AwardDef {
+  const { id, of } = award;
+  return {
+    ...award, id: PVP + id, section: 'pvp',
+    of: typeof of === 'string' ? PVP + of : (counts) => of(pvpCounts(counts)),
+  };
+}
+
+const RESULTS: readonly AwardDef[] = [
+  { id: 'wins', section: 'pvp', icon: 'medal', name: 'award.pvpWins', need: 'award.need.pvpWins', of: 'wins', levels: [1, 10, 30, 100] },
+  { id: 'losses', section: 'pvp', icon: 'heart', name: 'award.pvpLosses', need: 'award.need.pvpLosses', of: 'losses', levels: [1, 10, 30, 100] },
+  { id: 'matches', section: 'pvp', icon: 'flag', name: 'award.pvpMatches', need: 'award.need.pvpMatches', of: 'matches', levels: [1, 20, 60, 200] },
+];
+
+export const AWARDS: readonly AwardDef[] = [
+  ...DIFFICULTIES.flatMap(modeRows),
+  {
+    id: 'mode.hell.first', section: 'modes', mode: 'hell', icon: 'star',
+    name: 'award.hellFirst', need: 'award.need.hellFirst', of: 'wins.hell', levels: [1],
+  },
+  ...COMMON,
+  ...[...RESULTS, ...COMMON].map(versus),
+];
+
 /** What has been counted towards this award, in whole numbers. */
 export function valueOf(award: AwardDef, counts: Counts): number {
   const value = typeof award.of === 'string' ? counts[award.of] ?? 0 : award.of(counts);
@@ -122,6 +151,9 @@ export function levelOf(award: AwardDef, counts: Counts): number {
 /** The metal it is shown in: an award with a single level is of the highest. */
 export const metalOf = (award: AwardDef, level: number): number => (level > 0 && award.levels.length === 1 ? 4 : level);
 
-export const awardName = (award: AwardDef): string => t(award.name, award.params?.());
+export function awardName(award: AwardDef): string {
+  const name = t(award.name, award.params?.());
+  return award.section === 'pvp' ? t('award.pvp', { name }) : name;
+}
 
 export const awardNeed = (award: AwardDef, goal: number): string => t(award.need, { ...award.params?.(), goal });

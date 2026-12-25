@@ -1,5 +1,6 @@
 import type { PartBox, Vec3, VehicleState } from '../contract';
 import { VEHICLES } from './data';
+import * as trig from './trig';
 
 export type HitRole = Exclude<PartBox['role'], 'deco'>;
 
@@ -22,13 +23,13 @@ export function hitPart(v: VehicleState, p: Vec3): PartHit | null {
 
   const def = VEHICLES[v.id];
   const spin = (yaw: number): [number, number, number] => [
-    dx * Math.cos(yaw) - dz * Math.sin(yaw), dy, dx * Math.sin(yaw) + dz * Math.cos(yaw),
+    dx * trig.cos(yaw) - dz * trig.sin(yaw), dy, dx * trig.sin(yaw) + dz * trig.cos(yaw),
   ];
   const hull = spin(v.heading);
   const turret = spin(v.yaw);
   const rise = dy - def.pivot[1];
-  const sin = Math.sin(v.pitch);
-  const cos = Math.cos(v.pitch);
+  const sin = trig.sin(v.pitch);
+  const cos = trig.cos(v.pitch);
   const barrel: [number, number, number] = [
     turret[0], def.pivot[1] + rise * cos - turret[2] * sin, rise * sin + turret[2] * cos,
   ];
@@ -46,9 +47,9 @@ export function hitPart(v: VehicleState, p: Vec3): PartHit | null {
 
 /** Distance from a point to the vehicle's hull, taken as an upright cylinder of its driving radius. */
 export function distanceToHull(v: VehicleState, p: Vec3): number {
-  const flat = Math.max(0, Math.hypot(p.x - v.x, p.z - v.z) - VEHICLES[v.id].radius);
+  const flat = Math.max(0, trig.hypot(p.x - v.x, p.z - v.z) - VEHICLES[v.id].radius);
   const vertical = Math.max(v.y - p.y, 0, p.y - v.y - VEHICLE_HEIGHT);
-  return Math.hypot(flat, vertical);
+  return trig.hypot(flat, vertical);
 }
 
 /** World position of the centre of a part. */
@@ -56,12 +57,12 @@ export function partCentre(v: VehicleState, part: PartBox): Vec3 {
   let [x, y, z] = part.center;
   if (part.attach === 'barrel') {
     const rise = y - VEHICLES[v.id].pivot[1];
-    y += rise * (Math.cos(v.pitch) - 1) + z * Math.sin(v.pitch);
-    z = z * Math.cos(v.pitch) - rise * Math.sin(v.pitch);
+    y += rise * (trig.cos(v.pitch) - 1) + z * trig.sin(v.pitch);
+    z = z * trig.cos(v.pitch) - rise * trig.sin(v.pitch);
   }
   const yaw = part.attach === 'hull' ? v.heading : v.yaw;
   return {
-    x: v.x + x * Math.cos(yaw) + z * Math.sin(yaw), y: v.y + y, z: v.z - x * Math.sin(yaw) + z * Math.cos(yaw),
+    x: v.x + x * trig.cos(yaw) + z * trig.sin(yaw), y: v.y + y, z: v.z - x * trig.sin(yaw) + z * trig.cos(yaw),
   };
 }
 

@@ -1,6 +1,7 @@
-// Optional URL parameters for testing: vehicle, shell, map, enemy, seed, difficulty.
+// Optional URL parameters for testing: vehicle, shell, map, enemy, seed, difficulty, pvp.
 import type { Difficulty, MapId, ShellId, VehicleId } from '../contract';
 import { SHELLS, VEHICLES } from '../sim';
+import { MAPS } from '../sim/maps';
 import { asDifficulty } from '../ui/difficulty';
 
 export interface TestParams {
@@ -12,12 +13,9 @@ export interface TestParams {
   seed?: number;
   /** Goes before the stored choice, and is not stored. */
   difficulty?: Difficulty;
+  /** 'loopback': both sides of a two-player session in this page. Goes before `vehicle`. */
+  pvp?: 'loopback';
 }
-
-const MAPS: Record<MapId, true> = {
-  city: true, downtown: true, battlefield: true, railway: true, highway: true,
-  forest: true, warehouse: true, river: true, beach: true,
-};
 
 /** Unknown or missing values are left out. */
 export function readParams(search: string): TestParams {
@@ -38,5 +36,6 @@ export function readParams(search: string): TestParams {
     enemy: vehicle('enemy'),
     seed: Number.isFinite(seed) ? seed : undefined,
     difficulty: asDifficulty(query.get('difficulty')),
+    pvp: pick('pvp', { loopback: true }),
   };
 }

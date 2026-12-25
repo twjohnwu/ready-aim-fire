@@ -1,12 +1,18 @@
 // What one match adds to the counts, read from the rules' events in the order they were emitted.
 // Only the player's own actions and results count.
-import type { Difficulty, Side, SimEvent, VehicleId } from '../contract';
+import type { Side, SimEvent, VehicleId } from '../contract';
 import { VEHICLES } from '../sim/data';
+import type { RecordId } from '../ui/record';
 
 export interface Delta {
   add: Record<string, number>;
   /** Records where the smaller value wins. */
   min: Record<string, number>;
+}
+
+/** Adds what is summed up in `delta` to `total`; for the matches whose counts wait for the result. */
+export function addTo(total: Delta, delta: Delta): void {
+  for (const [key, n] of Object.entries(delta.add)) total.add[key] = (total.add[key] ?? 0) + n;
 }
 
 /** What of the state, after the step that returned the events, a finished match is judged by. */
@@ -19,7 +25,8 @@ export interface MatchFacts {
 export interface TallyConfig {
   vehicle: VehicleId;
   computerVehicle: VehicleId;
-  mode: Difficulty;
+  /** 'pvp' is a match between two humans: its result has counters of its own. */
+  mode: RecordId;
 }
 
 export interface Tally {
@@ -93,8 +100,13 @@ export function createTally({ vehicle, computerVehicle, mode }: TallyConfig): Ta
             break;
           }
           case 'over':
-            add(`matches.${mode}`);
             for (const id of driven) add(`vehicle.${id}`);
+            if (mode === 'pvp') {
+              add('matches');
+              add(e.winner === 'player' ? 'wins' : 'losses');
+              break;
+            }
+            add(`matches.${mode}`);
             if (e.winner !== 'player') break;
             add(`wins.${mode}`);
             add(`won.${mode}.${vehicle}`);

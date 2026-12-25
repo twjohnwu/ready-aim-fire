@@ -2,7 +2,8 @@
 // Every choice comes from the noise in Land, which is seeded by the map, so a match always looks the same.
 // Nothing taller than a fence stands within CLEAR blocks of the border: the camera behind a gun at the
 // edge of the map is there.
-import { Block, MAP_D, MAP_W, type MapId } from '../contract';
+import { Block, MAP_D, MAP_W } from '../contract';
+import type { FirstMaps } from '../sim/maps';
 import { OPEN_GROUND } from '../sim/terrain';
 import { outBy } from './beyond';
 import { type Skin, skin, waves } from './skins';
@@ -31,7 +32,7 @@ export interface Kit extends Land {
   stops(x0: number, x1: number, z0: number, z1: number, top: number, kind: Block): void;
 }
 
-interface Outskirts {
+export interface Outskirts {
   /** The ground at a point `d` blocks past the border; `edge` is the map's own ground next to it. */
   land(x: number, z: number, d: number, edge: Spot, noise: Land): Spot;
   dress(kit: Kit): void;
@@ -40,19 +41,19 @@ interface Outskirts {
 /** Nothing tall stands closer to the border than this. */
 export const CLEAR = 16;
 /** Scenery ends here: from the border the fog has swallowed it. */
-const FAR = 100;
+export const FAR = 100;
 const FAR_LOW = 64;
 /** Beyond this distance the ground is level. */
 const LEVEL = 160;
-const G = OPEN_GROUND;
+export const G = OPEN_GROUND;
 
-const mod = (v: number, n: number) => ((v % n) + n) % n;
+export const mod = (v: number, n: number) => ((v % n) + n) % n;
 /** 0 up to `from`, 1 from `to` on. */
-const ramp = (v: number, from: number, to: number) => Math.max(0, Math.min(1, (v - from) / (to - from)));
-const quarter = (v: number) => Math.round(v * 4) / 4;
+export const ramp = (v: number, from: number, to: number) => Math.max(0, Math.min(1, (v - from) / (to - from)));
+export const quarter = (v: number) => Math.round(v * 4) / 4;
 
 /** Rise of open country: low hills, and a higher ridge far off. */
-function hills(x: number, z: number, d: number, noise: Land, amount: number, from = CLEAR): number {
+export function hills(x: number, z: number, d: number, noise: Land, amount: number, from = CLEAR): number {
   if (d <= from || d > LEVEL) return 0;
   const low = ramp(d, from, from + 24) * waves(x, z, 18, 200 + noise.seed) * amount;
   const ridge = ramp(d, 48, 90) * ramp(waves(x, z, 44, 201 + noise.seed), 0.35, 0.9) * 9;
@@ -64,7 +65,7 @@ function hills(x: number, z: number, d: number, noise: Land, amount: number, fro
 // ---------- scenery shared by the maps ----------
 
 /** Calls `make` at a random place of every `step` by `step` square between two distances from the border. */
-function scatter(
+export function scatter(
   kit: Kit, step: number, from: number, to: number, salt: number,
   make: (x: number, z: number, d: number, r: number) => void,
 ): void {
@@ -79,13 +80,13 @@ function scatter(
   }
 }
 
-const LEAVES = [[0x3c7c34, 0x4f9440], [0x5a8f34, 0x73a844], [0x2c6a42, 0x3a7f4e], [0x2f7040, 0x46884a]]
+export const LEAVES = [[0x3c7c34, 0x4f9440], [0x5a8f34, 0x73a844], [0x2c6a42, 0x3a7f4e], [0x2f7040, 0x46884a]]
   .map((set) => set.map((c) => skin(c, 2)));
 const LEAF_TILE = skin(0xf0f0f0, 0, Tile.Leaf);
-const BARK = skin(0x6a4628, 2);
+export const BARK = skin(0x6a4628, 2);
 
 /** A tree in steps like those on the map; plainer the farther off it is. */
-function tree(kit: Kit, x: number, z: number, d: number, r: number): void {
+export function tree(kit: Kit, x: number, z: number, d: number, r: number): void {
   const y = kit.ground(x, z);
   const conical = r * 7 % 1 < 0.45;
   const tall = quarter(4 + (r * 31 % 1) * 3.5 + (d > 40 ? 1 : 0));
@@ -106,14 +107,14 @@ function tree(kit: Kit, x: number, z: number, d: number, r: number): void {
   kit.stops(x - wide, x + wide, z - wide, z + wide, y + tall, Block.Leaf);
 }
 
-function trees(kit: Kit, step: number, share: number, salt: number, fits: (x: number, z: number) => boolean = () => true): void {
+export function trees(kit: Kit, step: number, share: number, salt: number, fits: (x: number, z: number) => boolean = () => true): void {
   scatter(kit, kit.fine ? step : step * 2, CLEAR + 3, FAR, salt, (x, z, d, r) => {
     if (r < share && fits(x, z)) tree(kit, x, z, d, r / share);
   });
 }
 
 /** Knee-high growth and stones in the strip along the border that is kept open. */
-function undergrowth(kit: Kit, step: number, looks: Skin[], salt: number): void {
+export function undergrowth(kit: Kit, step: number, looks: Skin[], salt: number): void {
   if (!kit.fine) return;
   scatter(kit, step, 2, CLEAR + 6, salt, (x, z, _d, r) => {
     const y = kit.ground(x, z);
@@ -132,11 +133,13 @@ const HUT = skin(0x9a7564, 1);
 const TANK = skin(0xa0744a, 3);
 
 /** A plain house block or tower with painted windows; `style` as in FACADES. */
-function building(
-  kit: Kit, x0: number, x1: number, z0: number, z1: number, storeys: number, style: number, r: number,
+export function building(
+  kit: Kit, x0: number, x1: number, z0: number, z1: number, storeys: number, style: number, r: number, walls: readonly number[] = [],
 ): void {
   const [tile, tones, kind] = FACADES[style];
-  const wall = skin(tones[Math.floor(r * 3)], 0, tile);
+  // Own colours go on a pale facade.
+  const wall = walls.length === 0 ? skin(tones[Math.floor(r * 3)], 0, tile)
+    : skin(walls[Math.floor(r * walls.length)], 0, style === 0 ? Tile.Deco : tile);
   const top = G + storeys;
   // A tall tower is drawn in near its top.
   const step = kit.fine && style === 1 && storeys > 8 && x1 - x0 > 4 && z1 - z0 > 4;
@@ -147,16 +150,16 @@ function building(
   kit.stops(x0, x1, z0, z1, top, kind);
   if (!kit.fine || r * 5 % 1 < 0.5 || x1 - x0 < 4 || z1 - z0 < 4) return;
   const [x, z] = [Math.floor(x0 + 1.5), Math.floor(z0 + 1.5)];
-  if (style === 0) kit.box(x, x + 1, top, top + 1.75, z, z + 1, TANK);
+  if (style === 0 && walls.length === 0) kit.box(x, x + 1, top, top + 1.75, z, z + 1, TANK);
   else kit.box(x, x + 1.5, top, top + 1, z, z + 1, HUT);
 }
 
 const PAINT = [0xb93a32, 0x2c5a94, 0xd8d8d2, 0x3a3d42, 0xc98a2c, 0x2f6f52];
-const TYRE = skin(0x1f2226, 0);
-const GLASS = skin(0x39475a, 0);
+export const TYRE = skin(0x1f2226, 0);
+export const GLASS = skin(0x39475a, 0);
 
 /** A parked car or, with `load`, a truck, along x or along z. */
-function car(kit: Kit, x: number, z: number, alongX: boolean, r: number, load = false): void {
+export function car(kit: Kit, x: number, z: number, alongX: boolean, r: number, load = false): void {
   const y = kit.ground(x, z);
   const paint = skin(PAINT[Math.floor(r * PAINT.length)], 0);
   const part = (a0: number, a1: number, y0: number, y1: number, half: number, side: Skin, roof = side) => {
@@ -174,9 +177,9 @@ function car(kit: Kit, x: number, z: number, alongX: boolean, r: number, load = 
   part(-0.75, 0.5, 0.625, 1, 0.4375, GLASS, paint);
 }
 
-const POLE = skin(0x4a4038, 1);
-const STEEL = skin(0x8f979f, 1);
-const CONCRETE = skin(0xb5b3aa, 1);
+export const POLE = skin(0x4a4038, 1);
+export const STEEL = skin(0x8f979f, 1);
+export const CONCRETE = skin(0xb5b3aa, 1);
 
 function lamp(kit: Kit, x: number, z: number, towardX: number): void {
   const y = kit.ground(x, z);
@@ -185,7 +188,7 @@ function lamp(kit: Kit, x: number, z: number, towardX: number): void {
 }
 
 /** A long shed with a stepped roof. */
-function shed(kit: Kit, x0: number, x1: number, z0: number, z1: number, walls: number, wall: Skin, roof: Skin): void {
+export function shed(kit: Kit, x0: number, x1: number, z0: number, z1: number, walls: number, wall: Skin, roof: Skin): void {
   const y = kit.ground((x0 + x1) / 2, (z0 + z1) / 2);
   kit.box(x0, x1, y - 1, y + walls, z0, z1, wall, roof);
   const alongX = x1 - x0 > z1 - z0;
@@ -215,8 +218,8 @@ function containers(kit: Kit, x: number, z: number, high: number, alongX: boolea
 // ---------- the towns ----------
 
 /** Side of a block of houses with the street beside it, and of the block alone. */
-const BLOCK = 16;
-const LOT = 12;
+export const BLOCK = 16;
+export const LOT = 12;
 
 /** Position within the pattern of blocks and streets along one axis; it starts at the edge of the open strip. */
 function inBlock(v: number, size: number): number {
@@ -226,7 +229,7 @@ function inBlock(v: number, size: number): number {
 }
 
 /** Streets of the open strip run on from those of the map; around it goes a ring road, then come the blocks. */
-function town(streets: (x: number) => boolean): Outskirts['land'] {
+export function town(streets: (x: number) => boolean): Outskirts['land'] {
   return (x, z, d, edge) => {
     if (d < 1) return edge;
     if (d >= CLEAR) {
@@ -240,7 +243,14 @@ function town(streets: (x: number) => boolean): Outskirts['land'] {
   };
 }
 
-function townhouses(kit: Kit, low: number, high: number, styles: number[]): void {
+/** What a town differs in from New York: wall colours, and where nothing may be built. */
+export interface TownLook {
+  walls?: readonly number[];
+  /** Whether houses, or cars on the ring road, may stand on this area. */
+  free?(x0: number, x1: number, z0: number, z1: number): boolean;
+}
+
+export function townhouses(kit: Kit, low: number, high: number, styles: number[], look: TownLook = {}): void {
   const reach = kit.fine ? FAR : FAR_LOW;
   // The lower corner of every block, outwards from the open strip on both sides.
   const corners = (size: number) => {
@@ -256,6 +266,7 @@ function townhouses(kit: Kit, low: number, high: number, styles: number[]): void
       // The last block beside the open strip may be cut short by the ring of streets.
       const x1 = x0 < MAP_W + CLEAR ? Math.min(x0 + LOT, MAP_W + CLEAR) : x0 + LOT;
       const z1 = z0 < MAP_D + CLEAR ? Math.min(z0 + LOT, MAP_D + CLEAR) : z0 + LOT;
+      if (look.free && !look.free(x0, x1, z0, z1)) continue;
       if (r < 0.1 && kit.fine) {
         for (let n = 0; n < 4; n++) {
           tree(kit, x0 + 3 + (n & 1) * 5, Math.min(z1 - 2, z0 + 3 + (n >> 1) * 5), outBy(x0, z0), kit.chance(x0 + n, z0, 2));
@@ -273,27 +284,29 @@ function townhouses(kit: Kit, low: number, high: number, styles: number[]): void
         const storeys = low + Math.floor(kit.chance(x0, z0 + n, 4) ** 1.6 * (high - low + 1));
         building(
           kit, bx0 + 1, bx1 - (across || n + 1 === parts ? 1 : inset), bz0 + 1, bz1 - (across && n + 1 < parts ? inset : 1),
-          storeys, styles[Math.floor(q * styles.length)], kit.chance(x0 + n, z0 + n, 5),
+          storeys, styles[Math.floor(q * styles.length)], kit.chance(x0 + n, z0 + n, 5), look.walls,
         );
       }
     }
   }
 }
 
-const DASH = skin(0xd9c65a, 0);
+export const DASH = skin(0xd9c65a, 0);
 
 /** Lane dashes, lamps and parked cars of the ring road, and shrubs on the grass. */
-function ringRoad(kit: Kit): void {
+export function ringRoad(kit: Kit, { free = () => true }: TownLook = {}): void {
   const [near, middle, far] = [CLEAR - 3.25, CLEAR - 2, CLEAR - 0.75];
   if (!kit.fine) return;
   for (const [size, other, alongX] of [[MAP_W, MAP_D, true], [MAP_D, MAP_W, false]] as const) {
     for (const outer of [-middle, other + middle]) {
       const out = outer < 0 ? -1 : 1;
       for (let a = -CLEAR + 4; a < size + CLEAR - 4; a += 2) {
+        if (!(alongX ? free(a, a + 1, outer, outer) : free(outer, outer, a, a + 1))) continue;
         if (alongX) kit.flat(a, a + 1.25, G + 0.0625, outer - 0.125, outer + 0.125, DASH);
         else kit.flat(outer - 0.125, outer + 0.125, G + 0.0625, a, a + 1.25, DASH);
       }
       for (let a = -8; a < size + 8; a += 8) {
+        if (!(alongX ? free(a - 3, a + 3, outer, outer) : free(outer, outer, a - 3, a + 5))) continue;
         const r = kit.chance(a, outer, 6);
         const lane = outer + out * (r < 0.25 ? near - middle : far - middle);
         if (r < 0.5) car(kit, alongX ? a : lane, alongX ? lane : a, alongX, r * 2, r > 0.42);
@@ -302,27 +315,9 @@ function ringRoad(kit: Kit): void {
     }
   }
   scatter(kit, 6, 2, CLEAR - 6, 7, (x, z, _d, r) => {
-    if (r < 0.5 && (x < 0 || x >= MAP_W)) kit.box(x - 0.5, x + 0.5, G, G + 0.75, z - 0.5, z + 0.5, LEAVES[0][r < 0.25 ? 0 : 1]);
+    if (r < 0.5 && (x < 0 || x >= MAP_W) && free(x, x, z, z)) kit.box(x - 0.5, x + 0.5, G, G + 0.75, z - 0.5, z + 0.5, LEAVES[0][r < 0.25 ? 0 : 1]);
   });
 }
-
-const CITY_STREETS = new Set([16, 17, 22, 23, 28, 29, 34, 35, 40, 41, 46, 47]);
-const city: Outskirts = {
-  land: town((x) => CITY_STREETS.has(Math.floor(x))),
-  dress(kit) {
-    townhouses(kit, 4, 9, [0, 0, 1]);
-    ringRoad(kit);
-  },
-};
-
-const DOWNTOWN_STREETS = new Set([16, 25, 26, 27, 36, 37, 38, 47]);
-const downtown: Outskirts = {
-  land: town((x) => DOWNTOWN_STREETS.has(Math.floor(x))),
-  dress(kit) {
-    townhouses(kit, 8, 20, [1, 2]);
-    ringRoad(kit);
-  },
-};
 
 // ---------- open country ----------
 
@@ -386,8 +381,8 @@ const battlefield: Outskirts = {
   },
 };
 
-const SHRUBS = [LEAVES[0][0], LEAVES[1][1], LEAVES[3][1], skin(0x8b8f94, 2)];
-const SHEET = skin(0x8fa0b2, 1);
+export const SHRUBS = [LEAVES[0][0], LEAVES[1][1], LEAVES[3][1], skin(0x8b8f94, 2)];
+export const SHEET = skin(0x8fa0b2, 1);
 const SHEET_TILE = skin(0xffffff, 0, Tile.Metal);
 const RUST = skin(0x8a5a40, 1);
 const SLEEPER = skin(0x5f442d, 2);
@@ -438,7 +433,7 @@ const railway: Outskirts = {
   },
 };
 
-const RAILING = skin(0xc9ccd0, 0);
+export const RAILING = skin(0xc9ccd0, 0);
 const SIGN = skin(0x2f6f52, 0);
 const BOARD = [0xb93a32, 0x2c5a94, 0xe0b64a];
 const [DECK0, DECK1] = [15, 25];
@@ -543,7 +538,7 @@ const warehouse: Outskirts = {
   },
 };
 
-const PLANKS = skin(0xa57443, 2);
+export const PLANKS = skin(0xa57443, 2);
 const PILE = skin(0x5f4329, 3);
 const PLASTER = skin(0xe4dcc8, 1);
 const THATCH = skin(0x9a4a36, 2);
@@ -578,14 +573,14 @@ const river: Outskirts = {
   },
 };
 
-const SAIL = skin(0xf4f1e4, 0);
+export const SAIL = skin(0xf4f1e4, 0);
 const HULL = skin(0x6b3a26, 1);
 const PALM = skin(0x4f9440, 2);
 const HUTS = [0x3d86cc, 0xe0b64a, 0xd8534a, 0xf4f1e4];
 /** Middle of the island, and its size. */
 const ISLET = { x: 14, z: MAP_D + 58, reach: 11 };
 
-function palm(kit: Kit, x: number, z: number, r: number): void {
+export function palm(kit: Kit, x: number, z: number, r: number): void {
   const y = kit.ground(x, z);
   const tall = quarter(4 + r * 2);
   kit.box(x - 0.125, x + 0.125, y, y + tall, z - 0.125, z + 0.125, BARK);
@@ -639,6 +634,7 @@ const beach: Outskirts = {
   },
 };
 
-export const OUTSKIRTS: Record<MapId, Outskirts> = {
-  city, downtown, battlefield, railway, highway, forest, warehouse, river, beach,
+/** Of the first nine maps but New York's two; the others have theirs in themes/. */
+export const OUTSKIRTS: Record<Exclude<FirstMaps, 'city' | 'downtown'>, Outskirts> = {
+  battlefield, railway, highway, forest, warehouse, river, beach,
 };

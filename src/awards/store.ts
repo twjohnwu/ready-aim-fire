@@ -2,7 +2,7 @@
 import { DIFFICULTIES } from '../ui/difficulty';
 import { loadRecord } from '../ui/record';
 import type { Delta } from './tally';
-import { AWARDS, levelOf, type Counts } from './table';
+import { AWARDS, levelOf, PVP, type Counts } from './table';
 
 const KEY = 'raf-awards';
 const VERSION = 1;
@@ -76,6 +76,14 @@ export function addCounts({ add, min }: Delta): Earned[] {
     const level = levelOf(award, counts);
     return level > levelOf(award, before) ? [{ id: award.id, level }] : [];
   });
+}
+
+/** The same amounts for the counters of the matches between two humans. */
+export function forPvp({ add, min }: Delta): Delta {
+  const renamed = (counts: Record<string, number>) => (
+    Object.fromEntries(Object.entries(counts).map(([key, n]) => [PVP + key, n]))
+  );
+  return { add: renamed(add), min: renamed(min) };
 }
 
 /** An empty store rather than none, so the win records do not fill it again. */

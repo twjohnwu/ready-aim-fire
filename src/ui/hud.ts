@@ -77,7 +77,7 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
   function fighter(side: 'player' | 'computer') {
     const box = el('div', `raf-fighter raf-${side}`, '', root);
     const title = el('div', 'raf-fighter-title', '', box);
-    translated(el('span', '', '', title), side === 'player' ? 'hud.player' : 'hud.computer');
+    const setWho = textOf(el('span', '', '', title));
     const tag = el('small', '', '', title); // the computer's mode; empty for the player
     const main = el('strong', '', '', title);
     const second = el('small', '', '', box);
@@ -96,7 +96,8 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
     return {
       box,
       tag,
-      update(state: HudView['player']) {
+      update(state: HudView['player'], pvp = false) {
+        setWho(t(side === 'player' ? (pvp ? 'hud.you' : 'hud.player') : (pvp ? 'hud.opponent' : 'hud.computer')));
         const name = t(`vehicle.${state.id}.name`);
         const english = VEHICLES[state.id].nameEn;
         setName(name);
@@ -114,7 +115,7 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
   const player = fighter('player');
   const computer = fighter('computer');
   const setMode = textOf(computer.tag);
-  const setModeStyle = onChange<Difficulty>((id) => (computer.tag.className = `raf-mode-tag raf-${id}`));
+  const setModeStyle = onChange<Difficulty | 'pvp'>((id) => (computer.tag.className = `raf-mode-tag raf-${id}`));
   const showComputerBroken = shownOf(
     translated(el('span', 'raf-broken', '', computer.box), 'hud.broken'),
   );
@@ -272,10 +273,10 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
   function update(next: HudView): void {
     view = next;
     const me = next.player;
-    player.update(me);
-    computer.update(next.computer);
-    setMode(t(`difficulty.${next.difficulty}`));
-    setModeStyle(next.difficulty);
+    player.update(me, next.pvp);
+    computer.update(next.computer, next.pvp);
+    setMode(next.pvp ? t('hud.pvp') : t(`difficulty.${next.difficulty}`));
+    setModeStyle(next.pvp ? 'pvp' : next.difficulty);
 
     const energy = Math.max(0, Math.min(100, Math.floor(me.energy)));
     setEnergyWidth(energy);
@@ -289,7 +290,8 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
     if (me.burnStacks > 0) setBurn(t('hud.burn', { stacks: me.burnStacks }));
 
     const dodge = next.turn === 'computer' && next.phase === 'flight' && next.canDrive;
-    const owner = t(next.turn === 'player' ? 'hud.yourTurn' : 'hud.computerTurn');
+    const theirs = next.pvp ? 'hud.opponentTurn' : 'hud.computerTurn';
+    const owner = t(next.turn === 'player' ? 'hud.yourTurn' : theirs);
     setUrgent(dodge);
     const phase = t(`phase.${next.phase}`);
     setBanner(

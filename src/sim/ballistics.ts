@@ -3,15 +3,16 @@ import type { Terrain, Vec3, VehicleState } from '../contract';
 import { VEHICLES } from './data';
 import { hitPart } from './hit';
 import { isSolid } from './terrain';
+import * as trig from './trig';
 
 export const MAX_STEP = 0.15; // blocks between collision checks
 export const BEAM_RANGE = 50;
 
 export function direction(yaw: number, pitch: number): Vec3 {
   return {
-    x: Math.sin(yaw) * Math.cos(pitch),
-    y: Math.sin(pitch),
-    z: Math.cos(yaw) * Math.cos(pitch),
+    x: trig.sin(yaw) * trig.cos(pitch),
+    y: trig.sin(pitch),
+    z: trig.cos(yaw) * trig.cos(pitch),
   };
 }
 
@@ -64,7 +65,7 @@ export function traceShot(
   let time = 0;
   let pos = from;
   while (time < maxTime) {
-    const speed = Math.hypot(vel.x, vel.y - GRAVITY * time, vel.z);
+    const speed = trig.hypot(vel.x, vel.y - GRAVITY * time, vel.z);
     time = Math.min(maxTime, time + MAX_STEP / Math.max(1, speed + 1));
     pos = flightAt(from, vel, time);
     const hit = touching(pos, terrain, target);
@@ -90,7 +91,7 @@ export function traceBeam(from: Vec3, dir: Vec3, terrain: Terrain, target: Vehic
 /** Pitch that sends a shot from the vehicle's gun through the target point; 45 degrees when out of range. */
 export function solvePitch(v: VehicleState, target: Vec3, high: boolean): number {
   const def = VEHICLES[v.id];
-  const reach = Math.hypot(target.x - v.x, target.z - v.z);
+  const reach = trig.hypot(target.x - v.x, target.z - v.z);
   const drop = target.y - (v.y + def.pivot[1]);
   const v2 = MUZZLE_SPEED * MUZZLE_SPEED;
   // Close up, a small turn of the flat barrel swings the line to the target by more than itself;
@@ -99,11 +100,11 @@ export function solvePitch(v: VehicleState, target: Vec3, high: boolean): number
   let pitch = high ? 1.2 : 0.2;
   // The muzzle moves with the pitch, so solve for a fixed muzzle and repeat.
   for (let i = 0; i < 12; i++) {
-    const d = Math.max(0.1, reach - def.muzzleLen * Math.cos(pitch));
-    const h = drop - def.muzzleLen * Math.sin(pitch);
+    const d = Math.max(0.1, reach - def.muzzleLen * trig.cos(pitch));
+    const h = drop - def.muzzleLen * trig.sin(pitch);
     const root = v2 * v2 - GRAVITY * (GRAVITY * d * d + 2 * h * v2);
     if (root < 0) return Math.PI / 4;
-    pitch += (Math.atan((v2 + (high ? 1 : -1) * Math.sqrt(root)) / (GRAVITY * d)) - pitch) * step;
+    pitch += (trig.atan((v2 + (high ? 1 : -1) * Math.sqrt(root)) / (GRAVITY * d)) - pitch) * step;
   }
   return pitch;
 }

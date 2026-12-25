@@ -23,7 +23,8 @@ export type VehicleId =
 export type ShellId = 'lance' | 'boulder' | 'rooster' | 'shell' | 'beam' | 'bomb1910' | 'molotov';
 export type MapId =
   | 'city' | 'downtown' | 'battlefield' | 'railway' | 'highway'
-  | 'forest' | 'warehouse' | 'river' | 'beach';
+  | 'forest' | 'warehouse' | 'river' | 'beach'
+  | 'farm' | 'airport' | 'taipei' | 'tokyo' | 'london' | 'paris' | 'dubai' | 'shanghai' | 'hongkong';
 /** move: turn owner drives. aim: turn owner aims. flight: shot in the air, the DEFENDER may drive. */
 export type Phase = 'move' | 'aim' | 'flight' | 'over';
 /** How well the computer plays. It changes the computer's decisions only, never the rules. */
@@ -139,6 +140,10 @@ export interface MatchState {
   /** Own turns, the current one included, on which a side cannot fire the beam; 0 = ready. */
   beamCooldown: Record<Side, number>;
   difficulty: Difficulty;
+  /** Two humans play: 'computer' is the second one, and no difficulty applies. */
+  pvp?: boolean;
+  /** The swaps the second human has left; only in a match between two humans. */
+  computerChangesLeft?: number;
 }
 
 export type DamageCause = 'direct' | 'blast' | 'burn' | 'reflect' | 'kill';
@@ -173,6 +178,8 @@ export interface MatchConfig {
   map?: MapId; // random when omitted
   computerVehicle?: VehicleId; // random when omitted (20% tiger2, 10% each other)
   difficulty?: Difficulty; // easy when omitted
+  /** Set for a match between two humans: the first shell of the second one, on the 'computer' side. */
+  pvp?: { computerShell: ShellId };
 }
 
 /** World-space drive input for the human player; length is clamped to 1. */
@@ -252,6 +259,8 @@ export interface HudView {
   /** The player may only pass, not fire: the equipped shell is cooling down. */
   canPass: boolean;
   difficulty: Difficulty;
+  /** The opponent is a human, so it has no difficulty. */
+  pvp?: boolean;
 }
 
 export interface UiHandlers {

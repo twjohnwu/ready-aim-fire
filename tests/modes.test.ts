@@ -29,7 +29,7 @@ const overlay = async () => {
       return {
         showTitle: menus.showTitle, showResult: (winner: Side) => menus.showResult(winner),
         showHud: hud.show, updateHud: hud.update, stick: hud.stick,
-        toast: nothing, hitBanner: nothing, showError: nothing, setMuted: nothing, awardNotice: nothing, paused: () => false,
+        toast: nothing, hitBanner: nothing, showError: nothing, setMuted: nothing, awardNotice: nothing, showMap: nothing, paused: () => false,
       };
     },
   };
@@ -178,11 +178,13 @@ describe('the mode', () => {
 });
 
 describe('the record', () => {
-  it('is kept for each mode; the counts from before the modes are the easy ones', async () => {
+  it('is kept for each mode and shown for the chosen one; the counts from before the modes are the easy ones', async () => {
     store.set('raf-record', JSON.stringify({ wins: 4, losses: 2 }));
     await load();
     const line = (mode: string, wins: number, losses: number) => `${mode}\u2003Wins ${wins}\u2003Losses ${losses}`;
-    expect(records()).toEqual([line('Easy', 4, 2), line('Hard', 0, 0), line('Hell', 0, 0)]);
+    expect(records()).toEqual([line('Easy', 4, 2)]); // only the chosen mode is shown
+    click(buttons()[1]);
+    expect(records()).toEqual([line('Hard', 0, 0)]);
 
     click(buttons()[2]);
     finish(play(), 'computer');
@@ -194,6 +196,10 @@ describe('the record', () => {
     click(buttons()[0]);
     finish(play(), 'player');
     click(root.all('raf-primary')[0]);
-    expect(records()).toEqual([line('Easy', 5, 2), line('Hard', 1, 0), line('Hell', 0, 1)]);
+    expect(records()).toEqual([line('Easy', 5, 2)]);
+    click(buttons()[1]);
+    expect(records()).toEqual([line('Hard', 1, 0)]);
+    click(buttons()[2]);
+    expect(records()).toEqual([line('Hell', 0, 1)]);
   });
 });

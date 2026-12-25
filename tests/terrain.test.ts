@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Block, MAP_D, MAP_W } from '../src/contract';
 import { createSim } from '../src/sim';
+import { MAPS } from '../src/sim/maps';
 import { mulberry32 } from '../src/sim/rng';
 import {
   COMPUTER_SPAWN_X, digCrater, generateMap, MAP_IDS, PLAYER_SPAWN_X, SPAWN_Z,
@@ -87,7 +88,7 @@ describe('maps', () => {
             }
           }
         }
-        if (!['warehouse', 'railway', 'highway'].includes(map)) {
+        if (!MAPS[map].containers) {
           expect(cover.map((c) => c.shape)).not.toContain('container');
         }
         // 24 is the tallest column any map has had; shots and cameras are tuned around it.
@@ -96,8 +97,10 @@ describe('maps', () => {
     });
   }
 
-  it('puts shipping containers on the warehouse, railway and highway maps', () => {
-    for (const map of ['warehouse', 'railway', 'highway'] as const) {
+  it('puts shipping containers on the maps that have them', () => {
+    const maps = MAP_IDS.filter((map) => MAPS[map].containers);
+    expect(maps).toEqual(['railway', 'highway', 'warehouse', 'airport']);
+    for (const map of maps) {
       const shapes = SEEDS.flatMap((seed) => generateMap(map, mulberry32(seed)).cover.map((c) => c.shape));
       expect(shapes).toContain('container');
     }
@@ -150,7 +153,7 @@ describe('maps', () => {
     for (let seed = 0; seed < 200; seed++) {
       seen.add(createSim({ playerVehicle: 'abrams', playerShell: 'shell', seed }).state.map);
     }
-    expect(seen.size).toBe(9);
+    expect([...seen].sort()).toEqual([...MAP_IDS].sort());
   });
 
   it('grows about 40 trees, a river with bridges, and a sea', () => {

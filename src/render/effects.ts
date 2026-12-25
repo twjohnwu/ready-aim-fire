@@ -268,11 +268,6 @@ export class Effects {
     this.spawn(x + j(), y + j(), z + j(), j(), j(), j(), life, size, color, 0);
   }
 
-  smoke(x: number, y: number, z: number): void {
-    const j = () => (Math.random() - 0.5) * 0.6;
-    this.spawn(x + j(), y, z + j(), j(), 1.2, j(), 1.1, 0.3, SMOKE[(Math.random() * 3) | 0], -0.3);
-  }
-
   /** A bloom `size` blocks across, and the one light on the ground and vehicles around it. */
   private flash(x: number, y: number, z: number, size: number): void {
     this.glow.bloom(x, y, z, size);

@@ -413,7 +413,7 @@ describe('full match', () => {
     return { sim, events };
   }
 
-  it.each(MAP_IDS.map((map, i) => [map, all[i]] as const))('%s with %s reaches a winner', (map, vehicle) => {
+  it.each(MAP_IDS.map((map, i) => [map, all[i % all.length]] as const))('%s with %s reaches a winner', (map, vehicle) => {
     for (const seed of [1, 2, 3, 4]) {
       const { sim, events } = play(seed, map, vehicle);
       expect(sim.state.phase).toBe('over');
@@ -432,7 +432,7 @@ describe('full match', () => {
 
 describe('module rules', () => {
   it('src/sim uses no Three.js, DOM or Math.random', () => {
-    const files = import.meta.glob<string>('../src/sim/*.ts', { query: '?raw', import: 'default', eager: true });
+    const files = import.meta.glob<string>('../src/sim/**/*.ts', { query: '?raw', import: 'default', eager: true });
     expect(Object.keys(files).length).toBeGreaterThan(8);
     for (const [file, code] of Object.entries(files)) {
       expect(code, file).not.toMatch(/from 'three|\bdocument\b|\bwindow\b|Math\.random|localStorage/);

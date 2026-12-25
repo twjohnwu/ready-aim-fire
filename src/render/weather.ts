@@ -2,18 +2,10 @@
 // A particle's place comes from its number and the time alone, wrapped into the box, so nothing is
 // kept or allocated per frame and the particles do not ride along with the camera.
 import * as THREE from 'three';
-import { MAP_D, MAP_W, type MapId } from '../contract';
+import { MAP_D, MAP_W } from '../contract';
 import type { Res } from './res';
 
 export type Weather = 'clear' | 'snow' | 'dust' | 'leaves' | 'rain';
-
-const BY_MAP: Partial<Record<MapId, Weather>> = {
-  downtown: 'snow', battlefield: 'dust', forest: 'leaves', railway: 'rain',
-};
-
-export function weatherFor(map: MapId): Weather {
-  return BY_MAP[map] ?? 'clear';
-}
 
 export const MAX_WEATHER = 300;
 

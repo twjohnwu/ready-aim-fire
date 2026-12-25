@@ -6,6 +6,7 @@ import { Block, MAP_D, MAP_W, type Terrain, type VehicleState } from '../contrac
 import { VEHICLES } from '../sim/data';
 import { OPEN_GROUND } from '../sim/terrain';
 import { Buildings } from './buildings';
+import type { Look } from './looks';
 import { terrainTop } from './projectiles';
 import type { Res } from './res';
 
@@ -88,8 +89,8 @@ export abstract class TerrainView {
     res.cube(this.group, res.solid(0x3b3028), MAP_W + 0.6, 1, MAP_D + 0.6, MAP_W / 2, -0.55, MAP_D / 2);
   }
 
-  load(t: Terrain): void {
-    this.buildings.load(t);
+  load(t: Terrain, look?: Look): void {
+    this.buildings.load(t, look);
     this.markLanes(t);
     this.cut.fill(0);
     this.ghosts.count = 0;

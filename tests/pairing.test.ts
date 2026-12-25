@@ -1,0 +1,376 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setLang, t, TABLES, type MessageKey } from '../src/i18n';
+import type { Link, Role } from '../src/net/link';
+import { encodeSignal, decodeSignal, type Signal } from '../src/net/signal';
+import { createPairing, JOIN_LIMIT, OFFER_LIFE, type Pairing } from '../src/ui/pairing';
+import { FakeNet } from './fakertc';
+
+/** The reader for browsers without their own; here it only tells that it was loaded. */
+const decoder = vi.hoisted(() => ({ loaded: 0, fails: false }));
+vi.mock('../src/ui/decoder', () => ({
+  createDecoder: async () => {
+    decoder.loaded++;
+    if (decoder.fails) throw new Error('offline');
+    return { detect: async () => seen.map((rawValue) => ({ rawValue })) };
+  },
+}));
+
+/** What the camera has in view. */
+let seen: string[] = [];
+
+/** As much of an element as the screens touch. */
+class Node extends EventTarget {
+  children: Node[] = [];
+  className = '';
+  innerHTML = '';
+  value = '';
+  readyState = 4;
+  srcObject: unknown = null;
+  play = async () => {};
+  private text = '';
+  constructor(readonly tag = 'div') {
+    super();
+  }
+  get textContent(): string {
+    return this.text + this.children.map((c) => c.textContent).join('\n');
+  }
+  set textContent(text: string) {
+    this.text = text;
+    this.children = [];
+  }
+  appendChild(child: Node): void {
+    this.children.push(child);
+  }
+  setAttribute(): void {}
+  all(match: (n: Node) => boolean): Node[] {
+    return [...(match(this) ? [this] : []), ...this.children.flatMap((c) => c.all(match))];
+  }
+}
+
+/** One device's connection screen. */
+class Screen {
+  readonly root = new Node();
+  readonly links: Link[] = [];
+  readonly pairing: Pairing;
+  constructor(role: Role, invitation?: string) {
+    this.pairing = createPairing(role, (link) => this.links.push(link), () => this.draw(), invitation);
+    this.draw();
+  }
+  draw(): void {
+    this.root.textContent = '';
+    this.pairing.render(this.root as unknown as HTMLElement);
+  }
+  get text(): string {
+    return this.root.textContent;
+  }
+  has(key: MessageKey): boolean {
+    return this.text.includes(t(key, { minutes: OFFER_LIFE }));
+  }
+  find(key: MessageKey): Node | undefined {
+    return this.root.all((n) => n.tag === 'button' && n.textContent === t(key))[0];
+  }
+  async click(key: MessageKey): Promise<void> {
+    const node = this.find(key);
+    if (!node) throw new Error(`no "${t(key)}" on: ${this.text}`);
+    node.dispatchEvent(new Event('click'));
+    await pass(20);
+  }
+  async paste(text: string, go: MessageKey): Promise<void> {
+    this.root.all((n) => n.tag === 'textarea').at(-1)!.value = text;
+    await this.click(go);
+  }
+  /** The link or reply on the screen, by its button. */
+  async code(key: MessageKey): Promise<string> {
+    copied = '';
+    await this.click(key);
+    return copied;
+  }
+  get qr(): boolean {
+    return this.root.all((n) => n.className === 'raf-qr').some((n) => n.innerHTML.startsWith('<svg'));
+  }
+}
+
+let net: FakeNet;
+let copied = '';
+let page: EventTarget & { hidden: boolean };
+let tracks: { stop: ReturnType<typeof vi.fn>; addEventListener(): void }[];
+let camera: ReturnType<typeof vi.fn>;
+let screens: Screen[];
+
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+async function open(role: Role, invitation?: string): Promise<Screen> {
+  const screen = new Screen(role, invitation);
+  screens.push(screen);
+  await pass(20);
+  return screen;
+}
+const clipboard = { writeText: async (text: string) => void (copied = text) };
+const navigate = (more: object = {}) => vi.stubGlobal('navigator', {
+  language: 'en-US', clipboard, mediaDevices: { getUserMedia: camera }, ...more,
+});
+/** Every camera that was turned on is off again. */
+const off = () => tracks.length > 0 && tracks.every((track) => track.stop.mock.calls.length > 0);
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  setLang('en-US');
+  net = new FakeNet();
+  copied = '';
+  seen = [];
+  tracks = [];
+  screens = [];
+  Object.assign(decoder, { loaded: 0, fails: false });
+  camera = vi.fn(async () => {
+    const track = { stop: vi.fn(), addEventListener: () => {} };
+    tracks.push(track);
+    return { getTracks: () => [track] };
+  });
+  page = Object.assign(new EventTarget(), { hidden: false, createElement: (tag: string) => new Node(tag) });
+  vi.stubGlobal('document', page);
+  vi.stubGlobal('window', { location: { href: 'https://game.example/?seed=4' } });
+  vi.stubGlobal('RTCPeerConnection', net.Peer);
+  navigate();
+});
+afterEach(() => {
+  for (const screen of screens) screen.pairing.stop();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  setLang('zh-TW');
+});
+
+describe('two devices find each other', () => {
+  it('by pasted link and pasted reply: one link on each side', async () => {
+    const host = await open('host');
+    expect(host.qr).toBe(true);
+    const link = await host.code('pair.shareLink'); // no Web Share here: it copies
+    expect(link).toMatch(/^https:\/\/game\.example\/#join=[A-Za-z0-9_-]+$/);
+    expect(host.has('pair.copied')).toBe(true);
+    const guest = await open('guest');
+    expect(guest.has('pair.enter')).toBe(true);
+    await guest.paste(link, 'pair.useInvitation');
+    expect(guest.qr).toBe(true);
+    const reply = await guest.code('pair.shareReply');
+    expect(reply).toMatch(/^[A-Za-z0-9_-]+$/);
+    await host.paste(reply, 'pair.useReply');
+    await pass(OFFER_LIFE * 60_000);
+    expect([host, guest].map((s) => s.links.length)).toEqual([1, 1]);
+    const got = vi.fn();
+    guest.links[0].onMessage(got);
+    host.links[0].send({ hello: 1 });
+    await pass(20);
+    expect(got).toHaveBeenCalledExactlyOnceWith({ hello: 1 });
+  });
+
+  it('by camera on both sides, asked for only on a tap, and turned off after the scan', async () => {
+    const host = await open('host');
+    const guest = await open('guest');
+    expect(camera).not.toHaveBeenCalled();
+    seen = [await host.code('pair.shareLink')];
+    await guest.click('pair.scanInvitation');
+    expect(camera).toHaveBeenLastCalledWith({ audio: false, video: { facingMode: { ideal: 'environment' } } });
+    await pass(400);
+    expect(off()).toBe(true);
+    seen = [await guest.code('pair.shareReply')];
+    await host.click('pair.scanReply');
+    await pass(400);
+    expect(off()).toBe(true);
+    expect(tracks).toHaveLength(2);
+    expect([host, guest].map((s) => s.links.length)).toEqual([1, 1]);
+  });
+
+  it('by an opened link, straight to the reply', async () => {
+    const host = await open('host');
+    const link = await host.code('pair.shareLink');
+    const guest = await open('guest', link.split('#join=')[1]);
+    expect(guest.has('pair.showReply')).toBe(true);
+  });
+
+  it('shares where the browser can, and copies when that fails but not when the player says no', async () => {
+    const share = vi.fn(async (_data: ShareData) => {});
+    navigate({ share });
+    const host = await open('host');
+    await host.click('pair.shareLink');
+    expect(share.mock.calls[0][0]).toMatchObject({ url: expect.stringContaining('#join=') });
+    expect(copied).toBe('');
+    share.mockRejectedValueOnce(Object.assign(new Error(), { name: 'AbortError' }));
+    await host.click('pair.shareLink');
+    expect(copied).toBe('');
+    share.mockRejectedValueOnce(new Error());
+    await host.click('pair.shareLink');
+    expect(copied).toContain('#join=');
+    const guest = await open('guest', copied);
+    await guest.click('pair.shareReply');
+    expect(Object.keys(share.mock.lastCall![0])).toEqual(['text']); // no link: it would open a new page
+  });
+});
+
+describe('what goes wrong', () => {
+  const other = (role: Role, build?: string): string => {
+    const made: Signal = {
+      role, id: 5, ufrag: 'abcd', pwd: 'a'.repeat(24), fingerprint: new Uint8Array(32),
+      candidates: [{ type: 'host', kind: 'v4', address: '10.0.0.1', port: 5 }],
+    };
+    return encodeSignal(made, build);
+  };
+
+  it('a wrong code: says so, and the right one still works', async () => {
+    const host = await open('host');
+    const link = await host.code('pair.shareLink');
+    const guest = await open('guest');
+    for (const [text, key] of [
+      ['nonsense', 'pair.fail.invitation'], [other('guest'), 'pair.fail.invitation'], [other('host', 'v9'), 'pair.fail.version'],
+    ] as const) {
+      await guest.paste(text, 'pair.useInvitation');
+      expect(guest.has(key), key).toBe(true);
+    }
+    await guest.paste(link, 'pair.useInvitation');
+    const reply = await guest.code('pair.shareReply');
+    for (const [text, key] of [
+      ['nonsense', 'pair.fail.reply'], [link, 'pair.fail.reply'], [other('guest', 'v9'), 'pair.fail.version'],
+      [other('guest'), 'pair.fail.mismatch'],
+    ] as const) {
+      await host.paste(text, 'pair.useReply');
+      expect(host.has(key), key).toBe(true);
+      expect(host.qr).toBe(true);
+    }
+    await host.paste(reply, 'pair.useReply');
+    expect([host, guest].map((s) => s.links.length)).toEqual([1, 1]);
+  });
+
+  it('a wrong code before the camera: it says so and goes on looking', async () => {
+    const guest = await open('guest');
+    seen = ['https://example.com/menu'];
+    await guest.click('pair.scanInvitation');
+    await pass(1000);
+    expect(guest.has('pair.fail.invitation')).toBe(true);
+    expect(off()).toBe(false);
+    seen = [other('host')];
+    await pass(300);
+    expect(guest.has('pair.showReply')).toBe(true);
+    expect(off()).toBe(true);
+  });
+
+  it('no way to the other device: the host starts again with a new invitation, the guest with a new reply', async () => {
+    net.reachable = false;
+    const host = await open('host');
+    const first = await host.code('pair.shareLink');
+    const guest = await open('guest', first.split('#join=')[1]);
+    const reply = await guest.code('pair.shareReply');
+    await host.paste(reply, 'pair.useReply');
+    expect(host.has('pair.fail.connect')).toBe(true);
+    expect(guest.has('pair.late')).toBe(true);
+    expect(guest.qr).toBe(true);
+    await guest.click('pair.newReply');
+    expect(guest.has('pair.late')).toBe(false);
+    expect(await guest.code('pair.shareReply')).not.toBe(reply);
+    await host.click('pair.again');
+    const second = await host.code('pair.shareLink');
+    expect((decodeSignal(second.split('#join=')[1]) as Signal).id).not.toBe((decodeSignal(first.split('#join=')[1]) as Signal).id);
+  });
+
+  it('no answer within the time: the same, and an old invitation is given up', async () => {
+    const host = await open('host');
+    await host.paste(other('guest'), 'pair.useReply');
+    const { id } = decodeSignal((await host.code('pair.shareLink')).split('#join=')[1]) as Signal;
+    const lost = encodeSignal({ ...(decodeSignal(other('guest')) as Signal), id });
+    await host.paste(lost, 'pair.useReply');
+    expect(host.has('pair.joining')).toBe(true);
+    await pass(JOIN_LIMIT * 1000);
+    expect(host.has('pair.fail.connect')).toBe(true);
+    await host.click('pair.again');
+    expect(host.has('pair.showInvitation')).toBe(true);
+    await pass(OFFER_LIFE * 60_000);
+    expect(host.has('pair.fail.stale')).toBe(true);
+    expect(net.peers.every((p) => p.connectionState === 'closed')).toBe(true);
+    await host.click('pair.again');
+    expect(host.qr).toBe(true);
+  });
+
+  it('no address, or a browser that cannot connect at all', async () => {
+    net.candidates = [];
+    const host = await open('host');
+    expect(host.has('pair.fail.connect')).toBe(true);
+    vi.stubGlobal('RTCPeerConnection', undefined);
+    await host.click('pair.again');
+    expect(host.has('pair.fail.unsupported')).toBe(true);
+    expect(host.find('pair.again')).toBeDefined();
+  });
+
+  it('no clipboard: the text is there to be copied by hand', async () => {
+    navigate({ clipboard: undefined });
+    const host = await open('host');
+    await host.click('pair.shareLink');
+    expect(host.has('pair.copyByHand')).toBe(true);
+    expect(host.root.all((n) => n.tag === 'textarea')[0].value).toContain('#join=');
+  });
+});
+
+describe('the camera', () => {
+  it('refused, missing, or without a reader: it says so, and pasting is there', async () => {
+    const refuse = async () => Promise.reject(new DOMException('', 'NotAllowedError'));
+    for (const broken of [
+      () => camera.mockImplementationOnce(refuse), () => navigate({ mediaDevices: undefined }),
+      () => (navigate(), (decoder.fails = true)),
+    ]) {
+      const guest = await open('guest');
+      broken();
+      await guest.click('pair.scanInvitation');
+      expect(guest.has('pair.fail.camera')).toBe(true);
+      expect(guest.find('pair.useInvitation')).toBeDefined();
+    }
+    expect(off()).toBe(true); // of the last one, which had a picture but no reader
+  });
+
+  it('is off once closed, left or hidden, and when permission comes too late', async () => {
+    const ends: ((s: Screen) => unknown)[] = [
+      (s) => s.click('pair.closeCamera'),
+      (s) => s.pairing.stop(),
+      () => {
+        page.hidden = true;
+        page.dispatchEvent(new Event('visibilitychange'));
+      },
+    ];
+    for (const end of ends) {
+      page.hidden = false;
+      const guest = await open('guest');
+      await guest.click('pair.scanInvitation');
+      expect(off()).toBe(false);
+      await end(guest);
+      expect(off()).toBe(true);
+    }
+    page.hidden = false;
+    let allow = (_: unknown) => {};
+    camera.mockImplementationOnce(() => new Promise((resolve) => (allow = resolve)));
+    const guest = await open('guest');
+    await guest.click('pair.scanInvitation');
+    guest.pairing.stop();
+    const track = { stop: vi.fn(), addEventListener: () => {} };
+    allow({ getTracks: () => [track] });
+    await pass(10);
+    expect(track.stop).toHaveBeenCalled();
+  });
+
+  it('uses the reader of the browser when it knows QR codes, and loads ours only otherwise', async () => {
+    const native = (formats: string[]) => vi.stubGlobal('BarcodeDetector', class {
+      static getSupportedFormats = async () => formats;
+      detect = async () => [];
+    });
+    native(['qr_code']);
+    await (await open('guest')).click('pair.scanInvitation');
+    expect(decoder.loaded).toBe(0);
+    native(['ean_13']);
+    await (await open('guest')).click('pair.scanInvitation');
+    expect(decoder.loaded).toBe(1);
+  });
+});
+
+describe('texts', () => {
+  it('are there in every language, each its own', () => {
+    const keys = Object.keys(TABLES['zh-TW']).filter((key) => key.startsWith('pair.')) as MessageKey[];
+    expect(keys.length).toBeGreaterThan(25);
+    for (const key of keys) {
+      expect(TABLES['en-US'][key], key).toMatch(/\S/);
+      expect(TABLES['zh-TW'][key], key).toMatch(/[\u4e00-\u9fff]/);
+    }
+  });
+});

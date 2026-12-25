@@ -1,13 +1,14 @@
 // Three.js scene of one match. The game calls frame() every tick; rendering happens there.
 import * as THREE from 'three';
 import type {
-  CreateRenderer, MapId, MatchState, Renderer, Side, SimEvent, VehicleId, VehicleState,
+  CreateRenderer, MatchState, Renderer, Side, SimEvent, VehicleId, VehicleState,
 } from '../contract';
 import { VEHICLES } from '../sim/data';
 import { Aftermath } from './aftermath';
 import { AimLine } from './aimline';
 import { seenPreview } from './beyond';
 import { BoxTerrain } from './boxes';
+import { Breakdown } from './breakdown';
 import { CameraRig, hitVictim } from './camera';
 import { Falling } from './collapse';
 import { Cutscenes } from './cutscenes';
@@ -20,41 +21,26 @@ import { Projectiles } from './projectiles';
 import { pickQuality } from './quality';
 import { Res } from './res';
 import { heldUntil, killAt, type ResultCue, type SceneCue } from './scene';
-import { Sky, type SkyKind } from './sky';
+import { Sky } from './sky';
+import { Split, SPLIT_SECONDS } from './split';
 import { Surround } from './surround';
 import type { TerrainView } from './terrain';
+import { skyOf, THEMES } from './themes';
 import { VehicleView } from './vehicle';
 import { VoxelTerrain } from './voxels';
-import { weatherFor, WeatherView, type Weather } from './weather';
-
-/** Sky (also fog), sun colour, sun strength, ground bounce. */
-const MOODS: Record<MapId, [number, number, number, number]> = {
-  city: [0x9cc4ec, 0xfff2da, 2.0, 0x6a6a70],
-  downtown: [0xb3bac4, 0xe4e9f4, 1.7, 0x70707c],
-  battlefield: [0xdcbc8e, 0xffd29a, 1.8, 0x6a5540],
-  railway: [0x98a2ae, 0xdfe6f0, 1.6, 0x5c564e],
-  highway: [0xa6cdf0, 0xffdcae, 2.1, 0x70604c],
-  forest: [0x9fd0c8, 0xf4ffd8, 1.9, 0x3f5a34],
-  warehouse: [0xa4c0e2, 0xe8ecff, 1.8, 0x4c4a48],
-  river: [0x92cdf2, 0xfff6e0, 2.1, 0x4f6a60],
-  beach: [0x8bd8f5, 0xfff0c0, 2.3, 0x9a8660],
-};
-
-const SKY_OF: Record<Weather, SkyKind> = {
-  clear: 'clear', leaves: 'clear', snow: 'overcast', rain: 'overcast', dust: 'haze',
-};
+import { WeatherView } from './weather';
 
 export { heldUntil, type FireCue, type ResultCue, type SceneCue };
 
 /** What the scene offers on top of the contract's Renderer. */
 export interface SceneRenderer extends Renderer {
-  /** True while a slow-motion scene plays; the rules have to wait for it. */
+  /** True while a slow-motion scene plays or a runner comes apart; the rules have to wait for it. */
   inScene(): boolean;
   /** True while a vehicle that has fired is still being loaded; the rules have to wait for the 'released' cue. */
   windingUp(): boolean;
   /** True while a large building comes down; the rules have to wait for it. */
   collapsing(): boolean;
-  /** Takes falling pieces out of the picture at once. */
+  /** Takes falling pieces, and those of a runner, out of the picture at once. */
   clearFalling(): void;
   /** Ends a playing scene, a wind-up or a large collapse at once and blanks the picture until the next frame(). */
   endScene(): void;
@@ -82,7 +68,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   const gl = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   const res = new Res();
   const scene = new THREE.Scene();
-  const fog = new THREE.Fog(MOODS.city[0], 500, 900);
+  const fog = new THREE.Fog(THEMES.city.mood[0], 500, 900);
   scene.fog = fog;
   const hemi = new THREE.HemisphereLight(0xffffff, 0x666666, 1.6);
   const sun = new THREE.DirectionalLight(0xffffff, 2);
@@ -100,6 +86,8 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   const marks = new Markers(res);
   const after = new Aftermath(fx);
   const falling = new Falling(res, fx, pickQuality());
+  const broken = new Breakdown(res, fx, pickQuality());
+  const split = new Split(res, fx, pickQuality());
   const weather = new WeatherView(res);
   const rig = new CameraRig(terrain, surround, shots.shown);
   const ringGeo = res.own(new THREE.RingGeometry(0.85, 1, 24));
@@ -109,12 +97,11 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   };
   scene.add(
     hemi, sun, sky.mesh, terrain.group, surround.group, vehicles.player.root, vehicles.computer.root, shots.root, fx.root, aim.root,
-    cuts.root, firing.root, marks.root, ground.mesh, weather.mesh, falling.root,
+    cuts.root, firing.root, marks.root, ground.mesh, weather.mesh, falling.root, broken.root, split.root,
   );
 
   let loaded = false;
   let time = 0;
-  let smokeIn = 0;
   let aiming = false;
   /** Seconds of shaking left on each vehicle. */
   const shaking: Record<Side, number> = { player: 0, computer: 0 };
@@ -131,6 +118,12 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   const burnAt = new THREE.Vector3();
   /** What the playing scene shows at its cue: the damage of a thrown-back beam, or all of an instant kill. */
   const held: SimEvent[] = [];
+  /** What waits for the bike to come out of the runner. */
+  const parted: SimEvent[] = [];
+  /** The scene that held these events was cut off: they are shown without another sequence. */
+  let cutShort = false;
+  /** The end of the match has been shown. */
+  let ended = false;
   /** The instant kill that is or was filmed for this shot, and its victim as it was before. */
   let kill: { effect: SimEvent; victim: VehicleState } | null = null;
   /** The events being handled hold an instant kill: that is what gets the scene. */
@@ -213,6 +206,19 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   /** The vehicle as the picture may show it: a kill that has yet to be seen leaves no trace on it. */
   function asSeen(v: VehicleState): VehicleState {
     return kill && held.includes(kill.effect) && kill.victim.side === v.side ? kill.victim : v;
+  }
+
+  /** Keeps `e` until the bike comes out; the change itself starts the sequence. */
+  function part(e: SimEvent, state: MatchState): void {
+    parted.push(e);
+    if (e.type === 'transform') split.start(state[e.side], (x, z) => terrain.shownTop(state.terrain, x, z));
+  }
+
+  /** The hit has been seen: what was filmed gives way to the runner, unless the picture is on it already. */
+  function filmSplit(side: Side, state: MatchState): void {
+    cuts.cancel();
+    const shot = split.shot(side);
+    if (shot && !rig.dwell(side, SPLIT_SECONDS)) rig.stageGun(shot, state);
   }
 
   function handleOne(e: SimEvent, state: MatchState): void {
@@ -308,7 +314,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       case 'transform':
         vehicles[e.side].build(e.to);
         after.clearSide(e.side);
-        fx.explode(centre(state[e.side]), 2);
+        if (!split.playing) fx.explode(centre(state[e.side]), 2); // the sequence has its own
         break;
       case 'terrainChanged':
         terrain.update(state.terrain, e.cells);
@@ -321,6 +327,9 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       case 'over': {
         // An instant kill ends the match in the middle of its own scene.
         if (!cuts.killing) cuts.cancel();
+        split.cancel();
+        broken.clear();
+        ended = true;
         const wait = cuts.killing ? DESTROY_AFTER : 0;
         const v = state[other(e.winner)];
         const c = centre(v);
@@ -340,24 +349,26 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       case 'dodged':
       case 'wheelHit':
       case 'burn':
+        // No one-off effect: the UI announces these, and wheels, flames and shots
+        // are drawn from the state in frame().
+        break;
       case 'breakdown':
-        // No one-off effect: the UI announces these, and wheels, flames, shots and
-        // the breakdown smoke are drawn from the state in frame().
+        broken.strike(state[e.side]);
         break;
     }
   }
 
   return {
     loadMatch(state) {
-      const [skyColor, sunColor, strength, bounce] = MOODS[state.map];
-      const kind = weatherFor(state.map);
-      sky.set(skyColor, SKY_OF[kind]);
-      weather.set(kind);
+      const theme = THEMES[state.map];
+      const [skyColor, sunColor, strength, bounce] = theme.mood;
+      sky.set(skyColor, skyOf(theme));
+      weather.set(theme.weather);
       fog.color.setHex(skyColor);
       sun.color.setHex(sunColor);
       sun.intensity = strength;
       hemi.groundColor.setHex(bounce);
-      terrain.load(state.terrain);
+      terrain.load(state.terrain, theme.look);
       surround.load(state.map, state.terrain);
       ground.load(state.terrain);
       shaking.player = shaking.computer = 0;
@@ -367,7 +378,10 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       fx.clear();
       cuts.cancel();
       firing.cancel();
-      held.length = 0;
+      split.cancel();
+      broken.clear();
+      held.length = parted.length = 0;
+      cutShort = ended = false;
       filmed = false;
       kill = null;
       after.clear();
@@ -385,30 +399,39 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       if (!loaded) return;
       const slow = cuts.advance(dt);
       // After a kill that ended the match the camera stays for the last explosions.
-      if (rig.staged ? !cuts.playing && state.phase !== 'over' : !firing.onShow) rig.unstage();
+      if (rig.staged ? !cuts.playing && state.phase !== 'over' : !firing.onShow && !split.onShow) rig.unstage();
       time += slow;
       // Before the vehicles, so that a model switched on the beam's return is placed at once.
       cuts.update(slow);
       if (held.length > 0 && cuts.awaits === null) {
         struck.player = struck.computer = haveStrike = false;
-        for (const e of held.splice(0)) handleOne(e, state);
+        const shown = held.splice(0);
+        const parting = cutShort ? [] : heldUntil('split', shown);
+        for (const e of shown) (parting.includes(e) ? part : handleOne)(e, state);
+      }
+      cutShort = false;
+      if (cuts.awaits === null) {
+        const side = split.update(dt);
+        if (side) filmSplit(side, state);
+      }
+      if (parted.length > 0 && !split.awaits) {
+        struck.player = struck.computer = haveStrike = false;
+        for (const e of parted.splice(0)) handleOne(e, state);
       }
       // The rules stand still meanwhile, so nothing is lost by leaving the vehicles as they are drawn.
       const secret = beamLoaded && firing.windingUp;
-      smokeIn -= slow;
-      const smoke = smokeIn <= 0;
-      if (smoke) smokeIn = 0.12;
       for (let i = 0; i < 2; i++) {
         const v = i === 0 ? state.player : state.computer;
         // A vehicle that the held events will change keeps its old model until then.
-        const changes = held.some((e) => e.type === 'transform' && e.side === v.side);
+        const changes = [held, parted].some((list) => list.some((e) => e.type === 'transform' && e.side === v.side));
         if (!secret && !changes) vehicles[v.side].update(v, slow, time);
         // Shaken from outside: the root is otherwise at the origin.
         shaking[v.side] = Math.max(0, shaking[v.side] - slow);
         const amp = (HIT_SHAKE * shaking[v.side]) / HIT_SECONDS;
         vehicles[v.side].root.position.set(Math.sin(time * 90) * amp, 0, Math.cos(time * 73) * amp);
+        split.shift(v.side, vehicles[v.side].root.position);
+        broken.lurch(v.side, vehicles[v.side].root.position);
         ground.drive(i, v, slow, fx);
-        if (smoke && v.brokenDown) fx.smoke(v.x, v.y + VEHICLES[v.id].pivot[1], v.z);
       }
       firing.update(slow);
       falling.update(slow);
@@ -427,15 +450,18 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       weather.update(camera, time);
       fx.glow.begin(camera);
       // The rest of a volley hangs still while the rules wait, so a scene leaves it out.
-      shots.root.visible = !rig.staged;
+      const still = rig.staged || split.playing;
+      const zoom = 1.8 - rig.blend * 0.8;
+      shots.root.visible = !still;
       // Shots are drawn larger from high above.
       shots.update(
-        state.projectiles, state.terrain, terrain, rig.staged ? 0 : slow, time, 1.8 - rig.blend * 0.8, camera, viewHeight,
+        state.projectiles, state.terrain, terrain, still ? 0 : slow, time, zoom, camera, viewHeight,
       );
       aim.update(time);
       marks.root.visible = !rig.filming; // the flag would stand in the middle of the picture
       marks.update(state, camera, viewHeight, time, rig.mode === 'barrel' && !rig.hitting);
       if (!secret) after.update(asSeen(state.player), asSeen(state.computer), slow, time);
+      broken.update(state.player, state.computer, ended, slow, zoom);
       fx.update(slow, camera);
       fx.glow.end();
       gl.render(scene, camera);
@@ -446,12 +472,14 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       haveStrike = false;
       const at = killAt(events);
       killAhead = at >= 0 && kill === null;
+      const parting = heldUntil('split', events);
       for (let i = 0; i < events.length; i++) {
         if (i === at && filmKill(events, state)) {
           held.push(...heldUntil('killed', events));
           break;
         }
         if (cuts.bouncing && heldUntil('returned', [events[i]]).length > 0) held.push(events[i]);
+        else if (parting.includes(events[i])) part(events[i], state);
         else handleOne(events[i], state);
       }
       // After the events, so that a shot fired in this batch does not end its own close look.
@@ -469,17 +497,22 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     },
 
     cameraYaw: () => rig.yaw(),
-    inScene: () => cuts.playing,
+    inScene: () => cuts.playing || split.playing,
     windingUp: () => firing.windingUp,
     collapsing: () => falling.collapsing,
-    clearFalling: () => falling.cancel(),
-    sceneAwaits: () => cuts.awaits,
+    clearFalling() {
+      falling.cancel();
+      split.cancel();
+    },
+    sceneAwaits: () => cuts.awaits ?? (split.awaits ? 'split' : null),
     onSceneCue(listener) {
-      cuts.onCue = firing.onCue = listener;
+      cuts.onCue = firing.onCue = split.onCue = listener;
     },
 
     endScene() {
-      if (!cuts.playing && !firing.windingUp && !falling.collapsing) return;
+      if (!cuts.playing && !firing.windingUp && !falling.collapsing && !split.playing) return;
+      if (split.playing) split.cancel(); // else only its pieces lie there
+      cutShort = held.length > 0;
       falling.cancel();
       cuts.cancel();
       if (firing.windingUp) firing.cancel();
@@ -492,6 +525,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       loaded = false;
       cuts.cancel();
       firing.cancel();
+      split.cancel();
       scene.clear();
       res.dispose();
       gl.dispose();

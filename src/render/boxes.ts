@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Block, MAP_D, MAP_W, type Terrain } from '../contract';
 import { Style, type AddBox } from './buildings';
+import { OPEN_GROUND } from '../sim/terrain';
 import { terrainTop } from './projectiles';
 import type { Res } from './res';
 import { CELLS, noise, RUBBLE_COLORS, SWAY_REACH, SWAY_STEP, TerrainView, WIND_X, WIND_Z } from './terrain';
@@ -280,10 +281,16 @@ export class BoxTerrain extends TerrainView {
     let top = h;
     let face = TILES[kind] ?? TILES[Block.Stone];
     let lit = 0;
+    const { look } = this.buildings;
+    const own = building ? this.buildings.wall(i) : null;
+    const low = !building && !crater && h > OPEN_GROUND ? look.low?.[kind] : undefined;
     if (building) {
-      const [window, share] = FACADES[style];
+      // Own colours go on a pale facade, or on sheet steel.
+      const [window, share] = style === Style.Glass && look.sheds ? [Tile.Metal, 0] : FACADES[own !== null && style === Style.Brick ? Style.Deco : style];
       face = [Tile.Roof, window, window];
       lit = share;
+    } else if (low) {
+      face = [Tile.Plain, Tile.Plain, Tile.Plain];
     } else if (kind === Block.Road && this.lane[i]) {
       face = [this.lane[i] === 1 ? Tile.RoadDashX : Tile.RoadDashZ, face[1], face[2]];
     }
@@ -305,8 +312,10 @@ export class BoxTerrain extends TerrainView {
       this.leafH[i] = leafH;
       this.leafBase[i] = h - leafH;
       this.m.makeScale(1, leafH, 1).setPosition(x, h - leafH, z);
-      this.color.setScalar(0.85 + n * 0.3);
-      this.put(this.leaves, i, Tile.Leaf, Tile.Leaf, Tile.Leaf);
+      const leaf = look.leaves ? Tile.Plain : Tile.Leaf;
+      if (look.leaves) this.color.setHex(look.leaves[n < 0.5 ? 0 : 1]);
+      else this.color.setScalar(0.85 + n * 0.3);
+      this.put(this.leaves, i, leaf, leaf, leaf);
     } else if (kind === Block.Water && !crater) {
       top = Math.max(h - 0.6, 0.1);
       face = TILES[Block.Sand];
@@ -319,7 +328,9 @@ export class BoxTerrain extends TerrainView {
     else {
       const bed = kind === Block.Water && !crater ? 0.6 : shade;
       this.m.makeScale(1, top, 1).setPosition(x, top / 2, z);
-      this.color.setScalar(bed);
+      if (low) this.color.setHex(low.body);
+      else if (own !== null) this.color.setHex(own).multiplyScalar(bed);
+      else this.color.setScalar(bed);
       this.put(this.ground, i, face[0], face[1], face[2], lit);
     }
   }

@@ -5,6 +5,7 @@ import { Block, MAP_D, MAP_W, type Terrain } from '../contract';
 import { OPEN_GROUND } from '../sim/terrain';
 import { hash, Prop, Style, type Buildings } from './buildings';
 import { Covers } from './cover';
+import type { LowLook } from './looks';
 import { RUBBLE_COLORS } from './terrain';
 import { Tile } from './textures';
 import { GLOW, MAP_VX, MAP_VZ, material, PER, SWAY, tint, type Volume } from './volume';
@@ -96,6 +97,7 @@ const BARK = [0x6a4628, 0x7a5330].map((c) => material(c, 2));
 const MULCH = [0x5c4a2c, 0x4d6b2e].map((c) => material(c, 2));
 const STUMP = material(0xc79a62, 1);
 /** Two leaf shades and the inside of the crown, per kind of tree. */
+const PALM_LEAF = [0x5a9a3c, 0x457f30].map((c) => material(c, 1, Tile.Plain, SWAY));
 const LEAVES = [
   [0x3c7c34, 0x4f9440, 0x2a5a26], [0x5a8f34, 0x73a844, 0x3f6a26],
   [0x2c6a42, 0x3a7f4e, 0x1f4d31], [0x2f7040, 0x46884a, 0x214f2e],
@@ -133,6 +135,7 @@ const STOOP = material(0xa98d78, 1);
 const BEACON = material(0xff4a3a, 0, Tile.Plain, GLOW);
 const LANTERN = material(0xffe0a0, 0, Tile.Plain, GLOW);
 const STEEL = material(0xb9c2cc, 0);
+const SIGN_MARK = material(0xfff6dc, 0, Tile.Plain, GLOW);
 
 /** Share of the windows that are lit, by building style. */
 const LIT = [0, 0.22, 0.3, 0.16];
@@ -155,6 +158,8 @@ export class Sculptor {
   readonly tops = new Uint8Array(MAP_VX * MAP_VZ);
   /** Footprints of Metal that are a block thick at most: the walls of a shed, not a tower. */
   private sheds = new Set<number>();
+  /** The leaves of a map that has its own. */
+  private leaves: number[] | null = null;
   /** Of the cell being filled: how far each neighbour lies below it, in blocks, and its kind. */
   private drop = [0, 0, 0, 0];
   private beside = [0, 0, 0, 0];
@@ -168,7 +173,10 @@ export class Sculptor {
     this.covers.load(t);
     const { style, seed } = this.buildings;
     this.sheds.clear();
+    const { look } = this.buildings;
+    this.leaves = look.leaves?.map((c) => material(c, 2, Tile.Plain, SWAY)) ?? null;
     for (let i = 0; i < style.length; i++) if (style[i] === Style.Glass) this.sheds.add(seed[i]);
+    if (look.sheds) return;
     for (let i = 0; i + MAP_W + 1 < style.length; i++) {
       const same = (j: number) => style[j] === Style.Glass && seed[j] === seed[i];
       if (i % MAP_W < MAP_W - 1 && same(i) && same(i + 1) && same(i + MAP_W) && same(i + MAP_W + 1)) this.sheds.delete(seed[i]);
@@ -196,6 +204,7 @@ export class Sculptor {
     else if (cut) this.flat(i, top, natural(kind) ? STONE[0] : PAVING, h * PER);
     else if (crater) this.crater(i, h * PER);
     else if (kind === Block.Rubble) this.heap(i, h * PER);
+    else if (h > OPEN_GROUND && this.buildings.look.low?.[kind as Block]) this.low(i, h, this.buildings.look.low[kind as Block]!);
     else if (natural(kind)) this.natural(i, h, kind);
     else if (kind === Block.Water) this.bed(i, h * PER);
     else this.made(i, h, kind);
@@ -508,6 +517,23 @@ export class Sculptor {
     }
   }
 
+  /** A bus, a stall or the like: a body with a strip of windows around it under a striped top. */
+  private low(i: number, h: number, { body, band, top: tops }: LowLook): void {
+    const x0 = (i % MAP_W) * PER;
+    const z0 = Math.floor(i / MAP_W) * PER;
+    const top = h * PER;
+    const inside = material(body, 1);
+    for (let z = 0; z < PER; z++) {
+      for (let x = 0; x < PER; x++) {
+        const [gx, gz] = [x0 + x, z0 + z];
+        this.v.run(gx, gz, 0, top - 1, inside);
+        this.v.set(gx, top - 2, gz, material(band, 0));
+        this.v.run(gx, gz, top - 1, top, material(tops[((gx + gz) >> 1) & 1], 0));
+        this.put(gx, gz, top);
+      }
+    }
+  }
+
   /** Boards two voxels wide, laid across the way over the water. */
   private deckRow(gx: number, gz: number): number {
     const { t } = this;
@@ -571,6 +597,7 @@ export class Sculptor {
     const x0 = cx * PER;
     const z0 = cz * PER;
     const foot = Math.min(cut ? top : GROUND, h - PER);
+    if (!cut && h <= GROUND + 2 * PER) return this.hedge(i, h);
     const seed = hash(i);
     const bark = BARK[seed & 1];
     // The trunk ends inside the crown.
@@ -594,8 +621,9 @@ export class Sculptor {
     }
     if (cut) return;
 
-    const conical = (seed >>> 3) % 5 < 2;
-    const [leafA, leafB, inside] = LEAVES[(conical ? 2 : 0) + ((seed >>> 6) & 1)];
+    if (this.buildings.look.palms) return this.palm(x0, z0, trunk, h);
+    const conical = !this.leaves && (seed >>> 3) % 5 < 2;
+    const [leafA, leafB, inside] = this.leaves ?? LEAVES[(conical ? 2 : 0) + ((seed >>> 6) & 1)];
     const low = foot + Math.max(4, Math.round((h - foot) * (conical ? 0.22 : 0.34)));
     const span = h - low;
     const fruit = (seed >>> 8) % 3 === 0 && !conical ? FRUIT[(seed >>> 10) % 3] : 0;
@@ -629,6 +657,36 @@ export class Sculptor {
     }
   }
 
+  /** Leaves too low for a tree fill their cell, with a ragged top. */
+  private hedge(i: number, h: number): void {
+    const x0 = (i % MAP_W) * PER;
+    const z0 = Math.floor(i / MAP_W) * PER;
+    for (let z = 0; z < PER; z++) {
+      for (let x = 0; x < PER; x++) {
+        const [gx, gz] = [x0 + x, z0 + z];
+        this.soil(gx, gz, GROUND, MULCH[0]);
+        const top = h - (rnd(gx, gz, 9) < 0.3 ? 1 : 0);
+        for (let y = GROUND; y < top; y++) this.v.set(gx, y, gz, LEAVES[0][rnd(gx, gz, 100 + y) < 0.5 ? 0 : 1] & ~SWAY);
+        this.put(gx, gz, h);
+      }
+    }
+  }
+
+  /** A bare trunk up to a star of drooping fronds. */
+  private palm(x0: number, z0: number, trunk: number, h: number): void {
+    const { v } = this;
+    for (let k = 0; k < 4; k++) v.run(x0 + 1 + (k & 1), z0 + 1 + (k >> 1), trunk, h - 1, BARK[k & 1]);
+    for (let z = -3; z < PER + 3; z++) {
+      for (let x = -3; x < PER + 3; x++) {
+        const [a, b] = [Math.abs(x - 1.5), Math.abs(z - 1.5)];
+        const out = Math.max(a, b);
+        if (Math.min(a, b) > 0.5 && Math.abs(a - b) > 0.5) continue;
+        v.crown(x0 + x, z0 + z, h - PER, PER);
+        v.set(x0 + x, h - (out > 3 ? 3 : out > 2 ? 2 : 1), z0 + z, PALM_LEAF[(x + z) & 1]);
+      }
+    }
+  }
+
   // ---------- buildings ----------
 
   /**
@@ -643,9 +701,11 @@ export class Sculptor {
     const seed = buildings.seed[i];
     const shed = style === Style.Glass && this.sheds.has(seed);
     const f = buildings.tone[i] * (1 + Math.min(h / PER - OPEN_GROUND, 8) * 0.015);
-    const wall = tint(shed ? SHEET[0] : style === Style.Brick ? BRICKS[seed % 4]
+    const own = buildings.wall(i);
+    const wall = tint(own !== null ? material(own, 1) : shed ? SHEET[0] : style === Style.Brick ? BRICKS[seed % 4]
       : style === Style.Deco ? LIMESTONE : PANES[0], f);
-    const roof = tint(ROOFS[seed % 3], f);
+    const roofs = buildings.look.roofs;
+    const roof = tint(roofs ? material(roofs[seed % roofs.length], 1) : ROOFS[seed % 3], f);
     for (let z = 0; z < PER; z++) {
       for (let x = 0; x < PER; x++) {
         const gx = x0 + x;
@@ -666,7 +726,9 @@ export class Sculptor {
   private facade(
     i: number, gx: number, gz: number, h: number, style: Style, seed: number, shed: boolean, wall: number,
   ): number {
-    const { v, drop } = this;
+    const { v, drop, buildings } = this;
+    const { mansard, arcade } = buildings.look;
+    const own = buildings.wall(i) !== null;
     const x = gx & 3;
     const z = gz & 3;
     let depth = 9;
@@ -695,7 +757,7 @@ export class Sculptor {
         if (a !== 0) v.carve(gx, gz, h - 4, h - 2);
         v.run(gx, gz, h - 5, h - 4, SHEET_TRIM);
       } else if (depth === 1) {
-        v.run(gx, gz, from, h - 5, SHEET[1]);
+        v.run(gx, gz, from, h - 5, own ? tint(wall, 0.85) : SHEET[1]);
         v.run(gx, gz, h - 4, h - 2, hash((at >> 2) + i * 3) % 4 === 0 ? LIT_PANES[1] : PANES[1]);
       }
       v.run(gx, gz, h - 1, h, SHEET_TRIM);
@@ -703,26 +765,31 @@ export class Sculptor {
     }
 
     if (style === Style.Deco) {
+      const slate = mansard === undefined ? 0 : material(mansard, 1);
+      const [stone, pier, spandrel, base] = own ? [wall, tint(wall, 1.1), tint(wall, 0.72), tint(wall, 0.6)]
+        : [LIMESTONE, PIER, SPANDREL, GRANITE];
       if (depth === 0) {
-        v.run(gx, gz, from, Math.min(from + PER, h - PER), from === GROUND ? GRANITE : LIMESTONE);
-        if (corner || a === 0 || a === 3) v.run(gx, gz, from + PER, h - PER, PIER);
+        v.run(gx, gz, from, Math.min(from + PER, h - PER), from === GROUND ? base : stone);
+        if (corner || a === 0 || a === 3) v.run(gx, gz, from + PER, h - PER, pier);
         else v.carve(gx, gz, from + PER, h - PER - 1);
         if (from === GROUND && !corner && (a === 1 || a === 2) && this.doorAt(i, side)) v.carve(gx, gz, from, from + 3);
         // Two setbacks near the top, each a voxel in.
         v.carve(gx, gz, h - PER, h);
-        v.paint(gx, h - PER - 1, gz, PIER);
+        v.paint(gx, h - PER - 1, gz, pier);
         return h - PER;
       }
       if (depth === 1) {
         if (from === GROUND && this.doorAt(i, side)) v.run(gx, gz, from, from + 3, LIT_PANES[1]);
         for (let y = from + PER; y < h - PER; y++) {
-          v.paint(gx, y, gz, (y & 3) === 0 ? SPANDREL : this.pane(i, side, y, Style.Deco));
+          v.paint(gx, y, gz, (y & 3) === 0 ? spandrel : this.pane(i, side, y, Style.Deco));
         }
         v.carve(gx, gz, h - 2, h);
-        v.paint(gx, h - 3, gz, PIER);
+        if (slate) v.run(gx, gz, h - PER, h - 2, slate);
+        else v.paint(gx, h - 3, gz, pier);
         return h - 2;
       }
-      v.paint(gx, h - 1, gz, PIER);
+      if (slate) v.run(gx, gz, h - 2, h, slate);
+      else v.paint(gx, h - 1, gz, pier);
       return h;
     }
 
@@ -748,7 +815,8 @@ export class Sculptor {
     const street = from === GROUND;
     const door = street && this.doorAt(i, side);
     const shop = street && !door && this.shopAt(i, side);
-    const ivy = (seed >>> 9) % 5 === 0 && side === (seed >>> 5) % 4;
+    if (arcade && street && !corner && a !== 0) v.carve(gx, gz, from, from + 3);
+    const ivy = !buildings.look.plain && (seed >>> 9) % 5 === 0 && side === (seed >>> 5) % 4;
     if (depth === 0) {
       for (let y = from; y < h; y++) {
         const row = y & 3;
@@ -772,6 +840,7 @@ export class Sculptor {
     }
     for (let y = from; y < h - 2; y++) {
       if (street && y < from + PER) {
+        if (arcade && a !== 0 && y < from + 3) continue;
         v.paint(gx, y, gz, door ? DOORS[(seed >>> 2) % 4] : shop ? SHOP_PANE : wall);
       } else if ((y & 3) === 1 || (y & 3) === 2) v.paint(gx, y, gz, this.pane(i, side, y, Style.Brick));
     }
@@ -782,6 +851,8 @@ export class Sculptor {
   private pane(i: number, side: number, y: number, style: Style): number {
     const n = hash(i * 4 + side + (y >> 2) * 10007);
     if ((n % 1000) / 1000 < LIT[style]) return LIT_PANES[(n >>> 10) % 3];
+    const own = style === Style.Glass ? this.buildings.wall(i) : null;
+    if (own !== null) return tint(material(own, 0), [0.86, 0.95, 1.06][(n >>> 10) % 3] + ((y & 3) === 2 ? 0.08 : 0));
     if (style === Style.Glass) return PANES[((n >>> 10) % 3) + ((y & 3) === 2 ? 1 : 0)];
     return DARK_PANES[((n >>> 10) & 1) + ((y & 3) === 2 ? 1 : 0)];
   }
@@ -812,6 +883,7 @@ export class Sculptor {
   /** Cornices, awnings, lanterns and window air conditioners. */
   private trim(i: number): void {
     const { buildings, t } = this;
+    if (buildings.look.signs && buildings.style[i] !== Style.Glass) this.signs(i);
     if (buildings.style[i] !== Style.Brick) return;
     const h = t.height[i] * PER;
     const seed = buildings.seed[i];
@@ -834,6 +906,20 @@ export class Sculptor {
         const y = GROUND + PER * (1 + (n >>> 8) % 3) + 1;
         if (y < h - 3) this.outside(i, side, 1 + ((n >>> 4) & 1), 0, y, AIRCON);
         if (y < h - 3) this.outside(i, side, 1 + ((n >>> 4) & 1), 1, y, FAN);
+      }
+    }
+  }
+
+  /** Upright signs that stand out from the wall over the pavement. */
+  private signs(i: number): void {
+    const { buildings, t } = this;
+    for (let side = 0; side < 4; side++) {
+      const color = buildings.sign(i, side);
+      const j = buildings.next(i, side);
+      if (color === null || j < 0 || t.height[j] > OPEN_GROUND) continue;
+      const top = Math.min(t.height[i] * PER - 3, GROUND + 12);
+      for (let y = GROUND + 6; y < top; y++) {
+        for (const out of [1, 2]) this.outside(i, side, 1, out, y, (y & 3) === 1 ? SIGN_MARK : material(color, 0, Tile.Plain, GLOW));
       }
     }
   }

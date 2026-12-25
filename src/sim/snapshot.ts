@@ -1,0 +1,55 @@
+// A whole match as plain data, to be sent to the other device and compared with it.
+import type { MatchState, Terrain } from '../contract';
+import type { ShotsRecord } from './projectile';
+
+/** One character for each cell, from CELL_BASE up. */
+export interface PackedTerrain { height: string; kind: string; crater: string }
+
+/** The events of the last step have to be taken out before; the ground never changes. */
+export interface Snapshot {
+  terrain: PackedTerrain;
+  state: Omit<MatchState, 'terrain'>;
+  rng: number;
+  hpLost: boolean;
+  beamFired: boolean;
+  beamReflected: boolean;
+  settleLeft: number;
+  shots: ShotsRecord;
+  /** The buildings that came down, by their place in the generated list. */
+  collapsed: number[];
+}
+
+const CELL_BASE = 48; // '0', the first of a run of printable characters
+export const CELL_MAX = 78; // up to '~'
+
+const pack = (cells: Uint8Array): string => String.fromCharCode(...cells.map((n) => CELL_BASE + n));
+
+export function packTerrain({ height, kind, crater }: Terrain): PackedTerrain {
+  return { height: pack(height), kind: pack(kind), crater: pack(crater) };
+}
+
+export function unpackTerrain(packed: PackedTerrain, terrain: Terrain): void {
+  for (const layer of ['height', 'kind', 'crater'] as const) {
+    for (let i = 0; i < terrain[layer].length; i++) terrain[layer][i] = packed[layer].charCodeAt(i) - CELL_BASE;
+  }
+}
+
+/** Whether the text holds one cell value, from 0 to `max`, for each of `cells` cells. */
+export function isPacked(text: unknown, cells: number, max: number): text is string {
+  if (typeof text !== 'string' || text.length !== cells) return false;
+  for (let i = 0; i < cells; i++) {
+    const n = text.charCodeAt(i) - CELL_BASE;
+    if (n < 0 || n > max) return false;
+  }
+  return true;
+}
+
+/** FNV-1a over the terrain and the rest as JSON. */
+export function fingerprint(terrain: Terrain, rest: object): number {
+  let hash = 0x811c9dc5;
+  const add = (n: number) => void (hash = Math.imul(hash ^ n, 0x01000193));
+  for (const layer of [terrain.height, terrain.kind, terrain.crater]) for (let i = 0; i < layer.length; i++) add(layer[i]);
+  const text = JSON.stringify(rest);
+  for (let i = 0; i < text.length; i++) add(text.charCodeAt(i));
+  return hash >>> 0;
+}

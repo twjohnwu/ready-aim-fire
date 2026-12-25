@@ -8,10 +8,13 @@ import type { Aim } from './computer';
 import { endMatch, otherSide, reflectsBeam, tickBurn } from './damage';
 import type { Arena } from './damage';
 import { BOMB_FUSE, predictBomb, Projectiles } from './projectile';
-import type { Rng } from './rng';
+import type { Rng, SeededRng } from './rng';
+import { fingerprint, packTerrain, unpackTerrain } from './snapshot';
+import type { Snapshot } from './snapshot';
 import { Tactician } from './tactics';
 import type { Drive } from './tactics';
 import { generateMap, MAP_IDS } from './terrain';
+import * as trig from './trig';
 import { createVehicle, drive } from './vehicle';
 
 const TICK = 1 / 60;
@@ -24,10 +27,50 @@ const SETTLE_TIME = 1; // pause after the last impact, so the explosion is seen 
 const PREVIEW_POINTS = 32;
 const HP_TIE = 1e-6; // pellet damage is a fraction, so equal HP may differ by rounding
 
-const wrapAngle = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
+const wrapAngle = (a: number): number => trig.atan2(trig.sin(a), trig.cos(a));
 
-/** The rules engine. The random source is a parameter so tests can force a sequence. */
+/** The rules with the controls of both sides, and the means to copy and compare a whole match. */
+export interface Duel {
+  readonly state: MatchState;
+  /** Advances by `dt` seconds; a side's input counts while that side may drive. Returns events in order. */
+  step(dt: number, drives: Record<Side, DriveInput>): SimEvent[];
+  // As in the contract's Sim, for the given side.
+  endMove(side: Side): boolean;
+  setAim(side: Side, yaw: number, pitch: number): void;
+  changeShell(side: Side, id: ShellId): boolean;
+  fire(side: Side): boolean;
+  passTurn(side: Side): boolean;
+  preview(side: Side): AimPreview;
+  /**
+   * Everything the match goes on from, as plain data that is still shared with the running match:
+   * copy it before the next step. Only between steps, and not for a match against the computer.
+   */
+  save(): Snapshot;
+  /** Goes on from there; the state object and its terrain stay the same ones. Keeps `snapshot` for itself. */
+  load(snapshot: Snapshot): void;
+  /** Equal for two matches that will go on alike. */
+  hash(): number;
+}
+
+const NO_DRIVE: DriveInput = { x: 0, z: 0 };
+
+/** The rules engine against the computer. The random source is a parameter so tests can force a sequence. */
 export function createMatch(config: MatchConfig, rng: Rng): Sim {
+  const duel = createRules(config, rng);
+  return {
+    state: duel.state,
+    step: (dt, input) => duel.step(dt, { player: input, computer: NO_DRIVE }),
+    endMove: () => duel.endMove('player'),
+    setAim: (yaw, pitch) => duel.setAim('player', yaw, pitch),
+    changeShell: (id) => duel.changeShell('player', id),
+    fire: () => duel.fire('player'),
+    passTurn: () => duel.passTurn('player'),
+    preview: () => duel.preview('player'),
+  };
+}
+
+/** The rules engine. With `config.pvp` the 'computer' side is a human and decides nothing itself. */
+export function createRules(config: MatchConfig, rng: SeededRng): Duel {
   const map = config.map ?? MAP_IDS[Math.floor(rng() * MAP_IDS.length)];
   const computerVehicle = config.computerVehicle ?? drawVehicle(rng);
   const world = generateMap(map, rng);
@@ -42,11 +85,12 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
     projectiles: [],
     playerShell: config.playerShell,
     shellChangesLeft: SHELL_CHANGES,
-    computerShell: 'shell',
+    computerShell: config.pvp?.computerShell ?? 'shell',
     winner: null,
     quietTurns: 0,
     beamCooldown: { player: 0, computer: 0 },
     difficulty: config.difficulty ?? 'easy',
+    ...(config.pvp && { pvp: true, computerChangesLeft: SHELL_CHANGES }),
   };
 
   let events: SimEvent[] = [];
@@ -54,7 +98,7 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
   // A cooldown that began this turn starts to count with the side's next one.
   let beamFired = false;
   let beamReflected = false;
-  const tactician = state.difficulty === 'easy' ? null : new Tactician(state.difficulty, state, rng);
+  const tactician = config.pvp || state.difficulty === 'easy' ? null : new Tactician(state.difficulty, state, rng);
   const arena: Arena = {
     state, world, rng,
     emit: (event) => {
@@ -95,9 +139,21 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
     const v = state[side];
     v.brokenDown = v.id === 'tiger2' && rng() < BREAKDOWN_CHANCE;
     if (v.brokenDown) arena.emit({ type: 'breakdown', side });
-    if (side !== 'computer') return;
+    if (isHuman(side)) return;
     computerDrive = tactician?.planDrive() ?? null;
     if (!computerDrive) beginComputerAim();
+  }
+
+  function isHuman(side: Side): boolean {
+    return side === 'player' || state.pvp === true;
+  }
+
+  function shellOf(side: Side): ShellId {
+    return side === 'player' ? state.playerShell : state.computerShell;
+  }
+
+  function changesLeft(side: Side): number {
+    return side === 'player' ? state.shellChangesLeft : state.computerChangesLeft ?? 0;
   }
 
   function isCooling(side: Side, shell: ShellId): boolean {
@@ -144,7 +200,7 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
 
   function fireShot(side: Side, shell: ShellId): void {
     settleLeft = SETTLE_TIME;
-    const usual = side === 'player' ? evadeDirection(rng, state.computer, state.player) : null;
+    const usual = isHuman(otherSide(side)) ? null : evadeDirection(rng, state.computer, state.player);
     evade = usual && { ...usual, distance: Infinity, time: Infinity };
     if (side === 'player' && tactician) evade = tactician.evasion(usual);
     setPhase('flight');
@@ -177,16 +233,21 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
     if (moved === 0 || plan.distance <= 1e-6 || plan.time <= 0) beginComputerAim();
   }
 
-  function tickFlight(dt: number, input: DriveInput): void {
+  function driveHuman(side: Side, drives: Record<Side, DriveInput>, dt: number): void {
+    drive(state[side], state[otherSide(side)], state.terrain, drives[side].x, drives[side].z, dt);
+  }
+
+  function tickFlight(dt: number, drives: Record<Side, DriveInput>): void {
     const { player, computer, terrain } = state;
     if (state.projectiles.length === 0) {
       settleLeft -= dt;
       if (settleLeft <= 0) endTurn();
       return;
     }
-    if (state.turn === 'computer') {
+    const defender = otherSide(state.turn);
+    if (isHuman(defender)) {
       tactician?.track(state.projectiles);
-      drive(player, computer, terrain, input.x, input.z, dt);
+      driveHuman(defender, drives, dt);
     } else if (evade) {
       const moved = drive(computer, player, terrain, evade.x, evade.z, Math.min(dt, evade.distance / computer.speed));
       evade.distance -= moved;
@@ -196,88 +257,116 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
     projectiles.step(dt);
   }
 
-  function tick(dt: number, input: DriveInput): void {
-    if (state.phase === 'flight') tickFlight(dt, input);
-    else if (state.phase === 'aim' && state.turn === 'computer') tickComputerAim(dt);
-    else if (state.phase === 'move' && state.turn === 'computer') {
-      if (computerDrive) tickComputerDrive(computerDrive, dt);
-    } else if (state.phase === 'move') {
-      drive(state.player, state.computer, state.terrain, input.x, input.z, dt);
-    }
+  function tick(dt: number, drives: Record<Side, DriveInput>): void {
+    if (state.phase === 'flight') tickFlight(dt, drives);
+    else if (isHuman(state.turn)) {
+      if (state.phase === 'move') driveHuman(state.turn, drives, dt);
+    } else if (state.phase === 'aim') tickComputerAim(dt);
+    else if (computerDrive) tickComputerDrive(computerDrive, dt);
   }
 
-  function playerIn(...phases: Phase[]): boolean {
-    return state.turn === 'player' && phases.includes(state.phase);
+  /** Whether the human on this side is in one of these phases of the own turn. */
+  function isIn(side: Side, ...phases: Phase[]): boolean {
+    return state.turn === side && phases.includes(state.phase);
   }
 
-  function preview(): AimPreview {
-    const { player, computer, terrain } = state;
-    const from = launchPoint(player, computer, terrain);
-    const dir = direction(player.yaw, player.pitch);
-    const full = player.id === 'trebuchet';
-    if (state.playerShell === 'beam') {
-      const { pos, hit } = traceBeam(from, dir, terrain, computer);
-      const reflected = hit === 'vehicle' && reflectsBeam(computer);
+  function preview(side: Side): AimPreview {
+    const { terrain } = state;
+    const me = state[side];
+    const foe = state[otherSide(side)];
+    const shell = shellOf(side);
+    const from = launchPoint(me, foe, terrain);
+    const dir = direction(me.yaw, me.pitch);
+    const full = me.id === 'trebuchet';
+    if (shell === 'beam') {
+      const { pos, hit } = traceBeam(from, dir, terrain, foe);
+      const reflected = hit === 'vehicle' && reflectsBeam(foe);
       if (full) return { points: [from, pos], landing: pos, reflected };
       const middle = { x: (from.x + pos.x) / 2, y: (from.y + pos.y) / 2, z: (from.z + pos.z) / 2 };
       return { points: [from, middle], landing: null, reflected };
     }
 
     const vel = scale(dir, MUZZLE_SPEED);
-    if (full && state.playerShell === 'bomb1910') {
-      const path = predictBomb(from, vel, computer, terrain);
+    if (full && shell === 'bomb1910') {
+      const path = predictBomb(from, vel, foe, terrain);
       return { points: path, landing: path[path.length - 1] };
     }
-    const maxTime = state.playerShell === 'bomb1910' ? BOMB_FUSE : undefined;
-    const end = traceShot(from, vel, terrain, computer, maxTime);
+    const maxTime = shell === 'bomb1910' ? BOMB_FUSE : undefined;
+    const end = traceShot(from, vel, terrain, foe, maxTime);
     const time = full ? end.time : end.time / 2;
     const points: Vec3[] = [];
     for (let i = 0; i <= PREVIEW_POINTS; i++) points.push(flightAt(from, vel, (time * i) / PREVIEW_POINTS));
     return { points, landing: full ? end.pos : null };
   }
 
+  /** All of the match but its terrain. */
+  function outline(): Omit<Snapshot, 'terrain'> {
+    const { terrain: _, ...rest } = state;
+    return {
+      state: rest, rng: rng.state ?? 0, hpLost, beamFired, beamReflected, settleLeft,
+      shots: projectiles.save(),
+      collapsed: world.buildings.flatMap(({ collapsed }, i) => (collapsed ? [i] : [])),
+    };
+  }
+
   beginTurn('player');
 
   return {
     state,
-    step(dt, input) {
+    step(dt, drives) {
       let left = Number.isFinite(dt) ? dt : 0;
       while (left > 1e-9 && !isOver()) {
         const slice = Math.min(TICK, left);
-        tick(slice, input);
+        tick(slice, drives);
         left -= slice;
       }
       const out = events;
       events = [];
       return out;
     },
-    endMove() {
-      if (!playerIn('move')) return false;
+    endMove(side) {
+      if (!isIn(side, 'move')) return false;
       setPhase('aim');
       return true;
     },
-    setAim(yaw, pitch) {
-      if (!playerIn('aim') || !Number.isFinite(yaw) || !Number.isFinite(pitch)) return;
-      state.player.yaw = yaw;
-      state.player.pitch = Math.min(PITCH_MAX, Math.max(PITCH_MIN, pitch));
+    setAim(side, yaw, pitch) {
+      if (!isIn(side, 'aim') || !Number.isFinite(yaw) || !Number.isFinite(pitch)) return;
+      state[side].yaw = yaw;
+      state[side].pitch = Math.min(PITCH_MAX, Math.max(PITCH_MIN, pitch));
     },
-    changeShell(id) {
-      if (!playerIn('move', 'aim') || state.shellChangesLeft <= 0 || id === state.playerShell) return false;
-      state.playerShell = id;
-      state.shellChangesLeft -= 1;
+    changeShell(side, id) {
+      if (!isIn(side, 'move', 'aim') || changesLeft(side) <= 0 || id === shellOf(side)) return false;
+      if (side === 'player') {
+        state.playerShell = id;
+        state.shellChangesLeft -= 1;
+      } else {
+        state.computerShell = id;
+        state.computerChangesLeft = changesLeft(side) - 1;
+      }
       return true;
     },
-    fire() {
-      if (!playerIn('aim') || isCooling('player', state.playerShell)) return false;
-      fireShot('player', state.playerShell);
+    fire(side) {
+      if (!isIn(side, 'aim') || isCooling(side, shellOf(side))) return false;
+      fireShot(side, shellOf(side));
       return true;
     },
-    passTurn() {
-      if (!playerIn('aim') || !isCooling('player', state.playerShell)) return false;
-      arena.emit({ type: 'passed', side: 'player' });
+    passTurn(side) {
+      if (!isIn(side, 'aim') || !isCooling(side, shellOf(side))) return false;
+      arena.emit({ type: 'passed', side });
       endTurn();
       return true;
     },
     preview,
+    save: () => ({ ...outline(), terrain: packTerrain(state.terrain) }),
+    load(snapshot) {
+      unpackTerrain(snapshot.terrain, state.terrain);
+      Object.assign(state, snapshot.state);
+      ({ hpLost, beamFired, beamReflected, settleLeft } = snapshot);
+      rng.state = snapshot.rng;
+      projectiles.load(snapshot.shots);
+      world.buildings.forEach((building, i) => (building.collapsed = snapshot.collapsed.includes(i)));
+      events = [];
+    },
+    hash: () => fingerprint(state.terrain, outline()),
   };
 }

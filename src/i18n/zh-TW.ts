@@ -1,6 +1,7 @@
 // Traditional Chinese. This table defines the key set: every other language must match it.
-import type { ShellId, VehicleId } from '../contract';
+import type { MapId, ShellId, VehicleId } from '../contract';
 import { SHELLS, VEHICLES } from '../sim/data';
+import { MAPS } from '../sim/maps';
 
 // The Chinese names and texts live in data.ts; they are read from there, not copied.
 const vehicles = Object.fromEntries(
@@ -18,9 +19,14 @@ const shells = Object.fromEntries(
   ]),
 ) as Record<`shell.${ShellId}.${'name' | 'desc' | 'quote'}`, string>;
 
+const maps = Object.fromEntries(
+  Object.entries(MAPS).map(([id, { nameZh }]) => [`map.${id}.name`, nameZh]),
+) as Record<`map.${MapId}.name`, string>;
+
 export const zhTW = {
   ...vehicles,
   ...shells,
+  ...maps,
 
   /** This language's part of the switch button label. */
   'lang.short': '中文',
@@ -42,6 +48,57 @@ export const zhTW = {
   'result.lost': '戰敗',
   'result.again': '再玩一次',
 
+  'pvp.menu': '雙人對戰',
+  'pvp.host': '建立對戰',
+  'pvp.join': '加入對戰',
+  'pvp.notBuilt': '連線畫面尚未完成。',
+  'pvp.connecting': '已連線，等待另一台裝置回應。',
+  'pvp.waitReady': '等待對手準備',
+  'pvp.record': '雙人對戰　勝 {wins}　敗 {losses}',
+  'pvp.rematch': '再戰一場',
+  'pvp.change': '更換載具',
+  'pvp.disconnect': '中斷連線',
+  'pvp.peerReady': '對手已準備好',
+  'pvp.waiting': '等待對手中',
+  'pvp.away': '對手暫時離開',
+  'pvp.repaired': '對戰已重新同步',
+  'pvp.toTitle': '回到標題',
+  'pvp.noResult': '這場對戰沒有結果。',
+  'pvp.end.left': '對手已中斷連線。',
+  'pvp.end.lost': '與對手的連線中斷了。',
+  'pvp.end.version': '兩台裝置的遊戲版本不同。請在兩台裝置上更新遊戲，再重新連線。',
+  'pvp.switchSide': '切換操作方',
+  'pair.enter': '掃描另一支手機上的條碼，或貼上你收到的連結。',
+  'pair.making': '正在準備連線…',
+  'pair.joining': '連線中…',
+  'pair.showInvitation': '請對方掃描這個條碼或開啟連結，然後在 {minutes} 分鐘內在這裡掃描或貼上回覆。請不要關閉這個頁面。',
+  'pair.showReply': '現在就把這個條碼給建立對戰的人掃描，或傳給對方。連上後會自動開始。請不要關閉這個頁面。',
+  'pair.shareLink': '分享連結',
+  'pair.copyLink': '複製連結',
+  'pair.shareReply': '分享回覆',
+  'pair.copyReply': '複製回覆',
+  'pair.copied': '已複製，請傳給對方。',
+  'pair.copyByHand': '無法自動複製，請自行選取這段文字並複製。',
+  'pair.scanInvitation': '掃描邀請',
+  'pair.scanReply': '掃描回覆',
+  'pair.closeCamera': '關閉相機',
+  'pair.pasteInvitation': '貼上邀請',
+  'pair.pasteReply': '貼上回覆',
+  'pair.useInvitation': '加入',
+  'pair.useReply': '連線',
+  'pair.again': '重新開始',
+  'pair.newReply': '新的回覆',
+  'pair.late': '尚未連上。如果對方還沒掃描這個條碼，請按「新的回覆」並出示新的條碼。如果已經掃描，請讓兩支手機連上同一個 Wi-Fi 或手機熱點，再請對方重新邀請。',
+  'pair.busy': '請先結束這場對戰，再重新開啟邀請。',
+  'pair.fail.invitation': '這不是有效的邀請。請重新掃描對方的條碼，或貼上完整的連結。',
+  'pair.fail.reply': '這不是有效的回覆。請重新掃描另一支手機上的條碼，或貼上完整的內容。',
+  'pair.fail.version': '這個代碼來自不同版本的遊戲。請在兩台裝置上更新遊戲，再建立新的邀請。',
+  'pair.fail.mismatch': '這個回覆屬於另一個邀請。請對方掃描這裡顯示的條碼。',
+  'pair.fail.connect': '無法建立連線。請改用同一個 Wi-Fi 或手機熱點，再重新開始。',
+  'pair.fail.stale': '這個邀請已經過期。請重新開始，並傳送新的邀請。',
+  'pair.fail.camera': '無法使用相機。請在瀏覽器設定中允許使用，或改用貼上的方式。',
+  'pair.fail.unsupported': '這個瀏覽器無法連接兩台裝置。請用 Safari 或 Chrome 開啟遊戲。',
+
   'tool.soundOn': '音效開',
   'tool.soundOff': '音效關',
   'tool.fullscreen': '全螢幕',
@@ -50,11 +107,16 @@ export const zhTW = {
   'hint.openInSafari': '這個瀏覽器可能沒有「加入主畫面」，請先用 Safari 開啟此網頁。',
   'hint.close': '知道了',
   'confirm.quit': '確定要放棄這場對戰嗎？',
+  'confirm.leave': '確定要中斷連線嗎？這場對戰將沒有結果。',
   'confirm.yes': '確定',
   'confirm.no': '取消',
   'screen.rotate': '請將手機轉為橫向',
 
   'hud.player': '玩家',
+  // In a match between two humans.
+  'hud.you': '你',
+  'hud.opponent': '對手',
+  'hud.pvp': 'PvP',
   'hud.computer': '電腦',
   'hud.hp': '{left} / {max}　{share}%',
   'hud.broken': '故障',
@@ -68,6 +130,7 @@ export const zhTW = {
   'hud.cooling': '冷卻 {turns} 回合',
   'hud.yourTurn': '你的回合',
   'hud.computerTurn': '電腦回合',
+  'hud.opponentTurn': '對手回合',
   'hud.banner': '{owner}　{phase}',
   'hud.dodge': '快閃！',
   'hud.countdown': '驟死倒數：{turns} 回合',
@@ -161,6 +224,8 @@ export const zhTW = {
   'awards.vehicles': '載具',
   'awards.shells': '砲彈',
   'awards.effects': '戰果',
+  'awards.pvp': '雙人對戰',
+  'awards.pvpStarted': '開始過 {count} 場',
   'awards.reset': '重置獎章',
   'awards.notice': '獲得獎章',
   'awards.best': '最佳 {count} 回合',
@@ -186,6 +251,13 @@ export const zhTW = {
   'award.need.allVehicles': '在{mode}難度用 {goal} 種載具各贏一場',
   'award.hellFirst': '地獄征服者',
   'award.need.hellFirst': '在地獄難度首次獲勝',
+  'award.pvp': 'PvP {name}',
+  'award.pvpWins': '決鬥者勳章',
+  'award.need.pvpWins': '雙人對戰獲勝 {goal} 場',
+  'award.pvpLosses': '雖敗猶榮',
+  'award.need.pvpLosses': '雙人對戰落敗 {goal} 場',
+  'award.pvpMatches': '切磋夥伴',
+  'award.need.pvpMatches': '雙人對戰打完 {goal} 場',
   'award.useVehicle': '{name}車長',
   'award.need.useVehicle': '駕駛{name}出戰 {goal} 場',
   'award.useShell': '{name}射手',

@@ -38,7 +38,7 @@ vi.mock('../src/ui', () => ({
     const nothing = () => {};
     return {
       showTitle: nothing, showHud: nothing, updateHud: nothing, toast: nothing, hitBanner: nothing, showResult: nothing,
-      showError: nothing, setMuted: nothing, awardNotice: nothing, stick: () => ({ x: 0, y: 0 }), paused: () => false,
+      showError: nothing, setMuted: nothing, awardNotice: nothing, showMap: nothing, stick: () => ({ x: 0, y: 0 }), paused: () => false,
     };
   },
 }));

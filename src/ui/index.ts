@@ -1,32 +1,54 @@
 // HTML overlay and touch controls. Exports createUi (see CreateUi in ../contract).
-import type { CreateUi, Ui } from '../contract';
+import type { Ui, UiHandlers } from '../contract';
 import type { Earned } from '../awards/store';
-import type { Side } from '../contract';
-import { getLang, nextLang, onLangChange, setLang, switchLabel, t } from '../i18n';
+import type { MapId, Side } from '../contract';
+import { getLang, nextLang, onLangChange, setLang, switchLabel, t, type MessageKey } from '../i18n';
+import type { Role } from '../net/link';
 import { earnedLine } from './awards';
 import { createBannerSlot, type HitBanner } from './banner';
 import { createConfirm } from './confirm';
-import { button, el, localized, tap, translated } from './dom';
+import { button, el, localized, shownOf, tap, textOf, translated } from './dom';
 import { fullscreenMode, readDevice, toggleFullscreen } from './fullscreen';
 import { createHud } from './hud';
 import { createHomeHint, createInstaller, isIOS, isIOSSafari } from './install';
-import { createMenus } from './menus';
+import { createMenus, type PairingHandlers, type VersusMenus } from './menus';
+import type { Picture } from './pictures';
 import './ui.css';
 import { lockZoom } from './zoom';
 
 const TOAST_MS = 1200;
+const MAP_NAME_MS = 2500;
 const ROTATE_QUERY = '(orientation: portrait) and (max-width: 699px)';
 
 /** What the overlay offers on top of the contract's Ui. */
 export interface OverlayUi extends Ui {
+  /** notice: what the title says about how the last session between two devices ended. */
+  showTitle(notice?: readonly MessageKey[]): void;
+  /** pvp: a match between two humans, which can only be left by disconnecting. */
+  showHud(pvp?: boolean): void;
+  /** The two-player screen, after a session whose link was lost. */
+  showTwoPlayers(notice: readonly MessageKey[]): void;
+  /** The connection screen, for a page that was opened through an invitation. */
+  showPairing(role: Role, invitation?: string): void;
+  /** The screens of a session between two devices. */
+  versus: VersusMenus;
+  /** What keeps the match waiting for the other device; null for nothing. */
+  peerNotice(key: MessageKey | null): void;
+  /** Offers a button that hands this screen the other side, or takes it away; for trying the mode in one page. */
+  offerSwitch(onSwitch: (() => void) | null): void;
   hitBanner(banner: HitBanner): void;
+  /** Names the map for a moment, at the start of a match. */
+  showMap(map: MapId): void;
   /** The notice of an earned award; null takes it away. The game decides when and how long. */
   awardNotice(item: Earned | null): void;
   /** earned: the awards of the match, listed on the result screen. */
   showResult(winner: Side, earned?: readonly Earned[]): void;
 }
 
-export const createUi = (...[root, handlers]: Parameters<CreateUi>): OverlayUi => {
+/** Without `pairing` the title does not offer the two-player mode. */
+export type OverlayHandlers = UiHandlers & { pairing?: PairingHandlers; picture?: Picture };
+
+export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayUi => {
   localized(() => (document.documentElement.lang = getLang()));
   const wrap = el('div', 'raf', '', root);
   const hud = createHud(wrap, handlers);
@@ -41,6 +63,8 @@ export const createUi = (...[root, handlers]: Parameters<CreateUi>): OverlayUi =
     (vehicle, shell) => handlers.onStart(vehicle, shell),
     () => handlers.onRestart(),
     installer,
+    handlers.pairing,
+    handlers.picture,
   );
   const banners = createBannerSlot(wrap);
   const toasts = el('div', 'raf-toasts', '', wrap);
@@ -102,18 +126,28 @@ export const createUi = (...[root, handlers]: Parameters<CreateUi>): OverlayUi =
   }
 
   // New match: only while a match is running, and only after a yes.
-  const quitButton = translated(button('raf-tool', '', tools), 'tool.quit');
+  const quitButton = button('raf-tool', '', tools);
   quitButton.hidden = true;
-  const quitDialog = createConfirm(
-    wrap,
-    'confirm.quit',
-    () => handlers.onQuit(),
-    (open) => {
-      confirming = open;
-      syncBlock();
-    },
-  );
-  tap(quitButton, () => quitDialog.open());
+  let pvp = false;
+  const labelQuit = () => (quitButton.textContent = t(pvp ? 'pvp.disconnect' : 'tool.quit'));
+  localized(labelQuit);
+  const askToQuit = (question: MessageKey) => createConfirm(wrap, question, () => handlers.onQuit(), (open) => {
+    confirming = open;
+    syncBlock();
+  });
+  const quitDialog = askToQuit('confirm.quit');
+  const leaveDialog = askToQuit('confirm.leave');
+  tap(quitButton, () => (pvp ? leaveDialog : quitDialog).open());
+
+  let onSwitch: (() => void) | null = null;
+  const switchButton = translated(button('raf-tool', '', tools), 'pvp.switchSide');
+  switchButton.hidden = true;
+  tap(switchButton, () => onSwitch?.());
+  window.addEventListener('keydown', (e) => {
+    if (e.code !== 'Tab' || !onSwitch) return;
+    e.preventDefault();
+    onSwitch();
+  });
 
   // Language: on every screen, like the sound button.
   const langButton = button('raf-tool', switchLabel(), tools);
@@ -121,8 +155,20 @@ export const createUi = (...[root, handlers]: Parameters<CreateUi>): OverlayUi =
 
   function setInMatch(on: boolean): void {
     quitButton.hidden = !on;
-    if (!on) quitDialog.close();
+    if (on) return;
+    quitDialog.close();
+    leaveDialog.close();
   }
+
+  const peerLine = el('div', 'raf-peer', '', wrap);
+  peerLine.setAttribute('role', 'status');
+  const showPeerLine = shownOf(peerLine);
+  const setPeerLine = textOf(peerLine);
+  function peerNotice(key: MessageKey | null): void {
+    showPeerLine(key !== null);
+    if (key) setPeerLine(t(key));
+  }
+  peerNotice(null);
 
   lockZoom(document);
 
@@ -130,24 +176,36 @@ export const createUi = (...[root, handlers]: Parameters<CreateUi>): OverlayUi =
 
   let errorNode: HTMLElement | null = null;
 
-  function toast(text: string): void {
+  function toast(text: string, least = TOAST_MS): void {
     const node = el('div', 'raf-toast', text, toasts);
     // Longer sentences stay up longer, so they can be read.
-    window.setTimeout(() => node.remove(), Math.min(4000, Math.max(TOAST_MS, text.length * 120)));
+    window.setTimeout(() => node.remove(), Math.min(4000, Math.max(least, text.length * 120)));
+  }
+
+  function clearMatch(): void {
+    resultShown = false;
+    setInMatch(false);
+    peerNotice(null);
+    toasts.textContent = ''; // messages of an abandoned match
+    banners.clear();
+    awardNotice(null);
+    hud.hide();
   }
 
   return {
-    showTitle() {
-      resultShown = false;
-      setInMatch(false);
-      toasts.textContent = ''; // messages of an abandoned match
-      banners.clear();
-      awardNotice(null);
-      hud.hide();
-      menus.showTitle();
+    showTitle(notice) {
+      clearMatch();
+      menus.showTitle(notice);
     },
-    showHud() {
+    showTwoPlayers(notice) {
+      clearMatch();
+      menus.showVersus(notice);
+    },
+    showPairing: menus.showPairing,
+    showHud(two = false) {
       resultShown = false;
+      pvp = two;
+      labelQuit();
       menus.close();
       hud.show();
       setInMatch(true);
@@ -157,7 +215,23 @@ export const createUi = (...[root, handlers]: Parameters<CreateUi>): OverlayUi =
       // A decided match can no longer be abandoned: its result still has to be recorded.
       if (view.phase === 'over') setInMatch(false);
     },
-    toast,
+    versus: {
+      ...menus,
+      showVersusResult(result, on) {
+        setInMatch(false);
+        hud.freeze();
+        banners.clear();
+        peerNotice(null);
+        menus.showVersusResult(result, on);
+      },
+    },
+    peerNotice,
+    offerSwitch(handler) {
+      onSwitch = handler;
+      switchButton.hidden = handler === null;
+    },
+    toast: (text) => toast(text),
+    showMap: (map) => toast(t(`map.${map}.name`), MAP_NAME_MS),
     hitBanner: banners.show,
     awardNotice,
     showResult(winner, earned) {
