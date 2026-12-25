@@ -3,7 +3,7 @@ import { setLang, t, TABLES, type MessageKey } from '../src/i18n';
 import type { Link, Role } from '../src/net/link';
 import { STATS_LIMIT } from '../src/net/rtc';
 import { encodeSignal, decodeSignal, type Signal } from '../src/net/signal';
-import { createPairing, JOIN_LIMIT, OFFER_LIFE, STILL, type Pairing } from '../src/ui/pairing';
+import { createPairing, GUEST_NOTICE, isAndroid, JOIN_LIMIT, OFFER_LIFE, STILL, type Pairing } from '../src/ui/pairing';
 import { ASK_LIMIT } from '../src/ui/scanner';
 import { FakeNet, HOME } from './fakertc';
 
@@ -343,7 +343,10 @@ describe('what goes wrong', () => {
     const lost = encodeSignal({ ...(decodeSignal(other('guest')) as Signal), id });
     await host.paste(lost, 'pair.useReply');
     expect(host.has('pair.joining')).toBe(true);
-    await pass(JOIN_LIMIT * 1000);
+    expect(JOIN_LIMIT).toBe(60);
+    await pass(JOIN_LIMIT * 1000 - 100);
+    expect(host.has('pair.joining')).toBe(true);
+    await pass(100);
     expect(host.has('pair.fail.connect')).toBe(true);
     await host.click('pair.again');
     expect(host.has('pair.showInvitation')).toBe(true);
@@ -540,7 +543,7 @@ describe('the camera for the sake of the connection', () => {
 });
 
 describe('what a failed connection says', () => {
-  const STEPS = ['pair.step.camera', 'pair.step.vpn', 'pair.step.wifi', 'pair.step.open'] as const;
+  const STEPS = ['pair.step.android', 'pair.step.camera', 'pair.step.vpn', 'pair.step.wifi', 'pair.step.open'] as const;
   const HIDDEN = ['a=candidate:1 1 udp 2113937151 3f2504e0-4f89-41d3-9a0c-0305e82c3301.local 54321 typ host generation 0'];
 
   it('the kinds of addresses on both sides, the states and the camera, but no address', async () => {
@@ -568,20 +571,27 @@ describe('what a failed connection says', () => {
     expect(host.root.all((n) => n.className === 'raf-details')).toEqual([]);
   });
 
-  /** A guest that shows its reply, and whose own try has failed after 20 s. */
+  /** A guest that shows its reply, whose own try has failed after 15 s, and that has been told after 60 s. */
   async function waiting(): Promise<[Screen, Screen]> {
     const host = await open('host');
     const guest = await open('guest', (await host.code('pair.shareLink')).split('#join=')[1]);
     await guest.join();
-    await pass(20_000);
+    const before = guest.text;
+    await pass(15_000);
     net.peers.at(-1)!.change('failed');
     await pass(0);
+    guest.draw();
+    expect(guest.text).toBe(before); // no notice and no details
+    await pass(GUEST_NOTICE * 1000 - 15_100);
+    expect(guest.text).toBe(before);
+    await pass(100);
+    expect(guest.has('pair.late')).toBe(true);
     expect(guest.has('pair.showReply')).toBe(true);
-    expect(guest.text).toContain('stats at 20.0 s:');
+    expect(guest.text).toContain('stats at 15.0 s:');
     return [host, guest];
   }
 
-  it('nothing yet when the guest has given up by itself: the reply stays, with a way to a new one', async () => {
+  it('when the guest has given up by itself: the reply stays, with a way to a new one', async () => {
     const [, guest] = await waiting();
     expect(guest.qr).toBe(true);
     expect(guest.has('pair.showReply')).toBe(true);
@@ -604,7 +614,7 @@ describe('what a failed connection says', () => {
       const buttons = guest.root.all((n) => n.tag === 'button').map((n) => n.textContent);
       expect(buttons.slice(0, 2)).toEqual([t('pair.newReply'), t('pair.detail.copy')]);
       expect(buttons.filter((text) => text === t('pair.newReply'))).toHaveLength(1);
-      const order = places(guest, ['pair.late', 'pair.detail.copy', 'pair.detail.title', 'pair.showReply', 'pair.shareReply']);
+      const order = places(guest, ['pair.late', 'pair.detail.copy', 'pair.step.android', 'pair.detail.title', 'pair.showReply', 'pair.shareReply']);
       expect(order[0]).toBeGreaterThanOrEqual(0);
       expect(order).toEqual([...order].sort((a, b) => a - b));
     }
@@ -619,8 +629,7 @@ describe('what a failed connection says', () => {
       return guest;
     };
     const guest = await join();
-    net.peers.at(-1)!.change('failed');
-    await pass(0);
+    await pass(GUEST_NOTICE * 1000);
     expect(guest.has('pair.late')).toBe(true);
     expect(side(guest).scrollTop).toBe(0);
     side(guest).scrollTop = 120;
@@ -630,8 +639,8 @@ describe('what a failed connection says', () => {
 
     const busy = await join();
     const text = side(busy);
+    await pass(GUEST_NOTICE * 1000 - 100);
     text.dispatchEvent(new Event('scroll'));
-    net.peers.at(-1)!.change('failed');
     await pass(STILL - 100);
     expect(side(busy)).toBe(text); // not even drawn anew
     text.dispatchEvent(new Event('scroll'));
@@ -650,10 +659,37 @@ describe('what a failed connection says', () => {
     await late.join();
     await pass(OFFER_LIFE * 60_000);
     for (const [screen, message] of [[failing, 'pair.fail.connect'], [late, 'pair.fail.replyStale']] as const) {
-      const order = places(screen, [message, 'pair.again', 'pair.detail.copy', 'pair.step.camera', 'pair.detail.title']);
+      const order = places(screen, [message, 'pair.again', 'pair.detail.copy', ...STEPS, 'pair.detail.title']);
       expect(order[0]).toBeGreaterThanOrEqual(0);
       expect(order).toEqual([...order].sort((a, b) => a - b));
     }
+  });
+
+  it('nothing when the link opens within the minute, though the browser had given up', async () => {
+    const host = await open('host');
+    const guest = await open('guest', (await host.code('pair.shareLink')).split('#join=')[1]);
+    await guest.join();
+    const reply = await guest.code('pair.shareReply');
+    await pass(15_000);
+    net.peers.at(-1)!.change('failed');
+    await pass(30_000);
+    await host.paste(reply, 'pair.useReply');
+    await pass(OFFER_LIFE * 60_000);
+    expect([host, guest].map((s) => s.links.length)).toEqual([1, 1]);
+    expect(guest.has('pair.late')).toBe(false);
+  });
+
+  it('after a minute also when the browser has not given up, with how things stand', async () => {
+    const guest = await open('guest', (await (await open('host')).code('pair.shareLink')).split('#join=')[1]);
+    await guest.join();
+    await pass(GUEST_NOTICE * 1000);
+    expect(guest.has('pair.late')).toBe(true);
+    expect(guest.text).toContain('ICE: new; connection: new');
+    expect(guest.text).toContain('stats at 60.0 s:');
+    net.peers.at(-1)!.change('failed');
+    await pass(OFFER_LIFE * 60_000);
+    expect(guest.has('pair.fail.replyStale')).toBe(true);
+    expect(guest.text).toContain('ICE: failed; connection: failed');
   });
 
   it('nothing at all when the host still comes after that', async () => {
@@ -668,12 +704,12 @@ describe('what a failed connection says', () => {
 
   it('when the reply expires, how the guest\'s try had failed and what to do', async () => {
     const [, guest] = await waiting();
-    await pass(OFFER_LIFE * 60_000 - 21_000);
+    await pass((OFFER_LIFE * 60 - GUEST_NOTICE - 1) * 1000);
     expect(guest.has('pair.showReply')).toBe(true);
     await pass(1000);
     expect(guest.has('pair.fail.replyStale')).toBe(true);
     expect(guest.text).toContain('ICE: failed; connection: failed');
-    for (const at of ['20.0', '300.0']) expect(guest.text).toContain(`stats at ${at} s:`);
+    for (const at of ['15.0', '300.0']) expect(guest.text).toContain(`stats at ${at} s:`);
     for (const step of STEPS) expect(guest.has(step), step).toBe(true);
     await guest.click('pair.again');
     expect(guest.has('pair.enter')).toBe(true);
@@ -726,6 +762,50 @@ describe('what a failed connection says', () => {
     await pass(OFFER_LIFE * 60_000);
     expect(host.has('pair.fail.stale')).toBe(true);
     for (const step of STEPS) expect(host.has(step), step).toBe(false);
+  });
+});
+
+describe('the permission Chrome on Android needs', () => {
+  const ANDROID = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36';
+  const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1';
+
+  it('is told on the invitation, before joining and with the reply, on Android only', async () => {
+    expect([ANDROID, IPHONE, ''].map(isAndroid)).toEqual([true, false, false]);
+    for (const lang of ['en-US', 'zh-TW'] as const) {
+      setLang(lang);
+      expect(t('pair.android')).toContain('Nearby devices');
+      for (const userAgent of [ANDROID, IPHONE]) {
+        navigate({ userAgent });
+        const host = await open('host');
+        const guest = await open('guest', (await host.code('pair.shareLink')).split('#join=')[1]);
+        const told = [host.has('pair.android'), guest.has('pair.android')];
+        await guest.join();
+        expect(guest.has('pair.showReply')).toBe(true);
+        expect([...told, guest.has('pair.android')]).toEqual(Array(3).fill(userAgent === ANDROID));
+      }
+    }
+  });
+
+  it('comes first of at most five pieces of advice, and stands out on an Android that heard nothing', async () => {
+    const pair = (answered?: number, received?: number) => (
+      [{ type: 'candidate-pair', requestsSent: 9, responsesReceived: answered, requestsReceived: received }]);
+    for (const [userAgent, stats, out] of [
+      [ANDROID, pair(0, 0), true], [IPHONE, pair(0, 0), false], [ANDROID, pair(1, 0), false], [ANDROID, pair(0, 1), false],
+      [ANDROID, pair(0), false], [ANDROID, pair(undefined, 0), false], [ANDROID, [], false],
+    ] as const) {
+      navigate({ userAgent });
+      net.stats = async () => [...stats];
+      const guest = await open('guest', (await (await open('host')).code('pair.shareLink')).split('#join=')[1]);
+      await guest.join();
+      for (const [seconds, key] of [[GUEST_NOTICE, 'pair.late'], [OFFER_LIFE * 60 - GUEST_NOTICE, 'pair.fail.replyStale']] as const) {
+        await pass(seconds * 1000);
+        expect(guest.has(key)).toBe(true);
+        const items = guest.root.all((n) => n.tag === 'li');
+        expect(items.length).toBeLessThanOrEqual(5);
+        expect(items[0].textContent).toBe(t('pair.step.android'));
+        expect(items.map((n) => n.className === 'raf-notice')).toEqual([out, false, false, false, false]);
+      }
+    }
   });
 });
 

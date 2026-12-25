@@ -29,7 +29,12 @@ export type CreatePairing = (
 /** How long an invitation is good for: the way back to the host closes when nobody uses it. */
 export const OFFER_LIFE = 5; // minutes
 /** How long the two may take to reach each other once the host has the reply. */
-export const JOIN_LIMIT = 30; // s
+export const JOIN_LIMIT = 60; // s
+/**
+ * After this long without a link the guest is told what may be wrong. The browser gives up much earlier,
+ * but a host that uses the reply after that still gets through.
+ */
+export const GUEST_NOTICE = 60; // s
 
 /** The text beside the code counts as being scrolled until it has been still for this long. */
 export const STILL = 500; // ms
@@ -58,7 +63,7 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
   let release: (() => void) | null = null;
   /** Whether the camera was allowed when the own code was made. */
   let allowed = false;
-  /** How the try to connect stood when it failed. The guest's reply stays on the screen all the same. */
+  /** How the try to connect stood when the browser gave up, or when the player is told. */
   let report: Report | null = null;
   /** What became of copying the details. */
   let detailsNote: MessageKey | null = null;
@@ -68,6 +73,9 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
   /** Something new stands at the top of that text. */
   let toTop = false;
   let stillTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The guest is told that nothing has connected; the reply stays on the screen all the same. */
+  let late = false;
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let madeAt = 0;
   /** Goes up with every new start; what belongs to an earlier one no longer counts. */
@@ -105,13 +113,16 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     scanner = release = null;
   }
 
+  function clearTimers(): void {
+    for (const each of [timer, noticeTimer, stillTimer]) clearTimeout(each);
+  }
+
   function reset(next: Step): void {
     turn++;
     dial?.close();
     dial = null;
-    clearTimeout(timer);
-    clearTimeout(stillTimer);
-    toTop = false;
+    clearTimers();
+    toTop = late = false;
     closeCamera();
     step = next;
     message = report = detailsNote = null;
@@ -135,12 +146,14 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
   /** The states are those of the failure, if there was one before; the rest is as of now. */
   function lastReport(from: Dial): Report {
     const now = from.report();
-    return report ? { ...now, ice: report.ice, connection: report.connection, stats: report.stats } : now;
+    if (!report) return now;
+    const { ice, connection, stats } = report;
+    return connection === 'failed' ? { ...now, ice, connection, stats } : { ...now, stats };
   }
 
   async function measure(from: Dial, into: Report): Promise<void> {
     into.stats.push(await from.stats());
-    if (report === into) drawWhenStill();
+    if (report?.stats === into.stats && (late || step === 'failed')) drawWhenStill();
   }
 
   const FAULTS: Record<DialFault, MessageKey> = {
@@ -167,19 +180,18 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
         onLink(link) {
           if (mine !== turn) return link.close();
           turn++;
-          clearTimeout(timer);
+          clearTimers();
           closeCamera();
           onLink(link);
         },
         onFail() {
           if (mine !== turn) return;
           if (host) return fail('pair.fail.connect');
-          // The reply stays: the host may have yet to scan it.
+          // Not told yet: the host may have yet to scan the reply.
           const first = !report;
           report = { ...next.report(), stats: report?.stats ?? [] };
-          toTop ||= first;
           if (first) void measure(next, report);
-          drawWhenStill();
+          if (late) drawWhenStill();
         },
       });
       dial = next;
@@ -191,10 +203,19 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
       madeAt = Date.now();
       // The guest's reply lasts as long: a host that never uses it must not keep the guest waiting.
       timer = setTimeout(() => fail(host ? 'pair.fail.stale' : 'pair.fail.replyStale'), OFFER_LIFE * 60_000);
+      if (!host) noticeTimer = setTimeout(() => tellLate(next), GUEST_NOTICE * 1000);
       draw();
     } catch (error) {
       if (mine === turn) fail(faultOf(error));
     }
+  }
+
+  function tellLate(from: Dial): void {
+    const first = !report;
+    report = lastReport(from);
+    if (first) void measure(from, report);
+    late = toTop = true;
+    drawWhenStill();
   }
 
   function useInvitation(input: string): void {
@@ -333,9 +354,16 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     el('p', '', t('pair.whyCamera'), root);
   }
 
+  /** Chrome on Android says nothing when the system keeps it from the local network. */
+  function androidLine(root: Element): void {
+    if (isAndroid(navigator.userAgent ?? '')) el('p', 'raf-privacy', t('pair.android'), root);
+  }
+
   /** What to try after a failed connection. */
-  function steps(root: Element): void {
+  function steps(of: Report | null, root: Element): void {
     const list = el('ol', 'raf-steps', '', root);
+    const suspect = isAndroid(navigator.userAgent ?? '') && of !== null && unheard(of);
+    el('li', suspect ? 'raf-notice' : '', t('pair.step.android'), list);
     for (const key of ['pair.step.camera', 'pair.step.vpn', 'pair.step.wifi', 'pair.step.open'] as const) {
       el('li', '', t(key), list);
     }
@@ -380,13 +408,15 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     qrPicture(text, screen);
     const root = (side = el('div', 'raf-pair-side', '', screen));
     root.addEventListener('scroll', () => (scrolledAt = Date.now()));
-    if (report) {
+    if (late && report) {
       el('p', 'raf-notice raf-late', t('pair.late'), root).setAttribute('role', 'alert');
       failedRow(report, root, 'pair.newReply', () => void connect(), 'raf-new-reply');
+      steps(report, root);
       details(report, root);
     }
     el('p', '', t(host ? 'pair.showInvitation' : 'pair.showReply', { minutes: OFFER_LIFE }), root);
     if (host) privacyLine(root);
+    if (!late) androidLine(root); // else it is above, among the steps
     messageLine(root);
     const row = el('div', 'raf-pair-row', '', root);
     act(host ? 'pair.shareLink' : 'pair.shareReply', row, () => void share(), 'raf-share');
@@ -395,7 +425,7 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     if (host) {
       act('pair.scanReply', row, scan, 'raf-scan');
       pasteRow(root, 'pair.pasteReply', 'pair.useReply');
-    } else if (!report) act('pair.newReply', row, () => void connect(), 'raf-new-reply');
+    } else if (!late) act('pair.newReply', row, () => void connect(), 'raf-new-reply');
   }
 
   function again(): void {
@@ -421,6 +451,7 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
       el('p', '', t('pair.confirm'), root);
       cameraLine(root);
       privacyLine(root);
+      androidLine(root);
       const row = el('div', 'raf-pair-row', '', root);
       act('pair.useInvitation', row, () => void connect(), 'raf-join');
       act('pair.cancel', row, decline, 'raf-cancel');
@@ -433,7 +464,7 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     } else if (step === 'failed') {
       messageLine(root);
       failedRow(report, root, 'pair.again', again, 'raf-again');
-      if (unreached(message)) steps(root);
+      if (unreached(message)) steps(report, root);
       if (report) details(report, root);
     } else {
       el('p', '', t(step === 'making' ? 'pair.making' : 'pair.joining'), root);
@@ -453,6 +484,14 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     },
   };
 };
+
+export const isAndroid = (userAgent: string): boolean => userAgent.includes('Android');
+
+/** Whether the browser said, all the while, that no check was answered and none came in. */
+function unheard({ samples }: Report): boolean {
+  const told = samples.map((s) => s.checks).filter((checks) => checks.some((n) => n !== null));
+  return told.length > 0 && told.every(([, answered, received]) => answered === 0 && received === 0);
+}
 
 /** Tells two pictures of the details apart, or that they belong together. */
 function buildLine(): string {
