@@ -1,4 +1,5 @@
-// Voxel models used only by the slow-motion scenes: the shield squad and the roof machine gun.
+// Voxel models of small figures: the shield squad and the roof machine gun of the slow-motion
+// scenes, and the crew that loads the older machines.
 // All face along +z. A coarser voxel gives the simpler figures of the low setting.
 import { Grid, mesh, type VoxelMesh } from './kit';
 
@@ -7,6 +8,8 @@ export const COARSE = 0.14;
 
 /** Height of a soldier's shoulder; the shield model turns about it. */
 export const SHOULDER = 0.3;
+/** Length of a gunner's arms. */
+export const ARM = 0.22;
 /** From the machine gun's swivel to its muzzle, and from the swivel down to its foot. */
 export const GUN_LENGTH = 0.84;
 export const GUN_FOOT = 0.28;
@@ -34,6 +37,27 @@ export function soldierModel(voxel: number, armor: number): VoxelMesh {
     g.box(-0.08, 0.08, 0.34, 0.48, -0.07, 0.07, SKIN);
     g.box(-0.08, 0.08, 0.48, 0.56, -0.07, 0.07, armor);
     g.tint([-0.08, 0.08, 0.36, 0.48, -0.07, -0.01], armor);
+  });
+}
+
+/** A gunner in a tunic of colour `coat` and a flat cap, as tall as a soldier; the arms are separate. */
+export function crewModel(voxel: number, coat: number): VoxelMesh {
+  return model(voxel, (g) => {
+    for (const side of [-1, 1]) g.box(side * 0.07, side * 0.14, 0, 0.13, -0.07, 0.07, BOOT);
+    g.box(-0.14, 0.14, 0.13, 0.34, -0.07, 0.07, coat);
+    g.tint([-0.14, 0.14, 0.2, 0.22, -0.07, 0.07], BOOT);
+    g.box(-0.08, 0.08, 0.34, 0.48, -0.07, 0.07, SKIN);
+    g.box(-0.08, 0.08, 0.48, 0.54, -0.07, 0.14, BOOT);
+  });
+}
+
+/** Both arms of a gunner about the shoulders, held out in front. */
+export function crewArmsModel(voxel: number, coat: number): VoxelMesh {
+  return model(voxel, (g) => {
+    for (const side of [-1, 1]) {
+      g.box(side * 0.15, side * 0.2, -0.07, 0, -0.07, 0.14, coat);
+      g.box(side * 0.15, side * 0.2, -0.07, 0, 0.14, ARM, SKIN);
+    }
   });
 }
 

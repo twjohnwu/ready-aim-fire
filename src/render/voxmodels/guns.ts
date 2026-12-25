@@ -1,5 +1,5 @@
 // Howitzer and Stokes mortar.
-import { FULL_REACH, speckle, timber } from './kit';
+import { FULL_REACH, speckle, timber, type V3 } from './kit';
 import type { Model } from './index';
 import { BLACK, crate, DARK_IRON, DARK_OAK, GLASS, IRON, NAIL, spokedWheel } from './parts';
 
@@ -53,17 +53,23 @@ export const howitzer: Model = ({ hull, turret, barrel, wheel }) => {
   }
 
   // Tube with reinforcing hoops, recoil cylinder above and recuperator below.
-  barrel.cyl('z', -0.3, 2.3, 0, 1.3, 0.22, speckle([0x3f4838, 0x3b4434]));
-  barrel.cyl('z', 0.1, 0.9, 0, 1.3, 0.27, 0x4a5440);
-  for (const z of [0.9, 1.5]) barrel.cyl('z', z, z + 0.1, 0, 1.3, 0.27, DARK_IRON);
-  barrel.cyl('z', 2.14, 2.3, 0, 1.3, 0.3, IRON);
+  // The tube slides in its cradle when it fires.
+  const breech: V3 = [0, 1.3, 0];
+  barrel.part('tube', breech, () => {
+    barrel.cyl('z', -0.3, 2.3, 0, 1.3, 0.22, speckle([0x3f4838, 0x3b4434]));
+    barrel.cyl('z', 0.1, 0.9, 0, 1.3, 0.27, 0x4a5440);
+    for (const z of [0.9, 1.5]) barrel.cyl('z', z, z + 0.1, 0, 1.3, 0.27, DARK_IRON);
+    barrel.cyl('z', 2.14, 2.3, 0, 1.3, 0.3, IRON);
+  });
   barrel.cyl('z', -0.3, 1.35, 0, 1.56, 0.13, IRON);
   barrel.cyl('z', 1.35, 1.5, 0, 1.56, 0.08, BRASS);
   barrel.cyl('z', -0.2, 1.1, 0, 1.06, 0.13, DARK_IRON);
-  barrel.cyl('z', -0.76, -0.25, 0, 1.3, 0.33, IRON);
-  barrel.cyl('z', -0.76, -0.66, 0, 1.3, 0.22, DARK_IRON);
-  barrel.box(-0.04, 0.04, 1.26, 1.34, -0.8, -0.72, BRASS);
-  barrel.box(0.28, 0.34, 1.15, 1.45, -0.55, -0.45, BLACK);
+  barrel.part('tube', breech, () => {
+    barrel.cyl('z', -0.76, -0.25, 0, 1.3, 0.33, IRON);
+    barrel.cyl('z', -0.76, -0.66, 0, 1.3, 0.22, DARK_IRON);
+    barrel.box(-0.04, 0.04, 1.26, 1.34, -0.8, -0.72, BRASS);
+    barrel.box(0.28, 0.34, 1.15, 1.45, -0.55, -0.45, BLACK);
+  });
   barrel.carve([-0.08, 0.08, 1.22, 1.38, 2.18, 2.3]);
   barrel.tint([-0.08, 0.08, 1.22, 1.38, 2.0, 2.2], BLACK);
 

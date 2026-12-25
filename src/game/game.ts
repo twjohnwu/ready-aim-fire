@@ -1,7 +1,7 @@
 // Wires the rules (src/sim), the scene (src/render) and the overlay (src/ui) into a playable loop.
 import {
   SUDDEN_DEATH_TURNS,
-  type DriveInput, type HudView, type MatchState, type Renderer,
+  type DriveInput, type HudView, type MatchState, type Phase, type Renderer,
   type ShellId, type Sim, type SimEvent, type Ui, type VehicleId, type ViewMode,
 } from '../contract';
 import { onLangChange, t } from '../i18n';
@@ -22,6 +22,7 @@ declare global {
 }
 
 const MAX_DT = 0.05; // s
+const FINEST = 1 / 60; // s, the longest step in which the rules cannot move a shot they have just fired
 const RESULT_DELAY = 2.5; // s, so the final explosion shows
 const RESULT_FRAME = 0.1; // s between redraws behind the result screen
 
@@ -32,6 +33,10 @@ interface Match {
   hold: SceneHold;
   /** Events the playing scene has not shown yet: announced and put on the HUD when it does. */
   held: SimEvent[];
+  /** What the rules made of a beam that is still being loaded: shown once it is released. */
+  later: SimEvent[];
+  /** The phase the rules were in after their last step. */
+  phase: Phase;
   /** What the HUD was last given. */
   shown: HudView;
   /** What the aim line was last drawn for; null when there is none. */
@@ -122,7 +127,9 @@ export function startGame(
   /** Puts the match on the HUD; a side with a result still held keeps what was last shown. */
   function updateHud(current: Match): void {
     const view = hudView(current.sim.state);
-    for (const e of current.held) {
+    // The match goes on until its last shot has left.
+    if (current.later.some((e) => e.type === 'over')) view.phase = 'flight';
+    for (const e of [...current.held, ...current.later]) {
       if (e.type !== 'damage' && e.type !== 'transform') continue;
       view[e.side] = current.shown[e.side];
       view.quietTurns = current.shown.quietTurns; // the countdown would give the hit away
@@ -137,7 +144,7 @@ export function startGame(
     sound.play(events);
   }
 
-  /** The visible moment of a scene has come, or the scene has gone without reaching it. */
+  /** The visible moment of a scene has come or a loaded shot is released, or the scene has gone without reaching it. */
   function reveal(current: Match): void {
     if (current.held.length === 0) return;
     const events = current.held.splice(0);
@@ -176,8 +183,10 @@ export function startGame(
         (side) => sim.state[side].id,
         (banner) => ui.hitBanner(banner),
       ),
-      hold: new SceneHold(() => renderer.inScene()),
+      hold: new SceneHold(() => renderer.inScene() || renderer.windingUp()),
       held: [],
+      later: [],
+      phase: sim.state.phase,
       shown: hudView(sim.state),
       aimKey: null,
       resultIn: RESULT_DELAY,
@@ -212,6 +221,39 @@ export function startGame(
     renderer.setAimLine(key === null ? null : current.sim.preview());
   }
 
+  /** Moves the rules on by `dt`, or up to the moment a shot is fired: it has to be shown before it flies. */
+  function advance(current: Match, dt: number): SimEvent[] {
+    const { sim } = current;
+    const events: SimEvent[] = [];
+    // A shot fired with the button since the last step waits to be told.
+    const { turn, phase } = sim.state;
+    const fired = turn === 'player' && phase !== current.phase && (phase === 'flight' || phase === 'over');
+    if (fired) events.push(...sim.step(0, { x: 0, z: 0 }));
+    else {
+      const input = drive();
+      for (let left = dt; left > 1e-9 && !events.some((e) => e.type === 'fired'); left -= FINEST) {
+        events.push(...sim.step(Math.min(FINEST, left), input));
+      }
+    }
+    current.phase = sim.state.phase;
+    return events;
+  }
+
+  /** Shows these events. Those after a shot that has to be loaded first are kept for later. */
+  function show(current: Match, events: SimEvent[]): void {
+    const { state } = current.sim;
+    const shot = events.findIndex((e) => e.type === 'fired');
+    if (shot >= 0) {
+      renderer.handle(events.slice(0, shot + 1), state);
+      if (renderer.windingUp()) {
+        current.later = events.splice(shot + 1);
+        current.held.push(events[shot]); // heard when it is released
+        return;
+      }
+    }
+    renderer.handle(events.slice(shot + 1), state);
+  }
+
   /** `dt` is the frame's share of the match; `real` is how long the frame really took. */
   function tick(current: Match, dt: number, real: number): void {
     const { sim } = current;
@@ -229,10 +271,10 @@ export function startGame(
     }
     renderer.endScene(); // only one that has reached the limit is still playing
     reveal(current); // what a scene that was cut off never showed
-    const events = sim.step(dt, drive());
+    const events = current.later.length > 0 ? current.later.splice(0) : advance(current, dt);
     const { state } = sim;
     renderer.setView(viewMode(state));
-    renderer.handle(events, state);
+    show(current, events);
     const cue = renderer.sceneAwaits();
     if (cue) current.held.push(...events.filter((e) => isShownAt(e, cue)));
     const visible = events.filter((e) => !current.held.includes(e));
@@ -250,7 +292,7 @@ export function startGame(
     renderer.frame(state, dt);
     updateHud(current);
 
-    if (state.winner === null) return;
+    if (state.winner === null || current.later.length > 0) return;
     current.resultIn -= dt;
     if (current.resultIn <= 0) {
       current.resultShown = true;

@@ -68,6 +68,8 @@ const pose = (): Pose => ({ pos: new THREE.Vector3(), yaw: 0, pitch: 0 });
 
 export class CameraRig {
   mode: ViewMode = 'top';
+  /** True while the player's shot is being loaded: the view stays on the gun. */
+  loading = false;
   /** 0 = top, 1 = barrel. */
   blend = 0;
   private ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 500);
@@ -281,7 +283,7 @@ export class CameraRig {
   /** Picks the barrel view framing for this moment and moves the current pose towards it. */
   private frameBarrel(state: MatchState, dt: number): void {
     const shots = state.projectiles;
-    const following = state.turn === 'player' && state.phase === 'flight' && shots.length > 0;
+    const following = state.turn === 'player' && state.phase === 'flight' && shots.length > 0 && !this.loading;
     if (following) {
       this.centre.set(0, 0, 0);
       for (const p of shots) {

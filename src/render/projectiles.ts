@@ -76,6 +76,8 @@ export class Projectiles {
   readonly root = new THREE.Group();
   private live = new Map<number, Shot>();
   private free = new Map<ShotKind, Shot[]>();
+  /** True while a fired shot is still in the machine: it is kept track of but not drawn. */
+  loaded = false;
   private tick = 0;
   private voxels = pickQuality() === 'high';
   /** Animation frames per kind, shared by all shots of that kind. */
@@ -144,6 +146,7 @@ export class Projectiles {
           && list.some((o) => o !== p && !o.fragment && o.owner === p.owner && o.shell === p.shell);
       }
       shot.seen = this.tick;
+      shot.group.visible = shot.shadow.visible = !this.loaded;
       const { x, y, z } = p.pos;
       const flat = Math.hypot(p.vel.x, p.vel.z);
       shot.group.position.set(x, y, z);
@@ -173,7 +176,7 @@ export class Projectiles {
         shot.body.geometry = frames[Math.floor(time * speed) % frames.length];
       }
 
-      this.trail(shot, p, dt, px);
+      if (!this.loaded) this.trail(shot, p, dt, px);
     }
     this.live.forEach((shot, id) => {
       if (shot.seen === this.tick) return;

@@ -10,6 +10,7 @@ import { BoxTerrain } from './boxes';
 import { CameraRig, hitVictim } from './camera';
 import { Cutscenes, isShownAt, type ResultCue, type SceneCue } from './cutscenes';
 import { Effects } from './effects';
+import { Firing, type FireCue } from './firing';
 import { GroundMarks } from './ground';
 import { Markers } from './markers';
 import { Projectiles } from './projectiles';
@@ -38,18 +39,20 @@ const SKY_OF: Record<Weather, SkyKind> = {
   clear: 'clear', leaves: 'clear', snow: 'overcast', rain: 'overcast', dust: 'haze',
 };
 
-export { isShownAt, type ResultCue, type SceneCue };
+export { isShownAt, type FireCue, type ResultCue, type SceneCue };
 
 /** What the scene offers on top of the contract's Renderer. */
 export interface SceneRenderer extends Renderer {
   /** True while a slow-motion scene plays; the rules have to wait for it. */
   inScene(): boolean;
-  /** Ends a playing scene at once and blanks the picture until the next frame(). */
+  /** True while a vehicle that has fired is still being loaded; the rules have to wait for the 'released' cue. */
+  windingUp(): boolean;
+  /** Ends a playing scene or a wind-up at once and blanks the picture until the next frame(). */
   endScene(): void;
   /** The cue the playing scene has yet to reach to show its result; null when there is none. */
   sceneAwaits(): ResultCue | null;
-  /** `listener` hears each cue of a scene, from within frame(). */
-  onSceneCue(listener: (cue: SceneCue) => void): void;
+  /** `listener` hears each cue of a scene and the release of a loaded shot, from within frame(). */
+  onSceneCue(listener: (cue: SceneCue | FireCue) => void): void;
 }
 
 /** A point farther than this from a struck vehicle was not where it was struck. */
@@ -82,6 +85,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   const fx = new Effects(res, ground);
   const shots = new Projectiles(res, fx);
   const cuts = new Cutscenes(res, fx);
+  const firing = new Firing(res, fx);
   const aim = new AimLine(res);
   const marks = new Markers(res);
   const after = new Aftermath(fx);
@@ -94,7 +98,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   };
   scene.add(
     hemi, sun, sky.mesh, terrain.group, vehicles.player.root, vehicles.computer.root, shots.root, fx.root, aim.root,
-    cuts.root, marks.root, ground.mesh, weather.mesh,
+    cuts.root, firing.root, marks.root, ground.mesh, weather.mesh,
   );
 
   let loaded = false;
@@ -118,6 +122,8 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   const held: SimEvent[] = [];
   /** One shot, one scene: the other pellets of a volley that are stopped get the plain effect. */
   let filmed = false;
+  /** The shot being loaded is a beam: the state already has its result, which is not to be seen yet. */
+  let beamLoaded = false;
 
   /** Canvas height in CSS pixels, for sizes that are set in screen pixels. */
   let viewHeight = 400;
@@ -173,8 +179,12 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   }
 
   function handleOne(e: SimEvent, state: MatchState): void {
+    // What comes of a shot is told only once it has left.
+    if (firing.windingUp && e.type !== 'phase') firing.cancel();
     switch (e.type) {
       case 'fired':
+        beamLoaded = e.shell === 'beam';
+        firing.start(state[e.side], vehicles[e.side], (x, z) => terrain.shownTop(state.terrain, x, z));
         if (e.side === 'player') marks.newShot();
         rig.newShot();
         filmed = false;
@@ -302,6 +312,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       shots.clear();
       fx.clear();
       cuts.cancel();
+      firing.cancel();
       held.length = 0;
       filmed = false;
       after.clear();
@@ -325,13 +336,16 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         struck.player = struck.computer = haveStrike = false;
         for (const e of held.splice(0)) handleOne(e, state);
       }
+      // The rules stand still meanwhile, so nothing is lost by leaving the vehicles as they are drawn.
+      const secret = beamLoaded && firing.windingUp;
       smokeIn -= slow;
       const smoke = smokeIn <= 0;
       if (smoke) smokeIn = 0.12;
       for (let i = 0; i < 2; i++) {
         const v = i === 0 ? state.player : state.computer;
         // A vehicle that the returning beam will change keeps its old model until then.
-        if (!held.some((e) => e.type === 'transform' && e.side === v.side)) vehicles[v.side].update(v, slow, time);
+        const changes = held.some((e) => e.type === 'transform' && e.side === v.side);
+        if (!secret && !changes) vehicles[v.side].update(v, slow, time);
         // Shaken from outside: the root is otherwise at the origin.
         shaking[v.side] = Math.max(0, shaking[v.side] - slow);
         const amp = (HIT_SHAKE * shaking[v.side]) / HIT_SECONDS;
@@ -339,6 +353,8 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         ground.drive(i, v, slow, fx);
         if (smoke && v.brokenDown) fx.smoke(v.x, v.y + VEHICLES[v.id].pivot[1], v.z);
       }
+      firing.update(slow);
+      rig.loading = shots.loaded = firing.windingUp;
       // The top view holds still while an aim line is up.
       const camera = rig.update(state, slow, aiming && rig.mode === 'top' ? 0 : fx.shake);
       rig.fog(fog);
@@ -358,7 +374,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       aim.update(time);
       marks.root.visible = !rig.staged; // the flag would stand in the middle of a scene
       marks.update(state, camera, viewHeight, time, rig.mode === 'barrel' && !rig.hitting);
-      after.update(state.player, state.computer, slow, time);
+      if (!secret) after.update(state.player, state.computer, slow, time);
       fx.update(slow, camera);
       fx.glow.end();
       gl.render(scene, camera);
@@ -387,14 +403,16 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
 
     cameraYaw: () => rig.yaw(),
     inScene: () => cuts.playing,
+    windingUp: () => firing.windingUp,
     sceneAwaits: () => cuts.awaits,
     onSceneCue(listener) {
-      cuts.onCue = listener;
+      cuts.onCue = firing.onCue = listener;
     },
 
     endScene() {
-      if (!cuts.playing) return;
+      if (!cuts.playing && !firing.windingUp) return;
       cuts.cancel();
+      if (firing.windingUp) firing.cancel();
       gl.clear(); // behind the title no further frame replaces the scene's last one
     },
 
@@ -403,6 +421,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     dispose() {
       loaded = false;
       cuts.cancel();
+      firing.cancel();
       scene.clear();
       res.dispose();
       gl.dispose();

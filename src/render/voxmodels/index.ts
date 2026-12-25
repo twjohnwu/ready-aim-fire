@@ -41,7 +41,14 @@ export function voxelModel(id: VehicleId): VoxelMesh[] {
     barrel: grid('barrel', [px, py, pz], [px, py, pz + (def.muzzleLen % VOXEL)]),
     wheel: (index) => grid(index, hitBoxesOf(def, index)[0].center),
   });
-  meshes = [...grids].map(([key, { grid: g, origin }]) => mesh(g, key, origin, hitBoxesOf(def, key)));
+  // Each group is followed by its movable pieces, a piece after the one it is fixed to.
+  meshes = [...grids].flatMap(([key, { grid: g, origin }]) => {
+    const boxes = hitBoxesOf(def, key);
+    return [
+      mesh(g, key, origin, boxes),
+      ...[...g.joints].map(([name, { pivot }]) => mesh(g, key, pivot, boxes, name)),
+    ];
+  });
   built.set(id, meshes);
   return meshes;
 }

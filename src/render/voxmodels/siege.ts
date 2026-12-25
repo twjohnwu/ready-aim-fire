@@ -1,5 +1,5 @@
 // Ballista, mangonel and trebuchet.
-import { FULL_REACH, type Grid, timber, twist } from './kit';
+import { FULL_REACH, type Grid, timber, twist, type V3 } from './kit';
 import type { Model } from './index';
 import {
   band, BLACK, DARK_IRON, DARK_OAK, IRON, NAIL, OAK, PALE_OAK, RED, ropeDrum, spokedWheel, stones,
@@ -10,6 +10,11 @@ function reach(g: Grid, full: () => void, compact: () => void): void {
   if (FULL_REACH) g.free(full);
   else compact();
 }
+
+/** The right half of the ballista's bow, cocked: where the arm turns, its tip, and the drawn string's middle. */
+export const BOW: Record<'hinge' | 'tip' | 'nock', V3> = {
+  hinge: [0.26, 1.6, 1.66], tip: [1.45, 1.72, 1.15], nock: [0, 1.78, -0.45],
+};
 
 export const ballista: Model = ({ hull, turret, barrel, wheel }) => {
   const oak = timber('z', OAK);
@@ -40,18 +45,22 @@ export const ballista: Model = ({ hull, turret, barrel, wheel }) => {
   barrel.box(-0.19, 0.19, 1.45, 1.74, -1.0, 2.1, timber('z', OAK));
   for (const z of [-0.45, 0.3, 1.05]) band(barrel, -0.26, 0.26, 1.42, 1.76, z);
   // Bolt: shaft, leaf-shaped head at the muzzle and red fletching.
-  barrel.box(-0.02, 0.02, 1.8, 1.82, -0.35, 2.02, 0xe8e2d0);
-  barrel.box(-0.1, 0.1, 1.72, 1.84, 1.92, 2.07, IRON);
-  barrel.box(-0.07, 0.07, 1.62, 1.72, 2.05, 2.2, NAIL);
-  barrel.box(-0.14, 0.14, 1.8, 1.82, -0.42, -0.2, RED);
-  barrel.box(-0.02, 0.02, 1.8, 1.9, -0.42, -0.2, RED);
+  barrel.part('bolt', [0, 1.8, 0.8], () => {
+    barrel.box(-0.02, 0.02, 1.8, 1.82, -0.35, 2.02, 0xe8e2d0);
+    barrel.box(-0.1, 0.1, 1.72, 1.84, 1.92, 2.07, IRON);
+    barrel.box(-0.07, 0.07, 1.62, 1.72, 2.05, 2.2, NAIL);
+    barrel.box(-0.14, 0.14, 1.8, 1.82, -0.42, -0.2, RED);
+    barrel.box(-0.02, 0.02, 1.8, 1.9, -0.42, -0.2, RED);
+  });
   // Winch drum, crank and trigger claw.
-  barrel.cyl('x', -0.3, 0.3, 1.6, -0.9, 0.15, twist());
-  for (const x of [-0.31, 0.31]) {
-    barrel.cyl('x', x - 0.02, x + 0.02, 1.6, -0.9, 0.2, IRON);
-    barrel.box(x, x, 1.4, 1.82, -0.9, -0.9, DARK_IRON);
-    barrel.box(x, x, 1.82, 1.82, -0.9, -0.78, PALE_OAK[0]);
-  }
+  barrel.part('crank', [0, 1.6, -0.9], () => {
+    barrel.cyl('x', -0.3, 0.3, 1.6, -0.9, 0.15, twist());
+    for (const x of [-0.31, 0.31]) {
+      barrel.cyl('x', x - 0.02, x + 0.02, 1.6, -0.9, 0.2, IRON);
+      barrel.box(x, x, 1.4, 1.82, -0.9, -0.9, DARK_IRON);
+      barrel.box(x, x, 1.82, 1.82, -0.9, -0.78, PALE_OAK[0]);
+    }
+  });
   barrel.box(-0.06, 0.06, 1.74, 1.86, -0.5, -0.4, DARK_IRON);
   // Torsion bundles of twisted rope between iron washers.
   for (const side of [-1, 1]) {
@@ -59,23 +68,26 @@ export const ballista: Model = ({ hull, turret, barrel, wheel }) => {
     for (const y of [1.34, 1.86]) barrel.box(side * 0.17, side * 0.33, y, y, 1.48, 1.84, IRON);
   }
   // Bow arms, red-lacquered with iron tips, and the drawn string.
-  const tips = (x: number, z: number) => {
-    for (const side of [-1, 1]) {
+  const half = (side: number, x: number, z: number, limb: () => void) => {
+    const name = side < 0 ? 'Right' : 'Left'; // the driver's right is -x
+    barrel.part(`bow${name}`, [side * BOW.hinge[0], BOW.hinge[1], BOW.hinge[2]], () => {
+      limb();
       barrel.box(side * x - 0.05, side * x + 0.05, 1.52, 1.72, z - 0.05, z + 0.05, IRON);
-      barrel.rope([side * x, 1.72, z], [0, 1.78, -0.45]);
-    }
+    });
+    barrel.part(`string${name}`, [side * x, BOW.tip[1], z], () => barrel.rope([side * x, BOW.tip[1], z], BOW.nock));
   };
   const lacquer = (_: number, y: number) => (y > 1.6 ? RED : 0x9c2c24);
   reach(barrel, () => {
     for (const side of [-1, 1]) {
-      barrel.beam([side * 0.26, 1.6, 1.66], [side * 0.97, 1.6, 1.55], 0.16, lacquer);
-      barrel.beam([side * 0.97, 1.6, 1.55], [side * 1.45, 1.6, 1.15], 0.12, timber('x', DARK_OAK));
+      half(side, BOW.tip[0], BOW.tip[2], () => {
+        barrel.beam([side * 0.26, 1.6, 1.66], [side * 0.97, 1.6, 1.55], 0.16, lacquer);
+        barrel.beam([side * 0.97, 1.6, 1.55], [side * 1.45, 1.6, 1.15], 0.12, timber('x', DARK_OAK));
+      });
     }
-    tips(1.45, 1.15);
   }, () => {
     // Inside the boxes there is room only for a short bow ahead of the torsion bundles.
     barrel.box(-0.31, 0.31, 1.5, 1.72, 1.84, 1.96, lacquer);
-    tips(0.28, 1.82);
+    for (const side of [-1, 1]) half(side, 0.28, 1.82, () => {});
   });
 
   for (const side of [-1, 1]) spokedWheel(wheel(side < 0 ? 0 : 1), side, side * 0.85, 0.62, 0, 0.64, DARK_OAK);
@@ -130,16 +142,21 @@ export const mangonel: Model = ({ hull, turret, barrel, wheel }) => {
 
   // The loaded throwing arm: pulled back and down to the winch, spoon of stones at the rear. It is
   // drawn with the turret, which turns with the aim but does not tip: a tipping rear arm would dig in.
+  const foot: V3 = [0, 1.2, 0];
   const arm = () => {
-    turret.beam([0, 1.24, 0], [0, 1.12, -1.45], 0.28, timber('z', OAK));
-    for (const z of [-0.5, -0.95]) band(turret, -0.21, 0.21, 1.0, 1.36, z);
+    turret.part('arm', foot, () => {
+      turret.beam([0, 1.24, 0], [0, 1.12, -1.45], 0.28, timber('z', OAK));
+      for (const z of [-0.5, -0.95]) band(turret, -0.21, 0.21, 1.0, 1.36, z);
+    });
     turret.rope([0, 0.95, -1.2], [0, 1.05, -1.2]);
-    turret.box(-0.44, 0.44, 0.98, 1.12, -2.0, -1.4, timber('z', DARK_OAK));
-    for (const side of [-1, 1]) turret.box(side * 0.36, side * 0.48, 1.12, 1.36, -2.0, -1.4, timber('z', DARK_OAK));
-    turret.box(-0.44, 0.44, 1.12, 1.36, -1.5, -1.4, timber('x', DARK_OAK));
-    turret.box(-0.48, 0.48, 1.06, 1.36, -2.04, -1.98, IRON);
-    turret.rivets([-0.4, 1.21, -2.01], [0.4, 1.21, -2.01], 0.25, NAIL);
-    stones(turret, -0.3, 0.3, 1.14, 1.44, -1.9, -1.52);
+    turret.part('arm', foot, () => {
+      turret.box(-0.44, 0.44, 0.98, 1.12, -2.0, -1.4, timber('z', DARK_OAK));
+      for (const side of [-1, 1]) turret.box(side * 0.36, side * 0.48, 1.12, 1.36, -2.0, -1.4, timber('z', DARK_OAK));
+      turret.box(-0.44, 0.44, 1.12, 1.36, -1.5, -1.4, timber('x', DARK_OAK));
+      turret.box(-0.48, 0.48, 1.06, 1.36, -2.04, -1.98, IRON);
+      turret.rivets([-0.4, 1.21, -2.01], [0.4, 1.21, -2.01], 0.25, NAIL);
+      turret.part('load', [0, 1.2, -1.7], () => stones(turret, -0.3, 0.3, 1.14, 1.44, -1.9, -1.52));
+    });
   };
   reach(turret, arm, arm);
   // A thin sighting rod shows the elevation. The barrel group has no hit box to be trimmed to.
@@ -201,19 +218,23 @@ export const trebuchet: Model = ({ hull, turret, barrel, wheel }) => {
   for (const z of [0.45, 1.2, 2.05]) band(barrel, -0.23, 0.23, 2.62, 3.0, z);
   barrel.box(-0.06, 0.06, 2.75, 2.85, 2.82, 2.9, IRON);
   // Counterweight: a planked box of stones hung in iron straps.
-  barrel.box(-0.5, 0.5, 2.1, 2.72, -1.72, -0.9, timber('x', DARK_OAK));
-  barrel.tint([-0.55, 0.55, 2.35, 2.4, -1.75, -0.85], 0x3f2a18);
-  for (const side of [-1, 1]) {
-    for (const z of [-1.6, -1.02]) barrel.box(side * 0.42, side * 0.56, 2.08, 2.9, z - 0.06, z + 0.06, DARK_IRON);
-    barrel.cyl('x', side * 0.2, side * 0.58, 2.86, -1.3, 0.09, IRON);
-    barrel.rivets([side * 0.53, 2.2, -1.6], [side * 0.53, 2.6, -1.6], 0.2, NAIL);
-  }
-  stones(barrel, -0.42, 0.42, 2.72, 3.12, -1.68, -0.95);
+  barrel.part('weight', [0, 2.86, -1.3], () => {
+    barrel.box(-0.5, 0.5, 2.1, 2.72, -1.72, -0.9, timber('x', DARK_OAK));
+    barrel.tint([-0.55, 0.55, 2.35, 2.4, -1.75, -0.85], 0x3f2a18);
+    for (const side of [-1, 1]) {
+      for (const z of [-1.6, -1.02]) barrel.box(side * 0.42, side * 0.56, 2.08, 2.9, z - 0.06, z + 0.06, DARK_IRON);
+      barrel.cyl('x', side * 0.2, side * 0.58, 2.86, -1.3, 0.09, IRON);
+      barrel.rivets([side * 0.53, 2.2, -1.6], [side * 0.53, 2.6, -1.6], 0.2, NAIL);
+    }
+    stones(barrel, -0.42, 0.42, 2.72, 3.12, -1.68, -0.95);
+  });
   // Sling: two ropes and a leather pouch with the stone.
   const sling = (y: number) => {
-    for (const side of [-1, 1]) barrel.rope([side * 0.14, 2.7, 2.8], [side * 0.24, y, 2.8]);
-    barrel.box(-0.27, 0.27, y - 0.04, y + 0.02, 2.6, 2.9, 0x8a5a36);
-    stones(barrel, -0.16, 0.16, y + 0.02, y + 0.22, 2.64, 2.88);
+    barrel.part('sling', [0, 2.7, 2.8], () => {
+      for (const side of [-1, 1]) barrel.rope([side * 0.14, 2.7, 2.8], [side * 0.24, y, 2.8]);
+      barrel.box(-0.27, 0.27, y - 0.04, y + 0.02, 2.6, 2.9, 0x8a5a36);
+      barrel.part('load', [0, y, 2.8], () => stones(barrel, -0.16, 0.16, y + 0.02, y + 0.22, 2.64, 2.88));
+    });
     barrel.box(0, 0, 2.6, 2.65, 2.86, 2.9, BLACK);
   };
   reach(barrel, () => sling(2.25), () => sling(2.53));

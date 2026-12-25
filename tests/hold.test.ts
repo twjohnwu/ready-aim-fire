@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { HudView, Side, Sim, UiHandlers } from '../src/contract';
+import type { HudView, Side, Sim, UiHandlers, VehicleId } from '../src/contract';
 import { startGame } from '../src/game/game';
 import { HOLD_LIMIT, SceneHold } from '../src/game/hold';
 import type { SceneRenderer } from '../src/render';
 import { Cutscenes } from '../src/render/cutscenes';
+import { windUpOf } from '../src/render/firing';
 
 /** What the stand-ins for the GPU and the overlay were last given. */
 const seen = vi.hoisted(() => ({
@@ -286,6 +287,13 @@ function until(done: () => boolean): number {
   return n;
 }
 
+/** Frames from the shot until the machine has been loaded and lets go. */
+function load(renderer: SceneRenderer): number {
+  frames(1);
+  expect(renderer.windingUp()).toBe(true);
+  return 1 + until(() => !renderer.windingUp());
+}
+
 describe('what the game shows of a reflected beam', () => {
   it('waits for the beam to strike the barrier, then to come back', () => {
     const { sim, renderer, old } = open('reflect');
@@ -335,6 +343,7 @@ describe('what the game shows of a reflected beam', () => {
     vi.spyOn(Cutscenes.prototype, 'reflect').mockReturnValue(false);
     const { sim, renderer } = begin(SHOTS.reflect[0]);
     shoot(sim, SHOTS.reflect[1]);
+    load(renderer);
     frames(1);
     expect(renderer.inScene()).toBe(false);
     expectTrueHud(sim);
@@ -365,10 +374,13 @@ describe('what the game shows of a reflected beam', () => {
     expect([heard('damage'), heard('deflect'), seen.banners.length]).toEqual([0, 0, 0]);
   });
 
-  it('that ends the match is shown at once, and then the result', () => {
+  it('that ends the match is shown as soon as the beam is fired, and then the result', () => {
     const { sim, renderer } = begin(SHOTS.reflect[0]);
     sim.state.player.hp = 1;
+    frames(1);
     shoot(sim, SHOTS.reflect[1]);
+    load(renderer);
+    expect(hud()).toMatchObject({ phase: 'flight', player: { hp: 1 } });
     frames(1);
     expect([sim.state.winner, renderer.inScene()]).toEqual(['computer', false]);
     expectTrueHud(sim);
@@ -394,5 +406,130 @@ describe('what the game shows of a rooster shot down', () => {
     until(() => !renderer.inScene());
     frames(10);
     expect([seen.banners.length, heard('shotDown')]).toEqual([1, 1]);
+  });
+});
+
+const CREWED: VehicleId[] = ['ballista', 'mangonel', 'trebuchet', 'howitzer', 'mortar'];
+const CREWLESS: VehicleId[] = ['tiger2', 'abrams', 'runner', 'quarryback'];
+
+/** Every shot in the picture stands where the rules have one; true if any is drawn. */
+function shotDrawn(sim: Sim): boolean {
+  return sim.state.projectiles.some(({ pos }) => [...objects()].some((o) => {
+    if (o.position.x !== pos.x || o.position.y !== pos.y || o.position.z !== pos.z) return false;
+    for (let up: THREE.Object3D | null = o; up; up = up.parent) if (!up.visible) return false;
+    return true;
+  }));
+}
+
+describe('the game loop while a machine is loaded', () => {
+  describe.each(CREWED)('%s', (id) => {
+    /** Follows a shot from its first frame to its release, and checks that it flies only then. */
+    function follow(sim: Sim, renderer: SceneRenderer): void {
+      expect(renderer.windingUp()).toBe(true);
+      const start = JSON.stringify(sim.state);
+      expect(sim.state.projectiles.length).toBeGreaterThan(0);
+      let n = 1;
+      while (renderer.windingUp()) {
+        expect([heard('fired'), shotDrawn(sim), JSON.stringify(sim.state) === start]).toEqual([0, false, true]);
+        frames(1);
+        n++;
+      }
+      expect([heard('fired'), shotDrawn(sim), JSON.stringify(sim.state) === start]).toEqual([1, true, true]);
+      expect(n * FRAME).toBeGreaterThan(1000);
+      expect(n * FRAME).toBeLessThan(1600);
+      expect(n * FRAME).toBeCloseTo(windUpOf(id) * 1000, -2);
+      const at = sim.state.projectiles[0].pos;
+      frames(1);
+      expect(sim.state.projectiles[0].pos).not.toEqual(at);
+      frames(30);
+      expect(heard('fired')).toBe(1);
+    }
+
+    it.each(['high', 'low'])('of the player holds the match until the release, %s quality', (quality) => {
+      const { sim, renderer } = begin(`vehicle=${id}&shell=shell&enemy=tiger2&map=battlefield&seed=1`, quality);
+      const muzzle = () => sim.preview().points[0];
+      sim.endMove();
+      sim.setAim(1.571, 0.5);
+      const from = muzzle();
+      sim.fire();
+      seen.sounds.length = 0;
+      frames(1);
+      expect(sim.state.projectiles[0].pos).toEqual(from);
+      follow(sim, renderer);
+    });
+
+    it('of the computer does the same, also on slow frames', () => {
+      const { sim, renderer } = begin(`vehicle=tiger2&shell=shell&enemy=${id}&map=battlefield&seed=3`);
+      sim.state.turn = 'computer';
+      sim.state.phase = 'aim';
+      sim.state.computerShell = 'shell';
+      seen.sounds.length = 0;
+      for (let i = 0; i < 100 && sim.state.phase === 'aim'; i++) frames(1, 45);
+      const [{ pos }] = sim.state.projectiles;
+      const { computer: v } = sim.state;
+      expect(Math.hypot(pos.x - v.x, pos.z - v.z)).toBeLessThan(3);
+      follow(sim, renderer);
+    });
+
+    it.each(['quit', 'new match', 'match end', 'limit'])('is put away by a %s', (how) => {
+      const { sim, renderer } = begin(`vehicle=${id}&shell=shell&enemy=tiger2&map=battlefield&seed=1`);
+      frames(1);
+      const before = objects();
+      shoot(sim, 0.5);
+      frames(20);
+      expect(renderer.windingUp()).toBe(true);
+      const crew = [...objects()].filter((o) => !before.has(o));
+      expect(crew.length).toBeGreaterThan(2);
+      const handlers = seen.handlers as UiHandlers;
+      if (how === 'quit') handlers.onQuit();
+      else if (how === 'new match') handlers.onStart(id, 'shell');
+      else if (how === 'match end') renderer.handle([{ type: 'over', winner: 'player' }], sim.state);
+      else frames(1, HOLD_LIMIT * 1000);
+      expect(renderer.windingUp()).toBe(false);
+      // The pooled shot stays in the graph; the crew does not.
+      const people = crew.filter((o) => (o as THREE.Mesh).isMesh && o.parent?.children.length === 2);
+      expect(people.length).toBeGreaterThan(1);
+      const figures = new Set(people.map((o) => o.parent!));
+      expect([...figures].filter((o) => objects().has(o) && o.scale.x !== 1 && o.visible).length).toBe(0);
+      if (how === 'quit') return;
+      const step = vi.spyOn((window as unknown as { __raf: { sim: Sim } }).__raf.sim, 'step');
+      frames(1);
+      expect(step).toHaveBeenCalled();
+      if (how !== 'new match') expect(shotDrawn(sim)).toBe(true);
+      expect(heard('fired')).toBe(how === 'new match' ? 0 : 1);
+    });
+  });
+
+  it.each(CREWLESS)('%s fires at once', (id) => {
+    const { sim, renderer } = begin(`vehicle=${id}&shell=shell&enemy=ballista&map=battlefield&seed=1`);
+    seen.sounds.length = 0;
+    shoot(sim, 0.5);
+    frames(1);
+    expect([renderer.windingUp(), renderer.inScene(), heard('fired'), shotDrawn(sim)]).toEqual([false, false, 1, true]);
+    const { x } = sim.state.projectiles[0].pos;
+    frames(1);
+    expect(sim.state.projectiles[0].pos.x).toBeGreaterThan(x);
+  });
+
+  it.each(['reflect', 'rooster'] as const)('and then the %s scene, each told once and in order', (name) => {
+    const [query, pitch] = SHOTS[name];
+    const { sim, renderer } = begin(query);
+    seen.sounds.length = 0;
+    shoot(sim, pitch);
+    load(renderer);
+    expect([seen.sounds.filter((s) => s !== 'phase'), renderer.inScene()]).toEqual([['fired'], false]);
+    let scenes = 0;
+    let was = false;
+    for (let i = 0; i < 1200 && !(was && !renderer.inScene()); i++) {
+      was = renderer.inScene();
+      frames(1);
+      if (renderer.inScene() && !was) scenes++;
+      expect(renderer.windingUp()).toBe(false);
+    }
+    frames(5);
+    expect(scenes).toBe(1);
+    const told = seen.sounds.filter((s) => ['fired', 'beam', 'deflect', 'damage', 'blocked', 'shotDown'].includes(s));
+    expect(told).toEqual(name === 'reflect' ? ['fired', 'beam', 'deflect', 'damage'] : ['fired', 'blocked', 'shotDown']);
+    expectTrueHud(sim);
   });
 });

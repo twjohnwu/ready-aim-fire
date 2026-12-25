@@ -49,9 +49,16 @@ export function hitBoxesOf(def: VehicleDef, key: GroupKey): PartBox[] {
   });
 }
 
+/** A piece of a group that can move by itself: where it turns, and the piece it is fixed to. */
+export interface Joint { pivot: V3; parent?: string }
+
+interface Cell { i: number; j: number; k: number; color: number; part?: string }
+
 export class Grid {
-  readonly cells = new Map<number, { i: number; j: number; k: number; color: number }>();
+  readonly cells = new Map<number, Cell>();
+  readonly joints = new Map<string, Joint>();
   private unbounded = false;
+  private piece: string | undefined;
 
   /** `voxel` is the edge of one cell; only the ammunition uses a finer one than the vehicles. */
   constructor(readonly anchor: V3, private bounds: PartBox[], readonly voxel = VOXEL) {}
@@ -61,6 +68,15 @@ export class Grid {
     this.unbounded = true;
     draw();
     this.unbounded = false;
+  }
+
+  /** Shapes drawn inside belong to the movable piece `name`; pieces may be nested. */
+  part(name: string, pivot: V3, draw: () => void): void {
+    const parent = this.piece;
+    this.joints.set(name, { pivot, parent });
+    this.piece = name;
+    draw();
+    this.piece = parent;
   }
 
   private centre(i: number, axis: number): number {
@@ -106,7 +122,8 @@ export class Grid {
     this.each(span, (i, j, k, x, y, z) => {
       if (keep && !keep(x, y, z)) return;
       if (!this.unbounded && !this.allowed(i, j, k)) return;
-      this.cells.set(cellKey(i, j, k), { i, j, k, color: typeof paint === 'number' ? paint : paint(x, y, z) });
+      const color = typeof paint === 'number' ? paint : paint(x, y, z);
+      this.cells.set(cellKey(i, j, k), { i, j, k, color, part: this.piece });
     });
   }
 
@@ -211,9 +228,11 @@ export function camo([base, second, third]: [number, number, number], seed: numb
   };
 }
 
-/** One attach group, meshed. Positions are local to `origin`. */
+/** One attach group, or one movable piece of it, meshed. Positions are local to `origin`. */
 export interface VoxelMesh {
   key: GroupKey;
+  /** Set for a movable piece, whose origin is its pivot. */
+  part?: { name: string; parent?: string };
   origin: V3;
   positions: Float32Array;
   normals: Float32Array;
@@ -236,21 +255,25 @@ const FACES: [V3, V3, V3][] = [
 const CORNERS = [[0, 0], [1, 0], [1, 1], [0, 1]];
 /**
  * Groups overlap where parts meet, and faces in one plane would flicker. Each kind of group is
- * therefore shifted by its own hair's breadth.
+ * therefore shifted by its own hair's breadth, and so is each movable piece.
  */
 const NUDGE = 0.0015;
 /** Brightness of a corner by the number of voxels crowding it. */
 const OCCLUSION = [1, 0.86, 0.74, 0.64];
 
-export function mesh(grid: Grid, key: GroupKey, origin: V3, boxes: PartBox[]): VoxelMesh {
+/** Meshes what a group draws outside its movable pieces, or the piece `part`. */
+export function mesh(grid: Grid, key: GroupKey, origin: V3, boxes: PartBox[], part?: string): VoxelMesh {
   const positions: number[] = [];
   const normals: number[] = [];
   const colors: number[] = [];
   const index: number[] = [];
   const owner: number[] = [];
-  const nudge = NUDGE * (key === 'hull' ? 0 : key === 'turret' ? 1 : key === 'barrel' ? 2 : 3);
+  const nudge = NUDGE * (part === undefined
+    ? (key === 'hull' ? 0 : key === 'turret' ? 1 : key === 'barrel' ? 2 : 3)
+    : 2.5 + 0.5 * [...grid.joints.keys()].indexOf(part));
   const full = (i: number, j: number, k: number) => grid.cells.has(cellKey(i, j, k));
-  for (const { i, j, k, color } of grid.cells.values()) {
+  for (const { i, j, k, color, part: own } of grid.cells.values()) {
+    if (own !== part) continue;
     const cell = [i, j, k];
     const middle = cell.map((c, a) => grid.anchor[a] + (c + 0.5) * grid.voxel) as V3;
     let box = 0;
@@ -258,7 +281,9 @@ export function mesh(grid: Grid, key: GroupKey, origin: V3, boxes: PartBox[]): V
     const shade = 0.965 + 0.07 * hash(i + 31, j + 57, k + 11);
     for (const [n, u, v] of FACES) {
       const out = [i + n[0], j + n[1], k + n[2]];
-      if (full(out[0], out[1], out[2])) continue;
+      // A face against another piece shows once one of them moves.
+      const next = grid.cells.get(cellKey(out[0], out[1], out[2]));
+      if (next && next.part === part) continue;
       const first = positions.length / 3;
       const light: number[] = [];
       for (const [cu, cv] of CORNERS) {
@@ -285,6 +310,7 @@ export function mesh(grid: Grid, key: GroupKey, origin: V3, boxes: PartBox[]): V
   }
   return {
     key,
+    part: part === undefined ? undefined : { name: part, parent: grid.joints.get(part)?.parent },
     origin,
     positions: new Float32Array(positions),
     normals: new Float32Array(normals),

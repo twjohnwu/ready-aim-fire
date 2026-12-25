@@ -6,7 +6,7 @@ import type { PartBox, Side, VehicleId, VehicleState } from '../contract';
 import { VEHICLES } from '../sim/data';
 import type { Res } from './res';
 import { voxelModel } from './voxmodels';
-import { hitBoxesOf, type VoxelMesh } from './voxmodels/kit';
+import { hitBoxesOf, type Joint, type V3, type VoxelMesh } from './voxmodels/kit';
 
 const SIDE_COLOR: Record<Side, number> = { player: 0x35c8ff, computer: 0xff5a4a };
 const WRECKED_WHEEL = 0x1c1a19;
@@ -14,6 +14,8 @@ const FLAME_COLORS = [0xffd23c, 0xff8a1e, 0xff4a12];
 const FLAMES = 12; // 4 per burn stack
 /** Share of its brightness a sooty box keeps. */
 const SOOT = 0.42;
+/** Colour of the stones in the box models. */
+const STONE = 0x8b8b8b;
 
 /**
  * A hit box as built. `mesh` is a unit cube fitted to it (hidden under a voxel model);
@@ -37,6 +39,25 @@ function onWheel(deco: PartBox, wheel: PartBox): boolean {
   return deco.center.every((c, axis) => Math.abs(c - wheel.center[axis]) <= wheel.size[axis] / 2 + ON_WHEEL[axis]);
 }
 
+/** A piece of a box model that can move by itself; `has` picks its boxes. */
+interface BoxPiece extends Joint { name: string; has(p: PartBox): boolean }
+
+/** The box models have few such pieces; the first that takes a box gets it, a parent comes before its child. */
+const BOX_PIECES: Partial<Record<VehicleId, BoxPiece[]>> = {
+  ballista: [
+    { name: 'bolt', pivot: [0, 1.8, 0.8], has: ({ attach, center: [x, y] }) => attach === 'barrel' && x === 0 && y > 1.8 },
+  ],
+  mangonel: [
+    { name: 'arm', pivot: [0, 1.2, 0], has: ({ attach, center: [, y, z] }) => attach === 'turret' && z < -0.3 && y < 1.5 },
+    { name: 'load', parent: 'arm', pivot: [0, 1.2, -1.7], has: ({ attach, center: [, y] }) => attach === 'turret' && y > 1.5 },
+  ],
+  trebuchet: [
+    { name: 'weight', pivot: [0, 2.86, -1.3], has: ({ attach, center: [, , z] }) => attach === 'barrel' && z < -1 },
+    { name: 'sling', pivot: [0, 2.7, 2.95], has: ({ attach, color, center: [, , z] }) => attach === 'barrel' && z > 2.9 && color !== STONE },
+    { name: 'load', parent: 'sling', pivot: [0, 2.3, 2.95], has: ({ attach, center: [, , z] }) => attach === 'barrel' && z > 2.9 },
+  ],
+};
+
 /** Voxel models follow the same quality rule as the terrain. */
 function useVoxels(): boolean {
   return pickQuality() === 'high';
@@ -48,6 +69,11 @@ export class VehicleView {
   private hull = new THREE.Group();
   private turret = new THREE.Group();
   private barrel = new THREE.Group();
+  /**
+   * What can move by itself while the vehicle fires, by name: the contents of the turret and barrel
+   * groups, and the pieces of the model. At rest each has the identity transform.
+   */
+  private pieces = new Map<string, { node: THREE.Group; pivot: V3 }>();
   private flames = new THREE.Group();
   private ring: THREE.Mesh;
   private wheels: Wheel[] = [];
@@ -79,31 +105,80 @@ export class VehicleView {
     this.geometries.length = 0;
     this.wheels.length = 0;
     this.boxes.length = 0;
+    this.pieces.clear();
     const def = VEHICLES[id];
+    for (const [name, group] of [['turret', this.turret], ['barrel', this.barrel]] as const) {
+      const node = new THREE.Group();
+      group.add(node);
+      this.pieces.set(name, { node, pivot: def.pivot });
+    }
     const r = def.radius + 0.35;
     this.ring.scale.set(r, r, 1);
     if (this.voxels) this.buildVoxels(id);
     else this.buildBoxes(id);
   }
 
+  /** The movable piece `name`; undefined when this model does not have it. */
+  piece(name: string): THREE.Group | undefined {
+    return this.pieces.get(name)?.node;
+  }
+
+  /** Where a point of the model, given as at rest in hull-local space, is in the world as its piece moves. */
+  spot(name: string, at: V3, out: THREE.Vector3): THREE.Vector3 {
+    const { node, pivot } = this.pieces.get(name) ?? this.pieces.get('barrel')!;
+    node.updateWorldMatrix(true, false);
+    return node.localToWorld(out.set(at[0] - pivot[0], at[1] - pivot[1], at[2] - pivot[2]));
+  }
+
+  /** Puts every movable piece back in place. */
+  rest(): void {
+    for (const { node } of this.pieces.values()) {
+      node.position.set(0, 0, 0);
+      node.rotation.set(0, 0, 0);
+      node.scale.setScalar(1);
+      node.visible = true;
+      node.matrixAutoUpdate = true;
+      node.updateMatrix();
+    }
+  }
+
+  /** A new movable piece in its group, or in the piece it is fixed to. */
+  private addPiece(name: string, group: 'turret' | 'barrel', { pivot, parent }: Joint): THREE.Group {
+    const base = this.pieces.get(parent ?? group)!;
+    const mount = new THREE.Group();
+    mount.position.set(pivot[0] - base.pivot[0], pivot[1] - base.pivot[1], pivot[2] - base.pivot[2]);
+    const node = new THREE.Group();
+    mount.add(node);
+    base.node.add(mount);
+    this.pieces.set(name, { node, pivot });
+    return node;
+  }
+
   private buildVoxels(id: VehicleId): void {
     const def = VEHICLES[id];
-    for (const data of voxelModel(id)) {
-      const { key, origin } = data;
+    const model = voxelModel(id).map((data) => ({ data, geometry: this.voxelGeometry(data) }));
+    for (const { data, geometry } of model) {
+      const { key, origin, part } = data;
+      const mesh = new THREE.Mesh(geometry, this.res.voxel());
+      if (part) {
+        if (key === 'turret' || key === 'barrel') this.addPiece(part.name, key, { pivot: origin, parent: part.parent }).add(mesh);
+        continue;
+      }
       const boxes = hitBoxesOf(def, key);
-      const parent = key === 'turret' ? this.turret : key === 'barrel' ? this.barrel : new THREE.Group();
-      if (parent !== this.turret && parent !== this.barrel) {
+      const parent = key === 'turret' || key === 'barrel' ? this.pieces.get(key)!.node : new THREE.Group();
+      if (key !== 'turret' && key !== 'barrel') {
         if (typeof key === 'number') parent.position.set(...origin);
         this.hull.add(parent);
       }
-      const geometry = this.voxelGeometry(data);
-      const mesh = new THREE.Mesh(geometry, this.res.voxel());
       parent.add(mesh);
+      const sameGroup = model.filter((m) => m.data.key === key);
       boxes.forEach((p, i) => {
         const [x, y, z] = p.center;
         const proxy = this.res.cube(parent, this.res.voxel(), ...p.size, x - origin[0], y - origin[1], z - origin[2]);
         proxy.visible = false;
-        this.boxes.push({ mesh: proxy, role: p.role, blacken: () => this.sootVertices(geometry, data, i) });
+        this.boxes.push({ mesh: proxy, role: p.role, blacken: () => {
+          for (const m of sameGroup) this.sootVertices(m.geometry, m.data, i);
+        } });
       });
       if (typeof key === 'number') {
         this.wheels.push({
@@ -144,7 +219,8 @@ export class VehicleView {
 
   private buildBoxes(id: VehicleId): void {
     const def = VEHICLES[id];
-    const [px, py, pz] = def.pivot;
+    const pieces = BOX_PIECES[id] ?? [];
+    for (const p of pieces) this.addPiece(p.name, def.parts.find((box) => p.has(box))!.attach as 'turret' | 'barrel', p);
 
     const zones: { part: PartBox; group: THREE.Group }[] = [];
     for (const p of def.parts) {
@@ -162,9 +238,11 @@ export class VehicleView {
     const straight = new THREE.Quaternion();
     for (const p of def.parts) {
       const onHull = p.attach === 'hull';
-      let parent = onHull ? this.hull : p.attach === 'turret' ? this.turret : this.barrel;
+      const name = pieces.find((piece) => piece.has(p))?.name ?? p.attach;
+      let parent = onHull ? this.hull : this.pieces.get(name)!.node;
       const [cx, cy, cz] = p.center;
-      at.set(onHull ? cx : cx - px, onHull ? cy : cy - py, onHull ? cz : cz - pz);
+      const [ox, oy, oz] = onHull ? [0, 0, 0] : this.pieces.get(name)!.pivot;
+      at.set(cx - ox, cy - oy, cz - oz);
       if (p.role === 'wheel') continue;
       if (p.role !== 'deco') {
         this.hitBox(this.res.cube(parent, this.res.solid(p.color), ...p.size, at.x, at.y, at.z), p);
