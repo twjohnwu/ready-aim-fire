@@ -500,6 +500,102 @@ describe('the game loop while a machine is loaded', () => {
     });
   });
 
+  describe.each(['player', 'computer'] as const)('has the camera on the machine of the %s', (side) => {
+    /** Runs to the first frame of the wind-up, with the landing flag of an earlier shot up. */
+    function fire(id: VehicleId = 'trebuchet') {
+      const [vehicle, enemy] = side === 'player' ? [id, 'tiger2'] : ['tiger2', id];
+      const { sim, renderer } = begin(`vehicle=${vehicle}&shell=shell&enemy=${enemy}&map=battlefield&seed=1`);
+      const { player } = sim.state;
+      renderer.handle([{ type: 'impact', pos: { x: player.x + 9, y: 3, z: player.z }, shell: 'shell', on: 'ground', radius: 1 }], sim.state);
+      if (side === 'player') shoot(sim, 0.5);
+      else {
+        sim.endMove();
+        Object.assign(sim.state, { turn: 'computer', phase: 'aim' });
+      }
+      for (let i = 0; i < 200 && !renderer.windingUp(); i++) frames(1);
+      expect(renderer.windingUp()).toBe(true);
+      return { sim, renderer };
+    }
+    const away = (sim: Sim) => {
+      const v = sim.state[side];
+      return (seen.camera as THREE.Camera).position.distanceTo(new THREE.Vector3(v.x, v.y + 2, v.z));
+    };
+    /** Marks drawn through everything: the flag and the arrow. */
+    const marks = () => [...objects()].filter((o) => {
+      const mat = (o as THREE.Mesh).material as THREE.Material | undefined;
+      if (!mat || mat.depthTest || o.renderOrder < 6) return false; // the sky is behind everything
+      for (let up: THREE.Object3D | null = o; up; up = up.parent) if (!up.visible) return false;
+      return true;
+    }).length;
+
+    it('from the first frame until just after the release, without the marks', () => {
+      const { sim, renderer } = fire();
+      const eye = (seen.camera as THREE.Camera).position.clone();
+      const v = sim.state[side];
+      // Beside the line of fire, not behind it.
+      const across = (eye.x - v.x) * Math.cos(v.yaw) - (eye.z - v.z) * Math.sin(v.yaw);
+      expect(Math.abs(across)).toBeGreaterThan(5);
+      const still = () => (seen.camera as THREE.Camera).position.distanceTo(eye) < 0.5;
+      while (renderer.windingUp()) {
+        expect([still(), marks()]).toEqual([true, 0]);
+        frames(1);
+      }
+      frames(12);
+      expect([still(), marks(), renderer.windingUp()]).toEqual([true, 0, false]);
+      expect(shotDrawn(sim)).toBe(true);
+      frames(30);
+      expect(still()).toBe(false);
+      expect(marks()).toBeGreaterThan(0);
+      if (side === 'computer') expect(away(sim)).toBeGreaterThan(20); // back behind the player
+    });
+
+    it.each(['match end', 'limit', 'quit', 'new match'])('and gives it back after a %s', (how) => {
+      const { sim, renderer } = fire();
+      frames(10);
+      const handlers = seen.handlers as UiHandlers;
+      if (how === 'match end') renderer.handle([{ type: 'over', winner: 'player' }], sim.state);
+      else if (how === 'limit') frames(1, HOLD_LIMIT * 1000);
+      else if (how === 'quit') handlers.onQuit();
+      if (how === 'quit' || how === 'new match') handlers.onStart('trebuchet', 'shell');
+      frames(2);
+      expect(renderer.windingUp()).toBe(false);
+      if (how === 'quit' || how === 'new match') {
+        expect((seen.camera as THREE.OrthographicCamera).isOrthographicCamera).toBe(true);
+        return;
+      }
+      const eye = (seen.camera as THREE.Camera).position.clone();
+      frames(3);
+      expect((seen.camera as THREE.Camera).position.distanceTo(eye)).toBeGreaterThan(0.05);
+    });
+  });
+
+  it('keeps the close look at a vehicle struck by a beam for after the release', () => {
+    const { sim, renderer } = begin('vehicle=howitzer&shell=beam&enemy=tiger2&map=battlefield&seed=1');
+    shoot(sim, 0);
+    const foe = sim.state.computer;
+    expect(foe.hp).toBeLessThan(foe.maxHp);
+    load(renderer);
+    frames(8);
+    const near = () => (seen.camera as THREE.Camera).position.distanceTo(new THREE.Vector3(foe.x, foe.y, foe.z)) < 15;
+    expect(near()).toBe(false);
+    frames(12);
+    expect(near()).toBe(true);
+  });
+
+  it.each(CREWLESS)('%s is watched for a moment after its shot', (id) => {
+    const { sim } = begin(`vehicle=${id}&shell=shell&enemy=ballista&map=battlefield&seed=1`);
+    sim.endMove();
+    sim.setAim(1.571, 0.5);
+    frames(60);
+    const eye = (seen.camera as THREE.Camera).position.clone();
+    sim.fire();
+    const moved = () => (seen.camera as THREE.Camera).position.distanceTo(eye);
+    frames(11);
+    expect(moved()).toBeLessThan(0.3); // no more than the shake
+    frames(20);
+    expect(moved()).toBeGreaterThan(1);
+  });
+
   it.each(CREWLESS)('%s fires at once', (id) => {
     const { sim, renderer } = begin(`vehicle=${id}&shell=shell&enemy=ballista&map=battlefield&seed=1`);
     seen.sounds.length = 0;

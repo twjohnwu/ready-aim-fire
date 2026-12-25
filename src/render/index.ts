@@ -187,6 +187,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         firing.start(state[e.side], vehicles[e.side], (x, z) => terrain.shownTop(state.terrain, x, z));
         if (e.side === 'player') marks.newShot();
         rig.newShot();
+        if (firing.shot) rig.stageGun(firing.shot, state);
         filmed = false;
         break;
       case 'impact':
@@ -328,7 +329,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     frame(state, dt) {
       if (!loaded) return;
       const slow = cuts.advance(dt);
-      if (!cuts.playing) rig.unstage();
+      if (rig.staged ? !cuts.playing : !firing.onShow) rig.unstage();
       time += slow;
       // Before the vehicles, so that a model switched on the beam's return is placed at once.
       cuts.update(slow);
@@ -354,7 +355,8 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         if (smoke && v.brokenDown) fx.smoke(v.x, v.y + VEHICLES[v.id].pivot[1], v.z);
       }
       firing.update(slow);
-      rig.loading = shots.loaded = firing.windingUp;
+      shots.loaded = firing.windingUp;
+      rig.loading = firing.windingUp || firing.recoiling;
       // The top view holds still while an aim line is up.
       const camera = rig.update(state, slow, aiming && rig.mode === 'top' ? 0 : fx.shake);
       rig.fog(fog);
@@ -372,7 +374,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         state.projectiles, state.terrain, terrain, rig.staged ? 0 : slow, time, 1.8 - rig.blend * 0.8, camera, viewHeight,
       );
       aim.update(time);
-      marks.root.visible = !rig.staged; // the flag would stand in the middle of a scene
+      marks.root.visible = !rig.filming; // the flag would stand in the middle of the picture
       marks.update(state, camera, viewHeight, time, rig.mode === 'barrel' && !rig.hitting);
       if (!secret) after.update(state.player, state.computer, slow, time);
       fx.update(slow, camera);

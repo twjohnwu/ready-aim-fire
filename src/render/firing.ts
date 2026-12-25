@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import type { Vec3, VehicleId, VehicleState } from '../contract';
 import { along, direction } from '../sim/ballistics';
 import { VEHICLES } from '../sim/data';
+import type { GunShot } from './camera';
 import type { Floor } from './cutscenes';
 import type { Effects } from './effects';
 import type { Glow } from './glow';
@@ -69,6 +70,11 @@ interface Act {
   item?: Item;
   /** Where the crew stands: angle off the aim yaw towards +x, and distance from the middle. */
   crew?(v: VehicleState): [angle: number, distance: number][];
+  /**
+   * The view while it is loaded: height of the middle, radius of the ball that holds the machine, its
+   * parts at full travel and the crew, and the turn of the camera off the aim yaw.
+   */
+  view?: [height: number, radius: number, turn: number];
   /** Poses the model and the crew, `t` seconds after the event and `s` after the release (below 0 before). */
   pose(p: Playing, t: number, s: number): void;
 }
@@ -164,6 +170,7 @@ const gun = (far: number, flash: number, rock = 0): Act => ({
 const ACTS: Record<VehicleId, Act> = {
   ballista: {
     windUp: 1.25,
+    view: [1.5, 2.7, 1.2],
     settle: 1.2,
     coat: LEATHER,
     crew: ({ id }) => [[2, VEHICLES[id].radius + 0.35], [-1.8, VEHICLES[id].radius + 0.35]],
@@ -193,6 +200,7 @@ const ACTS: Record<VehicleId, Act> = {
   },
   mangonel: {
     windUp: 1.35,
+    view: [1.5, 2.7, 1.2],
     settle: 1.35,
     dust: true,
     coat: LEATHER,
@@ -218,6 +226,7 @@ const ACTS: Record<VehicleId, Act> = {
   },
   trebuchet: {
     windUp: 1.4,
+    view: [2.6, 3.9, 1.3],
     settle: 1.4,
     dust: true,
     coat: LEATHER,
@@ -253,6 +262,7 @@ const ACTS: Record<VehicleId, Act> = {
   },
   howitzer: {
     windUp: 1.2,
+    view: [1.5, 2.9, -1.2],
     settle: 0.9,
     flash: 1.5,
     dust: true,
@@ -277,6 +287,7 @@ const ACTS: Record<VehicleId, Act> = {
   },
   mortar: {
     windUp: 1.1,
+    view: [1.1, 2.3, -1.2],
     settle: 0.8,
     flash: 1.1,
     dust: true,
@@ -315,6 +326,9 @@ export const windUpOf = (id: VehicleId): number => ACTS[id].windUp;
 export const settleOf = (id: VehicleId): number => ACTS[id].settle;
 
 const MAX_CREW = 2;
+/** Seconds after the release that a loaded machine stays in view, and any other gun after its shot. */
+export const RELEASE_BEAT = 0.25;
+export const RECOIL_BEAT = 0.2;
 
 export class Firing {
   /** Empty unless a crew is at work. */
@@ -348,6 +362,24 @@ export class Firing {
   /** True until the shot has left the machine: the rules wait and the shot is not drawn. */
   get windingUp(): boolean {
     return this.playing !== null && this.t < this.playing.act.windUp;
+  }
+
+  /** True until the release has been seen: the camera stays on the machine. */
+  get onShow(): boolean {
+    return this.playing !== null && this.playing.act.windUp > 0 && this.t < this.playing.act.windUp + RELEASE_BEAT;
+  }
+
+  /** True while a gun that fired at once has just recoiled: the camera does not leave it yet. */
+  get recoiling(): boolean {
+    return this.playing !== null && this.playing.act.windUp === 0 && this.t < RECOIL_BEAT;
+  }
+
+  /** What the camera has to show of a machine that is being loaded; null for the others. */
+  get shot(): GunShot | null {
+    const view = this.playing?.act.view;
+    if (!this.playing || !view) return null;
+    const { x, y, z, yaw } = this.playing.v;
+    return { at: new THREE.Vector3(x, y + view[0], z), radius: view[1], yaw, turn: view[2] };
   }
 
   /** `v` has fired: plays its sequence on `view`, in place of any other. */

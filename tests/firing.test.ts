@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { VehicleId } from '../src/contract';
-import { Firing, type FireFx, settleOf, windUpOf } from '../src/render/firing';
+import { MAP_W, type VehicleId } from '../src/contract';
+import { BoxTerrain } from '../src/render/boxes';
+import { CameraRig } from '../src/render/camera';
+import { Firing, type FireFx, RELEASE_BEAT, settleOf, windUpOf } from '../src/render/firing';
 import type { Quality } from '../src/render/quality';
 import { Res } from '../src/render/res';
 import { VehicleView } from '../src/render/vehicle';
@@ -98,6 +100,77 @@ describe.each(['high', 'low'] as Quality[])('Firing, %s quality', (quality) => {
         const d = Math.hypot(p.x - v.x, p.z - v.z);
         expect(d).toBeGreaterThan(VEHICLES[id].radius + 0.2);
         expect(d).toBeLessThan(VEHICLES[id].radius + 1.5);
+      }
+    });
+  });
+
+  describe.each(IDS.filter((id) => windUpOf(id) > 0))('the camera on the %s', (id) => {
+    /** Tall ground 3 cells and more from the machine, on the sides given (1 is towards +x of a yaw of 0). */
+    function film(walls: number[], pitch: number, aspect = 2) {
+      const { state } = rig(id, 'abrams').sim;
+      const { player: v, terrain } = state;
+      Object.assign(v, { x: 30, z: 20, yaw: 0, heading: 0, pitch });
+      for (let i = 0; i < terrain.height.length; i++) {
+        const dx = (i % MAP_W) + 0.5 - v.x;
+        if (walls.includes(Math.sign(dx)) && Math.abs(dx) > 3 && Math.abs(dx) < 6) terrain.height[i] = 9;
+      }
+      const res = new Res();
+      const ground = new BoxTerrain(res);
+      ground.load(terrain);
+      const camera = new CameraRig(ground);
+      camera.resize(aspect);
+      camera.mode = 'barrel';
+      const { view, firing } = stage(id);
+      view.update(v, FRAME, 0);
+      firing.start(v, view, (x, z) => ground.shownTop(terrain, x, z));
+      camera.stageGun(firing.shot!, state);
+      return { state, v, view, firing, camera };
+    }
+    const spot = new THREE.Vector3();
+    /** The corners of a mesh's own box, in the world. */
+    function corners(mesh: THREE.Mesh): THREE.Vector3[] {
+      mesh.updateWorldMatrix(true, false);
+      mesh.geometry.computeBoundingBox();
+      const { min, max } = mesh.geometry.boundingBox!;
+      return [0, 1, 2, 3, 4, 5, 6, 7].map((n) => new THREE.Vector3(
+        n & 1 ? max.x : min.x, n & 2 ? max.y : min.y, n & 4 ? max.z : min.z,
+      ).applyMatrix4(mesh.matrixWorld));
+    }
+    const shown = (o: THREE.Object3D | null): boolean => !o || (o.visible && shown(o.parent));
+
+    it.each([
+      ['on flat ground', []], ['with a wall on one side', [-1]], ['with a wall on the other side', [1]],
+      ['between two walls', [-1, 1]],
+    ] as [string, number[]][])('has all of it in the picture %s', (_, walls) => {
+      for (const pitch of [-0.26, 0.6, 1.39]) {
+        for (const aspect of [4 / 3, 2.1]) {
+          const { state, v, view, firing, camera } = film(walls, pitch, aspect);
+          for (let t = 0; t < windUpOf(id) + RELEASE_BEAT - FRAME; t += FRAME) {
+            firing.update(FRAME);
+            const eye = camera.update(state, FRAME, 0) as THREE.PerspectiveCamera;
+            expect(eye.isPerspectiveCamera).toBe(true);
+            eye.updateMatrixWorld();
+            const points = [spot.set(v.x, v.y + 0.7, v.z).clone()];
+            const parts = ['turret', 'barrel'].map((name) => view.piece(name)!);
+            for (const root of [firing.root, ...parts]) {
+              root.traverse((o) => {
+                const mesh = o as THREE.Mesh;
+                if (mesh.isMesh && shown(mesh) && mesh.geometry.getAttribute('position').count > 0) points.push(...corners(mesh));
+              });
+            }
+            expect(points.length).toBeGreaterThan(30);
+            for (const p of points) {
+              p.project(eye);
+              expect(Math.max(Math.abs(p.x), Math.abs(p.y), Math.abs(p.z))).toBeLessThan(1);
+            }
+          }
+          // Beside the machine and on the open side, or else looking down over the wall.
+          const eye = camera.update(state, FRAME, 0).position;
+          const side = Math.sign(eye.x - v.x);
+          expect(Math.abs(eye.x - v.x)).toBeGreaterThan(Math.abs(eye.z - v.z));
+          if (walls.length === 1) expect(side).toBe(-walls[0]);
+          if (walls.length === 2) expect(eye.y).toBeGreaterThan(film([], pitch).camera.update(state, FRAME, 0).position.y + 1);
+        }
       }
     });
   });

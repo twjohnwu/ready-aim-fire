@@ -1,12 +1,13 @@
 // The two views and the blend between them. The top view is orthographic; the blend
 // runs on a perspective camera that starts from an equivalent narrow-angle framing.
 // The barrel view cuts to a close look at a vehicle when a shot strikes it or lands beside it, and
-// to a slow-motion scene for as long as it is staged.
+// to a slow-motion scene, or a machine being loaded, for as long as it is staged.
 import * as THREE from 'three';
 import { MAP_D, MAP_W, PITCH_MAX, type MatchState, type Side, type SimEvent } from '../contract';
 import type { ViewMode } from '../contract';
 import { VEHICLES } from '../sim/data';
 import { distanceToHull } from '../sim/hit';
+import { terrainTop } from './projectiles';
 import type { TerrainView } from './terrain';
 
 const BLEND_SECONDS = 0.5;
@@ -53,12 +54,28 @@ export function hitVictim(events: SimEvent[], state: MatchState): Side | null {
   return null;
 }
 
+/** Points between the camera and what it looks at that are tested for terrain in the way. */
+const SIGHT_SAMPLES = 10;
+
+/** What has to be in the picture while a machine is loaded: a ball around it, and the preferred view. */
+export interface GunShot {
+  at: THREE.Vector3;
+  radius: number;
+  /** Yaw of the fire, and how far the view is turned off it; the sign says which side comes first. */
+  yaw: number;
+  turn: number;
+}
+/** How high above the machine the camera stands (radians): the next one when both sides are blocked. */
+const GUN_VIEW_RAISE = [0.3, 0.6, 0.9];
+/** Room around the ball, so that nothing touches the edge of the screen. */
+const GUN_VIEW_ROOM = 1.05;
+
 /** A camera for a slow-motion scene: `back` blocks behind `at` along `yaw`, and `lift` above it. */
 export interface StageView { at: THREE.Vector3; yaw: number; back: number; lift: number }
 
 /**
  * aim: behind the player's gun. follow: behind the player's shot. watch: facing the computer.
- * hit: close on a victim. stage: on a slow-motion scene.
+ * hit: close on a victim. stage: on a slow-motion scene or a machine being loaded.
  */
 type Framing = 'aim' | 'follow' | 'watch' | 'hit' | 'stage';
 
@@ -68,7 +85,7 @@ const pose = (): Pose => ({ pos: new THREE.Vector3(), yaw: 0, pitch: 0 });
 
 export class CameraRig {
   mode: ViewMode = 'top';
-  /** True while the player's shot is being loaded: the view stays on the gun. */
+  /** True while the player's shot is still in the gun or has just left it: the view does not follow it yet. */
   loading = false;
   /** 0 = top, 1 = barrel. */
   blend = 0;
@@ -97,9 +114,9 @@ export class CameraRig {
   private hitLeft = 0;
   private victim: Side = 'computer';
   private hitUsed = false;
-  /** The slow-motion scene being filmed, and whether one is. */
+  /** What is being filmed, and whether that is a slow-motion scene or a machine being loaded. */
   private stageView: StageView = { at: new THREE.Vector3(), yaw: 0, back: 0, lift: 0 };
-  private onStage = false;
+  private onStage: 'scene' | 'gun' | null = null;
   /** Where the player stood when the own move phase began under the close look. */
   private stood: { x: number; z: number } = { x: 0, z: 0 };
   private standing = false;
@@ -137,7 +154,12 @@ export class CameraRig {
 
   /** True while a slow-motion scene is filmed. */
   get staged(): boolean {
-    return this.onStage;
+    return this.onStage === 'scene';
+  }
+
+  /** True while a scene is filmed or a machine that is loaded: aiming marks have no place there. */
+  get filming(): boolean {
+    return this.onStage !== null;
   }
 
   /**
@@ -148,14 +170,56 @@ export class CameraRig {
     const obstacle = ({ at, yaw, back }: StageView) => (
       this.topAt(state, at.x - Math.sin(yaw) * back, at.z - Math.cos(yaw) * back)
     );
-    this.stageView = obstacle(views[0]) <= obstacle(views[1]) ? views[0] : views[1];
-    this.onStage = true;
+    this.cutTo('scene', obstacle(views[0]) <= obstacle(views[1]) ? views[0] : views[1]);
+  }
+
+  /** Cuts to a machine being loaded: from the side with nothing in between, or else from higher up. */
+  stageGun(shot: GunShot, state: MatchState): void {
+    const half = Math.tan(rad(BARREL_FOV / 2)) * Math.min(1, this.persp.aspect);
+    const distance = (shot.radius * GUN_VIEW_ROOM) / Math.sin(Math.atan(half));
+    let best: StageView | null = null;
+    let least = Infinity;
+    for (const raise of GUN_VIEW_RAISE) {
+      for (const turn of [shot.turn, -shot.turn]) {
+        const view = {
+          at: shot.at, yaw: shot.yaw + turn, back: distance * Math.cos(raise), lift: distance * Math.sin(raise),
+        };
+        const blocked = this.blocked(view, shot, state);
+        if (blocked >= least) continue;
+        best = view;
+        least = blocked;
+      }
+    }
+    if (best) this.cutTo('gun', best);
+  }
+
+  /** How many points between the camera and the middle, ends and top of the machine are inside terrain. */
+  private blocked({ at, yaw, back, lift }: StageView, { radius }: GunShot, { terrain }: MatchState): number {
+    const x = at.x - Math.sin(yaw) * back;
+    const z = at.z - Math.cos(yaw) * back;
+    let n = 0;
+    for (const [across, up] of [[0, 0], [-0.7, 0], [0.7, 0], [0, 0.7]]) {
+      const tx = at.x + Math.cos(yaw) * across * radius;
+      const tz = at.z - Math.sin(yaw) * across * radius;
+      const ty = at.y + up * radius;
+      for (let i = 0; i < SIGHT_SAMPLES; i++) {
+        const k = i / SIGHT_SAMPLES;
+        const y = at.y + lift + (ty - at.y - lift) * k;
+        if (terrainTop(terrain, x + (tx - x) * k, z + (tz - z) * k) >= y) n++;
+      }
+    }
+    return n;
+  }
+
+  private cutTo(what: 'scene' | 'gun', view: StageView): void {
+    this.stageView = view;
+    this.onStage = what;
     this.hitLeft = this.hold = 0;
     this.blend = 1;
   }
 
   unstage(): void {
-    this.onStage = false;
+    this.onStage = null;
   }
 
   /** A shot was fired: any close look ends, and this shot may earn one. */
@@ -164,9 +228,9 @@ export class CameraRig {
     this.hitUsed = false;
   }
 
-  /** Cuts to a close look at `victim`; once per shot, and only from the barrel view. */
+  /** Cuts to a close look at `victim`, once the gun has been seen; once per shot, and only from the barrel view. */
   hit(victim: Side): void {
-    if (this.hitUsed || this.onStage || this.mode !== 'barrel') return;
+    if (this.hitUsed || this.staged || this.mode !== 'barrel') return;
     this.hitUsed = true;
     this.victim = victim;
     this.hitLeft = HIT_CAM_SECONDS;
@@ -175,7 +239,7 @@ export class CameraRig {
 
   /** Runs the close look down. It gives way at once to the player's aiming, and to driving. */
   private tickHit(state: MatchState, dt: number): void {
-    if (this.hitLeft === 0) return;
+    if (this.hitLeft === 0 || this.filming) return;
     this.hitLeft = Math.max(0, this.hitLeft - dt);
     if (this.takenOver(state)) this.hitLeft = 0;
   }
@@ -223,7 +287,7 @@ export class CameraRig {
     this.fresh = true;
     this.framing = 'aim';
     this.hold = 0;
-    this.onStage = false;
+    this.onStage = null;
     this.newShot();
     this.mix = 1;
     this.drawnYaw = TOP_YAW;
@@ -301,7 +365,7 @@ export class CameraRig {
     this.focus.lerp(this.centre, Math.min(1, dt * 12));
 
     let next: Framing = this.framing;
-    if (this.onStage) next = 'stage';
+    if (this.filming) next = 'stage';
     else if (this.hitting) next = 'hit';
     else if (following || this.hold > 0) next = 'follow';
     else if (state.phase !== 'over' || next === 'stage') next = state.turn === 'computer' ? 'watch' : 'aim';
@@ -385,7 +449,7 @@ export class CameraRig {
     this.goal.pitch = Math.atan2(v.y + 1.4 - y, back);
   }
 
-  /** Where the slow-motion scene wants the camera, raised over whatever stands there. */
+  /** Where the scene or the machine wants the camera, raised over whatever stands there. */
   private stagePose(state: MatchState): void {
     const { at, yaw, back, lift } = this.stageView;
     const x = at.x - Math.sin(yaw) * back;
