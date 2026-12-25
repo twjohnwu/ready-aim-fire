@@ -225,6 +225,12 @@
   max-width: 100%;
 }
 
+/* small, so that the buttons under it are in view as far as possible */
+.raf-pair-side > .raf-late {
+  padding: 4px 8px;
+  font-size: 13px;
+}
+
 /* upright: the heading, the code, then the text, which keeps at least a quarter of the height */
 @media (orientation: portrait) {
   .raf-pairing:has(> .raf-qr) {

@@ -31,6 +31,9 @@ export const OFFER_LIFE = 5; // minutes
 /** How long the two may take to reach each other once the host has the reply. */
 export const JOIN_LIMIT = 30; // s
 
+/** The text beside the code counts as being scrolled until it has been still for this long. */
+export const STILL = 500; // ms
+
 /**
  * enter: the guest has no invitation yet. confirm: it has one, and nothing has been contacted for it.
  * code: the own code is on the screen. joining: the host has the reply.
@@ -61,6 +64,10 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
   let detailsNote: MessageKey | null = null;
   /** The text beside the code, which scrolls by itself. */
   let side: HTMLElement | null = null;
+  let scrolledAt = 0;
+  /** Something new stands at the top of that text. */
+  let toTop = false;
+  let stillTimer: ReturnType<typeof setTimeout> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let madeAt = 0;
   /** Goes up with every new start; what belongs to an earlier one no longer counts. */
@@ -72,6 +79,18 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     const top = side?.scrollTop ?? 0;
     redraw();
     if (side) side.scrollTop = top;
+  }
+
+  /** For what comes by itself: drawing anew would stop the text under the player's finger. */
+  function drawWhenStill(): void {
+    clearTimeout(stillTimer);
+    if (side && Date.now() - scrolledAt < STILL) {
+      stillTimer = setTimeout(drawWhenStill, STILL);
+      return;
+    }
+    if (side && toTop) side.scrollTop = 0;
+    toTop = false;
+    draw();
   }
 
   function tell(key: MessageKey | null): void {
@@ -91,6 +110,8 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     dial?.close();
     dial = null;
     clearTimeout(timer);
+    clearTimeout(stillTimer);
+    toTop = false;
     closeCamera();
     step = next;
     message = report = detailsNote = null;
@@ -119,7 +140,7 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
 
   async function measure(from: Dial, into: Report): Promise<void> {
     into.stats.push(await from.stats());
-    if (report === into) draw();
+    if (report === into) drawWhenStill();
   }
 
   const FAULTS: Record<DialFault, MessageKey> = {
@@ -153,11 +174,12 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
         onFail() {
           if (mine !== turn) return;
           if (host) return fail('pair.fail.connect');
-          // No more than the details below the reply: the host may have yet to scan it.
+          // The reply stays: the host may have yet to scan it.
           const first = !report;
           report = { ...next.report(), stats: report?.stats ?? [] };
+          toTop ||= first;
           if (first) void measure(next, report);
-          draw();
+          drawWhenStill();
         },
       });
       dial = next;
@@ -325,7 +347,7 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
   });
 
   /** For the player to read out, photograph or send to whoever looks for the cause. */
-  function details(of: Report, root: Element): void {
+  function detailLines(of: Report): { lines: string[]; trace: string } {
     const lines = [t('pair.detail.title')];
     for (const [key, reach] of [['pair.detail.here', of.here], ['pair.detail.there', of.there]] as const) {
       lines.push(t(key, { addresses: reach ? reachText(reach) : t('pair.detail.noCode') }));
@@ -333,18 +355,36 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     }
     lines.push(t('pair.detail.state', { ice: of.ice, connection: of.connection, camera: yesNo(allowed) }), t('pair.detail.trace'));
     const trace = traceLines(of, [browserOf(navigator.userAgent ?? ''), buildLine()]).join('\n');
+    return { lines, trace };
+  }
 
+  /** What to do about a failed connection comes first, as the details are longer than any screen. */
+  function failedRow(of: Report | null, root: Element, key: MessageKey, action: () => void, className: string): void {
+    const row = el('div', 'raf-pair-row', '', root);
+    act(key, row, action, className);
+    if (!of) return;
+    const { lines, trace } = detailLines(of);
+    act('pair.detail.copy', row, () => void copyDetails([...lines, trace].join('\n')), 'raf-copy-details');
+    if (detailsNote) el('p', '', t(detailsNote), root).setAttribute('role', 'status');
+  }
+
+  function details(of: Report, root: Element): void {
+    const { lines, trace } = detailLines(of);
     const block = el('div', 'raf-details', '', root);
     block.addEventListener('contextmenu', (e) => e.stopPropagation()); // it has "Copy" in it, as for the text box
     for (const line of lines) el('p', '', line, block);
     el('pre', 'raf-trace', trace, block);
-    act('pair.detail.copy', root, () => void copyDetails([...lines, trace].join('\n')), 'raf-copy-details');
-    if (detailsNote) el('p', '', t(detailsNote), root).setAttribute('role', 'status');
   }
 
   function renderCode(screen: Element): void {
     qrPicture(text, screen);
     const root = (side = el('div', 'raf-pair-side', '', screen));
+    root.addEventListener('scroll', () => (scrolledAt = Date.now()));
+    if (report) {
+      el('p', 'raf-notice raf-late', t('pair.late'), root).setAttribute('role', 'alert');
+      failedRow(report, root, 'pair.newReply', () => void connect(), 'raf-new-reply');
+      details(report, root);
+    }
     el('p', '', t(host ? 'pair.showInvitation' : 'pair.showReply', { minutes: OFFER_LIFE }), root);
     if (host) privacyLine(root);
     messageLine(root);
@@ -355,8 +395,7 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     if (host) {
       act('pair.scanReply', row, scan, 'raf-scan');
       pasteRow(root, 'pair.pasteReply', 'pair.useReply');
-    } else act('pair.newReply', row, () => void connect(), 'raf-new-reply');
-    if (report) details(report, root);
+    } else if (!report) act('pair.newReply', row, () => void connect(), 'raf-new-reply');
   }
 
   function again(): void {
@@ -393,8 +432,8 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
       pasteRow(root, 'pair.pasteInvitation', 'pair.useInvitation');
     } else if (step === 'failed') {
       messageLine(root);
+      failedRow(report, root, 'pair.again', again, 'raf-again');
       if (unreached(message)) steps(root);
-      act('pair.again', root, again, 'raf-again');
       if (report) details(report, root);
     } else {
       el('p', '', t(step === 'making' ? 'pair.making' : 'pair.joining'), root);

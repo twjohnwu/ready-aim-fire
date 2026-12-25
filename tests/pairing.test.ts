@@ -3,7 +3,7 @@ import { setLang, t, TABLES, type MessageKey } from '../src/i18n';
 import type { Link, Role } from '../src/net/link';
 import { STATS_LIMIT } from '../src/net/rtc';
 import { encodeSignal, decodeSignal, type Signal } from '../src/net/signal';
-import { createPairing, JOIN_LIMIT, OFFER_LIFE, type Pairing } from '../src/ui/pairing';
+import { createPairing, JOIN_LIMIT, OFFER_LIFE, STILL, type Pairing } from '../src/ui/pairing';
 import { ASK_LIMIT } from '../src/ui/scanner';
 import { FakeNet, HOME } from './fakertc';
 
@@ -573,11 +573,10 @@ describe('what a failed connection says', () => {
     const host = await open('host');
     const guest = await open('guest', (await host.code('pair.shareLink')).split('#join=')[1]);
     await guest.join();
-    const before = guest.text;
     await pass(20_000);
     net.peers.at(-1)!.change('failed');
     await pass(0);
-    expect(guest.text.startsWith(before)).toBe(true); // the details come below
+    expect(guest.has('pair.showReply')).toBe(true);
     expect(guest.text).toContain('stats at 20.0 s:');
     return [host, guest];
   }
@@ -591,6 +590,70 @@ describe('what a failed connection says', () => {
     expect(guest.has('pair.copied')).toBe(true);
     await guest.click('pair.newReply');
     expect(await guest.code('pair.shareReply')).not.toBe(reply);
+  });
+
+  /** The places of these in the text of the screen, which is in document order. */
+  const places = (screen: Screen, keys: MessageKey[]) => keys.map((key) => screen.text.indexOf(t(key)));
+
+  it('first of all that the guest could not reach the host, with what to do, before the details and the rest', async () => {
+    for (const lang of ['en-US', 'zh-TW'] as const) {
+      setLang(lang);
+      const [, guest] = await waiting();
+      const notice = guest.root.all((n) => n.className.includes('raf-late'));
+      expect(notice.map((n) => n.textContent)).toEqual([t('pair.late')]);
+      const buttons = guest.root.all((n) => n.tag === 'button').map((n) => n.textContent);
+      expect(buttons.slice(0, 2)).toEqual([t('pair.newReply'), t('pair.detail.copy')]);
+      expect(buttons.filter((text) => text === t('pair.newReply'))).toHaveLength(1);
+      const order = places(guest, ['pair.late', 'pair.detail.copy', 'pair.detail.title', 'pair.showReply', 'pair.shareReply']);
+      expect(order[0]).toBeGreaterThanOrEqual(0);
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+    }
+  });
+
+  it('and scrolls up to it once, not while the player is scrolling', async () => {
+    const side = (screen: Screen) => screen.root.all((n) => n.className === 'raf-pair-side')[0] as Node & { scrollTop: number };
+    const join = async () => {
+      const guest = await open('guest', (await (await open('host')).code('pair.shareLink')).split('#join=')[1]);
+      await guest.join();
+      side(guest).scrollTop = 300;
+      return guest;
+    };
+    const guest = await join();
+    net.peers.at(-1)!.change('failed');
+    await pass(0);
+    expect(guest.has('pair.late')).toBe(true);
+    expect(side(guest).scrollTop).toBe(0);
+    side(guest).scrollTop = 120;
+    net.peers.at(-1)!.change('failed');
+    await guest.click('pair.detail.copy');
+    expect(side(guest).scrollTop).toBe(120);
+
+    const busy = await join();
+    const text = side(busy);
+    text.dispatchEvent(new Event('scroll'));
+    net.peers.at(-1)!.change('failed');
+    await pass(STILL - 100);
+    expect(side(busy)).toBe(text); // not even drawn anew
+    text.dispatchEvent(new Event('scroll'));
+    await pass(200);
+    expect(text.scrollTop).toBe(300);
+    await pass(STILL);
+    expect(busy.has('pair.late')).toBe(true);
+    expect(side(busy).scrollTop).toBe(0);
+  });
+
+  it('what to do before the advice and the details, once it is over', async () => {
+    const failing = await open('host');
+    net.peers.at(-1)!.change('failed');
+    await pass(0);
+    const late = await open('guest', (await (await open('host')).code('pair.shareLink')).split('#join=')[1]);
+    await late.join();
+    await pass(OFFER_LIFE * 60_000);
+    for (const [screen, message] of [[failing, 'pair.fail.connect'], [late, 'pair.fail.replyStale']] as const) {
+      const order = places(screen, [message, 'pair.again', 'pair.detail.copy', 'pair.step.camera', 'pair.detail.title']);
+      expect(order[0]).toBeGreaterThanOrEqual(0);
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+    }
   });
 
   it('nothing at all when the host still comes after that', async () => {
