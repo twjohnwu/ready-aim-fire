@@ -33,7 +33,10 @@ export function power(base: number, n: number): number {
   return result;
 }
 
-// The polynomials of fdlibm (Sun Microsystems, freely usable).
+// The polynomials of fdlibm, whose notice is:
+//   Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+//   Developed at SunSoft, a Sun Microsystems, Inc. business.
+//   Permission to use, copy, modify, and distribute this software is freely granted, provided that this notice is preserved.
 const HALF_PI_HIGH = 1.57079632673412561417;
 const HALF_PI_LOW = 6.07710050650619224932e-11;
 const SIN = [

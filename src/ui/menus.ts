@@ -170,10 +170,9 @@ export function createMenus(
       button('raf-install', t('menu.install'), root).addEventListener('click', installer.install);
     }
     el('p', 'raf-version', versionLine(), root);
-    const source = el('a', 'raf-source', t('menu.source'), root);
-    source.href = SOURCE_URL;
-    source.target = '_blank';
-    source.rel = 'noopener';
+    outLink('menu.source', sourceUrl(__REPOSITORY_URL__, __BUILD_COMMIT__), root);
+    outLink('menu.licence', './LICENSE.txt', root);
+    outLink('menu.notices', './THIRD-PARTY-NOTICES.txt', root);
   }
 
   /** One button for each mode, the chosen one highlighted. */
@@ -290,7 +289,10 @@ export function createMenus(
       search = null;
       pairing?.onLink(link, role);
     };
-    const next = createPairing(role, found, redraw, invitation);
+    const next = createPairing(role, found, redraw, invitation, () => {
+      pairing?.onPairing(false);
+      showTitle();
+    });
     show(() => {
       const root = open('raf-title raf-versus raf-pairing');
       header(root, role === 'host' ? 'pvp.host' : 'pvp.join', () => showVersus());
@@ -344,10 +346,17 @@ export function createMenus(
   };
 }
 
-/** Build version and the time it was built, in the player's own time zone. */
-/** Where the game's source is kept: the licence (GPL-3.0-or-later) asks that players can get it. */
-const SOURCE_URL = 'https://github.com/twjohnwu/ready-aim-fire';
+/** Where the source of this build is: the licence (GPL-3.0-or-later) asks that players can get it. */
+export const sourceUrl = (repository: string, commit: string) => (commit ? `${repository}/tree/${commit}` : repository);
 
+function outLink(key: MessageKey, href: string, root: HTMLElement): void {
+  const link = el('a', 'raf-source', t(key), root);
+  link.href = href;
+  link.target = '_blank';
+  link.rel = 'noopener';
+}
+
+/** Build version and the time it was built, in the player's own time zone. */
 function versionLine(): string {
   if (typeof __BUILD_VERSION__ === 'undefined') return '';
   const built = new Date(__BUILD_TIME__);

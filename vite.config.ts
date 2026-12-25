@@ -1,6 +1,7 @@
 import { execSync } from 'node:child_process';
 import { VitePWA } from 'vite-plugin-pwa';
 import { defineConfig } from 'vitest/config';
+import { licenceFiles } from './scripts/notices.mjs';
 
 // Version shown on the title screen: commit count and short hash of the build,
 // plus the time it was built. Outside a git checkout it falls back to "dev".
@@ -16,16 +17,25 @@ const hash = git('rev-parse --short HEAD');
 const dirty = git('status --porcelain') ? '+' : '';
 const buildVersion = commits ? `v0.${commits}${dirty} (${hash})` : 'dev';
 
+// Where the source of this very build is, for the link on the title screen.
+const { GITHUB_SERVER_URL, GITHUB_REPOSITORY } = process.env;
+const repository = GITHUB_SERVER_URL && GITHUB_REPOSITORY
+  ? `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}`
+  : 'https://github.com/twjohnwu/ready-aim-fire';
+
 export default defineConfig({
   define: {
     __BUILD_VERSION__: JSON.stringify(buildVersion),
     __BUILD_TIME__: JSON.stringify(new Date().toISOString()),
+    __BUILD_COMMIT__: JSON.stringify(git('rev-parse HEAD')),
+    __REPOSITORY_URL__: JSON.stringify(repository),
   },
   // Relative base: the game must work under any URL path.
   base: './',
   // Extra host names the preview server accepts, comma-separated, from the environment.
   preview: { allowedHosts: (process.env.RAF_ALLOWED_HOSTS ?? '').split(',').filter(Boolean) },
   plugins: [
+    licenceFiles(),
     VitePWA({
       // src/pwa registers the worker, so the plugin injects no script of its own. Leave
       // injectRegister unset: `false` would also drop skipWaiting and clientsClaim.
@@ -47,7 +57,8 @@ export default defineConfig({
       },
       workbox: {
         // wasm: the QR reader of src/ui/decoder.ts, so that scanning works offline too.
-        globPatterns: ['**/*.{js,css,html,png,svg,woff2,wasm}'],
+        // The licence files by name: the worker answers any page it does not hold with the game.
+        globPatterns: ['**/*.{js,css,html,png,svg,woff2,wasm}', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt'],
       },
     }),
   ],
