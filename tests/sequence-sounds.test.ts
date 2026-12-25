@@ -22,6 +22,9 @@ class Param {
   exponentialRampToValueAtTime(value: number, at: number) {
     this.steps.push({ ramp: true, value, at });
   }
+  linearRampToValueAtTime(value: number, at: number) {
+    this.steps.push({ ramp: true, value, at });
+  }
   /** The value at time `t`. */
   read(t: number): number {
     let last: Step | undefined;
@@ -130,8 +133,10 @@ function stubAudio(page: EventTarget, muted = false): void {
 
 // ---------- the game, with every call on its sound kept ----------
 
-interface Call { name: string; at: number; events: string[]; shooter?: VehicleId; nodes: Node[] }
-const seen = vi.hoisted(() => ({ calls: [] as unknown[], handlers: null as unknown }));
+interface Call { name: string; at: number; events: string[]; shooter?: VehicleId; awards?: number; nodes: Node[] }
+const seen = vi.hoisted(() => ({
+  calls: [] as unknown[], handlers: null as unknown, notices: [] as unknown[], listed: [] as number[],
+}));
 const calls = () => seen.calls as Call[];
 
 vi.mock('../src/game/sound', async (original) => {
@@ -152,6 +157,10 @@ vi.mock('../src/game/sound', async (original) => {
           () => real.play(events, scene, shooter, place),
         ),
         effect: (name) => keep({ name, events: [] }, () => real.effect(name)),
+        medal: (level) => keep({ name: `medal${level}`, events: [] }, () => real.medal(level)),
+        outcome: (result, awards) => keep(
+          { name: `outcome ${result}`, events: [], awards }, () => real.outcome(result, awards),
+        ),
       };
     },
   };
@@ -173,8 +182,10 @@ vi.mock('../src/ui', () => ({
     seen.handlers = handlers;
     const nothing = () => {};
     return {
-      showTitle: nothing, showHud: nothing, showError: nothing, setMuted: nothing, awardNotice: nothing, showMap: nothing,
-      updateHud: nothing, toast: nothing, hitBanner: nothing, showResult: nothing,
+      showTitle: nothing, showHud: nothing, showError: nothing, setMuted: nothing, showMap: nothing,
+      updateHud: nothing, toast: nothing, hitBanner: nothing,
+      awardNotice: (item: unknown) => void (item && seen.notices.push(item)),
+      showResult: (_winner: unknown, earned: unknown[] = []) => void seen.listed.push(earned.length),
       stick: () => ({ x: 0, y: 0 }), paused: () => false,
     };
   },
@@ -199,6 +210,8 @@ function until(done: () => boolean, most = 1500): void {
 function begin(query: string, muted = false) {
   now = 0;
   seen.calls = [];
+  seen.notices = [];
+  seen.listed = [];
   const page = Object.assign(new EventTarget(), { location: { search: `?${query}&map=battlefield&q=low` } });
   stubAudio(page, muted);
   vi.stubGlobal('location', page.location);
@@ -267,6 +280,10 @@ const SOUNDS: [string, number, (sound: Sound) => void][] = [
   ['a large collapse', 1.3, (s) => s.play([fall(200)])],
   ['a 1910 with a large collapse', 2, (s) => s.play([landing('bomb1910'), fall(200)])],
   ['fuse', 0.2, (s) => s.effect('fuse')],
+  ...[1, 2, 3, 4].map((level): [string, number, (s: Sound) => void] => [`medal ${level}`, 0.6, (s) => s.medal(level)]),
+  ['victory with awards', 0.5, (s) => s.outcome('won', 9)],
+  ['defeat with awards', 1, (s) => s.outcome('lost', 9)],
+  ['no result', 0.25, (s) => s.outcome('none')],
 ];
 
 describe('impacts and collapses', () => {
@@ -881,5 +898,115 @@ describe('a press on a button', () => {
     sound.dispose();
     press(root, 'raf-btn raf-tool');
     expect(made()).toHaveLength(0);
+  });
+});
+
+describe('an award notice', () => {
+  const chimes = () => calls().filter((c) => c.name.startsWith('medal'));
+  const shown = () => seen.notices as { id: string; level: number }[];
+
+  it('chimes once as it is shown, not while it waits and not when it is shown again', () => {
+    const { sim, renderer } = begin('vehicle=tiger2&enemy=tiger2&seed=1');
+    let busy = false;
+    vi.spyOn(renderer, 'windingUp').mockImplementation(() => busy);
+    sim.endMove();
+    aimAt(sim);
+    sim.fire();
+    frames(5);
+    expect([shown(), chimes()]).toEqual([[], []]); // earned, and waiting for the shot to be over
+    until(() => shown().length > 0);
+    const [first] = shown();
+    expect(chimes()).toHaveLength(1);
+    expect(chimes()[0].nodes.length).toBeGreaterThan(0);
+    busy = true; // a crew loads: the notice is taken away
+    frames(10);
+    busy = false;
+    until(() => shown().filter((item) => item === first).length === 2);
+    expect(chimes()).toHaveLength(new Set(shown()).size);
+  });
+
+  it('is grander by its metal, and the legend trails sparkles', async () => {
+    const of = async (level: number) => {
+      const { sound, made } = await alone();
+      sound.medal(level);
+      return made().filter((n) => 'kind' in n);
+    };
+    const all = [await of(1), await of(2), await of(3), await of(4)];
+    expect(all.map((nodes) => nodes.length)).toEqual([4, 6, 6, 10]);
+    const loudness = all.map((nodes) => Math.max(...nodes.map(levelOf)));
+    expect(loudness).toEqual([0.16, 0.18, 0.2, 0.22]);
+    expect(length(all[0], 0)).toBeLessThan(0.55);
+    expect(length(all[3], 0)).toBeGreaterThan(length(all[2], 0));
+  });
+});
+
+describe('a result', () => {
+  const outcomes = () => calls().filter((c) => c.name.startsWith('outcome'));
+  const ticks = (nodes: Node[]) => nodes.filter((n) => levelOf(n) === 0.08 && n.until - n.from < 0.04);
+
+  it.each([['player', 'won'], ['computer', 'lost']] as const)('%s wins: %s is heard once', (winner, result) => {
+    const { sim } = begin('vehicle=tiger2&enemy=tiger2&seed=1');
+    sim.state.winner = winner;
+    until(() => outcomes().length > 0);
+    frames(60);
+    expect(outcomes().map((c) => [c.name, c.awards])).toEqual([[`outcome ${result}`, (seen.listed as number[])[0]]]);
+    expect(outcomes()[0].nodes.length).toBeGreaterThan(0);
+  });
+
+  it('ticks once for each award listed, six at most, and fainter than any chime', async () => {
+    for (const [awards, most] of [[0, 0], [2, 2], [6, 6], [11, 6]]) {
+      const { sound, made } = await alone();
+      sound.outcome('won', awards);
+      const found = ticks(made().filter((n) => 'kind' in n));
+      expect(found).toHaveLength(most);
+      expect(found.map((n) => n.from)).toEqual(found.map((_, i) => 0.2 + i * 0.12));
+    }
+  });
+
+  it('is cut off by a quit', async () => {
+    const { sound, made } = await alone();
+    sound.outcome('lost', 3);
+    const [into] = made(); // the bus it all goes through
+    sound.effect('hush');
+    expect(into.off).toBe(true);
+  });
+
+  it('leaves the phrase of the music alone while the effects are off', async () => {
+    const actual = await vi.importActual<typeof import('../src/game/sound')>('../src/game/sound');
+    const { createMusic } = await vi.importActual<typeof import('../src/game/music')>('../src/game/music');
+    const page = new EventTarget();
+    stubAudio(page, true);
+    const music = createMusic();
+    const sound = actual.createSound(undefined, undefined, music.attach);
+    page.dispatchEvent(new Event('click'));
+    const audio = FakeContext.made[0];
+    sound.medal(4);
+    sound.outcome('won', 3);
+    expect(audio.sources).toHaveLength(0);
+    music.result(true, false);
+    expect(audio.sources.length).toBeGreaterThan(0);
+    music.setOn(false); // stops its timer
+  });
+});
+
+describe('the reset of the awards', () => {
+  function yes(root: EventTarget, onAwards: boolean): void {
+    const wrap = { querySelector: (s: string) => (onAwards && s === '.raf-awards:not([hidden])' ? {} : null) };
+    const button = {
+      disabled: false,
+      classList: { contains: (name: string) => name === 'raf-yes' },
+      closest: (s: string) => (s === 'button' ? button : s === '.raf-confirm' ? { parentElement: wrap } : null),
+      getBoundingClientRect: () => ({ left: 0, right: 0, top: 0, bottom: 0 }), // the dialog has closed itself
+    };
+    const event = Object.assign(new Event('pointerup'), { button: 0, clientX: 5, clientY: 5 });
+    Object.defineProperty(event, 'target', { value: button });
+    root.dispatchEvent(event);
+  }
+
+  it.each([[true, '320'], [false, '1050,1575']])('on the awards screen %s: %s', async (onAwards, pitches) => {
+    const root = new EventTarget();
+    const { made } = await alone(false, root);
+    yes(root, onAwards);
+    expect(made().filter((n) => n.type !== '' && 'kind' in n).map(pitchOf).filter(Boolean).join()).toBe(pitches);
   });
 });

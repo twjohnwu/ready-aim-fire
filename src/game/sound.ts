@@ -57,14 +57,30 @@ const THEIRS = 0.6;
 const FADE = 0.08; // s, so that stopping does not click
 
 /** The sounds of a press, by what the button is for; the fire button has the gun's. */
-function toneOf(button: HTMLElement): 'click' | 'confirm' | 'back' | 'tick' | null {
+function toneOf(button: HTMLElement): 'click' | 'confirm' | 'back' | 'tick' | 'sweep' | null {
   const is = (name: string) => button.classList.contains(name);
   if (is('raf-fire')) return null;
+  // The yes that resets the awards: its dialog stands beside the awards screen.
+  if (is('raf-yes') && button.closest('.raf-confirm')?.parentElement?.querySelector('.raf-awards:not([hidden])')) return 'sweep';
   if (is('raf-primary') || is('raf-yes')) return 'confirm';
   if (is('raf-back') || is('raf-no') || is('raf-leave')) return 'back';
   if (is('raf-mode') || (is('raf-card') && button.closest('.raf-picker'))) return 'tick';
   return 'click';
 }
+
+/**
+ * The medal chimes, bronze to legend: the peak level and the rising notes. A legend adds a sparkle.
+ * Notes of A minor and C major, which the battle pieces are in.
+ */
+const MEDALS: [number, number[]][] = [
+  [0.16, [1319, 1760]],
+  [0.18, [1319, 1568, 2093]],
+  [0.2, [1319, 1760, 2637]],
+  [0.22, [1319, 1760, 2637]],
+];
+/** Awards listed with a result that get a tick of their own, and the seconds between two. */
+const MOST_TICKS = 6;
+const TICK_GAP = 0.12;
 
 /** Where the impacts of a step are heard from, and what they are. */
 export interface Place {
@@ -88,6 +104,10 @@ export interface Sound {
   effect(name: 'deflect' | 'shotDown' | 'fuse' | 'crackle' | 'splitStart' | 'splitBurst' | 'hush'): void;
   /** Once a frame for each side: what it drives, a 'skid' as it dodges, or null while it stands. */
   drive(side: Side, motion: Motion | 'skid' | null): void;
+  /** The chime of an award notice, by the metal it is shown in: 1 bronze to 4 legend. */
+  medal(level: number): void;
+  /** The result as it comes on screen, `awards` of them listed; 'none' for a match cut off. */
+  outcome(result: 'won' | 'lost' | 'none', awards?: number): void;
   /** Takes the button listeners away. */
   dispose(): void;
   muted(): boolean;
@@ -683,13 +703,53 @@ export function createSound(
   /** The context to play on, if anything may sound now. */
   const audible = (): AudioContext | null => (!silent() && ctx?.state === 'running' ? ctx : null);
 
-  /** A press: about 40 ms of it. */
+  /** Short notes, each with a fainter partial out of tune above it: the ring of metal. */
+  function medal(audio: AudioContext, level: number): void {
+    const into = bus(audio);
+    const [loud, notes] = MEDALS[Math.min(Math.max(level, 1), MEDALS.length) - 1];
+    notes.forEach((hz, i) => {
+      const at = i * 0.09;
+      const seconds = i === notes.length - 1 ? 0.34 : 0.16;
+      tone(audio, 'triangle', hz, hz, loud, seconds, { at, into });
+      tone(audio, 'sine', hz * 2.76, hz * 2.76, loud * 0.3, seconds * 0.7, { at, into });
+    });
+    if (level < MEDALS.length) return;
+    [3136, 3520, 4186, 3520].forEach((hz, i) => tone(audio, 'sine', hz, hz, 0.07, 0.12, { at: 0.36 + i * 0.07, into }));
+  }
+
+  /**
+   * Percussive or bare, so as not to clash with the phrase the music plays at the same time: the
+   * sparkles are notes of F major, which the victory phrase begins in; the thud and ticks have no key.
+   */
+  function outcome(audio: AudioContext, result: 'won' | 'lost' | 'none', awards: number): void {
+    const into = bus(audio);
+    if (result === 'won') {
+      rumble(audio, 4500, 0.2, 0.9, { attack: 0.22, into }, 'highpass');
+      [2794, 3520, 4186].forEach((hz, i) => tone(audio, 'sine', hz, hz, 0.08, 0.25, { at: 0.2 + i * 0.11, into }));
+    } else if (result === 'lost') {
+      tone(audio, 'sine', 100, 38, 0.6, 0.6, { into });
+      rumble(audio, 220, 0.3, 0.35, { into });
+    } else {
+      // An open fifth, neither glad nor sad.
+      tone(audio, 'sine', 523, 523, 0.14, 0.5, { attack: 0.03, into });
+      tone(audio, 'sine', 784, 784, 0.08, 0.5, { attack: 0.03, into });
+    }
+    for (let i = 0; i < Math.min(awards, MOST_TICKS); i++) {
+      rumble(audio, 6000, 0.08, 0.035, { at: 0.2 + i * TICK_GAP, into }, 'highpass');
+    }
+  }
+
+  /** A press: about 40 ms of it, but for the sweep of a reset. */
   function press(audio: AudioContext, kind: NonNullable<ReturnType<typeof toneOf>>): void {
     if (kind === 'click') tone(audio, 'triangle', 950, 620, 0.18, 0.04);
     else if (kind === 'confirm') {
       tone(audio, 'triangle', 1050, 1050, 0.16, 0.05);
       tone(audio, 'sine', 1575, 1575, 0.12, 0.07);
     } else if (kind === 'back') tone(audio, 'triangle', 420, 290, 0.2, 0.05);
+    else if (kind === 'sweep') {
+      tone(audio, 'sine', 320, 70, 0.3, 0.3);
+      rumble(audio, 600, 0.2, 0.3, { attack: 0.08 });
+    }
     else tone(audio, 'square', 1900, 1700, 0.07, 0.018);
   }
 
@@ -703,7 +763,9 @@ export function createSound(
     if (event.type === 'pointerup') {
       const { button: which, clientX: x, clientY: y } = event as PointerEvent;
       const r = button.getBoundingClientRect();
-      if (which !== 0 || x < r.left || x > r.right || y < r.top || y > r.bottom) return;
+      // A button that hid itself as it acted has no box left to be outside of.
+      const gone = r.right === r.left;
+      if (which !== 0 || (!gone && (x < r.left || x > r.right || y < r.top || y > r.bottom))) return;
     }
     const kind = toneOf(button);
     if (kind) press(audio, kind);
@@ -727,6 +789,14 @@ export function createSound(
         voice.master.gain.setTargetAtTime(loudness(side, motion.speed), audio.currentTime, FADE);
         for (const [osc, hz] of voice.pitched) osc.frequency.setTargetAtTime(pitch(hz, motion.speed), audio.currentTime, FADE);
       }
+    },
+    medal(level) {
+      const audio = audible();
+      if (audio) medal(audio, level);
+    },
+    outcome(result, awards = 0) {
+      const audio = audible();
+      if (audio) outcome(audio, result, awards);
     },
     dispose() {
       for (const type of ['pointerup', 'click']) root?.removeEventListener(type, pressed);

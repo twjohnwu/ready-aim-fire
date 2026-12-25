@@ -5,6 +5,7 @@ import {
   type ShellId, type Side, type Sim, type SimEvent, type Ui, type Vec3, type VehicleId, type ViewMode,
 } from '../contract';
 import { addCounts, forPvp, loadCounts, type Earned } from '../awards/store';
+import { AWARDS, metalOf } from '../awards/table';
 import { addTo, createTally, type Delta, type Tally } from '../awards/tally';
 import { onLangChange, t, type MessageKey } from '../i18n';
 import type { Lockstep } from '../net/lockstep';
@@ -167,6 +168,8 @@ export function startGame(
   let versus: Versus | null = null;
   let last: number | null = null;
   const awake = createAwake();
+  /** Awards whose notice has chimed: one cut off by a wind-up is shown again in silence. */
+  const chimed = new WeakSet<Earned>();
   /** A host or join screen is open. */
   let searching = false;
   loadCounts(); // the first time, takes over the win records before a new result joins them
@@ -370,6 +373,11 @@ export function startGame(
   /** The host's choice for a match between two humans. */
   const pickMatch = () => ({ seed: (params.seed ?? Math.random() * 2 ** 32) >>> 0, map: params.map });
 
+  /** A match between two humans that was cut off says that it has no result; after `drop`, which hushes. */
+  const noResult = (notice?: readonly MessageKey[]) => {
+    if (notice?.includes('pvp.noResult')) sound.outcome?.('none');
+  };
+
   const stage: Stage = {
     play(sim: Lockstep) {
       renderer.endScene();
@@ -394,11 +402,15 @@ export function startGame(
       ui.toast(t('pvp.repaired'));
     },
     decided: () => match !== null && match.sim.state.winner !== null,
-    title: backToTitle,
+    title(notice) {
+      backToTitle(notice);
+      noResult(notice);
+    },
     ended: wake,
     reconnect(notice) {
       drop();
       ui.showTwoPlayers(notice);
+      noResult(notice);
     },
   };
 
@@ -417,6 +429,7 @@ export function startGame(
     addTo(counted, tallied(current, [{ type: 'over', winner }]));
     if (session.recorded) current.earned = addCounts(forPvp(counted));
     session.showResult(won, session.recorded ? addResult('pvp', won) : loadRecord('pvp'), current.earned);
+    sound.outcome?.(won ? 'won' : 'lost', current.earned.length);
   }
 
   /** Screen-space stick to world space, relative to where the camera looks. */
@@ -509,6 +522,10 @@ export function startGame(
     if (!item) return;
     current.notice = { item, left: NOTICE_TIME };
     ui.awardNotice(item);
+    if (chimed.has(item)) return;
+    chimed.add(item);
+    const award = AWARDS.find((a) => a.id === item.id);
+    if (award) sound.medal?.(metalOf(award, item.level));
   }
 
   /** Shows these events. Those after a shot that has to be loaded first are kept for later. */
@@ -605,6 +622,7 @@ export function startGame(
       wake();
       if (current.pvp && versus) return finishVersus(current, current.pvp.counted, versus); // the screen stays 'match'
       ui.showResult(state.winner, current.earned); // which lists what was not announced yet
+      sound.outcome?.(state.winner === 'player' ? 'won' : 'lost', current.earned.length);
       onScreen('result');
     }
   }

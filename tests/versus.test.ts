@@ -12,8 +12,12 @@ import { FakeNet } from './fakertc';
 import { fakeWakeLock } from './fakewake';
 
 /** Two whole games in one process, each with its own page, storage and modules, joined by the in-memory link. */
+const outcomes = vi.hoisted(() => [] as string[]);
 vi.mock('../src/game/sound', () => ({
-  createSound: () => ({ play: () => {}, effect: () => {}, muted: () => false, setMuted: () => {}, volume: () => 100 }),
+  createSound: () => ({
+    play: () => {}, effect: () => {}, muted: () => false, setMuted: () => {}, volume: () => 100,
+    outcome: (result: string) => void outcomes.push(result),
+  }),
 }));
 
 const drawn = vi.hoisted(() => ({ camera: null as unknown }));
@@ -453,6 +457,32 @@ describe('the end of a session', () => {
     wait(0.1);
     expect(phones[0].screen).toContain('Start game');
     expect(phones[1].one('raf-notice')!.textContent).toBe('Your opponent has disconnected.');
+  });
+});
+
+describe('what is heard of the end', () => {
+  beforeEach(() => void (outcomes.length = 0));
+
+  it('the result, won on one device and lost on the other, once each', async () => {
+    await connect();
+    start(1000);
+    run(finished);
+    wait(1);
+    expect([...outcomes].sort()).toEqual(['lost', 'won']);
+  }, 30_000);
+
+  it('no result, on the device that is told of one', async () => {
+    await connect();
+    start();
+    wait(2);
+    link.cut();
+    wait(0.1);
+    expect(outcomes).toEqual(['none', 'none']);
+    await connect();
+    outcomes.length = 0;
+    phones[0].click('raf-back', -1); // in the lobby there was no match to lose
+    wait(0.1);
+    expect(outcomes).toEqual([]);
   });
 });
 
