@@ -4,6 +4,7 @@ import {
   type DriveInput, type HudView, type MatchState, type Renderer,
   type ShellId, type Sim, type Ui, type VehicleId, type ViewMode,
 } from '../contract';
+import { onLangChange, t } from '../i18n';
 import { createRenderer } from '../render';
 import { createSim } from '../sim';
 import { createUi } from '../ui';
@@ -78,7 +79,7 @@ export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
     },
     onFire: () => void match?.sim.fire(),
     onChangeShell(id) {
-      if (match && !match.sim.changeShell(id)) ui.toast('無法更換砲彈');
+      if (match && !match.sim.changeShell(id)) ui.toast(t('toast.noShellChange'));
     },
     onRestart: backToTitle,
     // No result screen, so nothing is recorded. Ignored once the match is decided,
@@ -94,7 +95,9 @@ export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
     renderer = createRenderer(canvas);
   } catch (error) {
     console.error(error);
-    ui.showError('此裝置無法啟動 3D 繪圖，無法開始遊戲。');
+    const showError = () => ui.showError(t('error.webgl'));
+    showError();
+    onLangChange(showError);
     return;
   }
 
@@ -115,7 +118,11 @@ export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
     });
     match = {
       sim,
-      announcer: createAnnouncer((text) => ui.toast(text), (side) => sim.state[side].id),
+      announcer: createAnnouncer(
+        (text) => ui.toast(text),
+        (side) => sim.state[side].id,
+        (banner) => ui.hitBanner(banner),
+      ),
       aimKey: null,
       resultIn: RESULT_DELAY,
       resultShown: false,
@@ -165,7 +172,7 @@ export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
       (state.quietTurns ?? 0) >= SUDDEN_DEATH_TURNS &&
       events.some((e) => e.type === 'over')
     ) {
-      ui.toast('驟死判定：血量較高者獲勝');
+      ui.toast(t('toast.suddenDeath'));
     }
     sound.play(events);
     renderer.setView(viewMode(state));

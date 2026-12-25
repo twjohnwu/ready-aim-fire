@@ -1,4 +1,5 @@
 // Small DOM helpers shared by the overlay.
+import { onLangChange, t, type MessageKey } from '../i18n';
 
 export function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -49,6 +50,18 @@ export function tap(node: HTMLButtonElement, action: () => void): () => void {
     if (e.detail === 0) action();
   });
   return () => (pressed = null);
+}
+
+/** Runs now and again after every language change. For nodes that live as long as the page. */
+export function localized(apply: () => void): void {
+  apply();
+  onLangChange(apply);
+}
+
+/** Keeps the node's text in the current language. */
+export function translated<T extends Element>(node: T, key: MessageKey): T {
+  localized(() => (node.textContent = t(key)));
+  return node;
 }
 
 /** Wraps a DOM write so it only runs when the value differs from the last one. */

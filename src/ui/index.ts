@@ -1,7 +1,9 @@
 // HTML overlay and touch controls. Exports createUi (see CreateUi in ../contract).
 import type { CreateUi, Ui } from '../contract';
+import { getLang, nextLang, setLang, switchLabel, t } from '../i18n';
+import { createBannerSlot, type HitBanner } from './banner';
 import { createConfirm } from './confirm';
-import { button, el, tap } from './dom';
+import { button, el, localized, tap, translated } from './dom';
 import { createHud } from './hud';
 import { createMenus } from './menus';
 import './ui.css';
@@ -9,7 +11,13 @@ import './ui.css';
 const TOAST_MS = 1200;
 const ROTATE_QUERY = '(orientation: portrait) and (max-width: 699px)';
 
-export const createUi: CreateUi = (root, handlers): Ui => {
+/** What the overlay offers on top of the contract's Ui. */
+export interface OverlayUi extends Ui {
+  hitBanner(banner: HitBanner): void;
+}
+
+export const createUi = (...[root, handlers]: Parameters<CreateUi>): OverlayUi => {
+  localized(() => (document.documentElement.lang = getLang()));
   const wrap = el('div', 'raf', '', root);
   const hud = createHud(wrap, handlers);
   const menus = createMenus(
@@ -17,12 +25,13 @@ export const createUi: CreateUi = (root, handlers): Ui => {
     (vehicle, shell) => handlers.onStart(vehicle, shell),
     () => handlers.onRestart(),
   );
+  const banners = createBannerSlot(wrap);
   const toasts = el('div', 'raf-toasts', '', wrap);
   toasts.setAttribute('aria-live', 'polite');
 
   const rotate = el('div', 'raf-rotate', '', wrap);
   el('div', 'raf-rotate-icon', '', rotate);
-  el('p', '', '請將手機轉為橫向', rotate);
+  translated(el('p', '', '', rotate), 'screen.rotate');
   const portrait = window.matchMedia(ROTATE_QUERY);
   let confirming = false;
   const syncBlock = () => hud.block(portrait.matches || confirming);
@@ -36,32 +45,33 @@ export const createUi: CreateUi = (root, handlers): Ui => {
   const tools = el('div', 'raf-tools', '', wrap);
   const soundButton = button('raf-tool', '', tools);
   let muted = false;
+  const labelSound = () => (soundButton.textContent = t(muted ? 'tool.soundOff' : 'tool.soundOn'));
   function setMuted(value: boolean): void {
     muted = value;
-    soundButton.textContent = value ? '音效關' : '音效開';
+    labelSound();
   }
-  setMuted(muted);
+  localized(labelSound);
   tap(soundButton, () => {
     setMuted(!muted);
     handlers.onMute(muted);
   });
 
   if (document.fullscreenEnabled) {
-    const full = button('raf-tool', '全螢幕', tools);
+    const full = translated(button('raf-tool', '', tools), 'tool.fullscreen');
     tap(full, () => {
       const change = document.fullscreenElement
         ? document.exitFullscreen()
         : document.documentElement.requestFullscreen();
-      change.catch(() => toast('無法切換全螢幕'));
+      change.catch(() => toast(t('toast.noFullscreen')));
     });
   }
 
   // New match: only while a match is running, and only after a yes.
-  const quitButton = button('raf-tool', '新對戰', tools);
+  const quitButton = translated(button('raf-tool', '', tools), 'tool.quit');
   quitButton.hidden = true;
   const quitDialog = createConfirm(
     wrap,
-    '確定要放棄這場對戰嗎？',
+    'confirm.quit',
     () => handlers.onQuit(),
     (open) => {
       confirming = open;
@@ -69,6 +79,10 @@ export const createUi: CreateUi = (root, handlers): Ui => {
     },
   );
   tap(quitButton, () => quitDialog.open());
+
+  // Language: on every screen, like the sound button.
+  const langButton = button('raf-tool', switchLabel(), tools);
+  tap(langButton, () => setLang(nextLang()));
 
   function setInMatch(on: boolean): void {
     quitButton.hidden = !on;
@@ -82,8 +96,10 @@ export const createUi: CreateUi = (root, handlers): Ui => {
 
   let resultShown = false;
 
-  function toast(textZh: string): void {
-    const node = el('div', 'raf-toast', textZh, toasts);
+  let errorNode: HTMLElement | null = null;
+
+  function toast(text: string): void {
+    const node = el('div', 'raf-toast', text, toasts);
     window.setTimeout(() => node.remove(), TOAST_MS);
   }
 
@@ -92,6 +108,7 @@ export const createUi: CreateUi = (root, handlers): Ui => {
       resultShown = false;
       setInMatch(false);
       toasts.textContent = ''; // messages of an abandoned match
+      banners.clear();
       hud.hide();
       menus.showTitle();
     },
@@ -107,17 +124,23 @@ export const createUi: CreateUi = (root, handlers): Ui => {
       if (view.phase === 'over') setInMatch(false);
     },
     toast,
+    hitBanner: banners.show,
     showResult(winner) {
       if (resultShown) return; // one result, one count in the record
       resultShown = true;
       setInMatch(false);
       hud.freeze();
+      banners.clear();
       menus.showResult(winner);
     },
     stick: () => hud.stick(),
     paused: () => !rotate.hidden || confirming, // no shot may land behind the dialog
-    showError(textZh) {
-      el('p', '', textZh, el('div', 'raf-error', '', wrap)).setAttribute('role', 'alert');
+    showError(text) {
+      if (!errorNode) {
+        errorNode = el('p', '', '', el('div', 'raf-error', '', wrap));
+        errorNode.setAttribute('role', 'alert');
+      }
+      errorNode.textContent = text;
     },
     setMuted,
   };

@@ -124,9 +124,9 @@
   margin-bottom: 10px;
 }
 
-/* room for the sound and fullscreen buttons */
+/* room for the sound, fullscreen and language buttons */
 .raf-screen .raf-menu-head {
-  padding-right: 136px;
+  padding-right: 188px;
 }
 
 .raf-cards {
@@ -256,6 +256,12 @@
   background: #d63c32;
 }
 
+/* the white segment of recent damage, shrinking behind the fill */
+.raf-hp i.raf-recent {
+  background: #fff;
+  transition: width 0.6s ease-in;
+}
+
 .raf-energy {
   flex: 1 0 100%;
 }
@@ -281,7 +287,7 @@
   font-weight: bold;
 }
 
-/* a row of its own, so it stays clear of the angle readout */
+/* a row of its own, so it stays clear of the centre column */
 .raf-status .raf-broken {
   flex: 1 0 100%;
 }
@@ -300,9 +306,13 @@
 
 .raf-banner,
 .raf-countdown,
-.raf-angles {
+.raf-range {
   padding: 3px 10px;
   background: rgba(0, 0, 0, 0.6);
+}
+
+.raf-range {
+  font-size: 12px;
 }
 
 .raf-banner {
@@ -327,6 +337,134 @@
   to {
     background: #ff9d2e;
   }
+}
+
+/* ---------- aim gauges ---------- */
+
+/* runs down to the bottom edge: the stick is never shown while aiming */
+.raf-elevation {
+  position: absolute;
+  top: calc(var(--safe-t) + 128px);
+  bottom: calc(var(--safe-b) + 14px);
+  left: calc(var(--safe-l) + 8px);
+  width: 48px;
+  border: 3px solid #000;
+  background: rgba(0, 0, 0, 0.45);
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.raf-elevation > b {
+  display: block;
+  font-size: 12px;
+  text-align: center;
+}
+
+.raf-scale {
+  position: absolute;
+  top: 26px;
+  right: 0;
+  bottom: 10px;
+  left: 0;
+}
+
+.raf-scale i {
+  position: absolute;
+  right: 0;
+  width: 8px;
+  height: 2px;
+  margin-bottom: -1px;
+  background: #fff;
+}
+
+.raf-scale i.raf-major {
+  width: 14px;
+}
+
+.raf-scale small {
+  position: absolute;
+  right: 17px;
+  top: -7px;
+  font-size: 10px;
+  font-style: normal;
+}
+
+.raf-pointer {
+  position: absolute;
+  padding: 1px 5px;
+  border: 2px solid #000;
+  background: #ffd84a;
+  color: #000;
+  font-size: 13px;
+  font-weight: bold;
+  white-space: nowrap;
+  text-shadow: none;
+}
+
+.raf-pointer::before {
+  content: '';
+  position: absolute;
+  border: 6px solid transparent;
+}
+
+.raf-scale .raf-pointer {
+  left: calc(100% + 9px);
+  transform: translateY(50%);
+}
+
+.raf-scale .raf-pointer::before {
+  top: 50%;
+  right: 100%;
+  margin-top: -6px;
+  border-right-color: #ffd84a;
+}
+
+/* narrow enough to pass between the two HP blocks */
+.raf-bearing {
+  width: 200px;
+  height: 46px;
+  padding: 0 10px;
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.raf-strip {
+  position: relative;
+  height: 100%;
+}
+
+.raf-strip i {
+  position: absolute;
+  top: 0;
+  width: 2px;
+  height: 6px;
+  margin-left: -1px;
+  background: #fff;
+}
+
+.raf-strip i.raf-major {
+  height: 10px;
+}
+
+.raf-strip small {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 10px;
+  font-style: normal;
+}
+
+.raf-strip .raf-pointer {
+  bottom: 1px;
+  transform: translateX(-50%);
+  line-height: 1.1;
+}
+
+.raf-strip .raf-pointer::before {
+  bottom: 100%;
+  left: 50%;
+  margin: 0 0 2px -6px;
+  border-bottom-color: #ffd84a;
 }
 
 .raf-stick {
@@ -425,13 +563,13 @@
 /* short screens (phones in landscape): a smaller, see-through pad covers less of the view */
 @media (max-height: 419px) {
   .raf-pad {
-    grid-template-columns: repeat(3, 40px);
-    grid-template-rows: repeat(3, 40px);
+    grid-template-columns: repeat(3, 44px);
+    grid-template-rows: repeat(3, 44px);
   }
 
   .raf-fine {
-    min-width: 40px;
-    min-height: 40px;
+    min-width: 44px;
+    min-height: 44px;
     opacity: 0.6;
   }
 }
@@ -509,7 +647,7 @@
 
 .raf-toasts {
   position: absolute;
-  top: 38%;
+  top: calc(var(--safe-t) + 200px); /* below the hit banner */
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -547,6 +685,100 @@
   }
 }
 
+/* ---------- hit banner ---------- */
+
+/* below the turn banner and above the aim arrows and fire button; takes no touches */
+.raf-hit-slot {
+  position: absolute;
+  top: calc(var(--safe-t) + 118px);
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.raf-hit {
+  --tone: #2f7fd0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  white-space: nowrap;
+  animation: raf-pop 1.4s ease-out forwards;
+}
+
+.raf-hit-blast {
+  --tone: #7d828c;
+}
+
+.raf-hit-gold {
+  --tone: #e0a81c;
+}
+
+.raf-hit-kill {
+  --tone: #d63c32;
+}
+
+.raf-hit-guard {
+  --tone: #3f9a4a;
+}
+
+/* a hexagon: white rim on the element, colour on its inner face */
+.raf-hit-badge {
+  display: flex;
+  width: 46px;
+  height: 46px;
+  padding: 3px;
+  background: #fff;
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+}
+
+.raf-hit-badge i {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--tone);
+  clip-path: inherit;
+  font-size: 20px;
+  font-style: normal;
+  font-weight: bold;
+}
+
+.raf-hit strong {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: -4px;
+  padding: 2px 14px;
+  border: 3px solid #000;
+  border-bottom: 5px solid var(--tone);
+  background: rgba(20, 22, 32, 0.9);
+  font-size: 22px;
+}
+
+.raf-hit small {
+  font-size: 13px;
+  color: #c6cbe0;
+}
+
+@keyframes raf-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  12% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+  20%,
+  85% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
 /* top centre during a match, between the two HP bars; top right corner over menus */
 .raf-tools {
   position: absolute;
@@ -554,13 +786,16 @@
   left: 50%;
   transform: translateX(-50%);
   display: flex;
-  gap: 6px;
-  white-space: nowrap;
+  gap: 4px;
+  width: max-content;
 }
 
+/* narrow, long labels on two lines: four of them fit between the HP bars on a phone */
 .raf-tool {
-  padding: 0 6px;
+  max-width: 64px;
+  padding: 0 4px;
   font-size: 12px;
+  line-height: 1.15;
   opacity: 0.8;
 }
 

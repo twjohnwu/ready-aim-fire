@@ -1,8 +1,10 @@
 // In-match overlay: HP bars, status, phase banner, buttons, stick, shell picker and keyboard.
 import { SUDDEN_DEATH_TURNS, type HudView, type ShellId, type UiHandlers, type VehicleId } from '../contract';
+import { onLangChange, t } from '../i18n';
 import { SHELLS, VEHICLES } from '../sim/data';
 import { createAimControls, FINE_STEP, type Turn } from './aim';
-import { button, el, onChange, shownOf, tap, textOf } from './dom';
+import { button, el, localized, onChange, shownOf, tap, textOf, translated } from './dom';
+import { createGauges } from './gauges';
 import { createStick } from './stick';
 
 export interface Hud {
@@ -34,8 +36,6 @@ const TURN_KEYS: Record<string, [number, number]> = {
 /** The sudden-death countdown shows for this many last turns. */
 const COUNTDOWN_FROM = 10;
 
-const PHASE_NAMES = { move: '移動', aim: '瞄準', flight: '砲彈飛行中', over: '戰鬥結束' };
-
 export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
   const root = el('div', 'raf-hud', '', parent);
   root.hidden = true;
@@ -57,33 +57,43 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
   function fighter(side: 'player' | 'computer') {
     const box = el('div', `raf-fighter raf-${side}`, '', root);
     const title = el('div', 'raf-fighter-title', '', box);
-    el('span', '', side === 'player' ? '玩家' : '電腦', title);
-    const zh = el('strong', '', '', title);
-    const en = el('small', '', '', box);
+    translated(el('span', '', '', title), side === 'player' ? 'hud.player' : 'hud.computer');
+    const main = el('strong', '', '', title);
+    const second = el('small', '', '', box);
     const bar = el('div', 'raf-bar raf-hp', '', box);
+    // Under the fill: it follows more slowly (ui.css), which leaves the recent damage showing white.
+    const recent = el('i', 'raf-recent', '', bar);
     const fill = el('i', '', '', bar);
     const hp = el('b', '', '', bar);
-    const setName = onChange<VehicleId>((id) => {
-      zh.textContent = VEHICLES[id].nameZh;
-      en.textContent = VEHICLES[id].nameEn;
+    const setName = textOf(main);
+    const setSecondName = textOf(second);
+    const setWidth = onChange<number>((v) => {
+      fill.style.width = `${v}%`;
+      recent.style.width = `${v}%`;
     });
-    const setWidth = onChange<number>((v) => (fill.style.width = `${v}%`));
     const setHp = textOf(hp);
     return {
       box,
       update(state: HudView['player']) {
-        setName(state.id);
+        const name = t(`vehicle.${state.id}.name`);
+        const english = VEHICLES[state.id].nameEn;
+        setName(name);
+        setSecondName(name === english ? '' : english);
         // The bar follows the true value; the number is rounded up, so 0 means destroyed.
-        setWidth(Math.max(0, Math.min(100, (state.hp / state.maxHp) * 100)));
+        const share = Math.max(0, Math.min(100, (state.hp / state.maxHp) * 100));
+        setWidth(share);
         // The small subtraction hides floating-point dust (9000.000000000004 must show 9000).
-        setHp(`${Math.max(0, Math.ceil(state.hp - 1e-6))} / ${state.maxHp}`);
+        const left = Math.max(0, Math.ceil(state.hp - 1e-6));
+        setHp(t('hud.hp', { left, max: state.maxHp, share: Math.ceil(share - 1e-6) }));
       },
     };
   }
 
   const player = fighter('player');
   const computer = fighter('computer');
-  const showComputerBroken = shownOf(el('span', 'raf-broken', '故障', computer.box));
+  const showComputerBroken = shownOf(
+    translated(el('span', 'raf-broken', '', computer.box), 'hud.broken'),
+  );
 
   const status = el('div', 'raf-status', '', player.box);
   const energyBar = el('div', 'raf-bar raf-energy', '', status);
@@ -91,7 +101,7 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
   const energyText = el('b', '', '', energyBar);
   const setEnergyWidth = onChange<number>((v) => (energyFill.style.width = `${v}%`));
   const setEnergy = textOf(energyText);
-  const showBroken = shownOf(el('span', 'raf-broken', '故障：本回合無法移動', status));
+  const showBroken = shownOf(translated(el('span', 'raf-broken', '', status), 'hud.brokenSelf'));
   const setSpeed = textOf(el('span', '', '', status));
   const burn = el('span', 'raf-burn', '', status);
   const setBurn = textOf(burn);
@@ -104,9 +114,8 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
   const countdown = el('div', 'raf-countdown', '', centre);
   const setCountdown = textOf(countdown);
   const showCountdown = shownOf(countdown);
-  const angles = el('div', 'raf-angles', '', centre);
-  const setAngles = textOf(angles);
-  const showAngles = shownOf(angles);
+  // Before the other controls, so they stay on top of the gauge.
+  const gauges = createGauges(root, centre, turn);
 
   const stick = createStick(root);
   const showStick = onChange<boolean>((v) => {
@@ -121,29 +130,39 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
   const setShellName = textOf(shellName);
   const setShellLeft = textOf(shellLeft);
   const setShellEnabled = onChange<boolean>((v) => (shellButton.disabled = !v));
-  const endMove = button('raf-main raf-end-move', '瞄準', actions);
-  const fire = button('raf-main raf-fire', '開火', actions);
+  const endMove = translated(button('raf-main raf-end-move', '', actions), 'action.aim');
+  const fire = translated(button('raf-main raf-fire', '', actions), 'action.fire');
   const showEndMove = shownOf(endMove);
   const showFire = shownOf(fire);
   const showAim = onChange<boolean>((v) => {
     aim.surface.hidden = !v;
     aim.pad.hidden = !v;
-    if (!v) aim.release();
+    gauges.show(v);
+    if (!v) {
+      aim.release();
+      gauges.release();
+    }
   });
 
   const picker = el('div', 'raf-picker', '', root);
   picker.hidden = true;
   const panel = el('div', 'raf-picker-panel', '', picker);
   const pickerHead = el('div', 'raf-menu-head', '', panel);
-  const closeButton = button('raf-back', '關閉', pickerHead);
-  el('h2', '', '更換砲彈', pickerHead);
+  const closeButton = translated(button('raf-back', '', pickerHead), 'picker.close');
+  translated(el('h2', '', '', pickerHead), 'picker.title');
   const list = el('div', 'raf-cards', '', panel);
   const options = Object.values(SHELLS).map((s) => {
     const node = button('raf-card', '', list);
     node.style.setProperty('--shell', `#${s.color.toString(16).padStart(6, '0')}`);
-    el('strong', 'raf-shell-name', s.nameZh, node);
-    el('small', '', s.nameEn, node);
-    el('span', '', s.descZh, node);
+    const main = el('strong', 'raf-shell-name', '', node);
+    const second = el('small', '', '', node);
+    const desc = el('span', '', '', node);
+    localized(() => {
+      const name = t(`shell.${s.id}.name`);
+      main.textContent = name;
+      second.textContent = name === s.nameEn ? '' : s.nameEn;
+      desc.textContent = t(`shell.${s.id}.desc`);
+    });
     node.addEventListener('click', () => {
       picker.hidden = true;
       if (live && canChangeShell()) handlers.onChangeShell(s.id);
@@ -185,6 +204,7 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
     held.clear();
     stick.release();
     aim.release();
+    gauges.release();
   }
 
   window.addEventListener('keydown', (e) => {
@@ -219,42 +239,42 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
 
     const energy = Math.max(0, Math.min(100, Math.floor(me.energy)));
     setEnergyWidth(energy);
-    setEnergy(`能量 ${energy}`);
-    setSpeed(`速度 ${me.speed}`);
+    setEnergy(t('hud.energy', { energy }));
+    setSpeed(t('hud.speed', { speed: me.speed }));
     showBroken(me.brokenDown);
     showComputerBroken(next.computer.brokenDown);
     showBurn(me.burnStacks > 0);
-    if (me.burnStacks > 0) setBurn(`燃燒 ${me.burnStacks} 層`);
+    if (me.burnStacks > 0) setBurn(t('hud.burn', { stacks: me.burnStacks }));
 
     const dodge = next.turn === 'computer' && next.phase === 'flight' && next.canDrive;
-    const owner = next.turn === 'player' ? '你的回合' : '電腦回合';
+    const owner = t(next.turn === 'player' ? 'hud.yourTurn' : 'hud.computerTurn');
     setUrgent(dodge);
+    const phase = t(`phase.${next.phase}`);
     setBanner(
-      dodge ? '快閃！' : next.phase === 'over' ? PHASE_NAMES.over : `${owner}　${PHASE_NAMES[next.phase]}`,
+      dodge ? t('hud.dodge') : next.phase === 'over' ? phase : t('hud.banner', { owner, phase }),
     );
     const left = SUDDEN_DEATH_TURNS - next.quietTurns;
     const counting = next.phase !== 'over' && left > 0 && left <= COUNTDOWN_FROM;
     showCountdown(counting);
-    if (counting) setCountdown(`驟死倒數：${left} 回合`);
-    showAngles(next.canAim);
-    if (next.canAim) {
-      const range = Math.hypot(next.computer.x - me.x, next.computer.z - me.z);
-      setAngles(
-        `方位 ${next.yawDeg.toFixed(1)}°　仰角 ${next.pitchDeg.toFixed(1)}°　距離 ${range.toFixed(1)} 格`,
-      );
-    }
+    if (counting) setCountdown(t(left === 1 ? 'hud.countdownLast' : 'hud.countdown', { turns: left }));
+    if (next.canAim) gauges.update(next);
 
     showStick(next.canDrive);
     showAim(next.canAim);
     showEndMove(canEndMove());
     showFire(next.canAim);
 
-    setShellName(SHELLS[next.playerShell].nameZh);
-    setShellLeft(`可更換 ${next.shellChangesLeft} 次`);
+    setShellName(t(`shell.${next.playerShell}.name`));
+    setShellLeft(t('picker.left', { count: next.shellChangesLeft }));
     setShellEnabled(canChangeShell());
     markCurrent(next.playerShell);
     if (!picker.hidden && !canChangeShell()) picker.hidden = true;
   }
+
+  // The game may be paused or over, so the last view is drawn again at once.
+  onLangChange(() => {
+    if (view) update(view);
+  });
 
   function freeze(): void {
     live = false;

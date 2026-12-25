@@ -1,5 +1,6 @@
 // In-game yes/no dialog (window.confirm would freeze the page and leave fullscreen on phones).
-import { button, el, tap } from './dom';
+import { t, type MessageKey } from '../i18n';
+import { button, el, localized, tap, translated } from './dom';
 
 export interface Confirm {
   open(): void;
@@ -9,7 +10,7 @@ export interface Confirm {
 
 export function createConfirm(
   parent: HTMLElement,
-  question: string,
+  question: MessageKey,
   onYes: () => void,
   onToggle: (open: boolean) => void,
 ): Confirm {
@@ -17,11 +18,11 @@ export function createConfirm(
   root.hidden = true;
   const panel = el('div', 'raf-confirm-panel', '', root);
   panel.setAttribute('role', 'alertdialog');
-  panel.setAttribute('aria-label', question);
-  el('p', '', question, panel);
+  localized(() => panel.setAttribute('aria-label', t(question)));
+  translated(el('p', '', '', panel), question);
   const row = el('div', 'raf-confirm-row', '', panel);
-  const yes = button('raf-yes', '確定', row);
-  const no = button('raf-no', '取消', row);
+  const yes = translated(button('raf-yes', '', row), 'confirm.yes');
+  const no = translated(button('raf-no', '', row), 'confirm.no');
 
   function set(open: boolean): void {
     if (root.hidden !== open) return;

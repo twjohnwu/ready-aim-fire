@@ -1,5 +1,6 @@
 // Aim input: drag on the play area, plus four fine-adjust buttons that repeat while held.
-import { button, el } from './dom';
+import { t, type MessageKey } from '../i18n';
+import { button, el, localized } from './dom';
 
 const RAD = Math.PI / 180;
 const DRAG_STEP = 0.2 * RAD; // per pixel
@@ -46,9 +47,9 @@ export function createAimControls(parent: HTMLElement, turn: Turn): AimControls 
   }
 
   const stops: Array<() => void> = [];
-  const fine = (className: string, glyph: string, label: string, right: number, up: number) => {
+  const fine = (className: string, glyph: string, label: MessageKey, right: number, up: number) => {
     const node = button(`raf-fine ${className}`, glyph, pad);
-    node.setAttribute('aria-label', label);
+    localized(() => node.setAttribute('aria-label', t(label)));
     let held: number | null = null;
     let timer = 0;
     const stop = () => {
@@ -79,10 +80,10 @@ export function createAimControls(parent: HTMLElement, turn: Turn): AimControls 
     });
     stops.push(stop);
   };
-  fine('raf-up', '▲', '抬高砲管', 0, 1);
-  fine('raf-left', '◀', '向左轉', -1, 0);
-  fine('raf-right', '▶', '向右轉', 1, 0);
-  fine('raf-down', '▼', '降低砲管', 0, -1);
+  fine('raf-up', '▲', 'aim.up', 0, 1);
+  fine('raf-left', '◀', 'aim.left', -1, 0);
+  fine('raf-right', '▶', 'aim.right', 1, 0);
+  fine('raf-down', '▼', 'aim.down', 0, -1);
 
   return {
     surface,

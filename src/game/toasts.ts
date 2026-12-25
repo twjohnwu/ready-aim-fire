@@ -1,26 +1,68 @@
-// Turns sim events into the short Traditional Chinese messages in the middle of the screen.
+// Turns sim events into messages: hit banners, and short toasts for the rest.
 import type { Side, SimEvent, VehicleId } from '../contract';
-import { SHELLS, VEHICLES, wheelZone } from '../sim';
+import { t } from '../i18n';
+import { wheelZone } from '../sim';
+import type { HitBanner, HitTone } from '../ui/banner';
 
 /** The same text is not repeated within this time (pellets report one by one). */
 const REPEAT_MS = 1200;
 
-const WHO: Record<Side, string> = { player: '我方', computer: '敵方' };
-
 const TRACKED: ReadonlySet<VehicleId> = new Set<VehicleId>(['tiger2', 'abrams', 'quarryback']);
 
 /** Names the damaged zone and what it now does to driving. */
-function wheelText(id: VehicleId, index: number): string {
+function wheelText(who: string, id: VehicleId, index: number): string {
   const { side, end } = wheelZone(id, index);
-  const sideZh = side === 'left' ? '左' : side === 'right' ? '右' : '';
-  const endZh = end === 'front' ? '前' : end === 'rear' ? '後' : '';
-  const part = TRACKED.has(id) ? '履帶' : end ? '輪' : '輪子';
+  const parts = {
+    side: side ? t(`side.${side}`) : '',
+    end: end ? t(`end.${end}`) : '',
+    part: t(TRACKED.has(id) ? 'part.track' : end ? 'part.wheel' : 'part.wheels'),
+  };
+  const zone = t(side && end ? 'zone.sideEnd' : side ? 'zone.side' : end ? 'zone.end' : 'zone.plain', parts);
   const effects = [
-    side && `行進會向${sideZh}偏`,
-    end === 'front' && '轉向變慢',
-    end === 'rear' && '移動更耗能量',
-  ].filter(Boolean).join('、');
-  return `${sideZh}${endZh || (side ? '側' : '')}${part}受損：${effects}`;
+    side && t('effect.pull', { side: parts.side }),
+    end === 'front' && t('effect.turn'),
+    end === 'rear' && t('effect.energy'),
+  ].filter(Boolean).join(t('effect.separator'));
+  return t('toast.zoneDamaged', { who, zone, effects });
+}
+
+/** A banner and its weight: of the events of one step, the heaviest is shown. */
+type Ranked = [rank: number, banner: HitBanner];
+
+type Hit =
+  | 'dodged' | 'blocked' | 'kill' | 'reflect' | 'blast'
+  | 'turret' | 'barrel' | 'track' | 'wheel' | 'body' | 'hit';
+
+function ranked(rank: number, side: Side, tone: HitTone, hit: Hit, suffix = ''): Ranked {
+  return [rank, {
+    who: `banner.who.${side}`, tone, symbol: `badge.${hit}`, label: `banner.${hit}`, suffix,
+  }];
+}
+
+/** Burn damage has no banner: no shot landed, and its toast already reports the fire. */
+function bannerFor(e: SimEvent, vehicleOf?: (side: Side) => VehicleId): Ranked | null {
+  if (e.type === 'dodged') return ranked(2, e.side, 'guard', 'dodged');
+  if (e.type === 'blocked') return ranked(2, e.side, 'guard', 'blocked');
+  if (e.type !== 'damage' || e.cause === 'burn' || e.amount <= 0) return null;
+  if (e.cause === 'kill') return ranked(6, e.side, 'kill', 'kill');
+  if (e.cause === 'reflect') return ranked(5, e.side, 'gold', 'reflect');
+  if (e.cause === 'blast') return ranked(1, e.side, 'blast', 'blast');
+  // Barrel hits are critical, and so is every direct hit on a mortar.
+  const crit = e.crit ? ' ×1.5' : '';
+  switch (e.part) {
+    case 'turret':
+      return ranked(4, e.side, 'gold', 'turret', crit);
+    case 'barrel':
+      return ranked(4, e.side, 'gold', 'barrel', crit);
+    case 'wheel': {
+      const tracked = vehicleOf !== undefined && TRACKED.has(vehicleOf(e.side));
+      return ranked(3, e.side, 'hull', tracked ? 'track' : 'wheel', crit);
+    }
+    case 'body':
+      return ranked(3, e.side, 'hull', 'body', crit);
+    default: // the event names no part
+      return ranked(3, e.side, 'hull', 'hit', crit);
+  }
 }
 
 export interface Announcer {
@@ -29,41 +71,33 @@ export interface Announcer {
 
 /** vehicleOf tells which vehicle a side drives now: a wheel event does not say. */
 export function createAnnouncer(
-  toast: (textZh: string) => void, vehicleOf?: (side: Side) => VehicleId,
+  toast: (text: string) => void, vehicleOf?: (side: Side) => VehicleId,
+  showBanner?: (banner: HitBanner) => void,
 ): Announcer {
   const shownAt = new Map<string, number>();
   const burn: Record<Side, number> = { player: 0, computer: 0 };
 
   function textFor(e: SimEvent): string | null {
+    const who = 'side' in e ? t(`who.${e.side}`) : '';
     switch (e.type) {
       case 'fired':
-        return e.side === 'computer' ? `敵方發射：${SHELLS[e.shell].nameZh}` : null;
-      case 'dodged':
-        return `${WHO[e.side]}閃避成功！`;
-      case 'blocked':
-        return `${WHO[e.side]}機槍擋下砲彈！`;
-      case 'damage':
-        // Every direct hit on a mortar is critical, wherever it lands.
-        if (!e.crit) return null;
-        return `${WHO[e.side]}${e.part === 'barrel' ? '砲管' : ''}中彈，特效傷害！`;
+        return e.side === 'computer' ? t('toast.fired', { shell: t(`shell.${e.shell}.name`) }) : null;
       case 'wheelHit':
         return vehicleOf
-          ? `${WHO[e.side]}${wheelText(vehicleOf(e.side), e.wheel)}`
-          : `${WHO[e.side]}輪子被擊毀，速度 -1`;
+          ? wheelText(who, vehicleOf(e.side), e.wheel)
+          : t('toast.wheelLost', { who });
       case 'burn': {
         if (e.stacks === burn[e.side]) return null;
         burn[e.side] = e.stacks;
-        return e.stacks > 0 ? `${WHO[e.side]}燃燒 ${e.stacks} 層` : `${WHO[e.side]}火焰熄滅`;
+        return e.stacks > 0 ? t('toast.burn', { who, stacks: e.stacks }) : t('toast.burnOut', { who });
       }
       case 'breakdown':
-        return `${WHO[e.side]}${VEHICLES.tiger2.nameZh}故障，本回合無法移動`;
+        return t('toast.breakdown', { who, vehicle: t('vehicle.tiger2.name') });
       case 'transform':
         burn[e.side] = 0; // the bike starts without fire, and no burn event says so
-        return `${WHO[e.side]}${VEHICLES.runner.nameZh}分離出${VEHICLES[e.to].nameZh}！`;
-      case 'procEffect':
-        return `${SHELLS[e.shell].nameZh}發動必殺！`;
-      case 'beam':
-        return e.result === 'reflected' ? '光束被盾牌反彈！' : null;
+        return t('toast.transform', {
+          who, from: t('vehicle.runner.name'), to: t(`vehicle.${e.to}.name`),
+        });
       default:
         return null;
     }
@@ -72,12 +106,16 @@ export function createAnnouncer(
   return {
     announce(events) {
       const now = performance.now();
+      let best: Ranked | null = null;
       for (const e of events) {
+        const hit = bannerFor(e, vehicleOf);
+        if (hit && (!best || hit[0] >= best[0])) best = hit;
         const text = textFor(e);
         if (text === null || now - (shownAt.get(text) ?? -REPEAT_MS) < REPEAT_MS) continue;
         shownAt.set(text, now);
         toast(text);
       }
+      if (best) showBanner?.(best[1]);
     },
   };
 }

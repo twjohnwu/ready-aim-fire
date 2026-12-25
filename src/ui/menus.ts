@@ -1,5 +1,6 @@
 // Full-screen menus: title, vehicle select, shell select and result.
 import type { ShellId, Side, VehicleId } from '../contract';
+import { onLangChange, t, type MessageKey } from '../i18n';
 import { SHELLS, VEHICLES } from '../sim/data';
 import { button, el } from './dom';
 import { addResult, loadRecord, type MatchRecord } from './record';
@@ -18,60 +19,84 @@ export function createMenus(
   const screen = el('div', 'raf-screen', '', parent);
   screen.hidden = true;
 
+  /** Draws the open screen again; a language change calls it. */
+  let current: (() => void) | null = null;
+  onLangChange(() => {
+    const top = screen.scrollTop;
+    current?.();
+    screen.scrollTop = top;
+  });
+
   function open(className: string): HTMLElement {
     screen.className = `raf-screen ${className}`;
     screen.textContent = '';
-    screen.scrollTop = 0;
     screen.hidden = false;
     return screen;
   }
 
+  function show(render: () => void): void {
+    current = render;
+    render();
+    screen.scrollTop = 0;
+  }
+
   function close(): void {
+    current = null;
     screen.hidden = true;
     screen.textContent = '';
   }
 
-  const recordLine = (r: MatchRecord) => `勝 ${r.wins}　敗 ${r.losses}`;
+  const recordLine = (r: MatchRecord) => t('menu.record', { wins: r.wins, losses: r.losses });
 
-  function header(root: HTMLElement, title: string, back: () => void): void {
+  /** The English name as a second line, unless the name shown is already it. */
+  const secondName = (name: string, english: string) => (name === english ? '' : english);
+
+  function header(root: HTMLElement, title: MessageKey, back: () => void): void {
     const bar = el('div', 'raf-menu-head', '', root);
-    button('raf-back', '返回', bar).addEventListener('click', back);
-    el('h2', '', title, bar);
+    button('raf-back', t('menu.back'), bar).addEventListener('click', back);
+    el('h2', '', t(title), bar);
   }
 
-  function showTitle(): void {
+  const showTitle = () => show(renderTitle);
+  const showVehicles = () => show(renderVehicles);
+  const showShells = (vehicle: VehicleId) => show(() => renderShells(vehicle));
+
+  function renderTitle(): void {
     const root = open('raf-title');
     const h1 = el('h1', '', 'Ready, Aim, Fire', root);
-    el('span', 'raf-title-zh', '預備、瞄準、開火', h1);
-    button('raf-primary', '開始遊戲', root).addEventListener('click', showVehicles);
+    const sub = t('title.sub');
+    if (sub !== h1.textContent) el('span', 'raf-title-zh', sub, h1);
+    button('raf-primary', t('menu.start'), root).addEventListener('click', showVehicles);
     el('p', 'raf-record', recordLine(loadRecord()), root);
   }
 
-  function showVehicles(): void {
+  function renderVehicles(): void {
     const root = open('raf-select');
-    header(root, '選擇載具', showTitle);
+    header(root, 'menu.pickVehicle', showTitle);
     const grid = el('div', 'raf-cards', '', root);
     for (const v of Object.values(VEHICLES).filter((d) => d.selectable)) {
       const card = button('raf-card', '', grid);
-      el('strong', '', v.nameZh, card);
-      el('small', '', v.nameEn, card);
-      el('span', 'raf-stats', `速度 ${v.speed}　輪子 ${v.wheels}`, card);
-      el('span', '', v.descZh, card);
+      const name = t(`vehicle.${v.id}.name`);
+      el('strong', '', name, card);
+      el('small', '', secondName(name, v.nameEn), card);
+      el('span', 'raf-stats', t('menu.stats', { speed: v.speed, wheels: v.wheels }), card);
+      el('span', '', t(`vehicle.${v.id}.desc`), card);
       card.addEventListener('click', () => showShells(v.id));
     }
   }
 
-  function showShells(vehicle: VehicleId): void {
+  function renderShells(vehicle: VehicleId): void {
     const root = open('raf-select');
-    header(root, '選擇起始砲彈', showVehicles);
+    header(root, 'menu.pickShell', showVehicles);
     const grid = el('div', 'raf-cards', '', root);
     for (const s of Object.values(SHELLS)) {
       const card = button('raf-card', '', grid);
       card.style.setProperty('--shell', `#${s.color.toString(16).padStart(6, '0')}`);
-      el('strong', 'raf-shell-name', s.nameZh, card);
-      el('small', '', s.nameEn, card);
-      el('em', '', s.quoteZh.startsWith('「') ? s.quoteZh : `「${s.quoteZh}」`, card);
-      el('span', '', s.descZh, card);
+      const name = t(`shell.${s.id}.name`);
+      el('strong', 'raf-shell-name', name, card);
+      el('small', '', secondName(name, s.nameEn), card);
+      el('em', '', t('menu.quote', { quote: t(`shell.${s.id}.quote`) }), card);
+      el('span', '', t(`shell.${s.id}.desc`), card);
       card.addEventListener('click', () => {
         close();
         onStart(vehicle, s.id);
@@ -81,11 +106,15 @@ export function createMenus(
 
   function showResult(winner: Side): void {
     const won = winner === 'player';
-    const record = addResult(won);
+    const record = addResult(won); // once: a redraw must not count it again
+    show(() => renderResult(won, record));
+  }
+
+  function renderResult(won: boolean, record: MatchRecord): void {
     const root = open(`raf-result ${won ? 'raf-won' : 'raf-lost'}`);
-    el('h1', '', won ? '勝利' : '戰敗', root);
+    el('h1', '', t(won ? 'result.won' : 'result.lost'), root);
     el('p', 'raf-record', recordLine(record), root);
-    button('raf-primary', '再玩一次', root).addEventListener('click', () => {
+    button('raf-primary', t('result.again'), root).addEventListener('click', () => {
       close();
       onRestart();
     });
