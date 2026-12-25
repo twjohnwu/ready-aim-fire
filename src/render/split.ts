@@ -19,6 +19,8 @@ export type SplitFx = Pick<Effects, 'explode' | 'spray' | 'haze' | 'dust'> & { g
 
 /** Seconds in which the hit that caused it is seen before the sequence begins. */
 export const HIT_BEAT = 0.3;
+/** The same after an instant kill, of which there is more to see; longer would bring the rooster's near the hold limit. */
+export const KILL_BEAT = 0.5;
 /** Seconds from the beginning to the cue, and until the match goes on. */
 export const RELEASE_AT = 0.45;
 export const SPLIT_SECONDS = 1.4;
@@ -153,6 +155,8 @@ export class Split {
   readonly root = new THREE.Group();
   /** Told when the bike comes out; a sequence that is cancelled does not tell. */
   onCue: ((cue: 'split') => void) | null = null;
+  /** Told when the hit has been seen and the sequence begins. */
+  onBegin: (() => void) | null = null;
   private runs: Partial<Record<Side, Run>> = {};
   private shapes: Shape[] | null = null;
   private turn = new THREE.Quaternion();
@@ -185,10 +189,10 @@ export class Split {
     return v ? { at: new THREE.Vector3(v.x, v.y + 1, v.z), radius: 3.2, yaw: v.heading + Math.PI, turn: 0.8 } : null;
   }
 
-  /** The runner that was `v` comes apart as soon as its last hit has been seen. */
-  start(v: VehicleState, floor: Floor): void {
+  /** The runner that was `v` comes apart as soon as its last hit has been seen, for `beat` seconds. */
+  start(v: VehicleState, floor: Floor, beat = HIT_BEAT): void {
     this.drop(v.side);
-    this.runs[v.side] = { v: { ...v }, floor, t: -HIT_BEAT, group: new THREE.Group(), pieces: [], next: 0, landed: false };
+    this.runs[v.side] = { v: { ...v }, floor, t: -beat, group: new THREE.Group(), pieces: [], next: 0, landed: false };
   }
 
   /** Takes everything away at once. */
@@ -220,6 +224,7 @@ export class Split {
       if (run.t >= RELEASE_AT + GONE_AT) this.drop(side);
       else if (run.t >= RELEASE_AT) this.scatter(run, dt);
     }
+    if (begun) this.onBegin?.();
     if (released) this.onCue?.('split');
     return begun;
   }

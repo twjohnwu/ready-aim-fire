@@ -4,6 +4,7 @@ import type { Earned } from '../awards/store';
 import type { MapId, Side } from '../contract';
 import { getLang, nextLang, onLangChange, setLang, switchLabel, t, type MessageKey } from '../i18n';
 import type { Role } from '../net/link';
+import { createAudioPanel, type AudioHandlers } from './audio';
 import { earnedLine } from './awards';
 import { createBannerSlot, type HitBanner } from './banner';
 import { createConfirm } from './confirm';
@@ -46,7 +47,7 @@ export interface OverlayUi extends Ui {
 }
 
 /** Without `pairing` the title does not offer the two-player mode. */
-export type OverlayHandlers = UiHandlers & { pairing?: PairingHandlers; picture?: Picture };
+export type OverlayHandlers = UiHandlers & { audio: AudioHandlers; pairing?: PairingHandlers; picture?: Picture };
 
 export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayUi => {
   localized(() => (document.documentElement.lang = getLang()));
@@ -88,7 +89,8 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
   const portrait = window.matchMedia(ROTATE_QUERY);
   let confirming = false;
   let hinting = false;
-  const syncBlock = () => hud.block(portrait.matches || confirming || hinting);
+  let adjusting = false; // unlike the other dialogs, this one does not pause the match
+  const syncBlock = () => hud.block(portrait.matches || confirming || hinting || adjusting);
   const syncRotate = () => {
     rotate.hidden = !portrait.matches;
     syncBlock();
@@ -97,17 +99,9 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
   syncRotate();
 
   const tools = el('div', 'raf-tools', '', wrap);
-  const soundButton = button('raf-tool', '', tools);
-  let muted = false;
-  const labelSound = () => (soundButton.textContent = t(muted ? 'tool.soundOff' : 'tool.soundOn'));
-  function setMuted(value: boolean): void {
-    muted = value;
-    labelSound();
-  }
-  localized(labelSound);
-  tap(soundButton, () => {
-    setMuted(!muted);
-    handlers.onMute(muted);
+  const setMuted = createAudioPanel(wrap, button('raf-tool', '', tools), handlers.audio, handlers.onMute, (open) => {
+    adjusting = open;
+    syncBlock();
   });
 
   const homeHint = createHomeHint(wrap, isIOSSafari(device.userAgent), (open) => {

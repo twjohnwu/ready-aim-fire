@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { HudView, Side, Sim, SimEvent, UiHandlers } from '../src/contract';
+import type { HudView, Side, Sim, SimEvent, UiHandlers, VehicleId } from '../src/contract';
 import { startGame } from '../src/game/game';
 import { HOLD_LIMIT } from '../src/game/hold';
 import { heldUntil, type SceneRenderer } from '../src/render';
@@ -80,14 +80,39 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-type Cause = 'hit' | 'burn' | 'blast' | 'reflect';
+type Cause = 'hit' | 'burn' | 'blast' | 'reflect' | Kill;
+/** The instant kills, by their shell, and who fires each. */
+type Kill = 'lance' | 'boulder' | 'rooster';
+const KILLERS: Record<Kill, VehicleId> = { lance: 'ballista', boulder: 'trebuchet', rooster: 'howitzer' };
+const KILLS = Object.keys(KILLERS) as Kill[];
+const isKill = (cause: Cause): cause is Kill => cause in KILLERS;
+
+/** Lets the computer shoot until an instant kill strikes the player's runner. */
+function sufferKill(sim: Sim, shell: Kill): void {
+  const { state } = sim;
+  until(() => {
+    if (state.player.id === 'runnerBike') return true;
+    Object.assign(state.player, { hp: state.player.maxHp, burnStacks: 0 });
+    state.quietTurns = 0;
+    if (state.turn === 'player' && state.phase === 'move') sim.endMove();
+    if (state.turn === 'player' && state.phase === 'aim') {
+      sim.setAim(-1.571, 0.3); // away from the computer
+      sim.fire();
+    }
+    if (state.turn === 'computer' && state.phase === 'aim') state.computerShell = shell;
+    if (state.turn === 'computer') for (const p of state.projectiles) p.proc = true;
+    return false;
+  }, 60000);
+}
 
 /** Starts a match and plays until a runner with one hit point left has been struck. */
 function strike(cause: Cause, quality = 'low', side: Side = cause === 'reflect' ? 'player' : 'computer', both = false) {
-  const shell = { hit: 'lance', burn: 'shell', blast: 'bomb1910', reflect: 'beam' }[cause];
-  const [vehicle, enemy] = side === 'player' ? ['runner', 'ballista'] : ['howitzer', 'runner'];
+  const shell = isKill(cause) ? cause : { hit: 'lance', burn: 'shell', blast: 'bomb1910', reflect: 'beam' }[cause];
+  const seed = cause === 'rooster' ? 2 : 1; // with 1 the runner shoots the rooster down
+  const killer = isKill(cause) ? KILLERS[cause] : null;
+  const [vehicle, enemy] = side === 'player' ? ['runner', killer ?? 'ballista'] : [killer ?? 'howitzer', 'runner'];
   const page = Object.assign(new EventTarget(), {
-    location: { search: `?vehicle=${both ? 'runner' : vehicle}&enemy=${enemy}&shell=${shell}&map=battlefield&seed=1&q=${quality}` },
+    location: { search: `?vehicle=${both ? 'runner' : vehicle}&enemy=${enemy}&shell=${shell}&map=battlefield&seed=${seed}&q=${quality}` },
   });
   vi.stubGlobal('window', page);
   vi.stubGlobal('location', page.location);
@@ -107,11 +132,15 @@ function strike(cause: Cause, quality = 'low', side: Side = cause === 'reflect' 
   if (both) Object.assign(state.player, { hp: 1, burnStacks: 1, burnTurnsLeft: 4 });
   frames(2);
   seen.told.length = 0;
-  sim.endMove();
-  if (cause === 'burn') sim.setAim(state.player.yaw + 2, 0.2); // away from it
-  else if (cause === 'reflect') sim.setAim(1.571, -0.012);
-  else aimAt(sim);
-  sim.fire();
+  if (isKill(cause) && side === 'player') sufferKill(sim, cause);
+  else {
+    sim.endMove();
+    if (cause === 'burn') sim.setAim(state.player.yaw + 2, 0.2); // away from it
+    else if (cause === 'reflect') sim.setAim(1.571, -0.012);
+    else aimAt(sim);
+    sim.fire();
+    if (isKill(cause)) for (const p of state.projectiles) p.proc = true;
+  }
   until(() => state[side].id === 'runnerBike');
   if (renderer.windingUp()) until(() => !renderer.windingUp());
   if (!renderer.inScene()) frames(1);
@@ -238,6 +267,87 @@ it('is shown for both sides at once, in one hold, when both burn out in the same
   expect(seen.told.filter((text) => SPLIT_TOAST.test(text))).toHaveLength(2);
 });
 
+describe.each(['high', 'low'])('a runner struck by an instant kill, %s quality', (quality) => {
+  it.each(KILLS.flatMap((kill) => (['computer', 'player'] as Side[]).map((side) => [kill, side] as const)))(
+    'the %s on the %s: its scene, then the split, in one hold within the limit', (kill, side) => {
+      const { sim, renderer, v, view, step, split } = strike(kill, quality, side);
+      const start = JSON.stringify(sim.state);
+      const old = { id: hud()[side].id, hp: hud()[side].hp };
+      expect([old.id, sim.state.winner]).toEqual(['runner', null]);
+      seen.told.length = 0; // of the turns before
+      const cues: (string | null)[] = [];
+      let n = 0;
+      for (; renderer.inScene(); n++) {
+        const cue = renderer.sceneAwaits();
+        if (cues.at(-1) !== cue) cues.push(cue);
+        const shown = { id: hud()[side].id, hp: hud()[side].hp };
+        if (cue === null) {
+          expect([view.id, shown]).toEqual(['runnerBike', { id: 'runnerBike', hp: v.hp }]);
+          expect(seen.told.filter((text) => SPLIT_TOAST.test(text))).toHaveLength(1);
+        } else {
+          expect([view.id, shown]).toEqual(['runner', old]);
+          expect(seen.told).toEqual(cue === 'killed' ? [] : ['banner.kill']);
+          expect(wrecks(split)).toHaveLength(0);
+        }
+        expect(step).not.toHaveBeenCalled();
+        frames(1);
+      }
+      expect(cues).toEqual(['killed', 'split', null]);
+      expect(n * FRAME).toBeLessThan(HOLD_LIMIT * 1000 - 250);
+      expect(JSON.stringify(sim.state)).toBe(start);
+      const end = hullOf(view);
+      expect(end.at.distanceTo(new THREE.Vector3(v.x, v.y, v.z))).toBeLessThan(1e-3);
+      expect(Math.abs(end.yaw - v.heading)).toBeLessThan(1e-3);
+      frames(1);
+      expect(step).toHaveBeenCalledTimes(1);
+      frames(250);
+      expect(wrecks(split)).toHaveLength(0);
+      expect(seen.results).toEqual([]);
+    },
+  );
+});
+
+it('is not shown when the instant kill strikes the bike: the match ends', () => {
+  const { sim, renderer } = strike('lance');
+  until(() => !renderer.inScene());
+  const start = vi.spyOn(Split.prototype, 'start');
+  const { computer } = sim.state;
+  renderer.handle([
+    { type: 'damage', side: 'computer', amount: computer.hp, cause: 'kill', part: null, crit: false, halved: false, hpAfter: 0 },
+    { type: 'over', winner: 'player' },
+  ], sim.state);
+  frames(1);
+  expect([start.mock.calls.length, renderer.sceneAwaits()]).toEqual([0, null]);
+});
+
+// Before the kill takes effect, while the runner still stands, and after the bike is out.
+describe.each([[30, 'killed'], [110, 'split'], [170, null]] as const)('an instant kill on a runner cut off after %i frames', (played, awaited) => {
+  it.each(KILLS.flatMap((kill) => ['quit', 'new match', 'limit'].map((how) => [kill, how] as const)))(
+    'the %s, by a %s, leaves nothing behind', (kill, how) => {
+      const { renderer, handlers, view, split } = strike(kill);
+      const start = vi.spyOn(Split.prototype, 'start');
+      frames(played);
+      expect([renderer.inScene(), renderer.sceneAwaits()]).toEqual([true, awaited]);
+      start.mockClear();
+      if (how === 'quit') handlers.onQuit();
+      else if (how === 'new match') handlers.onStart('howitzer', 'shell');
+      else frames(1, HOLD_LIMIT * 1000);
+      expect([renderer.inScene(), renderer.sceneAwaits(), wrecks(split).length]).toEqual([false, null, 0]);
+      if (how === 'quit') handlers.onStart('howitzer', 'shell');
+      const match = (window as unknown as { __raf: { sim: Sim } }).__raf.sim;
+      const step = vi.spyOn(match, 'step');
+      step.mockClear(); // the harness spies on the same match
+      frames(3);
+      expect([step.mock.calls.length, start.mock.calls.length, renderer.inScene()]).toEqual([3, 0, false]);
+      for (const side of ['player', 'computer'] as const) expect(hud()[side].id).toBe(match.state[side].id);
+      if (how !== 'limit') return;
+      expect(view.id).toBe('runnerBike');
+      expect(seen.told.filter((text) => SPLIT_TOAST.test(text))).toHaveLength(1);
+      expect(seen.told.filter((text) => text === 'banner.kill')).toHaveLength(1);
+    },
+  );
+});
+
 describe.each([5, 40, 60])('cut off after %i frames', (played) => {
   it.each(['quit', 'new match', 'match end', 'limit'])('by a %s leaves nothing behind', (how) => {
     const { sim, renderer, handlers, view, split } = strike('hit');
@@ -299,8 +409,9 @@ describe('what waits for the bike', () => {
     expect(heldUntil('split', events)).toEqual([events[1], events[3], events[4]]);
   });
 
-  it('is nothing after an instant kill or at the end of the match', () => {
-    expect(heldUntil('split', [damage('computer', 'kill'), change('computer')])).toEqual([]);
+  it('is the change after an instant kill too, and nothing at the end of the match', () => {
+    const kill = [damage('computer', 'kill'), change('computer')];
+    expect(heldUntil('split', kill)).toEqual([kill[1]]);
     expect(heldUntil('split', [damage('computer', 'direct'), change('computer'), { type: 'over', winner: 'player' }])).toEqual([]);
   });
 });

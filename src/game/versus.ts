@@ -19,6 +19,8 @@ export interface Stage {
   repaired(): void;
   /** The match on screen has a winner. */
   decided(): boolean;
+  /** The link is gone, though its last screen may stay. */
+  ended(): void;
   /** The session is over: drops the match and goes back to the title. */
   title(notice?: readonly MessageKey[]): void;
   /** The link was lost: the same, but to the two-player screen, where the two can connect again. */
@@ -34,6 +36,8 @@ export interface Versus {
   frame(real: number, busy: boolean): void;
   /** The result of the match on screen may be shown: the other device has the same, or is gone. */
   confirmed(): boolean;
+  /** The session is over: the other device left or the link was lost. */
+  ended(): boolean;
   showResult(won: boolean, record: MatchRecord, earned: readonly Earned[]): void;
   /** The page was hidden or is back. */
   away(on: boolean): void;
@@ -116,6 +120,7 @@ function run(ui: OverlayUi, stage: Stage, seats: Seat[], options: VersusOptions)
 
   function end(reason: EndReason): void {
     ended = reason;
+    stage.ended();
     if (at === 'result') ui.versus.setPeer(mine().peer, reason); // the player reads on
     else if (at === 'match' && stage.decided()) return; // the result is about to be shown
     else {
@@ -155,6 +160,7 @@ function run(ui: OverlayUi, stage: Stage, seats: Seat[], options: VersusOptions)
       ui.peerNotice(notice && NOTICE[notice]);
     },
     confirmed: () => ended !== null || mine().match?.settled === true,
+    ended: () => ended !== null,
     showResult(won, record, earned) {
       at = 'result';
       ui.versus.setPeer(mine().peer, ended);

@@ -2,11 +2,10 @@
 // renderer of their own, one per frame, which is freed with its models as soon as none is waiting.
 import * as THREE from 'three';
 import type { ShellId, VehicleId } from '../contract';
-import { buildShot } from './models';
 import { voxelGeometry } from './projectiles';
 import { Res } from './res';
 import { voxelModel } from './voxmodels';
-import { ammoFrames, isAmmo } from './voxmodels/ammo';
+import { ammoFrames, beamEmitter, isAmmo } from './voxmodels/ammo';
 import type { VoxelMesh } from './voxmodels/kit';
 
 export type PortraitKind = 'vehicle' | 'shell';
@@ -49,7 +48,10 @@ function voxelMesh(res: Res, data: VoxelMesh): THREE.Mesh {
   return mesh;
 }
 
-/** The model the match draws, at the fine detail, at rest and pointing along +z. */
+/**
+ * The model the match draws, at the fine detail, at rest and pointing along +z. The beam is drawn as
+ * light in a match; its picture is of what sends it out.
+ */
 function build(res: Res, kind: PortraitKind, id: VehicleId | ShellId): THREE.Group {
   const group = new THREE.Group();
   if (kind === 'vehicle') {
@@ -57,8 +59,7 @@ function build(res: Res, kind: PortraitKind, id: VehicleId | ShellId): THREE.Gro
     return group;
   }
   const shell = id as ShellId;
-  if (!isAmmo(shell)) return buildShot(res, shell); // the beam has no voxel model
-  group.add(voxelMesh(res, ammoFrames(shell)[0]));
+  group.add(voxelMesh(res, isAmmo(shell) ? ammoFrames(shell)[0] : beamEmitter()));
   return group;
 }
 

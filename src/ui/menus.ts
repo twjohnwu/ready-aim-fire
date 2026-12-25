@@ -18,6 +18,8 @@ import { addResult, loadRecord, type MatchRecord } from './record';
 export interface PairingHandlers {
   /** The two-player screens were opened from the title, or left for it. */
   onPairing(open: boolean): void;
+  /** A host or join screen was opened, or left before there was a link; onLink() ends it otherwise. */
+  onSearch?(on: boolean): void;
   onLink(link: Link, role: Role): void;
 }
 
@@ -96,7 +98,9 @@ export function createMenus(
   function stopPairing(): void {
     const left = search;
     search = null;
-    left?.stop();
+    if (!left) return;
+    left.stop();
+    pairing?.onSearch?.(false);
   }
 
   function open(className: string): HTMLElement {
@@ -289,6 +293,7 @@ export function createMenus(
       next.render(root);
     });
     search = next;
+    pairing?.onSearch?.(true);
   }
 
   /** What there is to say about the other player, if anything. */

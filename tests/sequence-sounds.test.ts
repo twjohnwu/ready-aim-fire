@@ -1,0 +1,885 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ShellId, Side, Sim, SimEvent, UiHandlers, VehicleId } from '../src/contract';
+import { startGame } from '../src/game/game';
+import { createSound, type Place, type SceneSound, type Sound } from '../src/game/sound';
+import type { SceneRenderer } from '../src/render';
+import { windUpOf } from '../src/render/firing';
+import { aimAt } from './helpers';
+
+// ---------- a fake audio context that keeps what was scheduled ----------
+
+interface Step { ramp: boolean; value: number; at: number }
+class Param {
+  value = 0;
+  steps: Step[] = [];
+  cancelScheduledValues() {}
+  setTargetAtTime(value: number, at: number) {
+    this.steps.push({ ramp: false, value, at });
+  }
+  setValueAtTime(value: number, at: number) {
+    this.steps.push({ ramp: false, value, at });
+  }
+  exponentialRampToValueAtTime(value: number, at: number) {
+    this.steps.push({ ramp: true, value, at });
+  }
+  /** The value at time `t`. */
+  read(t: number): number {
+    let last: Step | undefined;
+    for (const step of this.steps) {
+      if (step.at > t) {
+        if (!step.ramp || !last) break;
+        return last.value * (step.value / last.value) ** ((t - last.at) / (step.at - last.at));
+      }
+      last = step;
+    }
+    return last?.value ?? 0;
+  }
+}
+class Node {
+  gain = new Param();
+  frequency = new Param();
+  buffer: unknown = null;
+  type = '';
+  to: Node | null = null;
+  off = false;
+  loop = false;
+  onended: (() => void) | null = null;
+  from = -1;
+  until = Infinity;
+  connect(to: Node) {
+    this.to = to;
+  }
+  disconnect() {
+    this.off = true;
+  }
+  start(at = 0) {
+    this.from = at;
+  }
+  stop(at: number) {
+    this.until = at;
+  }
+}
+
+class FakeContext {
+  static made: FakeContext[] = [];
+  static refuses = false;
+  state = 'suspended';
+  sampleRate = 8;
+  currentTime = 0;
+  destination = new Node();
+  nodes: Node[] = [];
+  constructor() {
+    FakeContext.made.push(this);
+  }
+  resume() {
+    if (!FakeContext.refuses) this.state = 'running';
+    return Promise.resolve();
+  }
+  private make = () => {
+    const node = new Node();
+    this.nodes.push(node);
+    return node;
+  };
+  createOscillator = () => Object.assign(this.make(), { type: 'sine', kind: 'osc' });
+  createBufferSource = () => Object.assign(this.make(), { kind: 'noise' });
+  createGain = this.make;
+  createBiquadFilter = this.make;
+  createDynamicsCompressor = this.make;
+  createBuffer = (_channels: number, length: number) => ({ getChannelData: () => new Float32Array(length) });
+  /** Everything that makes a noise: not the sample that unlocks iOS. */
+  get sources(): Node[] {
+    return this.nodes.filter((n) => 'kind' in n && n.to !== this.destination);
+  }
+}
+
+/** The gain node that shapes a source. */
+const envelopeOf = (source: Node) => (source.to!.gain.steps.length > 0 ? source.to! : source.to!.to!);
+const pitchOf = (source: Node) => source.frequency.steps[0]?.value;
+const levelOf = (source: Node) => Math.max(...envelopeOf(source).gain.steps.map((s) => s.value));
+const has = (nodes: Node[], type: string, pitch: number, level: number) => (
+  nodes.some((n) => n.type === type && pitchOf(n) === pitch && levelOf(n) === level)
+);
+/** The ordinary voices: a blast, a hit and the plain launch. */
+const blast = (nodes: Node[]) => has(nodes, 'sine', 95, 0.45);
+const hit = (nodes: Node[]) => has(nodes, 'triangle', 420, 0.7);
+const plainFire = (nodes: Node[]) => has(nodes, 'square', 180, 0.5);
+
+/** The most the gains of these sources add up to at any moment. */
+function peak(sources: Node[]): number {
+  if (sources.length === 0) return 0;
+  const first = Math.min(...sources.map((s) => s.from));
+  const last = Math.max(...sources.map((s) => s.until));
+  let most = 0;
+  for (let t = first; t < last && t < first + 10; t += 0.002) {
+    let sum = 0;
+    for (const s of sources) if (s.from <= t && t < s.until) sum += envelopeOf(s).gain.read(t);
+    most = Math.max(most, sum);
+  }
+  return most;
+}
+const length = (sources: Node[], from: number) => Math.max(...sources.map((s) => s.until)) - from;
+
+function stubAudio(page: EventTarget, muted = false): void {
+  FakeContext.made = [];
+  vi.stubGlobal('window', page);
+  vi.stubGlobal('document', Object.assign(new EventTarget(), { hidden: false }));
+  vi.stubGlobal('navigator', { audioSession: { type: 'auto' }, language: 'en-US' });
+  vi.stubGlobal('AudioContext', FakeContext);
+  vi.stubGlobal('localStorage', { getItem: (key: string) => (key === 'raf-muted' && muted ? '1' : null), setItem() {} });
+}
+
+// ---------- the game, with every call on its sound kept ----------
+
+interface Call { name: string; at: number; events: string[]; shooter?: VehicleId; nodes: Node[] }
+const seen = vi.hoisted(() => ({ calls: [] as unknown[], handlers: null as unknown }));
+const calls = () => seen.calls as Call[];
+
+vi.mock('../src/game/sound', async (original) => {
+  const actual = await original<typeof import('../src/game/sound')>();
+  return {
+    createSound: (): Sound => {
+      const real = actual.createSound();
+      const keep = (call: Omit<Call, 'nodes' | 'at'>, run: () => void) => {
+        const audio = FakeContext.made[0];
+        const before = audio?.sources.length ?? 0;
+        run();
+        seen.calls.push({ ...call, at: audio?.currentTime ?? 0, nodes: audio?.sources.slice(before) ?? [] });
+      };
+      return {
+        ...real,
+        play: (events, scene, shooter, place) => keep(
+          { name: scene ?? 'play', events: events.map((e) => e.type), shooter },
+          () => real.play(events, scene, shooter, place),
+        ),
+        effect: (name) => keep({ name, events: [] }, () => real.effect(name)),
+      };
+    },
+  };
+});
+
+vi.mock('three', async (original) => ({
+  ...(await original<typeof import('three')>()),
+  WebGLRenderer: class {
+    setPixelRatio(): void {}
+    setSize(): void {}
+    dispose(): void {}
+    clear(): void {}
+    render(): void {}
+  },
+}));
+
+vi.mock('../src/ui', () => ({
+  createUi: (_root: unknown, handlers: unknown) => {
+    seen.handlers = handlers;
+    const nothing = () => {};
+    return {
+      showTitle: nothing, showHud: nothing, showError: nothing, setMuted: nothing, awardNotice: nothing, showMap: nothing,
+      updateHud: nothing, toast: nothing, hitBanner: nothing, showResult: nothing,
+      stick: () => ({ x: 0, y: 0 }), paused: () => false,
+    };
+  },
+}));
+
+const FRAME = 1000 / 60; // ms
+let nextFrame: (time: number) => void;
+let now = 0;
+
+function frames(n: number, ms = FRAME): void {
+  for (let i = 0; i < n; i++) {
+    now += ms;
+    if (FakeContext.made[0]) FakeContext.made[0].currentTime = now / 1000;
+    nextFrame(now);
+  }
+}
+function until(done: () => boolean, most = 1500): void {
+  for (let n = 0; n < most && !done(); n++) frames(1);
+  expect(done()).toBe(true);
+}
+
+function begin(query: string, muted = false) {
+  now = 0;
+  seen.calls = [];
+  const page = Object.assign(new EventTarget(), { location: { search: `?${query}&map=battlefield&q=low` } });
+  stubAudio(page, muted);
+  vi.stubGlobal('location', page.location);
+  vi.stubGlobal('requestAnimationFrame', (run: (time: number) => void) => void (nextFrame = run));
+  startGame({ clientWidth: 800, clientHeight: 400 } as HTMLCanvasElement, new EventTarget() as HTMLElement);
+  page.dispatchEvent(new Event('click'));
+  const { sim, renderer } = (page as unknown as { __raf: { sim: Sim; renderer: SceneRenderer } }).__raf;
+  frames(3);
+  seen.calls = [];
+  return { sim, renderer, handlers: seen.handlers as UiHandlers, audio: FakeContext.made[0] };
+}
+
+const named = (name: string) => calls().filter((c) => c.name === name);
+const the = (name: string): Call => {
+  expect(named(name), name).toHaveLength(1);
+  return named(name)[0];
+};
+const launches = () => calls().filter((c) => c.events.includes('fired'));
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  FakeContext.refuses = false;
+});
+
+// ---------- each sound on its own ----------
+
+const CREWED: VehicleId[] = ['ballista', 'mangonel', 'trebuchet', 'howitzer', 'mortar'];
+const GUNS: VehicleId[] = ['tiger2', 'abrams', 'runner', 'runnerBike', 'quarryback'];
+const fired: SimEvent = { type: 'fired', side: 'player', shell: 'shell', proc: false };
+const bottle: SimEvent = { type: 'impact', pos: { x: 0, y: 0, z: 0 }, shell: 'molotov', on: 'ground', radius: 1 };
+const SCENE_CAP = 1.8;
+
+/** Columns of a building that came down. */
+const fall = (cells: number): SimEvent => ({ type: 'collapse', cells: Array.from({ length: cells }, (_, i) => i) });
+const landing = (shell: ShellId, x = 0): SimEvent => (
+  { type: 'impact', pos: { x, y: 3, z: 0 }, shell, on: 'ground', radius: 2 }
+);
+const LANDING: ShellId[] = ['shell', 'boulder', 'lance', 'rooster', 'bomb1910'];
+const dry: Place = { ear: { x: 0, y: 3, z: 0 }, wet: () => false, pellets: false };
+
+/** Each sound, and the most its gains may add up to. */
+const SOUNDS: [string, number, (sound: Sound) => void][] = [
+  ...[...CREWED, ...GUNS].map((id): [string, number, (s: Sound) => void] => (
+    [`${id} launch`, 1.75, (s) => s.play([fired], undefined, id)]
+  )),
+  ...CREWED.map((id): [string, number, (s: Sound) => void] => (
+    [`${id} wind-up`, 1, (s) => s.play([], 'windUp', id)]
+  )),
+  ...([
+    'lanceRise', 'lanceStrike', 'boulderRise', 'boulderStrike', 'roosterRise', 'roosterStrike',
+    'reflectRise', 'reflectStrike', 'interceptRise',
+  ] as SceneSound[]).map((name): [string, number, (s: Sound) => void] => [name, SCENE_CAP, (s) => s.play([], name)]),
+  ['deflect', SCENE_CAP, (s) => s.effect('deflect')],
+  ['shotDown', SCENE_CAP, (s) => s.effect('shotDown')],
+  ['breakdown', SCENE_CAP, (s) => s.play([{ type: 'breakdown', side: 'computer' }])],
+  ['crackle', 0.5, (s) => s.effect('crackle')],
+  ['split rattle', 0.6, (s) => s.effect('splitStart')],
+  ['split burst', 1.2, (s) => s.effect('splitBurst')],
+  ['molotov', 1.3, (s) => s.play([bottle])],
+  ...LANDING.map((shell): [string, number, (s: Sound) => void] => (
+    [`a ${shell} landing`, 2, (s) => s.play([landing(shell)])]
+  )),
+  ['a splash', 1.2, (s) => s.play([landing('shell')], undefined, undefined, { ...dry, wet: () => true })],
+  ['pellets', 1.2, (s) => s.play(Array.from({ length: 6 }, () => landing('shell')), undefined, undefined, { ...dry, pellets: true })],
+  ['a large collapse', 1.3, (s) => s.play([fall(200)])],
+  ['a 1910 with a large collapse', 2, (s) => s.play([landing('bomb1910'), fall(200)])],
+  ['fuse', 0.2, (s) => s.effect('fuse')],
+];
+
+describe('impacts and collapses', () => {
+  async function heard(events: SimEvent[], place?: Place): Promise<FakeContext> {
+    const actual = await vi.importActual<typeof import('../src/game/sound')>('../src/game/sound');
+    const page = new EventTarget();
+    stubAudio(page);
+    const sound = actual.createSound();
+    page.dispatchEvent(new Event('click'));
+    sound.play(events, undefined, undefined, place);
+    return FakeContext.made[0];
+  }
+  const signature = (nodes: Node[]) => JSON.stringify(nodes.map((n) => [n.type, pitchOf(n), levelOf(n), n.from, n.until]));
+
+  it('gives each shell a sound of its own, and one for each step', async () => {
+    const all = new Set<string>();
+    for (const shell of LANDING) {
+      const once = signature((await heard([landing(shell)])).sources);
+      expect(signature((await heard([landing(shell), landing(shell)])).sources)).toBe(once);
+      all.add(once);
+    }
+    expect(all.size).toBe(LANDING.length);
+  });
+
+  it('makes the 1910 the largest', async () => {
+    const size = async (shell: ShellId) => {
+      const { sources } = await heard([landing(shell)]);
+      return [peak(sources), length(sources, 0)];
+    };
+    const [loud, long] = await size('bomb1910');
+    for (const shell of LANDING.slice(0, -1)) {
+      const [level, seconds] = await size(shell);
+      expect(level).toBeLessThan(loud);
+      expect(seconds).toBeLessThan(long);
+    }
+  });
+
+  it('pops pellets one after another', async () => {
+    const { sources } = await heard(Array.from({ length: 5 }, () => landing('shell')), { ...dry, pellets: true });
+    expect(new Set(sources.map((s) => s.from)).size).toBe(5);
+    expect(blast(sources)).toBe(false);
+  });
+
+  it('splashes in place of the boom, and muffles what is far off', async () => {
+    expect(blast((await heard([landing('shell')], { ...dry, wet: () => true })).sources)).toBe(false);
+    const near = await heard([landing('shell')], dry);
+    const far = await heard([landing('shell', 40)], dry);
+    expect(blast(near.sources)).toBe(true);
+    // A filter and a gain before them.
+    expect(far.nodes.some((n) => n.frequency.value > 0 && n.frequency.value < 3000 && n.gain.value === 0 && !('kind' in n)))
+      .toBe(true);
+    expect(far.nodes.length).toBe(near.nodes.length + 2);
+  });
+
+  it('lengthens and loudens a collapse with its columns, up to 40', async () => {
+    const of = async (cells: number) => (await heard([fall(cells)])).sources;
+    const [small, large, huge] = [await of(3), await of(40), await of(400)];
+    expect(large.length).toBeGreaterThan(small.length);
+    expect(length(large, 0)).toBeGreaterThan(length(small, 0) + 1);
+    expect(peak(large)).toBeGreaterThan(peak(small));
+    expect(length(small, 0)).toBeLessThan(1.6);
+    expect(signature(huge)).toBe(signature(large));
+  });
+});
+
+describe.each(SOUNDS)('the sound of %s', (_name, cap, make) => {
+  function setup(muted = false) {
+    const page = new EventTarget();
+    stubAudio(page, muted);
+    const sound = createSound();
+    page.dispatchEvent(new Event('click'));
+    return { sound, audio: FakeContext.made[0] };
+  }
+
+  it('stays under its cap', async () => {
+    const actual = await vi.importActual<typeof import('../src/game/sound')>('../src/game/sound');
+    const page = new EventTarget();
+    stubAudio(page);
+    const sound = actual.createSound();
+    page.dispatchEvent(new Event('click'));
+    make(sound);
+    const { sources } = FakeContext.made[0];
+    expect(sources.length).toBeGreaterThan(0);
+    expect(peak(sources)).toBeLessThanOrEqual(cap);
+    // Noise is one second long.
+    for (const s of sources) if ('buffer' in s && s.buffer) expect(s.until - s.from).toBeLessThanOrEqual(1.0001);
+  });
+
+  it('makes nothing when sound is off or the context is not running', () => {
+    for (const muted of [true, false]) {
+      FakeContext.refuses = !muted;
+      const { sound, audio } = setup(muted);
+      const made = audio.nodes.length;
+      expect(() => make(sound)).not.toThrow();
+      sound.effect('hush');
+      expect(audio.nodes).toHaveLength(made);
+    }
+  });
+});
+
+// ---------- firing ----------
+
+describe.each(['player', 'computer'] as Side[])('the firing of the %s', (side) => {
+  function fire(id: VehicleId, shell = 'shell') {
+    const vehicle = id === 'runnerBike' ? 'runner' : id;
+    const [mine, theirs] = side === 'player' ? [vehicle, 'tiger2'] : ['tiger2', vehicle];
+    const game = begin(`vehicle=${mine}&enemy=${theirs}&shell=${shell}&seed=1`);
+    const { sim } = game;
+    if (id === 'runnerBike') Object.assign(sim.state[side], { id });
+    sim.endMove();
+    if (side === 'player') {
+      sim.setAim(1.571, 0.5);
+      sim.fire();
+    } else Object.assign(sim.state, { turn: 'computer', phase: 'aim', computerShell: shell });
+    seen.calls = [];
+    until(() => game.renderer.windingUp() || launches().length > 0);
+    return game;
+  }
+
+  it.each(CREWED)('%s: the crew at its stages, then one launch', (id) => {
+    const { renderer } = fire(id);
+    const loading = the('windUp');
+    expect([loading.shooter, loading.nodes.length > 0, launches().length]).toEqual([id, true, 0]);
+    // Nothing of it is still to come when the shot leaves.
+    expect(length(loading.nodes, loading.at)).toBeLessThanOrEqual(windUpOf(id) + 0.01);
+    expect(Math.min(...loading.nodes.map((n) => n.from)) - loading.at).toBeLessThan(0.7);
+    until(() => !renderer.windingUp());
+    frames(30);
+    const [launch] = launches();
+    expect([launches().length, launch.shooter]).toEqual([1, id]);
+    expect(launch.at - loading.at).toBeCloseTo(windUpOf(id), 0);
+    expect(launch.nodes.length).toBeGreaterThan(0);
+    expect(plainFire(launch.nodes)).toBe(false);
+  });
+
+  it.each(GUNS)('%s: one launch, at once', (id) => {
+    fire(id);
+    frames(20);
+    expect(named('windUp')).toHaveLength(0);
+    const [launch] = launches();
+    expect([launches().length, launch.shooter]).toEqual([1, id]);
+    expect(launch.nodes.length).toBeGreaterThan(0);
+    expect(plainFire(launch.nodes)).toBe(false);
+  });
+
+  it.each(['tiger2', 'howitzer'] as VehicleId[])('%s: the beam has its own sound and no other launch', (id) => {
+    const { renderer } = fire(id, 'beam');
+    until(() => !renderer.windingUp() && calls().some((c) => c.events.includes('beam')));
+    const all = calls().filter((c) => c.name === 'play').flatMap((c) => c.nodes);
+    expect(all.filter((n) => n.type === 'sawtooth' && pitchOf(n) === 1400)).toHaveLength(1);
+    expect(launches().flatMap((c) => c.nodes).filter((n) => n.type === 'square')).toHaveLength(0);
+  });
+
+  it.each(['quit', 'new match'])('is cut off by a %s while the crew loads', (how) => {
+    const { handlers } = fire('trebuchet');
+    const loading = the('windUp');
+    frames(20);
+    if (how === 'quit') handlers.onQuit();
+    else handlers.onStart('tiger2', 'shell');
+    expect(envelopeOf(loading.nodes[0]).to!.off).toBe(true);
+    seen.calls = [];
+    frames(200);
+    expect(calls().flatMap((c) => c.nodes)).toHaveLength(0);
+  });
+});
+
+it('a bottle is heard breaking and burning once, in place of its blasts', () => {
+  const { sim } = begin('vehicle=howitzer&enemy=tiger2&shell=molotov&seed=1');
+  sim.endMove();
+  aimAt(sim);
+  sim.fire();
+  seen.calls = [];
+  until(() => sim.state.turn === 'computer');
+  const impacts = calls().filter((c) => c.events.includes('impact'));
+  expect(impacts.length).toBeGreaterThan(1); // the bottle, then its fireballs
+  const breaking = impacts.filter((c) => c.nodes.some((n) => pitchOf(n.to!) === undefined && n.to!.frequency.value === 4200));
+  expect(breaking).toHaveLength(1);
+  expect(breaking[0]).toBe(impacts[0]);
+  expect(impacts.some((c) => blast(c.nodes))).toBe(false);
+  expect(length(breaking[0].nodes, breaking[0].at)).toBeGreaterThan(1.5);
+});
+
+it('a 1910 shell ticks as it rolls, and only then', () => {
+  const { sim } = begin('vehicle=abrams&enemy=tiger2&shell=bomb1910&seed=3');
+  sim.endMove();
+  sim.setAim(1.571, 0.1);
+  sim.fire();
+  seen.calls = [];
+  let rolled = 0;
+  until(() => {
+    if (sim.state.projectiles.some((p) => p.rolling)) rolled++;
+    return sim.state.turn === 'computer';
+  });
+  expect(rolled).toBeGreaterThan(30);
+  const ticks = named('fuse').filter((c) => c.nodes.length > 0);
+  expect(ticks.length).toBeGreaterThan(1);
+  expect(ticks.length).toBeLessThan(rolled / 5);
+});
+
+// ---------- the scenes ----------
+
+const KILLS = [['lance', 'ballista', 1.14], ['boulder', 'trebuchet', 1.14], ['rooster', 'howitzer', 1.78]] as const;
+
+describe.each(KILLS)('the instant kill by the %s', (shell, vehicle, after) => {
+  function kill() {
+    const game = begin(`vehicle=${vehicle}&shell=${shell}&enemy=tiger2&seed=1`);
+    const { sim, renderer } = game;
+    sim.endMove();
+    aimAt(sim);
+    sim.fire();
+    for (const p of sim.state.projectiles) p.proc = true;
+    until(() => renderer.sceneAwaits() === 'killed');
+    return game;
+  }
+
+  it('builds up as the scene begins and strikes at its cue, in place of the blast and hit', () => {
+    const { renderer, audio } = kill();
+    const rise = the(`${shell}Rise`);
+    expect(rise.nodes.length).toBeGreaterThan(0);
+    while (renderer.sceneAwaits() === 'killed') {
+      expect(named(`${shell}Strike`)).toHaveLength(0);
+      expect(calls().some((c) => c.events.includes('impact'))).toBe(false);
+      frames(1);
+    }
+    const strike = the(`${shell}Strike`);
+    expect(strike.events).toContain('impact');
+    expect(strike.events).toContain('damage');
+    expect(Math.abs(strike.at - rise.at - after)).toBeLessThan(0.1);
+    frames(200);
+    const from = calls().slice(calls().indexOf(rise)).flatMap((c) => c.nodes);
+    expect([blast(from), hit(from)]).toEqual([false, false]);
+    expect(peak(audio.sources.filter((s) => s.from >= rise.at))).toBeLessThanOrEqual(SCENE_CAP);
+  });
+
+  it.each(['quit', 'new match'])('has nothing further after a %s', (how) => {
+    const { handlers } = kill();
+    const rise = the(`${shell}Rise`);
+    frames(20);
+    if (how === 'quit') handlers.onQuit();
+    else handlers.onStart('tiger2', 'shell');
+    expect(envelopeOf(rise.nodes[0]).to!.off).toBe(true);
+    frames(300);
+    expect(named(`${shell}Strike`)).toHaveLength(0);
+  });
+});
+
+/** The beam that is thrown back, and the rooster that is shot down. */
+function scene(query: string, pitch: number, side: Side) {
+  const game = begin(query);
+  const { sim, renderer } = game;
+  sim.endMove();
+  if (side === 'player') {
+    sim.setAim(1.571, pitch);
+    sim.fire();
+  }
+  until(() => renderer.inScene());
+  return game;
+}
+const REFLECT = 'vehicle=howitzer&shell=beam&enemy=ballista&seed=1';
+const SHOT_DOWN = 'vehicle=howitzer&shell=rooster&enemy=abrams&seed=9';
+
+describe('the thrown-back beam', () => {
+  it('clatters and hums, cracks on the barrier, and strikes at its cue', () => {
+    const { renderer } = scene(REFLECT, -0.012, 'player');
+    const rise = the('reflectRise');
+    expect(named('deflect')).toHaveLength(0);
+    until(() => named('deflect').length > 0);
+    expect(named('reflectStrike')).toHaveLength(0);
+    expect(Math.abs(the('deflect').at - rise.at - 0.82)).toBeLessThan(0.1);
+    until(() => renderer.sceneAwaits() === null);
+    const strike = the('reflectStrike');
+    expect(strike.events).toContain('damage');
+    expect(Math.abs(strike.at - rise.at - 1.38)).toBeLessThan(0.1);
+    frames(100);
+    const all = calls().slice(calls().indexOf(rise)).flatMap((c) => c.nodes);
+    // No old blip, and no plain hit beside the strike.
+    expect([has(all, 'square', 700, 0.25), hit(all)]).toEqual([false, false]);
+    expect(peak(FakeContext.made[0].sources.filter((s) => s.from >= rise.at))).toBeLessThanOrEqual(2);
+  });
+
+  it('has nothing further after a quit', () => {
+    const { handlers } = scene(REFLECT, -0.012, 'player');
+    frames(10);
+    handlers.onQuit();
+    frames(300);
+    expect([named('deflect').length, named('reflectStrike').length]).toEqual([0, 0]);
+    expect(envelopeOf(the('reflectRise').nodes[0]).to!.off).toBe(true);
+  });
+});
+
+describe('the rooster shot down', () => {
+  it('comes crowing into the gun fire, and bursts at its cue without the old blip', () => {
+    const { renderer } = scene(SHOT_DOWN, 0.247, 'player');
+    const rise = the('interceptRise');
+    expect(named('shotDown')).toHaveLength(0);
+    until(() => renderer.sceneAwaits() === null);
+    const burst = the('shotDown');
+    expect(Math.abs(burst.at - rise.at - 0.9)).toBeLessThan(0.1);
+    expect(burst.nodes.length).toBeGreaterThan(5);
+    expect(hit(burst.nodes)).toBe(false);
+    expect(peak(FakeContext.made[0].sources.filter((s) => s.from >= rise.at))).toBeLessThanOrEqual(2);
+  });
+
+  it('has nothing further after a quit', () => {
+    const { handlers } = scene(SHOT_DOWN, 0.247, 'player');
+    frames(10);
+    handlers.onQuit();
+    frames(300);
+    expect(named('shotDown')).toHaveLength(0);
+    expect(envelopeOf(the('interceptRise').nodes[0]).to!.off).toBe(true);
+  });
+});
+
+// ---------- the split ----------
+
+describe('a runner that comes apart', () => {
+  type Cause = 'hit' | 'burn' | 'reflect' | 'kill';
+
+  function split(cause: Cause) {
+    const query = {
+      hit: 'vehicle=howitzer&enemy=runner&shell=lance',
+      burn: 'vehicle=howitzer&enemy=runner&shell=shell',
+      reflect: 'vehicle=runner&enemy=ballista&shell=beam',
+      kill: 'vehicle=ballista&enemy=runner&shell=lance',
+    }[cause];
+    const game = begin(`${query}&seed=1`);
+    const { sim, renderer } = game;
+    const side: Side = cause === 'reflect' ? 'player' : 'computer';
+    Object.assign(sim.state[side], { hp: 1, energy: 0 });
+    if (cause === 'burn') Object.assign(sim.state[side], { burnStacks: 1, burnTurnsLeft: 4 });
+    sim.endMove();
+    if (cause === 'burn') sim.setAim(sim.state.player.yaw + 2, 0.2);
+    else if (cause === 'reflect') sim.setAim(1.571, -0.012);
+    else aimAt(sim);
+    sim.fire();
+    if (cause === 'kill') for (const p of sim.state.projectiles) p.proc = true;
+    until(() => sim.state[side].id === 'runnerBike');
+    if (renderer.windingUp()) until(() => !renderer.windingUp());
+    frames(1);
+    return game;
+  }
+
+  it.each(['hit', 'burn', 'reflect', 'kill'] as Cause[])('by a %s: rattles as it begins and bursts at the cue', (cause) => {
+    const { renderer } = split(cause);
+    expect([named('splitStart').length, named('splitBurst').length]).toEqual([0, 0]);
+    until(() => named('splitStart').length > 0);
+    const start = the('splitStart');
+    expect([named('splitBurst').length, renderer.sceneAwaits()]).toEqual([0, 'split']);
+    until(() => renderer.sceneAwaits() === null);
+    const burst = the('splitBurst');
+    expect(burst.at - start.at).toBeCloseTo(0.45, 1);
+    expect(length([...start.nodes, ...burst.nodes], start.at)).toBeLessThan(2);
+  });
+
+  it('turns down what is left of the kill that caused it', () => {
+    split('kill');
+    const bus = envelopeOf(the('lanceRise').nodes[0]).to!;
+    until(() => named('splitStart').length > 0);
+    expect(bus.gain.steps.at(-1)!.value).toBeLessThan(0.3);
+    expect(envelopeOf(the('splitStart').nodes[0]).to).not.toBe(bus);
+  });
+
+  it.each(['quit', 'new match'])('has no later part after a %s', (how) => {
+    const { handlers } = split('hit');
+    until(() => named('splitStart').length > 0);
+    frames(5);
+    if (how === 'quit') handlers.onQuit();
+    else handlers.onStart('howitzer', 'shell');
+    frames(300);
+    expect(named('splitBurst')).toHaveLength(0);
+    expect(envelopeOf(the('splitStart').nodes[0]).to!.off).toBe(true);
+  });
+});
+
+// ---------- the breakdown ----------
+
+describe.each(['player', 'computer'] as Side[])('a Tiger II of the %s that breaks down', (side) => {
+  it('is heard once, crackles as a later turn begins while it cannot move, and not after', () => {
+    const { sim } = begin('vehicle=tiger2&enemy=tiger2&shell=shell&seed=1');
+    const state = sim.state;
+    const real = sim.step.bind(sim);
+    let queued: SimEvent[] = [{ type: 'breakdown', side }];
+    vi.spyOn(sim, 'step').mockImplementation((dt, input) => [...real(dt, input), ...queued.splice(0)]);
+    state[side].brokenDown = true;
+    frames(1);
+    const heard = calls().filter((c) => c.events.includes('breakdown'));
+    expect([heard.length, heard[0].nodes.length > 0]).toEqual([1, true]);
+    frames(60);
+    expect(named('crackle')).toHaveLength(0);
+
+    /** The next turn begins, with this side's tank still `broken`. */
+    const turn = (broken: boolean) => {
+      state.player.brokenDown = state.computer.brokenDown = false;
+      state[side].brokenDown = broken;
+      seen.calls = [];
+      queued = [{ type: 'phase', turn: state.turn, phase: 'move' }];
+      frames(1);
+    };
+    turn(true);
+    expect(the('crackle').nodes.length).toBeGreaterThan(0);
+    expect(length(the('crackle').nodes, the('crackle').at)).toBeLessThan(0.4);
+    turn(false);
+    expect(named('crackle')).toHaveLength(0);
+  });
+});
+
+// ---------- driving ----------
+
+const VEHICLES: VehicleId[] = [...CREWED, ...GUNS];
+
+/** The game's sound on its own, unlocked, with the nodes it makes from here on. */
+async function alone(muted = false, root?: EventTarget, ignored?: (node: HTMLElement) => boolean) {
+  const actual = await vi.importActual<typeof import('../src/game/sound')>('../src/game/sound');
+  const page = new EventTarget();
+  stubAudio(page, muted);
+  const sound = actual.createSound(root as HTMLElement | undefined, ignored);
+  page.dispatchEvent(new Event('click'));
+  const audio = FakeContext.made[0];
+  const before = audio.nodes.length;
+  return { sound, audio, actual, made: () => audio.nodes.slice(before) };
+}
+/** Lets the sources that were told to stop say so, and returns the nodes still wired up. */
+function left(nodes: Node[]): Node[] {
+  for (const n of nodes) if (n.until < Infinity) n.onended?.();
+  return nodes.filter((n) => !n.off);
+}
+
+describe('a vehicle on the move', () => {
+  it('has one voice, whose nodes all go when it stops', async () => {
+    const { sound, audio, made } = await alone();
+    sound.drive('player', { id: 'tiger2', speed: 3 });
+    const count = made().length;
+    for (let i = 0; i < 100; i++) sound.drive('player', { id: 'tiger2', speed: 3 });
+    expect(made()).toHaveLength(count);
+    expect(count).toBeLessThanOrEqual(12);
+    expect(made().filter((n) => n.loop)).toHaveLength(1);
+    audio.currentTime = 2;
+    sound.drive('player', null);
+    for (const n of made().filter((s) => 'kind' in s)) expect(n.until).toBeCloseTo(2.08, 3);
+    expect(left(made())).toHaveLength(0);
+  });
+
+  it('leaks nothing over many starts and stops, and never has more than two', async () => {
+    const { sound, made } = await alone();
+    for (let i = 0; i < 200; i++) {
+      for (const side of ['player', 'computer'] as Side[]) sound.drive(side, { id: VEHICLES[i % 10], speed: 3 });
+      expect(made().filter((n) => n.loop && n.until === Infinity).length).toBeLessThanOrEqual(2);
+    }
+    for (const side of ['player', 'computer'] as Side[]) sound.drive(side, null);
+    expect(left(made())).toHaveLength(0);
+  });
+
+  it('is louder and higher when faster, and quieter on the other side', async () => {
+    const { sound, made } = await alone();
+    sound.drive('player', { id: 'abrams', speed: 2 });
+    const master = made()[0];
+    const engine = made().find((n) => 'kind' in n)!;
+    const slow = [master.gain.steps.at(-1)!.value, engine.frequency.value];
+    sound.drive('player', { id: 'abrams', speed: 5 });
+    expect(master.gain.steps.at(-1)!.value).toBeGreaterThan(slow[0]);
+    expect(engine.frequency.steps.at(-1)!.value).toBeGreaterThan(slow[1]);
+    sound.drive('computer', { id: 'abrams', speed: 5 });
+    const theirs = made().filter((n) => n.gain.steps.length > 0).at(-1)!;
+    expect(theirs.gain.steps.at(-1)!.value).toBeLessThan(master.gain.steps.at(-1)!.value);
+  });
+
+  it('sounds its own way for each vehicle, well under a shot', async () => {
+    const all = new Set<string>();
+    for (const id of VEHICLES) {
+      const { sound, made, actual } = await alone();
+      sound.drive('player', { id, speed: 6 });
+      const gait = actual.GAITS[id];
+      all.add(JSON.stringify(gait));
+      expect(made().some((n) => n.frequency.value === gait.ground[1])).toBe(true);
+      const sum = gait.level + (gait.over?.[2] ?? 0) + gait.ground[2];
+      // Two of them over the heaviest launch or landing.
+      expect(2 * sum * 1.1 + 1.85).toBeLessThanOrEqual(2.5);
+    }
+    expect(all.size).toBe(VEHICLES.length);
+  });
+
+  it('is stopped by hiding the page, by hush and by turning the sound off', async () => {
+    for (const how of ['hidden', 'hush', 'muted']) {
+      const { sound, made } = await alone();
+      sound.drive('player', { id: 'tiger2', speed: 3 });
+      if (how === 'hidden') {
+        Object.assign(document, { hidden: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      } else if (how === 'hush') sound.effect('hush');
+      else sound.setMuted(true);
+      expect(left(made()), how).toHaveLength(0);
+    }
+  });
+
+  it('makes nothing when sound is off or the context is not running', async () => {
+    for (const muted of [true, false]) {
+      FakeContext.refuses = !muted;
+      const { sound, made } = await alone(muted);
+      sound.drive('player', { id: 'tiger2', speed: 3 });
+      sound.drive('player', 'skid');
+      sound.drive('player', null);
+      expect(made()).toHaveLength(0);
+    }
+  });
+
+  it('starts as the player drives, and stops with the stick, the turn or a quit', () => {
+    const { sim, handlers } = begin('vehicle=tiger2&enemy=tiger2&shell=shell&seed=1');
+    const audio = FakeContext.made[0];
+    const running = () => audio.nodes.filter((n) => n.loop && n.until === Infinity).length;
+    const real = sim.step.bind(sim);
+    let stick = 1;
+    vi.spyOn(sim, 'step').mockImplementation((dt) => real(dt, { x: stick, z: 0 }));
+    frames(20);
+    expect(running()).toBe(1);
+    stick = 0;
+    frames(12);
+    expect(running()).toBe(0);
+    stick = -1;
+    frames(10);
+    expect(running()).toBe(1);
+    sim.endMove();
+    frames(3);
+    expect(running()).toBe(0);
+    handlers.onQuit();
+    handlers.onStart('tiger2', 'shell');
+    const next = (window as unknown as { __raf: { sim: Sim } }).__raf.sim;
+    const step = next.step.bind(next);
+    vi.spyOn(next, 'step').mockImplementation((dt) => step(dt, { x: 1, z: 0 }));
+    frames(10);
+    expect(running()).toBe(1);
+    handlers.onQuit();
+    expect(running()).toBe(0);
+  });
+});
+
+describe('driving in the game', () => {
+  const running = () => FakeContext.made[0].nodes.filter((n) => n.loop && n.until === Infinity).length;
+
+  it('stops while a scene holds the match', () => {
+    const { sim, renderer } = begin('vehicle=tiger2&enemy=tiger2&shell=shell&seed=1');
+    const real = sim.step.bind(sim);
+    vi.spyOn(sim, 'step').mockImplementation((dt) => real(dt, { x: 1, z: 0 }));
+    frames(10);
+    expect(running()).toBe(1);
+    vi.spyOn(renderer, 'inScene').mockReturnValue(true);
+    frames(1);
+    expect(running()).toBe(0);
+  });
+
+  it('is a short skid, not the loop, for a dodge while a shot is in the air', () => {
+    const { sim } = begin('vehicle=tiger2&enemy=tiger2&shell=shell&seed=1');
+    sim.endMove();
+    Object.assign(sim.state, { turn: 'computer', phase: 'flight' });
+    const real = sim.step.bind(sim);
+    vi.spyOn(sim, 'step').mockImplementation((dt) => {
+      sim.state.player.x += dt;
+      const events = real(0, { x: 0, z: 0 });
+      Object.assign(sim.state, { turn: 'computer', phase: 'flight' });
+      return events;
+    });
+    frames(20);
+    const skids = FakeContext.made[0].sources.filter((n) => n.to!.frequency.value === 1600);
+    expect([skids.length, running()]).toEqual([1, 0]);
+  });
+});
+
+// ---------- buttons ----------
+
+describe('a press on a button', () => {
+  function press(root: EventTarget, className: string, extra: { disabled?: boolean; inPicker?: boolean; type?: string } = {}) {
+    const names = className.split(' ');
+    const button = {
+      disabled: extra.disabled ?? false,
+      classList: { contains: (name: string) => names.includes(name) },
+      closest: (selector: string) => (selector === 'button' ? button : extra.inPicker ? {} : null),
+      getBoundingClientRect: () => ({ left: 0, right: 10, top: 0, bottom: 10 }),
+    };
+    const event = Object.assign(new Event(extra.type ?? 'pointerup'), { button: 0, clientX: 5, clientY: 5, detail: 0 });
+    Object.defineProperty(event, 'target', { value: button });
+    root.dispatchEvent(event);
+  }
+  async function heard(className: string, extra: Parameters<typeof press>[2] = {}, muted = false) {
+    const root = new EventTarget();
+    const game = await alone(muted, root, (node) => node.classList.contains('raf-main'));
+    press(root, className, extra);
+    return game.made().filter((n) => 'kind' in n).map(pitchOf).join();
+  }
+
+  it('has a tone by what the button is for', async () => {
+    expect(await heard('raf-btn raf-tool')).toBe('950');
+    expect(await heard('raf-btn raf-card')).toBe('950');
+    expect(await heard('raf-btn raf-primary')).toBe('1050,1575');
+    expect(await heard('raf-btn raf-back')).toBe('420');
+    expect(await heard('raf-btn raf-no')).toBe('420');
+    expect(await heard('raf-btn raf-mode')).toBe('1900');
+    expect(await heard('raf-btn raf-card', { inPicker: true })).toBe('1900');
+    expect(await heard('raf-btn raf-tool', { type: 'click' })).toBe('950');
+  });
+
+  it('is silent for the fire button, a disabled or ignored one, and with the sound off', async () => {
+    expect(await heard('raf-btn raf-fire')).toBe('');
+    expect(await heard('raf-btn raf-tool', { disabled: true })).toBe('');
+    expect(await heard('raf-btn raf-main raf-end-move')).toBe('');
+    expect(await heard('raf-btn raf-tool', {}, true)).toBe('');
+    FakeContext.refuses = true;
+    expect(await heard('raf-btn raf-tool')).toBe('');
+  });
+
+  it('is no longer heard once the listeners are taken away', async () => {
+    const root = new EventTarget();
+    const { sound, made } = await alone(false, root);
+    sound.dispose();
+    press(root, 'raf-btn raf-tool');
+    expect(made()).toHaveLength(0);
+  });
+});

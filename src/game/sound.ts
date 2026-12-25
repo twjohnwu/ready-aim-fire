@@ -1,41 +1,139 @@
-// A tiny WebAudio synth: fire, explosion, hit, beam and deflect, with no asset files.
-import type { SimEvent } from '../contract';
+// A tiny WebAudio synth: firing, explosion, hit, beam and the sequences' own, with no asset files.
+import type { ShellId, Side, SimEvent, Vec3, VehicleId } from '../contract';
+import { gainOf, load, loadVolume, setAudible, store, type Music } from './music';
 
 const MUTE_KEY = 'raf-muted';
+const VOLUME_KEY = 'raf-sound-volume';
 const VOLUME = 0.5; // phone speakers lose the low notes; the compressor stops clipping
 /** Events that browsers count as a user gesture; iOS versions differ in which. */
 const GESTURES = ['pointerup', 'touchend', 'click', 'keydown'] as const;
+/** How loud what is left of a scene's sound stays beside a runner that then comes apart. */
+const DUCKED = 0.2;
 
-export interface Sound {
-  play(events: SimEvent[]): void;
-  /** A moment of a slow-motion scene that no event stands for. */
-  effect(name: 'deflect' | 'shotDown'): void;
-  muted(): boolean;
-  setMuted(value: boolean): void;
+/**
+ * The moments of a slow-motion scene that come with events: `Rise` as it begins, `Strike` at the cue
+ * that shows its result ('killed', 'returned'), where it stands in place of the ordinary blast and hit.
+ */
+export type SceneSound =
+  | `${'lance' | 'boulder' | 'rooster'}${'Rise' | 'Strike'}`
+  | 'reflectRise' | 'reflectStrike' | 'interceptRise';
+
+/** A vehicle on the move, at `speed` blocks a second. */
+export interface Motion { id: VehicleId; speed: number }
+
+/**
+ * What keeps running while a vehicle drives: an engine or the creak of wood (`hz`), a second voice
+ * above it, the noise of the ground, and a wobble that makes clanks, creaks or footsteps of them.
+ */
+interface Gait {
+  wave: OscillatorType; hz: number; level: number;
+  over?: [OscillatorType, number, number]; // wave, hz, level
+  ground: [BiquadFilterType, number, number]; // filter, cutoff, level
+  beat: [number, number]; // times a second, depth from 0 to 1
+}
+const SIEGE: Gait = {
+  wave: 'sawtooth', hz: 95, level: 0.05, over: ['triangle', 217, 0.03], ground: ['lowpass', 220, 0.14], beat: [2.6, 0.8],
+};
+export const GAITS: Record<VehicleId, Gait> = {
+  ballista: SIEGE,
+  mangonel: { ...SIEGE, hz: 85, beat: [2.3, 0.8] },
+  trebuchet: { ...SIEGE, hz: 70, beat: [1.8, 0.8] },
+  howitzer: {
+    wave: 'triangle', hz: 130, level: 0.04, over: ['square', 1700, 0.015], ground: ['bandpass', 1400, 0.14], beat: [11, 0.7],
+  },
+  mortar: { wave: 'sine', hz: 90, level: 0.06, ground: ['bandpass', 700, 0.16], beat: [6.5, 1] },
+  tiger2: {
+    wave: 'sawtooth', hz: 46, level: 0.11, over: ['square', 1150, 0.012], ground: ['bandpass', 900, 0.09], beat: [9, 0.7],
+  },
+  abrams: { wave: 'sawtooth', hz: 72, level: 0.08, over: ['sine', 930, 0.035], ground: ['bandpass', 1200, 0.07], beat: [13, 0.3] },
+  quarryback: {
+    wave: 'sawtooth', hz: 36, level: 0.12, over: ['square', 780, 0.012], ground: ['lowpass', 500, 0.11], beat: [6, 0.7],
+  },
+  runner: { wave: 'sawtooth', hz: 62, level: 0.11, over: ['square', 124, 0.04], ground: ['lowpass', 400, 0.08], beat: [16, 0.5] },
+  runnerBike: { wave: 'square', hz: 145, level: 0.07, over: ['sawtooth', 291, 0.04], ground: ['bandpass', 2000, 0.04], beat: [31, 0.6] },
+};
+/** How loud the other side's driving is beside the local player's. */
+const THEIRS = 0.6;
+const FADE = 0.08; // s, so that stopping does not click
+
+/** The sounds of a press, by what the button is for; the fire button has the gun's. */
+function toneOf(button: HTMLElement): 'click' | 'confirm' | 'back' | 'tick' | null {
+  const is = (name: string) => button.classList.contains(name);
+  if (is('raf-fire')) return null;
+  if (is('raf-primary') || is('raf-yes')) return 'confirm';
+  if (is('raf-back') || is('raf-no') || is('raf-leave')) return 'back';
+  if (is('raf-mode') || (is('raf-card') && button.closest('.raf-picker'))) return 'tick';
+  return 'click';
 }
 
-function loadMuted(): boolean {
-  try {
-    return localStorage.getItem(MUTE_KEY) === '1';
-  } catch {
-    return false; // storage blocked: play with sound
-  }
+/** Where the impacts of a step are heard from, and what they are. */
+export interface Place {
+  /** The local player's vehicle. */
+  ear: Vec3;
+  wet(pos: Vec3): boolean;
+  /** The shot was split into pellets. */
+  pellets: boolean;
+}
+
+export interface Sound {
+  /**
+   * `scene` is the moment of a sequence these events come with; 'windUp' as a crew starts to load.
+   * `shooter` is the vehicle whose loading or launch is to be heard.
+   */
+  play(events: SimEvent[], scene?: SceneSound | 'windUp', shooter?: VehicleId, place?: Place): void;
+  /**
+   * A moment no event stands for: 'deflect' as the beam strikes the barrier, 'shotDown' as the
+   * rooster bursts, 'fuse' while a 1910 shell rolls. 'hush' cuts off what is still to sound.
+   */
+  effect(name: 'deflect' | 'shotDown' | 'fuse' | 'crackle' | 'splitStart' | 'splitBurst' | 'hush'): void;
+  /** Once a frame for each side: what it drives, a 'skid' as it dodges, or null while it stands. */
+  drive(side: Side, motion: Motion | 'skid' | null): void;
+  /** Takes the button listeners away. */
+  dispose(): void;
+  muted(): boolean;
+  setMuted(value: boolean): void;
+  /** 0 to 100; at 0 nothing is played, as when muted. */
+  volume(): number;
+  setVolume(value: number): void;
+  /** One short note to judge the volume by. */
+  sample(): void;
+}
+
+/** When and how a sound swells and dies; without any of it, it starts at once and falls all the way. */
+interface Shape {
+  /** Seconds from now. */
+  at?: number;
+  /** Seconds to swell to the level, and to die away at the end. */
+  attack?: number;
+  release?: number;
+  into?: AudioNode;
 }
 
 /**
- * iOS mutes Web Audio while the ring/silent switch is on silent, unless the page says
- * it is playing media (Safari 16.4 and later). Muted, it leaves other apps' music alone.
+ * `root` is the overlay whose buttons are heard; `ignored` is true for a press that does nothing.
+ * `attach` gives the music the audio context, once there is one.
  */
-function setAudioSession(muted: boolean): void {
-  const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
-  if (session) session.type = muted ? 'ambient' : 'playback';
-}
-
-export function createSound(): Sound {
-  let muted = loadMuted();
+export function createSound(
+  root?: HTMLElement,
+  ignored: (button: HTMLElement) => boolean = () => false,
+  attach?: Music['attach'],
+): Sound {
+  let muted = load(MUTE_KEY) === '1';
+  let volume = loadVolume(VOLUME_KEY, 100);
+  /** Nothing is to be heard, by the switch or by the slider. */
+  const silent = () => muted || volume === 0;
   let ctx: AudioContext | null = null;
   let out: GainNode | null = null;
   let noise: AudioBuffer | null = null;
+  // Everything that goes on for a while sounds through a bus of its own, so that it can be cut off.
+  const buses = new Set<GainNode>();
+  let sceneBus: GainNode | null = null;
+  let wreckBus: GainNode | null = null;
+  let shotBus: GainNode | null = null;
+  /** Times of the audio clock: until when a breaking bottle is not heard again, the next pop and tick. */
+  let burningUntil = 0;
+  let nextPop = 0;
+  let nextTick = 0;
 
   /** A refusal leaves the game silent; the next gesture tries again. */
   function resume(audio: AudioContext): boolean {
@@ -51,14 +149,15 @@ export function createSound(): Sound {
     if (!ctx) {
       ctx = new AudioContext();
       out = ctx.createGain();
-      out.gain.value = VOLUME;
+      out.gain.value = VOLUME * gainOf(volume);
       const limiter = ctx.createDynamicsCompressor();
       out.connect(limiter);
       limiter.connect(ctx.destination);
       noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
       const data = noise.getChannelData(0);
       for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-      setAudioSession(muted);
+      setAudible('effects', !silent());
+      attach?.(ctx, limiter, noise); // beside `out`: the music has a volume of its own
     }
     if (!resume(ctx)) return;
     // Older iOS also wants a sound started inside the gesture: one silent sample.
@@ -70,39 +169,497 @@ export function createSound(): Sound {
   // Capture: audio is unlocked before the button that was pressed acts.
   for (const type of GESTURES) window.addEventListener(type, unlock, true);
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && ctx) resume(ctx);
+    if (document.hidden) for (const side of [...voices.keys()]) park(side);
+    else if (ctx) resume(ctx);
   });
 
-  /** Gain that falls from level to silence over the given seconds. */
-  function envelope(audio: AudioContext, level: number, seconds: number): GainNode {
+  interface Voice {
+    id: VehicleId;
+    speed: number;
+    master: GainNode;
+    pitched: [OscillatorNode, number][];
+    stop(): void;
+  }
+  const voices = new Map<Side, Voice>();
+  const loudness = (side: Side, speed: number) => (side === 'player' ? 1 : THEIRS) * (0.55 + 0.45 * pace(speed));
+  const pace = (speed: number) => Math.min(1.2, Math.max(0.3, speed / 5));
+  const pitch = (hz: number, speed: number) => hz * (0.75 + 0.35 * pace(speed));
+
+  /** One sustained voice of a few nodes, taken apart again when the vehicle stops. */
+  function start(audio: AudioContext, side: Side, { id, speed }: Motion): void {
+    const gait = GAITS[id];
+    const now = audio.currentTime;
+    const nodes: AudioNode[] = [];
+    const sources: AudioScheduledSourceNode[] = [];
+    const gain = (level: number, into: AudioNode | AudioParam): GainNode => {
+      const node = audio.createGain();
+      node.gain.value = level;
+      node.connect(into as AudioNode);
+      nodes.push(node);
+      return node;
+    };
+    const master = gain(1, out!);
+    master.gain.setValueAtTime(0.001, now);
+    master.gain.exponentialRampToValueAtTime(loudness(side, speed), now + FADE);
+    const [beat, depth] = gait.beat;
+    const wobble = gain(1 - depth / 2, master);
+    const pitched: Voice['pitched'] = [];
+    const osc = (type: OscillatorType, hz: number, into: AudioNode): OscillatorNode => {
+      const node = audio.createOscillator();
+      node.type = type;
+      node.frequency.value = hz;
+      node.connect(into);
+      nodes.push(node);
+      sources.push(node);
+      return node;
+    };
+    for (const [type, hz, level] of [[gait.wave, gait.hz, gait.level] as const, ...(gait.over ? [gait.over] : [])]) {
+      pitched.push([osc(type, pitch(hz, speed), gain(level, wobble)), hz]);
+    }
+    const [type, cutoff, level] = gait.ground;
+    const filter = audio.createBiquadFilter();
+    filter.type = type;
+    filter.frequency.value = cutoff;
+    filter.connect(gain(level, wobble));
+    const ground = audio.createBufferSource();
+    ground.buffer = noise;
+    ground.loop = true;
+    ground.connect(filter);
+    nodes.push(filter, ground);
+    sources.push(ground);
+    osc('square', beat, gain(depth / 2, wobble.gain));
+    for (const source of sources) source.start();
+    voices.set(side, {
+      id, speed, master, pitched,
+      stop() {
+        const end = audio.currentTime;
+        master.gain.cancelScheduledValues(end);
+        master.gain.setValueAtTime(loudness(side, this.speed), end);
+        master.gain.exponentialRampToValueAtTime(0.001, end + FADE);
+        for (const source of sources) source.stop(end + FADE);
+        sources[0].onended = () => {
+          for (const node of nodes) node.disconnect();
+        };
+      },
+    });
+  }
+
+  function park(side: Side): void {
+    voices.get(side)?.stop();
+    voices.delete(side);
+  }
+
+  /** Gain that falls from level to silence over the given seconds, or swells first. */
+  function envelope(audio: AudioContext, level: number, seconds: number, shape: Shape = {}): GainNode {
+    const { at = 0, attack = 0, release, into = out! } = shape;
+    const start = audio.currentTime + at;
     const gain = audio.createGain();
-    gain.gain.setValueAtTime(level, audio.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + seconds);
-    gain.connect(out!);
+    gain.gain.setValueAtTime(attack > 0 ? 0.001 : level, start);
+    if (attack > 0) gain.gain.exponentialRampToValueAtTime(level, start + attack);
+    if (release !== undefined) gain.gain.setValueAtTime(level, start + seconds - release);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + seconds);
+    gain.connect(into);
     return gain;
   }
 
+  /** `via` is a pitch to pass through at the given share of the way. */
   function tone(audio: AudioContext, type: OscillatorType, from: number, to: number,
-    level: number, seconds: number): void {
+    level: number, seconds: number, shape: Shape = {}, via?: [number, number]): void {
+    const start = audio.currentTime + (shape.at ?? 0);
     const osc = audio.createOscillator();
     osc.type = type;
-    osc.frequency.setValueAtTime(from, audio.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(to, audio.currentTime + seconds);
-    osc.connect(envelope(audio, level, seconds));
-    osc.start();
-    osc.stop(audio.currentTime + seconds);
+    osc.frequency.setValueAtTime(from, start);
+    if (via) osc.frequency.exponentialRampToValueAtTime(via[0], start + seconds * via[1]);
+    osc.frequency.exponentialRampToValueAtTime(to, start + seconds);
+    osc.connect(envelope(audio, level, seconds, shape));
+    osc.start(start);
+    osc.stop(start + seconds);
   }
 
-  function rumble(audio: AudioContext, cutoff: number, level: number, seconds: number): void {
+  /** Filtered noise; no longer than the second of it there is. */
+  function rumble(audio: AudioContext, cutoff: number, level: number, seconds: number,
+    shape: Shape = {}, type: BiquadFilterType = 'lowpass'): void {
+    const start = audio.currentTime + (shape.at ?? 0);
     const source = audio.createBufferSource();
     source.buffer = noise;
     const filter = audio.createBiquadFilter();
-    filter.type = 'lowpass';
+    filter.type = type;
     filter.frequency.value = cutoff;
     source.connect(filter);
-    filter.connect(envelope(audio, level, seconds));
-    source.start();
-    source.stop(audio.currentTime + seconds);
+    filter.connect(envelope(audio, level, seconds, shape));
+    source.start(start);
+    source.stop(start + seconds);
+  }
+
+  function bus(audio: AudioContext): GainNode {
+    const gain = audio.createGain();
+    gain.connect(out!);
+    buses.add(gain);
+    return gain;
+  }
+
+  /** A sharp spit of electricity. */
+  function zap(audio: AudioContext, at: number, level: number): void {
+    rumble(audio, 2500, level, 0.04, { at }, 'highpass');
+    tone(audio, 'square', 2400, 700, level * 0.4, 0.03, { at });
+  }
+
+  /** The engine sputters and dies, with arcs over it and smoke escaping at the end. */
+  function breakdown(audio: AudioContext): void {
+    tone(audio, 'sawtooth', 95, 32, 0.35, 0.65);
+    for (const [at, cutoff] of [[0, 500], [0.13, 420], [0.24, 330], [0.4, 250], [0.52, 180]]) {
+      rumble(audio, cutoff, 0.55, 0.1, { at });
+    }
+    for (const at of [0.04, 0.17, 0.29, 0.47]) zap(audio, at, 0.35);
+    rumble(audio, 3500, 0.18, 0.4, { at: 0.62, attack: 0.05 }, 'highpass');
+  }
+
+  /** The sheets of a shuddering runner knocking against each other, until the cue 0.45 s later. */
+  function rattle(audio: AudioContext, into: AudioNode): void {
+    [0, 0.07, 0.12, 0.19, 0.23, 0.29, 0.33, 0.38, 0.41].forEach((at, i) => {
+      tone(audio, 'square', 900 + (i % 3) * 330, 700 + (i % 3) * 250, 0.12 + i * 0.008, 0.035, { at, into });
+      rumble(audio, 3000, 0.15, 0.03, { at, into }, 'bandpass');
+    });
+  }
+
+  /** The shell bursts apart, the bike revs as it rolls clear, and pieces land. */
+  function burst(audio: AudioContext, into: AudioNode): void {
+    rumble(audio, 2500, 0.65, 0.25, { into });
+    tone(audio, 'square', 520, 470, 0.18, 0.4, { into });
+    tone(audio, 'triangle', 1310, 1240, 0.25, 0.5, { into });
+    tone(audio, 'sawtooth', 70, 140, 0.2, 0.2, { into, at: 0.28, attack: 0.03 });
+    tone(audio, 'sawtooth', 100, 150, 0.22, 0.4, { into, at: 0.5, attack: 0.03 }, [240, 0.5]);
+    [0.45, 0.63, 0.82].forEach((at, i) => {
+      tone(audio, 'triangle', 1900 - i * 260, 1300 - i * 150, 0.14 - i * 0.02, 0.08, { into, at });
+      rumble(audio, 2800, 0.1, 0.05, { into, at }, 'highpass');
+    });
+  }
+
+  /** Cock-a-doodle-doo; `pace` below 1 hurries it. */
+  function crow(audio: AudioContext, into: AudioNode, pace = 1): void {
+    const cry = (from: number, to: number, at: number, seconds: number, via?: [number, number]) => {
+      const shape = { into, at: at * pace, attack: 0.015, release: seconds * pace * 0.25 };
+      tone(audio, 'sawtooth', from, to, 0.45, seconds * pace, shape, via);
+      tone(audio, 'square', from * 2.01, to * 2.01, 0.12, seconds * pace, shape, via && [via[0] * 2.01, via[1]]);
+    };
+    cry(520, 660, 0, 0.11);
+    cry(700, 760, 0.15, 0.09);
+    cry(880, 800, 0.28, 0.14);
+    cry(850, 520, 0.46, 0.6, [1250, 0.35]);
+  }
+
+  /** Metal or wood struck once: a knock, a click or a clank. */
+  function knock(audio: AudioContext, into: AudioNode, at: number, pitch: number, level: number): void {
+    tone(audio, 'square', pitch, pitch * 0.6, level, 0.05, { into, at });
+    rumble(audio, pitch * 5, level, 0.035, { into, at }, 'bandpass');
+  }
+
+  /** Something drawn tight or sliding: a pitch that climbs or falls as long as it takes. */
+  function creak(audio: AudioContext, into: AudioNode, at: number, seconds: number, from: number, to: number): void {
+    const shape = { into, at, attack: seconds * 0.3, release: seconds * 0.15 };
+    tone(audio, 'sawtooth', from, to, 0.16, seconds, shape);
+    tone(audio, 'square', from * 1.07, to * 1.04, 0.07, seconds, shape);
+  }
+
+  /** Air rushing after what has been let go. */
+  function whoosh(audio: AudioContext, at: number, seconds: number, level: number, pitch: number): void {
+    rumble(audio, pitch, level, seconds, { at, attack: seconds * 0.35 }, 'bandpass');
+  }
+
+  // What the crews do before the release, at the times of the poses in render/firing.ts.
+  const WIND_UPS: Partial<Record<VehicleId, (audio: AudioContext, into: AudioNode) => void>> = {
+    ballista(audio, into) {
+      creak(audio, into, 0.2, 0.72, 90, 330); // the bow is drawn
+      knock(audio, into, 1.07, 260, 0.35); // the bolt is in the groove
+    },
+    mangonel(audio, into) {
+      [0.2, 0.34, 0.48, 0.61].forEach((at) => { // four pulls on the ratchet
+        knock(audio, into, at, 700, 0.18);
+        knock(audio, into, at + 0.06, 620, 0.14);
+      });
+      tone(audio, 'sine', 140, 60, 0.45, 0.14, { into, at: 1.02 }); // the stone in the bucket
+      knock(audio, into, 1.02, 180, 0.25);
+    },
+    trebuchet(audio, into) {
+      creak(audio, into, 0.05, 0.7, 55, 85); // the weight is cranked up
+      tone(audio, 'sine', 130, 55, 0.45, 0.14, { into, at: 1.08 }); // the stone in the sling
+      knock(audio, into, 1.08, 170, 0.25);
+      creak(audio, into, 1.18, 0.22, 120, 48); // and drops
+      rumble(audio, 700, 0.35, 0.2, { into, at: 1.2, attack: 0.18 }, 'bandpass');
+    },
+    howitzer(audio, into) {
+      rumble(audio, 3200, 0.25, 0.22, { into, at: 0.68, attack: 0.05 }, 'bandpass'); // the shell slides in
+      creak(audio, into, 0.68, 0.22, 500, 340);
+      knock(audio, into, 0.9, 240, 0.45); // and the breech shuts
+      knock(audio, into, 0.96, 520, 0.2);
+    },
+    mortar(audio, into) {
+      rumble(audio, 3800, 0.2, 0.18, { into, at: 0.6, attack: 0.04 }, 'bandpass'); // down the tube
+      tone(audio, 'sine', 900, 500, 0.12, 0.18, { into, at: 0.6 });
+      tone(audio, 'sine', 210, 170, 0.6, 0.2, { into, at: 0.78 }); // tonk
+      tone(audio, 'triangle', 430, 350, 0.15, 0.12, { into, at: 0.78 });
+    },
+  };
+
+  /** The shot leaves a gun; a heavier one booms lower and louder. */
+  function gunShot(audio: AudioContext, weight: number, boom: number, clank: number): void {
+    tone(audio, 'square', boom * 2.6, boom * 0.7, 0.3 * weight, 0.18);
+    rumble(audio, boom * 24, 0.65 * weight, 0.24);
+    tone(audio, 'sine', boom * 1.2, boom * 0.4, 0.6 * weight, 0.4);
+    knock(audio, out!, 0.14, clank, 0.18 * weight); // the recoil
+  }
+
+  // The last part of each vehicle's firing: the one launch sound, made after the plain `fire`.
+  const LAUNCHES: Record<VehicleId, (audio: AudioContext) => void> = {
+    ballista(audio) {
+      tone(audio, 'triangle', 330, 105, 0.6, 0.3); // twang
+      tone(audio, 'square', 660, 215, 0.14, 0.18);
+      rumble(audio, 2600, 0.35, 0.04, {}, 'highpass');
+      whoosh(audio, 0.02, 0.35, 0.4, 1800);
+    },
+    mangonel(audio) {
+      tone(audio, 'sine', 115, 45, 0.75, 0.25); // the arm strikes the crossbar
+      rumble(audio, 500, 0.6, 0.15);
+      whoosh(audio, 0.04, 0.4, 0.35, 900);
+    },
+    trebuchet(audio) {
+      tone(audio, 'sine', 75, 28, 0.85, 0.45);
+      rumble(audio, 300, 0.65, 0.3);
+      whoosh(audio, 0, 0.6, 0.35, 650);
+    },
+    howitzer(audio) {
+      gunShot(audio, 1, 62, 420);
+      rumble(audio, 450, 0.15, 0.7); // the report rolls on
+    },
+    mortar(audio) {
+      tone(audio, 'sine', 120, 45, 0.7, 0.18);
+      rumble(audio, 700, 0.55, 0.14);
+      tone(audio, 'sine', 500, 1700, 0.14, 0.6, { at: 0.05, attack: 0.3 }); // whistling away
+    },
+    tiger2: (audio) => gunShot(audio, 1.05, 68, 500),
+    abrams: (audio) => gunShot(audio, 1, 85, 640),
+    quarryback: (audio) => gunShot(audio, 0.95, 78, 380),
+    runner: (audio) => gunShot(audio, 0.7, 120, 760),
+    runnerBike: (audio) => gunShot(audio, 0.55, 165, 950),
+  };
+
+  /** A bottle shatters, its fuel catches and burns out. */
+  function molotov(audio: AudioContext, into: AudioNode): void {
+    [0, 0.03, 0.065, 0.11].forEach((at, i) => {
+      rumble(audio, 4200 + i * 500, 0.5 - i * 0.1, 0.04, { into, at }, 'highpass');
+    });
+    for (const [hz, level] of [[2630, 0.15], [3410, 0.11], [4720, 0.08]]) {
+      tone(audio, 'triangle', hz, hz * 0.98, level, 0.35, { into });
+    }
+    rumble(audio, 420, 0.65, 0.55, { into, at: 0.18, attack: 0.12 }); // whoomp
+    tone(audio, 'sine', 95, 45, 0.4, 0.4, { into, at: 0.18, attack: 0.08 });
+    rumble(audio, 900, 0.2, 1, { into, at: 0.55, attack: 0.15 });
+    [0.36, 0.45, 0.58, 0.66, 0.79, 0.86, 0.98, 1.11, 1.17, 1.32, 1.46, 1.63].forEach((at, i) => {
+      rumble(audio, 2000 + (i % 4) * 600, 0.32 - i * 0.022, 0.025 + (i % 3) * 0.01, { into, at }, 'bandpass');
+    });
+  }
+
+  // The build-ups last as long as the slowed scene takes to its cue: 1.14 s to 'killed' (the flock's
+  // 1.78 s), 1.38 s to 'returned' (the barrier is struck at 0.82 s), 0.9 s to 'burst'.
+  const SCENES: Record<SceneSound, (audio: AudioContext, into: AudioNode) => void> = {
+    /** A shimmering chord gathers. */
+    lanceRise(audio, into) {
+      for (const hz of [523, 659, 784]) {
+        tone(audio, 'sine', hz * 0.75, hz, 0.14, 1.2, { into, attack: 1.1, release: 0.08 });
+      }
+      [0.3, 0.48, 0.63, 0.76, 0.87, 0.97, 1.05].forEach((at, i) => {
+        tone(audio, 'sine', 2093 + (i % 3) * 540, 2093 + (i % 3) * 540, 0.04 + i * 0.008, 0.12, { into, at });
+      });
+    },
+    /** A choir breaks out over a deep blow, and its light lingers. */
+    lanceStrike(audio, into) {
+      tone(audio, 'sine', 80, 28, 0.7, 0.7, { into });
+      rumble(audio, 900, 0.35, 0.35, { into });
+      for (const hz of [523, 659, 784, 1047]) {
+        tone(audio, 'triangle', hz, hz * 1.006, 0.13, 1.3, { into });
+        tone(audio, 'sine', hz * 1.01, hz * 1.01, 0.05, 1.5, { into, attack: 0.15 });
+      }
+      for (const hz of [1568, 2093]) tone(audio, 'sine', hz, hz, 0.06, 1.7, { into, at: 0.2, attack: 0.3 });
+    },
+    /** A roar grows under a falling whistle. */
+    boulderRise(audio, into) {
+      rumble(audio, 320, 0.8, 1, { into, at: 0.15, attack: 0.95, release: 0.04 });
+      tone(audio, 'sawtooth', 40, 75, 0.25, 1.15, { into, attack: 1.05, release: 0.05 });
+      tone(audio, 'sine', 1900, 320, 0.22, 1.15, { into, attack: 0.7, release: 0.1 });
+    },
+    boulderStrike(audio, into) {
+      rumble(audio, 500, 0.9, 1, { into });
+      tone(audio, 'sine', 65, 24, 0.75, 1, { into });
+      tone(audio, 'sawtooth', 110, 30, 0.1, 0.4, { into });
+      rumble(audio, 160, 0.4, 0.95, { into, at: 0.5, attack: 0.1 });
+      [0.14, 0.23, 0.37, 0.46, 0.64, 0.79, 1.02, 1.2].forEach((at, i) => {
+        rumble(audio, 2200 - i * 130, 0.2 - i * 0.015, 0.05, { into, at }, 'bandpass');
+      });
+    },
+    /** The crow, then wings that beat faster and faster. */
+    roosterRise(audio, into) {
+      crow(audio, into);
+      let at = 0.8;
+      for (let i = 0; i < 16; i++, at += 0.085 - i * 0.0028) {
+        rumble(audio, 1100 + (i % 2) * 500, 0.22 + i * 0.012, 0.035, { into, at, attack: 0.008 }, 'bandpass');
+      }
+    },
+    /** A punchy blast and a cloud of feathers. */
+    roosterStrike(audio, into) {
+      rumble(audio, 1600, 0.8, 0.4, { into });
+      tone(audio, 'sine', 130, 38, 0.8, 0.45, { into });
+      tone(audio, 'square', 260, 70, 0.12, 0.18, { into });
+      rumble(audio, 4000, 0.28, 0.85, { into, at: 0.03, attack: 0.08 }, 'highpass');
+    },
+    /** Shields clatter up, and the barrier hums into being. */
+    reflectRise(audio, into) {
+      [0, 0.05, 0.11, 0.16, 0.23, 0.29].forEach((at, i) => {
+        tone(audio, 'square', 420 + (i % 3) * 130, 300 + (i % 3) * 90, 0.11, 0.05, { into, at });
+        rumble(audio, 2200, 0.16, 0.045, { into, at }, 'bandpass');
+      });
+      tone(audio, 'sine', 110, 220, 0.3, 0.62, { into, at: 0.2, attack: 0.5, release: 0.06 });
+      tone(audio, 'triangle', 220, 447, 0.14, 0.62, { into, at: 0.2, attack: 0.5, release: 0.06 });
+    },
+    /** The thrown-back beam strikes the shooter. */
+    reflectStrike(audio, into) {
+      rumble(audio, 1200, 0.7, 0.35, { into });
+      tone(audio, 'sine', 100, 35, 0.6, 0.45, { into });
+      tone(audio, 'triangle', 420, 110, 0.35, 0.15, { into });
+    },
+    /** The rooster comes in crowing, and the machine gun answers. */
+    interceptRise(audio, into) {
+      crow(audio, into, 0.4);
+      for (let i = 0; i < 7; i++) {
+        const at = 0.31 + i * 0.085;
+        rumble(audio, 1800, 0.55, 0.05, { into, at }, 'bandpass');
+        tone(audio, 'square', 170, 70, 0.28, 0.045, { into, at });
+      }
+    },
+  };
+
+  /** The barrier rings as the beam strikes it, and the beam sweeps back. */
+  function deflect(audio: AudioContext, into: AudioNode): void {
+    rumble(audio, 4500, 0.5, 0.07, { into }, 'highpass');
+    tone(audio, 'square', 700, 1800, 0.15, 0.1, { into });
+    tone(audio, 'triangle', 2093, 2093, 0.3, 0.6, { into });
+    tone(audio, 'sine', 3136, 3120, 0.2, 0.5, { into });
+    rumble(audio, 1400, 0.4, 0.55, { into, at: 0.06, attack: 0.38 }, 'bandpass');
+    tone(audio, 'sawtooth', 260, 900, 0.1, 0.55, { into, at: 0.06, attack: 0.38 });
+  }
+
+  /** A squawk cut short, a soft poof, and feathers fluttering down. */
+  function shotDown(audio: AudioContext, into: AudioNode): void {
+    tone(audio, 'sawtooth', 900, 1500, 0.4, 0.1, { into, release: 0.008 });
+    rumble(audio, 750, 0.55, 0.3, { into, at: 0.1, attack: 0.02 });
+    tone(audio, 'sine', 120, 50, 0.3, 0.16, { into, at: 0.1 });
+    for (let i = 0; i < 9; i++) {
+      rumble(audio, 2600, 0.16 - i * 0.014, 0.05, { into, at: 0.24 + i * 0.075, attack: 0.02 }, 'bandpass');
+    }
+  }
+
+  /** What each shell sounds like where it lands; a beam has no impact, and a bottle breaks instead. */
+  const IMPACTS: Partial<Record<ShellId, (audio: AudioContext, into: AudioNode) => void>> = {
+    shell(audio, into) {
+      rumble(audio, 3500, 0.4, 0.04, { into }, 'highpass');
+      rumble(audio, 600, 0.65, 0.5, { into });
+      tone(audio, 'sine', 95, 32, 0.45, 0.4, { into });
+    },
+    boulder(audio, into) {
+      tone(audio, 'sine', 70, 26, 0.65, 0.55, { into });
+      tone(audio, 'triangle', 190, 80, 0.25, 0.12, { into });
+      rumble(audio, 240, 0.65, 0.9, { into });
+    },
+    lance(audio, into) {
+      rumble(audio, 4000, 0.35, 0.03, { into }, 'highpass');
+      tone(audio, 'triangle', 1900, 1760, 0.3, 0.4, { into });
+      tone(audio, 'sine', 2870, 2840, 0.18, 0.3, { into });
+      tone(audio, 'sine', 150, 60, 0.4, 0.18, { into });
+    },
+    rooster(audio, into) {
+      tone(audio, 'sine', 420, 80, 0.55, 0.09, { into });
+      rumble(audio, 1400, 0.45, 0.14, { into });
+      tone(audio, 'sawtooth', 800, 500, 0.3, 0.24, { into, at: 0.08, release: 0.04 }, [1450, 0.3]);
+    },
+    /** A crack, a deep long boom, then what it threw up comes down. */
+    bomb1910(audio, into) {
+      rumble(audio, 3000, 0.45, 0.08, { into }, 'highpass');
+      tone(audio, 'sine', 62, 20, 0.65, 1.4, { into });
+      rumble(audio, 420, 0.65, 1, { into });
+      tone(audio, 'sawtooth', 95, 30, 0.1, 0.5, { into });
+      rumble(audio, 180, 0.35, 0.9, { into, at: 0.55, attack: 0.1 });
+      for (let i = 0; i < 14; i++) {
+        const at = 0.35 + i * 0.1 + (i % 3) * 0.025;
+        rumble(audio, 1100 + (i % 5) * 450, 0.22 - i * 0.012, 0.05, { into, at }, 'bandpass');
+      }
+    },
+  };
+
+  /** Water thrown up, in place of a blast. */
+  function splash(audio: AudioContext, into: AudioNode): void {
+    rumble(audio, 1100, 0.7, 0.45, { into, attack: 0.02 }, 'bandpass');
+    rumble(audio, 3200, 0.25, 0.7, { into, at: 0.08, attack: 0.12 }, 'highpass');
+    tone(audio, 'sine', 320, 90, 0.3, 0.16, { into });
+  }
+
+  /** Far from the local player a blast is quieter and duller. */
+  function from(audio: AudioContext, pos: Vec3, place?: Place): AudioNode {
+    const into = (shotBus ??= bus(audio));
+    const far = place ? Math.min(1, Math.max(0, (Math.hypot(pos.x - place.ear.x, pos.z - place.ear.z) - 12) / 30)) : 0;
+    if (far === 0) return into;
+    const muffle = audio.createBiquadFilter();
+    muffle.type = 'lowpass';
+    muffle.frequency.value = 6000 - 4800 * far;
+    muffle.connect(into);
+    const level = audio.createGain();
+    level.gain.value = 1 - 0.45 * far;
+    level.connect(muffle);
+    return level;
+  }
+
+  function impacts(audio: AudioContext, events: SimEvent[], place?: Place): void {
+    let heard = false;
+    for (const e of events) {
+      if (e.type !== 'impact') continue;
+      if (e.shell === 'molotov') {
+        // The bottle and the fireballs it scatters are one sound, and so is a volley of them.
+        if (audio.currentTime < burningUntil) continue;
+        burningUntil = audio.currentTime + 1.5;
+        molotov(audio, from(audio, e.pos, place));
+      } else if (place?.pellets && e.shell !== 'bomb1910') {
+        // Small pops one after another, not all at once.
+        const at = Math.max(audio.currentTime, nextPop);
+        nextPop = at + 0.07;
+        const into = from(audio, e.pos, place);
+        const delay = at - audio.currentTime;
+        rumble(audio, place.wet(e.pos) ? 1100 : 1800, 0.3, 0.07, { into, at: delay }, 'bandpass');
+        tone(audio, 'sine', 210, 70, 0.22, 0.09, { into, at: delay });
+      } else if (!heard) {
+        heard = true;
+        (place?.wet(e.pos) ? splash : IMPACTS[e.shell])?.(audio, from(audio, e.pos, place));
+      }
+    }
+  }
+
+  /** Masonry coming down, longer and louder with the number of columns, to the full at 40. */
+  function collapse(audio: AudioContext, cells: number): void {
+    const size = Math.min(1, cells / 40);
+    const into = (shotBus ??= bus(audio));
+    const crash = 0.5 + 1.4 * size; // s of falling
+    // The groan as it gives way.
+    tone(audio, 'sawtooth', 85, 38, 0.12 + 0.08 * size, 0.45, { into, attack: 0.1 });
+    for (const at of [0.04, 0.13]) knock(audio, into, at, 240, 0.12);
+    // The fall, in overlapping stretches of noise, of which there is a second.
+    for (let at = 0.15; at < 0.15 + crash; at += 0.5) {
+      const seconds = Math.min(0.9, 0.4 + crash + 0.15 - at);
+      rumble(audio, 320, 0.25 + 0.2 * size, seconds, { into, at, attack: 0.2 });
+    }
+    const clatters = 3 + Math.round(9 * size);
+    for (let i = 0; i < clatters; i++) {
+      const at = 0.3 + (i / clatters) * crash + (i % 3) * 0.03;
+      rumble(audio, 900 + (i % 4) * 500, 0.14 + 0.08 * size, 0.05, { into, at }, 'bandpass');
+    }
+    // Dust settling.
+    rumble(audio, 3000, 0.05 + 0.06 * size, 0.6, { into, at: crash, attack: 0.25 }, 'highpass');
   }
 
   const VOICES = {
@@ -110,56 +667,156 @@ export function createSound(): Sound {
       tone(audio, 'square', 180, 50, 0.5, 0.18);
       rumble(audio, 1800, 0.6, 0.2);
     },
-    explosion(audio: AudioContext) {
-      rumble(audio, 600, 1, 0.7);
-      tone(audio, 'sine', 90, 30, 0.8, 0.5);
-    },
     hit(audio: AudioContext) {
       tone(audio, 'triangle', 420, 110, 0.7, 0.15);
     },
     beam(audio: AudioContext) {
       tone(audio, 'sawtooth', 1400, 200, 0.4, 0.45);
     },
-    collapse(audio: AudioContext) {
-      rumble(audio, 260, 0.9, 1.5);
-    },
-    deflect(audio: AudioContext) {
-      tone(audio, 'square', 700, 1800, 0.25, 0.1);
-    },
+    breakdown,
   };
 
   const VOICE_OF: Partial<Record<SimEvent['type'], keyof typeof VOICES>> = {
-    fired: 'fire', impact: 'explosion', damage: 'hit', beam: 'beam', collapse: 'collapse',
+    fired: 'fire', damage: 'hit', beam: 'beam', breakdown: 'breakdown',
   };
 
   /** The context to play on, if anything may sound now. */
-  const audible = (): AudioContext | null => (!muted && ctx?.state === 'running' ? ctx : null);
+  const audible = (): AudioContext | null => (!silent() && ctx?.state === 'running' ? ctx : null);
+
+  /** A press: about 40 ms of it. */
+  function press(audio: AudioContext, kind: NonNullable<ReturnType<typeof toneOf>>): void {
+    if (kind === 'click') tone(audio, 'triangle', 950, 620, 0.18, 0.04);
+    else if (kind === 'confirm') {
+      tone(audio, 'triangle', 1050, 1050, 0.16, 0.05);
+      tone(audio, 'sine', 1575, 1575, 0.12, 0.07);
+    } else if (kind === 'back') tone(audio, 'triangle', 420, 290, 0.2, 0.05);
+    else tone(audio, 'square', 1900, 1700, 0.07, 0.018);
+  }
+
+  // Not captured: the button has acted by now, so turning the sound on is heard and turning it off not.
+  function pressed(event: Event): void {
+    const button = (event.target as Element | null)?.closest?.('button') as HTMLButtonElement | null | undefined;
+    const audio = audible();
+    if (!audio || !button || button.disabled || ignored(button)) return;
+    // A touch is heard as the finger lifts, which a second finger gets no click for; a key only clicks.
+    if (event.type === 'click' && (event as MouseEvent).detail !== 0) return;
+    if (event.type === 'pointerup') {
+      const { button: which, clientX: x, clientY: y } = event as PointerEvent;
+      const r = button.getBoundingClientRect();
+      if (which !== 0 || x < r.left || x > r.right || y < r.top || y > r.bottom) return;
+    }
+    const kind = toneOf(button);
+    if (kind) press(audio, kind);
+  }
+  for (const type of ['pointerup', 'click']) root?.addEventListener(type, pressed);
 
   return {
-    play(events) {
+    drive(side, motion) {
+      const audio = audible();
+      if (audio && motion === 'skid') {
+        rumble(audio, 1600, 0.16, 0.25, { attack: 0.03 }, 'bandpass');
+        return;
+      }
+      const voice = voices.get(side);
+      if (!audio || !motion || motion === 'skid' || document.hidden) return park(side);
+      if (voice?.id !== motion.id) {
+        park(side);
+        start(audio, side, motion);
+      } else if (Math.abs(voice.speed - motion.speed) > 0.2) {
+        voice.speed = motion.speed;
+        voice.master.gain.setTargetAtTime(loudness(side, motion.speed), audio.currentTime, FADE);
+        for (const [osc, hz] of voice.pitched) osc.frequency.setTargetAtTime(pitch(hz, motion.speed), audio.currentTime, FADE);
+      }
+    },
+    dispose() {
+      for (const type of ['pointerup', 'click']) root?.removeEventListener(type, pressed);
+    },
+    play(events, scene, shooter, place) {
       const audio = audible();
       if (!audio) return;
       const wanted = new Set<keyof typeof VOICES>();
+      let launch = shooter;
       for (const e of events) {
-        const voice = VOICE_OF[e.type];
+        let voice = VOICE_OF[e.type];
+        // The beam has a sound of its own as it leaves.
+        if (e.type === 'fired' && e.shell === 'beam') {
+          voice = undefined;
+          launch = undefined;
+        }
         // Burn ticks have no hit sound of their own.
         if (voice && !(e.type === 'damage' && e.cause === 'burn')) wanted.add(voice);
       }
+      if (launch && wanted.delete('fire')) LAUNCHES[launch](audio);
+      if (scene === 'windUp') {
+        shotBus = bus(audio);
+        if (shooter) WIND_UPS[shooter]?.(audio, shotBus);
+      } else if (scene) {
+        if (scene.endsWith('Strike')) {
+          wanted.delete('hit');
+        }
+        if (scene.endsWith('Rise') || !sceneBus) sceneBus = bus(audio);
+        SCENES[scene](audio, sceneBus);
+      }
       for (const voice of wanted) VOICES[voice](audio);
+      // The strike of a scene stands for the blast.
+      if (!(scene && scene !== 'windUp' && scene.endsWith('Strike'))) impacts(audio, events, place);
+      const cells = events.reduce((sum, e) => sum + (e.type === 'collapse' ? e.cells.length : 0), 0);
+      if (cells > 0) collapse(audio, cells);
     },
     effect(name) {
+      if (name === 'hush') {
+        for (const side of [...voices.keys()]) park(side);
+        for (const node of buses) node.disconnect();
+        buses.clear();
+        sceneBus = wreckBus = shotBus = null;
+        burningUntil = nextPop = nextTick = 0;
+        return;
+      }
       const audio = audible();
-      if (audio) VOICES[name === 'deflect' ? 'deflect' : 'hit'](audio);
+      if (!audio) return;
+      switch (name) {
+        case 'deflect':
+          return deflect(audio, (sceneBus ??= bus(audio)));
+        case 'shotDown':
+          return shotDown(audio, (sceneBus ??= bus(audio)));
+        case 'fuse':
+          if (audio.currentTime < nextTick) return;
+          nextTick = audio.currentTime + 0.18;
+          return rumble(audio, 5000, 0.12, 0.09, {}, 'highpass');
+        case 'crackle':
+          zap(audio, 0, 0.2);
+          zap(audio, 0.11, 0.12);
+          zap(audio, 0.24, 0.16);
+          return;
+        case 'splitStart':
+          // The scene that caused it makes room.
+          sceneBus?.gain.setValueAtTime(1, audio.currentTime);
+          sceneBus?.gain.exponentialRampToValueAtTime(DUCKED, audio.currentTime + 0.2);
+          sceneBus = null;
+          wreckBus = bus(audio);
+          return rattle(audio, wreckBus);
+        case 'splitBurst':
+          return burst(audio, (wreckBus ??= bus(audio)));
+      }
     },
     muted: () => muted,
     setMuted(value) {
       muted = value;
-      setAudioSession(value);
-      try {
-        localStorage.setItem(MUTE_KEY, value ? '1' : '0');
-      } catch {
-        // storage blocked: the flag lasts for this visit only
-      }
+      if (value) for (const side of [...voices.keys()]) park(side);
+      setAudible('effects', !silent());
+      store(MUTE_KEY, value ? '1' : '0');
+    },
+    volume: () => volume,
+    setVolume(value) {
+      volume = value;
+      if (value === 0) for (const side of [...voices.keys()]) park(side);
+      if (ctx) out!.gain.setTargetAtTime(VOLUME * gainOf(value), ctx.currentTime, 0.02);
+      setAudible('effects', !silent());
+      store(VOLUME_KEY, String(value));
+    },
+    sample() {
+      const audio = audible();
+      if (audio) tone(audio, 'triangle', 520, 780, 0.6, 0.18);
     },
   };
 }

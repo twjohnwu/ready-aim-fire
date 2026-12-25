@@ -32,9 +32,9 @@ export const enUS: Messages = {
     'Auto machine gun has a 10% chance to stop a direct hit,\nrising to 30% against the Rooster.',
   'vehicle.runner.name': VEHICLES.runner.nameEn,
   'vehicle.runner.desc':
-    'Machine gun has a 30% chance to stop the Rooster.\nWhen defeated, a Runner Bike splits off and fights on.',
+    'Machine gun has a 30% chance to stop the Rooster.\nWhen defeated, a Kamikaze Bike splits off and fights on.',
   'vehicle.runnerBike.name': VEHICLES.runnerBike.nameEn,
-  'vehicle.runnerBike.desc': 'The bike that splits off the Rampart Runner. Only 3000 HP.',
+  'vehicle.runnerBike.desc': 'The bike that splits off the Kamikaze Tank. Only 3000 HP.',
   'vehicle.quarryback.name': VEHICLES.quarryback.nameEn,
   'vehicle.quarryback.desc':
     'Direct hits do half damage.\nMachine gun has a 30% chance to stop the Rooster.',
@@ -141,6 +141,13 @@ export const enUS: Messages = {
 
   'tool.soundOn': 'Sound on',
   'tool.soundOff': 'Sound off',
+  'tool.musicOn': 'Music on',
+  'tool.musicOff': 'Music off',
+  'tool.audio': 'Audio',
+  'tool.audioOff': 'Audio off',
+  'audio.soundVolume': 'Sound volume',
+  'audio.musicVolume': 'Music volume',
+  'audio.close': 'Close',
   'tool.fullscreen': 'Full screen',
   'tool.quit': 'New match',
   'hint.addToHome':

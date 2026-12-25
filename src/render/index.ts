@@ -22,7 +22,7 @@ import { pickQuality } from './quality';
 import { Res } from './res';
 import { heldUntil, killAt, type ResultCue, type SceneCue } from './scene';
 import { Sky } from './sky';
-import { Split, SPLIT_SECONDS } from './split';
+import { HIT_BEAT, KILL_BEAT, SPLIT_SECONDS, Split } from './split';
 import { Surround } from './surround';
 import type { TerrainView } from './terrain';
 import { skyOf, THEMES } from './themes';
@@ -48,6 +48,8 @@ export interface SceneRenderer extends Renderer {
   sceneAwaits(): ResultCue | null;
   /** `listener` hears each cue of a scene and the release of a loaded shot, from within frame(). */
   onSceneCue(listener: (cue: SceneCue | FireCue) => void): void;
+  /** `listener` hears a runner's sequence begin, before its 'split' cue, from within frame(). */
+  onSplitBegin(listener: () => void): void;
 }
 
 /** A point farther than this from a struck vehicle was not where it was struck. */
@@ -209,9 +211,10 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   }
 
   /** Keeps `e` until the bike comes out; the change itself starts the sequence. */
-  function part(e: SimEvent, state: MatchState): void {
+  function part(e: SimEvent, state: MatchState, killed: boolean): void {
     parted.push(e);
-    if (e.type === 'transform') split.start(state[e.side], (x, z) => terrain.shownTop(state.terrain, x, z));
+    if (e.type !== 'transform') return;
+    split.start(state[e.side], (x, z) => terrain.shownTop(state.terrain, x, z), killed ? KILL_BEAT : HIT_BEAT);
   }
 
   /** The hit has been seen: what was filmed gives way to the runner, unless the picture is on it already. */
@@ -407,7 +410,11 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         struck.player = struck.computer = haveStrike = false;
         const shown = held.splice(0);
         const parting = cutShort ? [] : heldUntil('split', shown);
-        for (const e of shown) (parting.includes(e) ? part : handleOne)(e, state);
+        const killed = killAt(shown) >= 0;
+        for (const e of shown) {
+          if (parting.includes(e)) part(e, state, killed);
+          else handleOne(e, state);
+        }
       }
       cutShort = false;
       if (cuts.awaits === null) {
@@ -479,7 +486,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
           break;
         }
         if (cuts.bouncing && heldUntil('returned', [events[i]]).length > 0) held.push(events[i]);
-        else if (parting.includes(events[i])) part(events[i], state);
+        else if (parting.includes(events[i])) part(events[i], state, at >= 0);
         else handleOne(events[i], state);
       }
       // After the events, so that a shot fired in this batch does not end its own close look.
@@ -507,6 +514,9 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     sceneAwaits: () => cuts.awaits ?? (split.awaits ? 'split' : null),
     onSceneCue(listener) {
       cuts.onCue = firing.onCue = split.onCue = listener;
+    },
+    onSplitBegin(listener) {
+      split.onBegin = listener;
     },
 
     endScene() {

@@ -9,10 +9,11 @@ import { encodeSignal } from '../src/net/signal';
 import type { SceneRenderer } from '../src/render';
 import { Clock, createDuelist } from './duelists';
 import { FakeNet } from './fakertc';
+import { fakeWakeLock } from './fakewake';
 
 /** Two whole games in one process, each with its own page, storage and modules, joined by the in-memory link. */
 vi.mock('../src/game/sound', () => ({
-  createSound: () => ({ play: () => {}, effect: () => {}, muted: () => false, setMuted: () => {} }),
+  createSound: () => ({ play: () => {}, effect: () => {}, muted: () => false, setMuted: () => {}, volume: () => 100 }),
 }));
 
 const drawn = vi.hoisted(() => ({ camera: null as unknown }));
@@ -74,6 +75,7 @@ type Page = EventTarget & { __raf?: { sim: Lockstep; renderer: SceneRenderer & R
 class Phone {
   readonly root = new Node();
   readonly store = new Map<string, string>();
+  readonly wake = fakeWakeLock();
   readonly page: Page;
   readonly document = Object.assign(new EventTarget(), {
     hidden: false, createElement: () => new Node(), documentElement: new Node(),
@@ -103,6 +105,8 @@ class Phone {
 
   on<T>(work: () => T): T {
     const values = {
+      // The stand-in of this test, which some of them give a clipboard or a camera, with this device's own lock.
+      navigator: Object.assign(navigator, { wakeLock: this.wake.api }),
       window: this.page, location: (this.page as unknown as Window).location, document: this.document,
       requestAnimationFrame: (run: (time: number) => void) => void (this.nextFrame = run),
       localStorage: {
@@ -764,5 +768,105 @@ describe('both sides in one page', () => {
     expect(mine.mismatches).toBe(0);
     expect(phone.counts(true)).toEqual({});
     vi.useRealTimers();
+  });
+});
+
+describe('the screen stays awake', () => {
+  const settle = () => new Promise((done) => setTimeout(done, 0));
+  const held = async () => {
+    await settle();
+    for (const p of phones) expect(p.wake.most()).toBeLessThanOrEqual(1);
+    return phones.map((p) => p.wake.held());
+  };
+  const hideAndShow = (p: Phone) => {
+    p.wake.lose();
+    p.hide(true);
+    p.hide(false);
+  };
+
+  it.each([['host', 0], ['join', 1]])('while the %s screen is open, and not on the menus around it', async (_, at) => {
+    const phone = new Phone('');
+    phones = [phone, phone];
+    await phone.load();
+    phone.click('raf-to-versus');
+    expect(await held()).toEqual([0, 0]);
+    phone.click('raf-primary', at);
+    expect(await held()).toEqual([1, 1]);
+    hideAndShow(phone);
+    expect(await held()).toEqual([1, 1]);
+    phone.click('raf-back', -1);
+    expect(await held()).toEqual([0, 0]);
+    hideAndShow(phone);
+    phone.click('raf-back', -1);
+    expect(phone.screen).toContain('Start game');
+    expect(await held()).toEqual([0, 0]);
+  });
+
+  it('on a page opened with an invitation', async () => {
+    const phone = new Phone('', '#join=abc');
+    phones = [phone, phone];
+    await phone.load();
+    expect(await held()).toEqual([1, 1]);
+  });
+
+  it('from the lobby through match, result and rematch, until one disconnects', async () => {
+    await connect();
+    expect(await held()).toEqual([1, 1]);
+    start(1000);
+    expect(await held()).toEqual([1, 1]);
+    hideAndShow(phones[0]);
+    expect(await held()).toEqual([1, 1]);
+    run(finished);
+    expect(await held()).toEqual([1, 1]);
+    start(1000);
+    run(finished);
+    expect(await held()).toEqual([1, 1]);
+    phones[0].click('raf-leave');
+    expect(await held()).toEqual([0, 1]); // the other one has yet to hear of it
+    wait(1);
+    // Its result stays on the screen, but there is no session behind it.
+    expect(phones[1].screen).toMatch(/Victory|Defeat/);
+    expect(await held()).toEqual([0, 0]);
+    hideAndShow(phones[1]);
+    expect(await held()).toEqual([0, 0]);
+    phones[1].click('raf-leave');
+    expect(await held()).toEqual([0, 0]);
+  }, 60_000);
+
+  it('no longer once the link is lost', async () => {
+    await connect();
+    start();
+    wait(2);
+    link.cut();
+    wait(0.1);
+    expect(await held()).toEqual([0, 0]);
+  });
+
+  it('during a match against the computer, until its result', async () => {
+    const phone = new Phone('&seed=5');
+    phones = [phone, phone];
+    await phone.load();
+    expect(await held()).toEqual([0, 0]);
+    phone.click('raf-primary', 0);
+    expect(await held()).toEqual([0, 0]);
+    phone.pick();
+    expect(await held()).toEqual([1, 1]);
+    hideAndShow(phone);
+    expect(await held()).toEqual([1, 1]);
+    Object.assign(phone.page.__raf!.sim.state, { phase: 'over', winner: 'player' });
+    for (let ms = 100; ms < 6000; ms += 40) phone.run(ms);
+    expect(phone.screen).toContain('Victory');
+    expect(await held()).toEqual([0, 0]);
+  });
+
+  it('no longer after quitting a match against the computer', async () => {
+    const phone = new Phone('&vehicle=howitzer');
+    phones = [phone, phone];
+    await phone.load();
+    expect(await held()).toEqual([1, 1]);
+    phone.touch(phone.root.all('raf-tool').find((n) => n.textContent === 'New match')!);
+    phone.touch(phone.root.all('raf-confirm').find((n) => !n.hidden)!.all('raf-yes')[0]);
+    expect(phone.screen).toContain('Start game');
+    expect(await held()).toEqual([0, 0]);
   });
 });

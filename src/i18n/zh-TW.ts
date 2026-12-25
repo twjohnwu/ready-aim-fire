@@ -101,6 +101,13 @@ export const zhTW = {
 
   'tool.soundOn': '音效開',
   'tool.soundOff': '音效關',
+  'tool.musicOn': '音樂開',
+  'tool.musicOff': '音樂關',
+  'tool.audio': '聲音',
+  'tool.audioOff': '聲音關',
+  'audio.soundVolume': '音效音量',
+  'audio.musicVolume': '音樂音量',
+  'audio.close': '關閉',
   'tool.fullscreen': '全螢幕',
   'tool.quit': '新對戰',
   'hint.addToHome': '安裝遊戲即可全螢幕遊玩：\n1. 點「分享」\n2. 選「加入主畫面」\n3. 從主畫面的圖示開啟遊戲',

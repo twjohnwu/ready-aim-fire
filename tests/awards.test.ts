@@ -11,7 +11,7 @@ import { ofType, rig, shoot } from './helpers';
 
 /** The game with its whole overlay, on stand-ins for the GPU and the page. */
 vi.mock('../src/game/sound', () => ({
-  createSound: () => ({ play: () => {}, effect: () => {}, muted: () => false, setMuted: () => {} }),
+  createSound: () => ({ play: () => {}, effect: () => {}, muted: () => false, setMuted: () => {}, volume: () => 100 }),
 }));
 
 vi.mock('three', async (original) => ({

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPortraits, type PortraitRenderer } from '../src/render/portraits';
+import { isAmmo } from '../src/render/voxmodels/ammo';
 import { SHELLS, VEHICLES } from '../src/sim/data';
 import { createMenus } from '../src/ui/menus';
 import type { Picture } from '../src/ui/pictures';
@@ -157,6 +158,26 @@ describe('the portraits', () => {
     expect(count).toBe(asked.length);
     expect([seen.made, seen.disposed, seen.lost]).toEqual([1, 1, 1]);
     expect(seen.freed.size).toBe(seen.geometries.size);
+  });
+
+  it('draws the beam as a voxel model, which the shots in a match do not use', async () => {
+    let meshes: THREE.Mesh[] = [];
+    const picture = createPortraits({
+      renderer: () => ({
+        domElement: { toDataURL: () => 'data:beam' },
+        setSize: () => {},
+        render: (scene) => scene.traverse((o) => void (o instanceof THREE.Mesh && meshes.push(o))),
+        dispose: () => {},
+        forceContextLoss: () => {},
+      }),
+      nextFrame: (run) => void setTimeout(run, 0),
+    });
+    expect(await picture('shell', 'beam')).toBe('data:beam');
+    expect(meshes.length).toBe(1);
+    const { geometry } = meshes[0];
+    expect(geometry).not.toBeInstanceOf(THREE.BoxGeometry);
+    expect(geometry.getAttribute('color').count).toBeGreaterThan(500);
+    expect(isAmmo('beam')).toBe(false);
   });
 
   it('gives no picture, and does not try again, without a renderer', async () => {

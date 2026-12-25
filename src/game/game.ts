@@ -1,8 +1,8 @@
 // Wires the rules (src/sim), the scene (src/render) and the overlay (src/ui) into a playable loop.
 import {
-  SUDDEN_DEATH_TURNS,
+  Block, MAP_D, MAP_W, SUDDEN_DEATH_TURNS,
   type DriveInput, type HudView, type MatchState, type Phase, type Renderer,
-  type ShellId, type Sim, type SimEvent, type Ui, type VehicleId, type ViewMode,
+  type ShellId, type Side, type Sim, type SimEvent, type Ui, type Vec3, type VehicleId, type ViewMode,
 } from '../contract';
 import { addCounts, forPvp, loadCounts, type Earned } from '../awards/store';
 import { addTo, createTally, type Delta, type Tally } from '../awards/tally';
@@ -14,12 +14,14 @@ import { createRenderer, heldUntil, type FireCue, type SceneCue, type SceneRende
 import { createPortraits } from '../render/portraits';
 import { createSim } from '../sim';
 import { createUi } from '../ui';
+import { createAwake } from '../ui/awake';
 import { BANNER_MS } from '../ui/banner';
 import { forceDifficulty, getDifficulty } from '../ui/difficulty';
 import { addResult, loadRecord } from '../ui/record';
 import { SceneHold } from './hold';
+import { createMusic } from './music';
 import { readParams } from './params';
-import { createSound } from './sound';
+import { createSound, type Place, type SceneSound } from './sound';
 import { createAnnouncer, type Announcer } from './toasts';
 import { runLoopback, runSession, type Stage, type Versus } from './versus';
 
@@ -35,6 +37,11 @@ const FINEST = 1 / 60; // s, the longest step in which the rules cannot move a s
 const RESULT_DELAY = 2.5; // s, so the final explosion shows
 const RESULT_FRAME = 0.1; // s between redraws behind the result screen
 const NOTICE_TIME = 2; // s each award's notice stays
+// The music is tense while the HUD counts down to sudden death, or with less than this share of HP on a side.
+const LAST_TURNS = 10;
+const LOW_HP = 0.3;
+const STOPPED = 0.12; // s without moving before a vehicle counts as standing: the rules step unevenly
+const SIDES = ['player', 'computer'] as const;
 
 interface Match {
   sim: Sim;
@@ -68,7 +75,13 @@ interface Match {
   resultShown: boolean;
   /** Seconds since the last redraw behind the result screen. */
   sinceFrame: number;
+  /** Where each vehicle was at the last step and how it was moving, for the sound of it. */
+  wheels: Record<Side, Wheels>;
 }
+
+interface Wheels { x: number; z: number; still: number; speed: number }
+
+const parked = ({ x, z }: { x: number; z: number }): Wheels => ({ x, z, still: Infinity, speed: 0 });
 
 function viewMode(state: MatchState): ViewMode {
   return state.turn === 'player' && state.phase === 'move' ? 'top' : 'barrel';
@@ -103,6 +116,38 @@ function hudView(state: MatchState): HudView {
   };
 }
 
+/** The sound at this moment of the scene that shows these events at `cue`; none for other cues. */
+function sceneSound(events: SimEvent[], cue: SceneCue | FireCue | null, moment: 'Rise' | 'Strike'): SceneSound | undefined {
+  if (cue === 'returned') return `reflect${moment}`;
+  if (cue === 'burst') return moment === 'Rise' ? 'interceptRise' : undefined; // 'shotDown' is its strike
+  const effect = events.find((e) => e.type === 'procEffect');
+  if (cue !== 'killed' || effect?.type !== 'procEffect') return undefined;
+  const { shell } = effect;
+  return shell === 'lance' || shell === 'boulder' || shell === 'rooster' ? `${shell}${moment}` : undefined;
+}
+
+/** By what the HUD shows, so that the music does not give a hit away before its scene does. */
+function isTense({ quietTurns, player, computer }: HudView): boolean {
+  return quietTurns >= SUDDEN_DEATH_TURNS - LAST_TURNS
+    || player.hp < player.maxHp * LOW_HP || computer.hp < computer.maxHp * LOW_HP;
+}
+
+/** Where this step's impacts are heard from: the local player's vehicle, on every device. */
+function placeOf(state: MatchState): Place {
+  const { kind, height } = state.terrain;
+  return {
+    ear: state.player,
+    wet({ x, y, z }: Vec3) {
+      const column = Math.floor(x);
+      const row = Math.floor(z);
+      if (column < 0 || column >= MAP_W || row < 0 || row >= MAP_D) return false;
+      const cell = row * MAP_W + column;
+      return kind[cell] === Block.Water && y - height[cell] <= 1;
+    },
+    pellets: state[state.turn].id === 'mangonel',
+  };
+}
+
 /** Reports each change of screen to `onScreen`; returns the overlay's toast. */
 export function startGame(
   canvas: HTMLCanvasElement,
@@ -112,12 +157,25 @@ export function startGame(
   const params = readParams(window.location.search);
   if (params.difficulty) forceDifficulty(params.difficulty);
   let renderer: SceneRenderer;
-  const sound = createSound();
+  const music = createMusic();
+  // While a scene holds the match the controls that act on it are heard no more than obeyed.
+  const sound = createSound(root, (pressed) => (
+    match?.hold.on === true && ['raf-main', 'raf-fine', 'raf-card'].some((name) => pressed.classList.contains(name))
+  ), music.attach);
   let match: Match | null = null;
   /** The session with another human, from the open link until it ends. */
   let versus: Versus | null = null;
   let last: number | null = null;
+  const awake = createAwake();
+  /** A host or join screen is open. */
+  let searching = false;
   loadCounts(); // the first time, takes over the win records before a new result joins them
+
+  /** Keeps the screen on while two phones are linked or looking for each other, and during a match. */
+  function wake(): void {
+    if (searching || (versus && !versus.ended()) || (match && !match.resultShown)) awake.hold();
+    else awake.release();
+  }
 
   /** The rules for the player's controls to act on; none while they wait for a scene. */
   const live = (): Sim | null => (match && !match.hold.on ? match.sim : null);
@@ -146,18 +204,26 @@ export function startGame(
       }
       else if (renderer.inScene()) {
         renderer.endScene();
+        sound.effect('hush');
         reveal(match);
       }
     },
     onMute: (muted) => sound.setMuted(muted),
+    audio: { sound, music },
     picture: createPortraits(),
     pairing: {
       // The screens of two players count as a match: a new version must not reload the page under a link.
       onPairing: (open) => onScreen(open ? 'match' : 'title'),
+      onSearch(on) {
+        searching = on;
+        wake();
+      },
       onLink(link, role) {
+        searching = false; // the screen closes, and the session takes over
         onScreen('match');
         versus = runSession(ui, stage, link, role, { pickMatch });
         versus.begin();
+        wake();
       },
     },
   });
@@ -189,9 +255,17 @@ export function startGame(
   }
 
   /** Banner, toast and sound of these events. */
-  function report(current: Match, events: SimEvent[]): void {
+  function report(current: Match, events: SimEvent[], scene?: SceneSound): void {
     current.announcer.announce(events);
-    sound.play(events);
+    const shot = events.find((e) => e.type === 'fired');
+    sound.play(events, scene, shot && current.sim.state[shot.side].id, placeOf(current.sim.state));
+    // A tank that broke down earlier and still cannot move crackles as each turn begins.
+    const { state } = current.sim;
+    if (state.winner || !events.some((e) => e.type === 'phase' && e.phase === 'move')) return;
+    for (const side of ['player', 'computer'] as const) {
+      const now = events.some((e) => e.type === 'breakdown' && e.side === side);
+      if (state[side].brokenDown && !now) sound.effect('crackle');
+    }
   }
 
   /** The visible moment of a scene has come or a loaded shot is released, or the scene has gone without reaching it. */
@@ -203,7 +277,7 @@ export function startGame(
       current.held = heldUntil('split', events);
       events = events.filter((e) => !current.held.includes(e));
     }
-    report(current, events);
+    report(current, events, sceneSound(events, cue, 'Strike'));
     if (events.some((e) => e.type === 'blocked')) sound.effect('shotDown');
     updateHud(current);
   }
@@ -211,7 +285,13 @@ export function startGame(
   renderer.onSceneCue((cue) => {
     if (!match) return;
     if (cue === 'deflected') sound.effect('deflect');
-    else reveal(match, cue);
+    else {
+      if (cue === 'split') sound.effect('splitBurst');
+      reveal(match, cue);
+    }
+  });
+  renderer.onSplitBegin(() => {
+    if (match) sound.effect('splitStart');
   });
 
   /** Drops the current match, finished or not. */
@@ -222,6 +302,9 @@ export function startGame(
     renderer.endScene();
     renderer.clearFalling();
     renderer.setAimLine(null);
+    sound.effect('hush');
+    music.menu();
+    wake();
   }
 
   function backToTitle(notice?: readonly MessageKey[]): void {
@@ -270,13 +353,17 @@ export function startGame(
       resultIn: RESULT_DELAY,
       resultShown: false,
       sinceFrame: 0,
+      wheels: { player: parked(sim.state.player), computer: parked(sim.state.computer) },
     };
     match = created;
+    sound.effect('hush'); // nothing of the match before is heard in this one
     renderer.setView(viewMode(sim.state));
     renderer.loadMatch(sim.state);
     ui.showHud(pvp);
     ui.showMap(sim.state.map);
     onScreen('match');
+    music.battle(sim.state.map);
+    wake();
     window.__raf = { sim, renderer, ui };
   }
 
@@ -301,11 +388,14 @@ export function startGame(
       renderer.endScene();
       renderer.clearFalling();
       renderer.loadMatch(sim.state);
+      sound.effect('hush');
+      match.wheels = { player: parked(sim.state.player), computer: parked(sim.state.computer) };
       updateHud(match);
       ui.toast(t('pvp.repaired'));
     },
     decided: () => match !== null && match.sim.state.winner !== null,
     title: backToTitle,
+    ended: wake,
     reconnect(notice) {
       drop();
       ui.showTwoPlayers(notice);
@@ -428,6 +518,8 @@ export function startGame(
     if (shot >= 0) {
       renderer.handle(events.slice(0, shot + 1), state);
       if (renderer.windingUp()) {
+        const loaded = events[shot];
+        if (loaded.type === 'fired') sound.play([], 'windUp', state[loaded.side].id);
         current.later = events.splice(shot + 1);
         current.held.push(events[shot]); // heard when it is released
         return;
@@ -436,9 +528,30 @@ export function startGame(
     renderer.handle(events.slice(shot + 1), state);
   }
 
+  function stopDriving(): void {
+    for (const side of SIDES) sound.drive?.(side, null);
+  }
+
+  /** The sound of the driving: a loop for a move, a skid for a dodge while a shot is in the air. */
+  function driving(current: Match, dt: number): void {
+    const { state } = current.sim;
+    for (const side of SIDES) {
+      const v = state[side];
+      const last = current.wheels[side];
+      const moved = Math.hypot(v.x - last.x, v.z - last.z);
+      const still = moved > 1e-4 ? 0 : last.still + dt;
+      const speed = moved > 1e-4 && dt > 0 ? moved / dt : last.speed;
+      current.wheels[side] = { x: v.x, z: v.z, still, speed };
+      if (still === 0 && last.still >= STOPPED && state.phase === 'flight') sound.drive?.(side, 'skid');
+      const rolling = still < STOPPED && state.phase === 'move' && state.turn === side;
+      sound.drive?.(side, rolling ? { id: v.id, speed } : null);
+    }
+  }
+
   /** `dt` is the frame's share of the match; `real` is how long the frame really took. */
   function tick(current: Match, dt: number, real: number): void {
     const { sim } = current;
+    music.follow(renderer.inScene() || renderer.windingUp(), isTense(current.shown));
     if (current.resultShown) {
       // The match is over and covered: no rules, no HUD, only an occasional redraw.
       current.sinceFrame += dt;
@@ -448,22 +561,26 @@ export function startGame(
       return;
     }
     if (current.hold.pass(real)) {
+      stopDriving();
       renderer.frame(sim.state, dt);
       announceAwards(current, real);
       return;
     }
     renderer.endScene(); // only one that has reached the limit is still playing
+    if (current.held.length > 0) sound.effect('hush'); // cut off before its cue
     reveal(current); // what a scene that was cut off never showed
     const events = current.later.length > 0 ? current.later.splice(0) : advance(current, dt);
     const { state } = sim;
     renderer.setView(viewMode(state));
+    driving(current, dt);
     show(current, events);
     const cue = renderer.sceneAwaits();
     if (cue) current.held.push(...heldUntil(cue, events));
     if (cue === 'returned') current.held.push(...events.filter((e) => e.type === 'shieldDown'));
     if (cue === 'burst') current.held.push(...heldUntil('split', events));
     const visible = events.filter((e) => !current.held.includes(e));
-    report(current, visible);
+    report(current, visible, sceneSound(events, cue, 'Rise'));
+    if (state.projectiles.some((p) => p.shell === 'bomb1910' && p.rolling)) sound.effect('fuse');
     // A rooster shot down without a scene is heard at once; a filmed one, when it bursts.
     const shell = state.turn === 'player' ? state.playerShell : state.computerShell;
     if (shell === 'rooster' && visible.some((e) => e.type === 'blocked')) sound.effect('shotDown');
@@ -483,6 +600,9 @@ export function startGame(
     current.resultIn -= dt;
     if (current.resultIn <= 0) {
       current.resultShown = true;
+      // Between two humans the choice of the next vehicle follows without a new screen of the game.
+      music.result(state.winner === 'player', current.pvp !== null);
+      wake();
       if (current.pvp && versus) return finishVersus(current, current.pvp.counted, versus); // the screen stays 'match'
       ui.showResult(state.winner, current.earned); // which lists what was not announced yet
       onScreen('result');
@@ -493,6 +613,7 @@ export function startGame(
     requestAnimationFrame(loop);
     if (document.hidden) return;
     if (ui.paused()) {
+      stopDriving();
       last = null; // the pause does not count
       return;
     }
@@ -510,10 +631,12 @@ export function startGame(
   window.addEventListener('resize', () => renderer.resize());
   window.addEventListener('orientationchange', () => renderer.resize());
 
+  music.menu();
   if (params.pvp === 'loopback') {
     onScreen('match');
     versus = runLoopback(ui, stage, { pickMatch });
     versus.begin();
+    wake();
   } else if (params.vehicle) start(params.vehicle, params.shell ?? 'shell');
   else ui.showTitle();
   openInvitation();

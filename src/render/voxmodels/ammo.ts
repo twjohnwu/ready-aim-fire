@@ -1,5 +1,5 @@
 // The fine-voxel ammunition: each shell centred on the origin, pointing along +z, in one or two
-// animation frames. The beam is an effect of its own and has no model.
+// animation frames. The beam is an effect of its own in a match; its emitter is only for its picture.
 import type { ShellId } from '../../contract';
 import { Grid, hash, mesh, speckle, timber, type V3, type VoxelMesh } from './kit';
 
@@ -147,6 +147,39 @@ const molotov: Ammo = {
   },
 };
 
+/** A faceted crystal held in a basalt mount, its light leaving at the front. */
+const emitter: Ammo = {
+  frames: 1,
+  draw: (g, glow) => {
+    const basalt = speckle([0x3a3d46, 0x32353d, 0x444852, 0x2b2d34]);
+    const rim = 0x6b7080;
+    // Eight-sided block at the back, with a collar towards the crystal.
+    const round = (r: number) => (x: number, y: number) => Math.max(Math.abs(x), Math.abs(y), (Math.abs(x) + Math.abs(y)) * 0.72) <= r;
+    g.where([-0.28, 0.28, -0.28, 0.28, -0.56, -0.32], basalt, round(0.29));
+    g.where([-0.32, 0.32, -0.32, 0.32, -0.32, -0.24], rim, round(0.33));
+    // Short claws at the corners, gripping the back of the crystal.
+    for (const [x, y] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      g.beam([x * 0.22, y * 0.22, -0.24], [x * 0.2, y * 0.2, -0.04], 0.07, basalt);
+      g.beam([x * 0.2, y * 0.2, -0.04], [x * 0.13, y * 0.13, 0.04], 0.07, rim);
+    }
+    // The crystal, two points end to end; each facet has its own shade of the beam's colour.
+    const reach = (z: number) => 0.38 * (1 - Math.abs(z - 0.12) / 0.48);
+    const facet = (x: number, y: number, z: number) => {
+      const side = (x > 0 ? 1 : 0) + (y > 0 ? 2 : 0);
+      return (z > 0.12 ? [0x8a35d8, 0xb45cff, 0xc47dff, 0xdcaeff] : [0x55209a, 0x7a2fc4, 0x8c3cd8, 0xa24bff])[side];
+    };
+    g.where([-0.36, 0.36, -0.36, 0.36, -0.24, 0.52], facet, (x, y, z) => Math.abs(x) + Math.abs(y) <= reach(z) + 0.01);
+    // The core shines through along the upper and outer ridges.
+    glow.where([-0.36, 0.36, -0.36, 0.36, 0.04, 0.2], 0xc090f0, (x, y, z) => (
+      Math.min(Math.abs(x), Math.abs(y)) < 0.05 && Math.abs(x) + Math.abs(y) > reach(z) - 0.1
+      && Math.abs(x) + Math.abs(y) <= reach(z) + 0.05
+    ));
+    // Short beam stub: a bright heart, and sparks in the beam's colour round its end.
+    glow.box(-0.04, 0.04, -0.04, 0.04, 0.52, 0.92, 0xc4a0e8);
+    for (const [x, y] of [[-0.12, 0], [0.12, 0], [0, -0.12], [0, 0.12]]) glow.box(x, x, y, y, 0.68, 0.68, 0x7a3cb8);
+  },
+};
+
 const AMMO: Record<AmmoKind, Ammo> = { lance, boulder, rooster, shell, bomb1910, molotov };
 
 export function isAmmo(kind: ShellId | 'fragment'): kind is AmmoKind {
@@ -175,13 +208,22 @@ export function ammoFrames(kind: AmmoKind): VoxelMesh[] {
   let meshes = built.get(kind);
   if (meshes) return meshes;
   const { frames, draw } = AMMO[kind];
-  meshes = Array.from({ length: frames }, (_, frame) => {
-    const body = new Grid([0, 0, 0], [], AMMO_VOXEL);
-    const glow = new Grid([0, 0, 0], [], AMMO_VOXEL);
-    // Ammunition has no hit boxes to be trimmed to.
-    body.free(() => glow.free(() => draw(body, glow, frame)));
-    return join(mesh(body, 'hull', [0, 0, 0], []), mesh(glow, 'hull', [0, 0, 0], []));
-  });
+  meshes = Array.from({ length: frames }, (_, frame) => meshed(draw, frame));
   built.set(kind, meshes);
   return meshes;
+}
+
+function meshed(draw: Ammo['draw'], frame: number): VoxelMesh {
+  const body = new Grid([0, 0, 0], [], AMMO_VOXEL);
+  const glow = new Grid([0, 0, 0], [], AMMO_VOXEL);
+  // Ammunition has no hit boxes to be trimmed to.
+  body.free(() => glow.free(() => draw(body, glow, frame)));
+  return join(mesh(body, 'hull', [0, 0, 0], []), mesh(glow, 'hull', [0, 0, 0], []));
+}
+
+let emitterMesh: VoxelMesh | undefined;
+
+/** The picture of the beam on the selection card. */
+export function beamEmitter(): VoxelMesh {
+  return (emitterMesh ??= meshed(emitter.draw, 0));
 }

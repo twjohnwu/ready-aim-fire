@@ -789,11 +789,17 @@ describe.each(KILLERS)('an instant kill by the %s', (shell) => {
     expect([heard('impact'), heard('damage'), seen.banners, seen.results]).toEqual([0, 0, [], []]);
   });
 
-  it('keeps the runner as it was until the cue, then shows the bike and goes on', () => {
+  it('keeps the runner as it was until the cue, then takes it apart, shows the bike and goes on', () => {
     const { sim, renderer, old } = hit({ enemy: 'runner' });
     expect([old.computer.id, sim.state.computer.id, sim.state.winner]).toEqual(['runner', 'runnerBike', null]);
-    while (renderer.sceneAwaits() !== null) {
+    while (renderer.sceneAwaits() === 'killed') {
       expectSecret(old);
+      frames(1);
+    }
+    expect(renderer.sceneAwaits()).toBe('split');
+    while (renderer.sceneAwaits() !== null) {
+      expect(fighter('computer', hud())).toEqual(fighter('computer', old));
+      expect([seen.banners, seen.toasts]).toEqual([['banner.kill'], []]);
       frames(1);
     }
     expectTrueHud(sim);

@@ -42,14 +42,10 @@ export function killAt(events: readonly SimEvent[]): number {
   return impact < 0 ? kill : impact;
 }
 
-/** The changes from runner to bike that are shown as a sequence: not after an instant kill, nor at the end of the match. */
+/** The changes from runner to bike that are shown as a sequence: none at the end of the match. */
 function splits(events: readonly SimEvent[]): number[] {
   if (events.some((e) => e.type === 'over')) return [];
-  return events.flatMap((e, i) => {
-    if (e.type !== 'transform') return [];
-    const last = events.slice(0, i).filter((d) => d.type === 'damage' && d.side === e.side).at(-1);
-    return last?.type === 'damage' && last.cause === 'kill' ? [] : [i];
-  });
+  return events.flatMap((e, i) => (e.type === 'transform' ? [i] : []));
 }
 
 /** The events of one step whose result a scene that began with them shows only at `cue`. */
