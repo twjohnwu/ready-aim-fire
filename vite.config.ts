@@ -4,6 +4,8 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   // Relative base: the game must work under any URL path.
   base: './',
+  // Extra host names the preview server accepts, comma-separated, from the environment.
+  preview: { allowedHosts: (process.env.RAF_ALLOWED_HOSTS ?? '').split(',').filter(Boolean) },
   plugins: [
     VitePWA({
       registerType: 'autoUpdate',
