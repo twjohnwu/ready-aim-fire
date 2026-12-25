@@ -2,7 +2,7 @@
 // pillar, roosters, shield soldiers, machine-gun tracers and camera shake. Nothing is allocated
 // per frame.
 import * as THREE from 'three';
-import type { Vec3, VehicleId } from '../contract';
+import type { ShellId, Vec3, VehicleId } from '../contract';
 import { FadeMesh } from './fade';
 import { Glow } from './glow';
 import type { GroundMarks } from './ground';
@@ -20,6 +20,7 @@ const DEBRIS: readonly number[] = [0x8c6440, 0x5d4630, 0x8b8f94];
 const RAMP = [0xffffff, 0xffe24a, 0xff8a1e, 0x8a1c10].map((c) => new THREE.Color(c));
 export const MAX_PUFFS = 384; // explosions, dust, shot trails and damaged vehicles
 const EMBER = [0xffc23c, 0xff8a1e, 0xffe27a, 0xff5a12];
+const SPLASH = [0x4a9be0, 0x9fd0f5, 0xffffff];
 const FEATHERS = [0xffffff, 0xf4efe2, 0xd9822b];
 const MAX_RINGS = 8;
 const RING_LIFE = 0.45;
@@ -408,6 +409,26 @@ export class Effects {
       x + sx * half, y, z + sz * half, sx * 0.3, 0.5 + Math.random() * 0.4, sz * 0.3,
       0.7, 0.22, 0xbfae90, 0,
     );
+  }
+
+  /** A shot comes down off the map: a splash on water, else a dark patch with dirt and dust thrown up. */
+  land(pos: Vec3, shell: ShellId, wet: boolean, debris: readonly number[]): void {
+    const r = shell === 'boulder' || shell === 'bomb1910' ? 1.6 : 1;
+    if (wet) this.spray(pos, Math.round(26 * r), 4.5 * r, 0.16, SPLASH, 0.8, 9);
+    else {
+      this.chunks(pos, Math.round(12 * r), r, debris);
+      this.ground.scorch(pos.x, pos.y, pos.z, r + 0.4);
+    }
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      this.puff(
+        pos.x + Math.cos(a) * 0.3 * r, pos.y + 0.2, pos.z + Math.sin(a) * 0.3 * r,
+        Math.cos(a) * r, 0.7 + Math.random() * 0.6, Math.sin(a) * r,
+        1 + Math.random() * 0.4, 0.35 * r, wet ? 0xe4f3fb : 0xbfae90, Math.random() * 0.08,
+      );
+    }
+    if (shell === 'rooster') for (let i = 0; i < 8; i++) this.feather(pos.x, pos.y + 0.4, pos.z, 0.18);
+    if (shell === 'molotov' && !wet) this.spray(pos, 24, 4, 0.26, FIRE, 0.8, 7);
   }
 
   /** Queue an explosion for later. */

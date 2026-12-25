@@ -6,8 +6,10 @@ import type {
 import { VEHICLES } from '../sim/data';
 import { Aftermath } from './aftermath';
 import { AimLine } from './aimline';
+import { seenPreview } from './beyond';
 import { BoxTerrain } from './boxes';
 import { CameraRig, hitVictim } from './camera';
+import { Falling } from './collapse';
 import { Cutscenes } from './cutscenes';
 import { Effects } from './effects';
 import { Firing, type FireCue } from './firing';
@@ -19,6 +21,7 @@ import { pickQuality } from './quality';
 import { Res } from './res';
 import { heldUntil, killAt, type ResultCue, type SceneCue } from './scene';
 import { Sky, type SkyKind } from './sky';
+import { Surround } from './surround';
 import type { TerrainView } from './terrain';
 import { VehicleView } from './vehicle';
 import { VoxelTerrain } from './voxels';
@@ -49,7 +52,11 @@ export interface SceneRenderer extends Renderer {
   inScene(): boolean;
   /** True while a vehicle that has fired is still being loaded; the rules have to wait for the 'released' cue. */
   windingUp(): boolean;
-  /** Ends a playing scene or a wind-up at once and blanks the picture until the next frame(). */
+  /** True while a large building comes down; the rules have to wait for it. */
+  collapsing(): boolean;
+  /** Takes falling pieces out of the picture at once. */
+  clearFalling(): void;
+  /** Ends a playing scene, a wind-up or a large collapse at once and blanks the picture until the next frame(). */
   endScene(): void;
   /** The cue the playing scene has yet to reach to show its result; null when there is none. */
   sceneAwaits(): ResultCue | null;
@@ -83,24 +90,26 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
 
   const sky = new Sky(res);
   const terrain: TerrainView = pickQuality() === 'high' ? new VoxelTerrain(res) : new BoxTerrain(res);
-  const ground = new GroundMarks(res, terrain);
+  const surround = new Surround(res);
+  const ground = new GroundMarks(res, terrain, surround);
   const fx = new Effects(res, ground);
-  const shots = new Projectiles(res, fx);
+  const shots = new Projectiles(res, fx, surround);
   const cuts = new Cutscenes(res, fx);
   const firing = new Firing(res, fx);
   const aim = new AimLine(res);
   const marks = new Markers(res);
   const after = new Aftermath(fx);
+  const falling = new Falling(res, fx, pickQuality());
   const weather = new WeatherView(res);
-  const rig = new CameraRig(terrain);
+  const rig = new CameraRig(terrain, surround, shots.shown);
   const ringGeo = res.own(new THREE.RingGeometry(0.85, 1, 24));
   const vehicles: Record<Side, VehicleView> = {
     player: new VehicleView(res, 'player', ringGeo),
     computer: new VehicleView(res, 'computer', ringGeo),
   };
   scene.add(
-    hemi, sun, sky.mesh, terrain.group, vehicles.player.root, vehicles.computer.root, shots.root, fx.root, aim.root,
-    cuts.root, firing.root, marks.root, ground.mesh, weather.mesh,
+    hemi, sun, sky.mesh, terrain.group, surround.group, vehicles.player.root, vehicles.computer.root, shots.root, fx.root, aim.root,
+    cuts.root, firing.root, marks.root, ground.mesh, weather.mesh, falling.root,
   );
 
   let loaded = false;
@@ -219,21 +228,24 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         filmed = false;
         kill = null;
         break;
-      case 'impact':
-        strike.set(e.pos.x, e.pos.y, e.pos.z);
+      case 'impact': {
+        // A bomb off the map lies on the ground there, which the rules do not have.
+        const pos = e.shell === 'bomb1910' ? shots.shownAt(e.pos) : e.pos;
+        strike.set(pos.x, pos.y, pos.z);
         haveStrike = true;
         // Molotov fireballs (the only molotov impacts with a radius) scatter after the landing.
-        if (state.turn === 'player' && !(e.shell === 'molotov' && e.radius > 0)) marks.landed(e.pos);
+        if (state.turn === 'player' && !(e.shell === 'molotov' && e.radius > 0)) marks.landed(pos);
         if (e.on === 'vehicle') {
           const side = sideAt(state, e.pos.x, e.pos.z);
           struck[side] = true;
           fx.explode(e.pos, e.radius, VEHICLE_DEBRIS.get(state[side].id));
         } else {
-          fx.explode(e.pos, e.radius, terrain.debrisAt(state.terrain, e.pos.x, e.pos.y, e.pos.z));
+          fx.explode(pos, e.radius, terrain.debrisAt(state.terrain, pos.x, pos.y, pos.z));
         }
         if (e.shell === 'molotov') fx.spray(e.pos, 30, 5, 0.3, [0xff8a1e, 0xffc23c], 0.9, 9);
         if (e.on === 'vehicle') fx.spray(e.pos, 20, 8, 0.14, [0xffffff, 0xffe08a], 0.4, 10);
         break;
+      }
       case 'damage': {
         const v = state[e.side];
         const pos = centre(v, 0.4);
@@ -300,7 +312,11 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         break;
       case 'terrainChanged':
         terrain.update(state.terrain, e.cells);
-        after.crater(state.terrain, e.cells);
+        after.crater(state.terrain, e.cells.filter((i) => state.terrain.crater[i] === 1));
+        falling.dug(state.terrain, e.cells);
+        break;
+      case 'collapse':
+        falling.collapse(state.terrain, e.cells);
         break;
       case 'over': {
         // An instant kill ends the match in the middle of its own scene.
@@ -342,6 +358,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       sun.intensity = strength;
       hemi.groundColor.setHex(bounce);
       terrain.load(state.terrain);
+      surround.load(state.map, state.terrain);
       ground.load(state.terrain);
       shaking.player = shaking.computer = 0;
       vehicles.player.build(state.player.id);
@@ -354,6 +371,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       filmed = false;
       kill = null;
       after.clear();
+      falling.load(state.terrain);
       aiming = false;
       aim.set(null);
       marks.clear();
@@ -393,7 +411,9 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         if (smoke && v.brokenDown) fx.smoke(v.x, v.y + VEHICLES[v.id].pivot[1], v.z);
       }
       firing.update(slow);
+      falling.update(slow);
       shots.loaded = firing.windingUp;
+      shots.over = state.phase === 'over';
       rig.loading = firing.windingUp || firing.recoiling;
       // The top view holds still while an aim line is up.
       const camera = rig.update(state, slow, aiming && rig.mode === 'top' ? 0 : fx.shake);
@@ -402,6 +422,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       terrain.clearView(state.terrain, barrel ? eye : null, look, state.player, state.computer);
       terrain.animate(state.terrain, dt); // real time: it also paces the chunk rebuilds
       sky.update(slow);
+      surround.update(dt);
       ground.update(slow);
       weather.update(camera, time);
       fx.glow.begin(camera);
@@ -444,19 +465,22 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
 
     setAimLine(preview) {
       aiming = preview !== null;
-      aim.set(preview);
+      aim.set(preview && seenPreview(surround, preview));
     },
 
     cameraYaw: () => rig.yaw(),
     inScene: () => cuts.playing,
     windingUp: () => firing.windingUp,
+    collapsing: () => falling.collapsing,
+    clearFalling: () => falling.cancel(),
     sceneAwaits: () => cuts.awaits,
     onSceneCue(listener) {
       cuts.onCue = firing.onCue = listener;
     },
 
     endScene() {
-      if (!cuts.playing && !firing.windingUp) return;
+      if (!cuts.playing && !firing.windingUp && !falling.collapsing) return;
+      falling.cancel();
       cuts.cancel();
       if (firing.windingUp) firing.cancel();
       gl.clear(); // behind the title no further frame replaces the scene's last one

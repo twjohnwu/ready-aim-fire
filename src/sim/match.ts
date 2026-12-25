@@ -63,7 +63,7 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
       events.push(event);
     },
   };
-  const projectiles = new Projectiles(arena);
+  const projectiles = new Projectiles(arena, world.buildings, config.seed);
 
   let settleLeft = 0;
   let aimTime = 0;

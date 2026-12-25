@@ -120,13 +120,16 @@ export function createSound(): Sound {
     beam(audio: AudioContext) {
       tone(audio, 'sawtooth', 1400, 200, 0.4, 0.45);
     },
+    collapse(audio: AudioContext) {
+      rumble(audio, 260, 0.9, 1.5);
+    },
     deflect(audio: AudioContext) {
       tone(audio, 'square', 700, 1800, 0.25, 0.1);
     },
   };
 
   const VOICE_OF: Partial<Record<SimEvent['type'], keyof typeof VOICES>> = {
-    fired: 'fire', impact: 'explosion', damage: 'hit', beam: 'beam',
+    fired: 'fire', impact: 'explosion', damage: 'hit', beam: 'beam', collapse: 'collapse',
   };
 
   /** The context to play on, if anything may sound now. */

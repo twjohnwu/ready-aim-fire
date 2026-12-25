@@ -32,6 +32,7 @@ export const COLORS: Record<Block, number> = {
   [Block.Metal]: 0x7f91a6,
   [Block.Water]: 0x2f6fb5,
   [Block.Scorched]: 0x332a25,
+  [Block.Rubble]: 0x8d847a,
 };
 
 /** Colours of the debris thrown out of a column, by the kind at its top. */

@@ -70,7 +70,7 @@ export function refreshVehicle(v: VehicleState, terrain: Terrain): void {
   v.speed = Math.max(1, VEHICLES[v.id].speed - lostWheels - (terrain.crater[cell] ? 2 : 0));
 }
 
-function distanceToCell(x: number, z: number, cx: number, cz: number): number {
+export function distanceToCell(x: number, z: number, cx: number, cz: number): number {
   const dx = Math.max(cx - x, 0, x - cx - 1);
   const dz = Math.max(cz - z, 0, z - cz - 1);
   return Math.hypot(dx, dz);

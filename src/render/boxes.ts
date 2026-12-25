@@ -37,6 +37,7 @@ const TILES: Record<Block, [Tile, Tile, Tile]> = {
   [Block.Metal]: [Tile.Metal, Tile.Metal, Tile.Metal],
   [Block.Water]: [Tile.Sand, Tile.Sand, Tile.Sand],
   [Block.Scorched]: [Tile.Scorched, Tile.Scorched, Tile.Scorched],
+  [Block.Rubble]: [Tile.Gravel, Tile.Gravel, Tile.Gravel],
 };
 
 /** Window tile of each building style, and the share of its windows that are lit. */
@@ -197,12 +198,13 @@ export class BoxTerrain extends TerrainView {
     return false;
   }
 
-  /** A loose cube or two on the open ground at the edge of a crater, the same at every rebuild. */
+  /** A loose cube or two on a heap and on the open ground at the edge of a crater, the same at every rebuild. */
   private rubble(t: Terrain, i: number): void {
     const kind = t.kind[i] as Block;
-    if (kind === Block.Water || kind === Block.Leaf || this.buildings.style[i] !== Style.None) return;
+    if (kind === Block.Water || kind === Block.Leaf) return;
     const n = noise(i + CELLS);
-    if (n >= RUBBLE || !this.rim(t, i)) return;
+    if (kind !== Block.Rubble && (this.buildings.style[i] !== Style.None || n >= RUBBLE || !this.rim(t, i))) return;
+    if (t.crater[i] === 1) return;
     const pieces = n < RUBBLE / 3 ? 2 : 1;
     for (let k = 0; k < pieces; k++) {
       const a = noise(i + CELLS * (2 + k));
@@ -262,7 +264,8 @@ export class BoxTerrain extends TerrainView {
     const crater = t.crater[i] === 1;
     const n = noise(i);
     const style = this.buildings.style[i];
-    const building = style !== Style.None && !crater && kind !== Block.Scorched;
+    const building = style !== Style.None && !crater && kind !== Block.Scorched
+      && kind !== Block.Rubble;
     // Higher columns are lighter so height reads in the straight-down view; facades less so.
     const shade = (building ? this.buildings.tone[i] : 0.9 + n * 0.16)
       * (1 + Math.max(-3, Math.min(h - 3, 8)) * (building ? 0.025 : 0.07))

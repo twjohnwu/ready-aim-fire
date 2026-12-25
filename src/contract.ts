@@ -1,5 +1,5 @@
 // Shared contract between src/sim (rules), src/render (Three.js), src/ui (HTML overlay)
-// and src/game (wiring). Owned by the main session: builders must not change this file.
+// and src/game (wiring). Changed only with the main session's permission, additively.
 // If something is missing, report it; do not work around it with a private copy.
 //
 // World: 1 unit = 1 block, y is up. The map is MAP_W (x) by MAP_D (z) cells.
@@ -31,6 +31,8 @@ export interface Vec3 { x: number; y: number; z: number }
 
 export enum Block {
   Grass, Dirt, Sand, Stone, Road, Rail, Wood, Leaf, Brick, Concrete, Metal, Water, Scorched,
+  /** What a collapsed building leaves on its footprint. */
+  Rubble,
 }
 
 export interface Terrain {
@@ -159,6 +161,8 @@ export type SimEvent =
   | { type: 'transform'; side: Side; to: VehicleId } // runner -> runnerBike
   | { type: 'procEffect'; shell: ShellId; pos: Vec3 } // instant kill landed
   | { type: 'terrainChanged'; cells: number[] }
+  /** The rest of a damaged building came down; its cells, also in the terrainChanged just before. */
+  | { type: 'collapse'; cells: number[] }
   | { type: 'over'; winner: Side };
 
 export interface MatchConfig {

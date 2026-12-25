@@ -172,6 +172,7 @@ export function startGame(
   function backToTitle(): void {
     match = null;
     renderer.endScene();
+    renderer.clearFalling();
     renderer.setAimLine(null);
     ui.showTitle();
     onScreen('title');
@@ -192,7 +193,7 @@ export function startGame(
         (side) => sim.state[side].id,
         (banner) => ui.hitBanner(banner),
       ),
-      hold: new SceneHold(() => renderer.inScene() || renderer.windingUp()),
+      hold: new SceneHold(() => renderer.inScene() || renderer.windingUp() || renderer.collapsing()),
       held: [],
       later: [],
       phase: sim.state.phase,

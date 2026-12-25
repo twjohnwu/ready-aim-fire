@@ -1,0 +1,337 @@
+import * as THREE from 'three';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MAP_D, MAP_W, type MapId, type ProjectileState, type ShellId, type Sim, type SimEvent } from '../src/contract';
+import { createRenderer, type SceneRenderer } from '../src/render';
+import { offMap, outBy, seenPreview } from '../src/render/beyond';
+import { BoxTerrain } from '../src/render/boxes';
+import { CameraRig } from '../src/render/camera';
+import { Effects } from '../src/render/effects';
+import { CLEAR } from '../src/render/outskirts';
+import { Projectiles } from '../src/render/projectiles';
+import type { Quality } from '../src/render/quality';
+import { Res } from '../src/render/res';
+import { Surround } from '../src/render/surround';
+import { VEHICLES } from '../src/sim/data';
+import { createMatch } from '../src/sim/match';
+import { mulberry32 } from '../src/sim/rng';
+import { generateMap, MAP_IDS } from '../src/sim/terrain';
+import { refreshVehicle } from '../src/sim/vehicle';
+import { IDLE } from './helpers';
+
+vi.mock('three', async (original) => ({
+  ...(await original<typeof import('three')>()),
+  WebGLRenderer: class {
+    setPixelRatio(): void {}
+    setSize(): void {}
+    dispose(): void {}
+    clear(): void {}
+    render(): void {}
+  },
+}));
+
+const FRAME = 1 / 60;
+const QUALITIES: Quality[] = ['high', 'low'];
+const MAX_TRIANGLES: Record<Quality, number> = { high: 60000, low: 15000 };
+const MAX_DRAWS = 12;
+const VOXEL = 0.25;
+const SEEDS = [1, 7, 42];
+
+function surroundings(map: MapId, quality: Quality, seed = 7) {
+  const res = new Res();
+  const world = generateMap(map, mulberry32(seed));
+  const surround = new Surround(res, quality);
+  surround.load(map, world.terrain);
+  surround.group.updateMatrixWorld(true);
+  return { res, world, surround };
+}
+
+const meshes = (surround: Surround) => surround.group.children as THREE.Mesh[];
+const triangles = (surround: Surround) => meshes(surround).reduce((n, m) => n + m.geometry.index!.count / 3, 0);
+const bytes = (surround: Surround) => meshes(surround).map((m) => (
+  ['position', 'aColor', 'aFace'].map((name) => [...(m.geometry.getAttribute(name) as THREE.BufferAttribute).array].join()).join('|')
+));
+
+describe.each(QUALITIES)('surroundings on %s quality', (quality) => {
+  it.each(MAP_IDS)('%s: stay within the limits and go when the match changes', (map) => {
+    for (const seed of SEEDS) {
+      const { surround, res } = surroundings(map, quality, seed);
+      expect(triangles(surround)).toBeGreaterThan(0);
+      expect(triangles(surround)).toBeLessThanOrEqual(MAX_TRIANGLES[quality]);
+      expect(meshes(surround).length).toBeLessThanOrEqual(MAX_DRAWS);
+
+      const old = meshes(surround).slice();
+      let freed = 0;
+      for (const m of old) m.geometry.addEventListener('dispose', () => void freed++);
+      surround.load('forest', generateMap('forest', mulberry32(seed)).terrain);
+      expect(freed).toBe(old.length);
+      expect(meshes(surround).some((m) => old.includes(m))).toBe(false);
+      const last = meshes(surround).slice();
+      for (const m of last) m.geometry.addEventListener('dispose', () => void freed++);
+      res.dispose();
+      expect(freed).toBe(old.length + last.length);
+    }
+  });
+
+  it.each(MAP_IDS)('%s: the apron meets the edge of the map', (map) => {
+    const { surround, world } = surroundings(map, quality);
+    const near = (x: number, z: number, cell: number) => {
+      // Where a building stands on the border, the ground under it.
+      expect(Math.abs(surround.top(x, z) - world.ground[cell]), `${x}, ${z}`).toBeLessThanOrEqual(VOXEL);
+    };
+    for (let x = VOXEL / 2; x < MAP_W; x += VOXEL) {
+      near(x, -VOXEL / 2, Math.floor(x));
+      near(x, MAP_D + VOXEL / 2, (MAP_D - 1) * MAP_W + Math.floor(x));
+    }
+    for (let z = VOXEL / 2; z < MAP_D; z += VOXEL) {
+      near(-VOXEL / 2, z, Math.floor(z) * MAP_W);
+      near(MAP_W + VOXEL / 2, z, Math.floor(z) * MAP_W + MAP_W - 1);
+    }
+  });
+
+  it.each(MAP_IDS)('%s: what is drawn stands as high as the shots are told', (map) => {
+    const { surround } = surroundings(map, quality);
+    const ray = new THREE.Raycaster();
+    const down = new THREE.Vector3(0, -1, 0);
+    let points = 0;
+    let same = 0;
+    for (let n = 0; n < 200; n++) {
+      const a = n * 2.4;
+      const x = MAP_W / 2 + Math.cos(a) * (34 + n * 0.5) + 0.013;
+      const z = MAP_D / 2 + Math.sin(a) * (23 + n * 0.5) + 0.017;
+      if (!offMap(x, z)) continue;
+      ray.set(new THREE.Vector3(x, 60, z), down);
+      const [hit] = ray.intersectObjects(meshes(surround));
+      points++;
+      if (Math.abs(hit.point.y - surround.top(x, z)) <= VOXEL) same++;
+    }
+    // Shots ignore shrubs and poles, and take a stepped crown or roof for a block.
+    expect(points).toBeGreaterThan(100);
+    expect(same / points).toBeGreaterThan(0.75);
+  });
+
+  it.each(MAP_IDS)('%s: nothing tall stands where the camera behind a gun can be', (map) => {
+    const { surround } = surroundings(map, quality);
+    for (let z = -CLEAR + 0.5; z < MAP_D + CLEAR; z++) {
+      for (let x = -CLEAR + 0.5; x < MAP_W + CLEAR; x++) {
+        if (offMap(x, z)) expect(surround.top(x, z), `${x}, ${z}`).toBeLessThanOrEqual(6);
+      }
+    }
+  });
+
+  it.each(MAP_IDS)('%s: no empty space below the horizon from the aim camera', (map) => {
+    const { surround, res } = surroundings(map, quality);
+    const sim = createMatch({ playerVehicle: 'tiger2', computerVehicle: 'abrams', playerShell: 'shell', seed: 7, map }, mulberry32(7));
+    const { state } = sim;
+    const { terrain, player } = state;
+    surround.load(map, terrain);
+    surround.group.updateMatrixWorld(true);
+    const view = new BoxTerrain(res);
+    view.load(terrain);
+    const rig = new CameraRig(view, surround);
+    rig.mode = 'barrel';
+    const ray = new THREE.Raycaster();
+    const { radius } = VEHICLES[player.id];
+    let left = 0;
+    for (const [x, z] of [
+      [radius, radius], [MAP_W - radius, radius], [radius, MAP_D - radius], [MAP_W - radius, MAP_D - radius], [MAP_W / 2, MAP_D / 2],
+    ]) {
+      for (let turn = 0; turn < 8; turn++) {
+        player.x = x;
+        player.z = z;
+        player.yaw = (turn * Math.PI) / 4;
+        refreshVehicle(player, terrain);
+        rig.reset();
+        const camera = rig.update(state, 1, 0) as THREE.PerspectiveCamera;
+        for (const pitch of [-2, -12, -35]) {
+          const p = THREE.MathUtils.degToRad(pitch);
+          const dir = new THREE.Vector3(Math.sin(player.yaw) * Math.cos(p), Math.sin(p), Math.cos(player.yaw) * Math.cos(p));
+          if (strikesMap(camera.position, dir, terrain.height)) continue;
+          left++;
+          ray.set(camera.position, dir);
+          ray.far = camera.far;
+          const hits = ray.intersectObjects(meshes(surround));
+          expect(hits.length, `from ${x}, ${z}, turn ${turn}, pitch ${pitch}`).toBeGreaterThan(0);
+        }
+      }
+    }
+    expect(left).toBeGreaterThan(40);
+  });
+
+  it('are the same for the same map and differ between seeds', () => {
+    const of = (seed: number) => bytes(surroundings('forest', quality, seed).surround);
+    expect(of(5)).toEqual(of(5));
+    expect(of(5)).not.toEqual(of(6));
+  });
+});
+
+/** Whether a ray ends on the playable area. */
+function strikesMap(from: THREE.Vector3, dir: THREE.Vector3, height: Uint8Array): boolean {
+  for (let s = 0; s < 120; s += 0.1) {
+    const [x, y, z] = [from.x + dir.x * s, from.y + dir.y * s, from.z + dir.z * s];
+    if (!offMap(x, z) && y <= height[Math.floor(z) * MAP_W + Math.floor(x)] + VOXEL) return true;
+  }
+  return false;
+}
+
+/** A match in which the player stands at the west edge and fires, by default outwards. */
+function edgeShot(map: MapId, shell: ShellId, yaw = -Math.PI / 2, pitch = 0.6): { sim: Sim; fired: SimEvent[] } {
+  const rng = mulberry32(3);
+  const sim = createMatch({ playerVehicle: 'howitzer', computerVehicle: 'abrams', playerShell: shell, seed: 3, map }, rng);
+  const { player, terrain } = sim.state;
+  player.x = 4;
+  refreshVehicle(player, terrain);
+  sim.endMove();
+  sim.setAim(yaw, pitch);
+  sim.fire();
+  return { sim, fired: sim.step(0, IDLE) };
+}
+
+describe.each(QUALITIES)('shots past the border on %s quality', (quality) => {
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 3000);
+
+  function drawing(sim: Sim) {
+    vi.stubGlobal('location', { search: `?q=${quality}` });
+    const res = new Res();
+    const surround = new Surround(res, quality);
+    surround.load(sim.state.map, sim.state.terrain);
+    const view = new BoxTerrain(res);
+    view.load(sim.state.terrain);
+    const fx = { land: vi.fn(), trail: vi.fn(), feather: vi.fn(), haze: vi.fn(), glow: { sprite: vi.fn(), ember: vi.fn() } };
+    const shots = new Projectiles(res, fx as unknown as Effects, surround);
+    const draw = (dt: number) => shots.update(sim.state.projectiles, sim.state.terrain, view, dt, 0, 1, camera, 400);
+    return { surround, fx, shots, draw };
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  const SHELLS: ShellId[] = ['shell', 'boulder', 'lance', 'rooster', 'molotov', 'bomb1910'];
+  it.each(MAP_IDS.flatMap((map, i) => [[map, SHELLS[i % 5]], [map, 'bomb1910']] as [MapId, ShellId][]))(
+    '%s, %s: seen until it reaches the ground outside, where it lands once', (map, shell) => {
+      const { sim } = edgeShot(map, shell);
+      const { surround, fx, shots, draw } = drawing(sim);
+      const [p] = sim.state.projectiles;
+      let landedIn = -1;
+      let ended: ProjectileState['pos'] | null = null;
+      for (let i = 0; i < 1200 && (sim.state.projectiles.length > 0 || i === 0); i++) {
+        draw(FRAME);
+        if (landedIn < 0 && fx.land.mock.calls.length > 0) landedIn = i;
+        const at = shots.shown(p);
+        if (offMap(at.x, at.z)) expect(at.y).toBeGreaterThanOrEqual(Math.min(surround.top(at.x, at.z), 3) - 2.3);
+        for (const e of sim.step(FRAME, IDLE)) if (e.type === 'impact') ended = shots.shownAt(e.pos);
+      }
+      draw(FRAME);
+      draw(FRAME);
+      expect(fx.land).toHaveBeenCalledTimes(1);
+      const [at] = fx.land.mock.calls[0];
+      expect(outBy(at.x, at.z)).toBeGreaterThan(5);
+      // On the ground, or against the side of something.
+      expect(at.y).toBeGreaterThanOrEqual(surround.top(at.x, at.z) - 0.01);
+      if (shell !== 'bomb1910') return;
+      expect(landedIn).toBeGreaterThan(0);
+      expect(ended).not.toBeNull();
+      expect(ended!.y).toBeGreaterThanOrEqual(surround.top(ended!.x, ended!.z) - 0.01);
+    });
+
+  it('a shot that comes down on the map has no such landing', () => {
+    const { sim } = edgeShot('river', 'shell', Math.PI / 2, 0.2);
+    const { fx, draw } = drawing(sim);
+    const events: SimEvent[] = [];
+    while (sim.state.projectiles.length > 0) {
+      draw(FRAME);
+      events.push(...sim.step(FRAME, IDLE));
+    }
+    draw(FRAME);
+    expect(events.some((e) => e.type === 'impact')).toBe(true);
+    expect(fx.land).not.toHaveBeenCalled();
+  });
+
+  it('a slow picture does not lose the landing', () => {
+    const { sim } = edgeShot('forest', 'shell');
+    const { fx, draw } = drawing(sim);
+    while (sim.state.projectiles.length > 0) {
+      draw(0.5);
+      sim.step(0.5, IDLE);
+    }
+    draw(0.5);
+    expect(fx.land).toHaveBeenCalledTimes(1);
+  });
+
+  it('the end of the match does not take a shot out of the air outside', () => {
+    const { sim } = edgeShot('forest', 'shell');
+    const { fx, shots, draw } = drawing(sim);
+    while (!offMap(sim.state.projectiles[0].pos.x, 20)) sim.step(FRAME, IDLE);
+    draw(FRAME);
+    sim.state.projectiles.length = 0;
+    shots.over = true;
+    for (let i = 0; i < 600; i++) draw(FRAME);
+    expect(fx.land).toHaveBeenCalledTimes(1);
+  });
+
+  it('a bomb that rolls over the border rolls on at the height of the ground', () => {
+    const { sim } = edgeShot('forest', 'bomb1910', -Math.PI / 2, -0.2);
+    const { surround, fx, shots, draw } = drawing(sim);
+    const [p] = sim.state.projectiles;
+    let outside = 0;
+    while (sim.state.projectiles.length > 0) {
+      draw(FRAME);
+      const at = shots.shown(p);
+      if (p.rolling && offMap(at.x, at.z)) {
+        outside++;
+        expect(at.y).toBeCloseTo(surround.top(at.x, at.z), 5);
+      }
+      sim.step(FRAME, IDLE);
+    }
+    expect(outside).toBeGreaterThan(10);
+    expect(fx.land).toHaveBeenCalledTimes(1);
+  });
+
+  it('the aim line ends where the shot will be seen to land', () => {
+    const { surround } = surroundings('river', quality);
+    const points = [0, 1, 2, 3, 4].map((n) => ({ x: -n * 2, y: 4 - n * 1.1, z: 20 }));
+    const seen = seenPreview(surround, { points, landing: points[4] });
+    expect(seen.landing).toEqual(seen.points[seen.points.length - 1]);
+    expect(Math.abs(seen.landing!.y - surround.top(seen.landing!.x, 20))).toBeLessThanOrEqual(VOXEL);
+    const inside = { points: points.map((q) => ({ ...q, x: q.x + 20 })), landing: null };
+    expect(seenPreview(surround, inside)).toBe(inside);
+  });
+});
+
+describe.each(QUALITIES)('the renderer with a shot past the border, %s quality', (quality) => {
+  let renderer: SceneRenderer;
+  beforeEach(() => {
+    vi.stubGlobal('location', { search: `?q=${quality}` });
+    renderer = createRenderer({ clientWidth: 800, clientHeight: 400 } as HTMLCanvasElement);
+  });
+  afterEach(() => {
+    renderer.dispose();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it.each(['shell', 'bomb1910', 'beam'] as ShellId[])('%s: draws it without holding up or changing the match', (shell) => {
+    const land = vi.spyOn(Effects.prototype, 'land');
+    const run = (seen: boolean) => {
+      const { sim, fired } = edgeShot('beach', shell);
+      const events = [...fired];
+      if (seen) {
+        renderer.loadMatch(sim.state);
+        renderer.setView('barrel');
+        renderer.handle(fired, sim.state);
+        for (let i = 0; renderer.windingUp(); i++) {
+          expect(i).toBeLessThan(600);
+          renderer.frame(sim.state, FRAME);
+        }
+      }
+      let steps = 0;
+      for (; sim.state.turn === 'player'; steps++) {
+        const batch = sim.step(FRAME, IDLE);
+        events.push(...batch);
+        if (!seen) continue;
+        renderer.handle(batch, sim.state);
+        renderer.frame(sim.state, FRAME);
+      }
+      return JSON.stringify([steps, events, sim.state.player, sim.state.computer]);
+    };
+    expect(run(true)).toBe(run(false));
+    expect(land).toHaveBeenCalledTimes(shell === 'beam' ? 0 : 1);
+  });
+});

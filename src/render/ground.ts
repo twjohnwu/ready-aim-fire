@@ -2,8 +2,9 @@
 // Both are thin quads in one pooled mesh. On voxel terrain a scorch patch is one quad per voxel,
 // so it follows the bumps. Nothing is allocated per frame.
 import * as THREE from 'three';
-import { MAP_D, MAP_W, type Terrain, type VehicleId, type VehicleState } from '../contract';
+import { type Terrain, type VehicleId, type VehicleState } from '../contract';
 import { VEHICLES } from '../sim/data';
+import { type Beyond, offMap } from './beyond';
 import type { Effects } from './effects';
 import { FadeMesh } from './fade';
 import { terrainTop } from './projectiles';
@@ -62,7 +63,7 @@ export class GroundMarks {
   private size = new THREE.Vector3();
   private color = new THREE.Color();
 
-  constructor(res: Res, private view: TerrainView) {
+  constructor(res: Res, private view: TerrainView, private beyond: Beyond | null = null) {
     this.grain = view.fine ? 0.25 : 1;
     this.maxScorch = view.fine ? MAX_FINE_SCORCH : MAX_SCORCH;
     this.max = MAX_RUTS + this.maxScorch;
@@ -89,10 +90,20 @@ export class GroundMarks {
     for (const v of this.vehicles) v.known = false;
   }
 
-  /** Height of the column under a point; -1 off the map. */
+  /** Height of the column under a point; off the map that of the surroundings, or -1 without any. */
   floor(x: number, z: number): number {
-    if (!this.terrain || x < 0 || z < 0 || x >= MAP_W || z >= MAP_D) return -1;
+    if (!this.terrain) return -1;
+    if (offMap(x, z)) return this.beyond ? this.beyond.top(x, z) : -1;
     return terrainTop(this.terrain, x, z);
+  }
+
+  private wet(x: number, z: number): boolean {
+    return this.beyond && offMap(x, z) ? this.beyond.wet(x, z) : this.view.wet(x, z);
+  }
+
+  /** Height of the drawn surface at a point; -1 where none can carry a mark. */
+  private surface(x: number, z: number): number {
+    return this.beyond && offMap(x, z) ? this.beyond.top(x, z) : this.view.surface(this.terrain!, x, z);
   }
 
   /** Darkens the ground around a blast that reaches it. */
@@ -107,7 +118,7 @@ export class GroundMarks {
         const own = cx === Math.floor(x / grain) && cz === Math.floor(z / grain);
         if (!own && d > reach) continue;
         const h = this.floor(px, pz);
-        if (h < 0 || Math.abs(h - y) > radius + 1 || this.view.wet(px, pz)) continue;
+        if (h < 0 || Math.abs(h - y) > radius + 1 || this.wet(px, pz)) continue;
         const i = MAX_RUTS + (this.nextScorch++ % this.maxScorch);
         const strength = 0.65 * (1 - Math.min(1, d / (reach + 0.6)) * 0.6);
         this.add(i, px, pz, 0.98 * grain, 0.98 * grain, 0, SCORCH_LIFE, strength, 0x14100c);
@@ -141,7 +152,7 @@ export class GroundMarks {
       const z = v.z - dz / 2 + sideZ * off;
       const h = this.floor(x, z);
       // Not on water, up a wall, or out over a drop.
-      if (h < 0 || h > v.y + 0.5 || h < v.y - 1.2 || this.view.wet(x, z)) continue;
+      if (h < 0 || h > v.y + 0.5 || h < v.y - 1.2 || this.wet(x, z)) continue;
       this.add(this.nextRut++ % MAX_RUTS, x, z, width, moved + 0.08, yaw, RUT_LIFE, 0.6, 0x1c150e);
     }
     last.dust -= dt;
@@ -152,8 +163,7 @@ export class GroundMarks {
   }
 
   update(dt: number): void {
-    const t = this.terrain;
-    if (!t) return;
+    if (!this.terrain) return;
     let alive = 0;
     for (let i = 0; i < this.max; i++) {
       if (this.life[i] === 0) continue;
@@ -166,7 +176,7 @@ export class GroundMarks {
       alive++;
       const x = this.x[i];
       const z = this.z[i];
-      const real = this.view.surface(t, x, z);
+      const real = this.surface(x, z);
       if (real !== this.h[i]) {
         // A crater was dug under the mark, or its voxels were drawn anew.
         this.h[i] = real;
@@ -174,7 +184,7 @@ export class GroundMarks {
       }
       const left = 1 - this.age[i] / this.life[i];
       // Hidden while its column is drawn cut down.
-      const shown = real >= 0 && !this.view.isCut(x, z);
+      const shown = real >= 0 && (offMap(x, z) || !this.view.isCut(x, z));
       this.decals.opacity(i, shown ? this.strength[i] * Math.min(1, left * 1.7) : 0);
     }
     this.decals.commit(alive > 0 ? this.max : 0);
@@ -185,7 +195,7 @@ export class GroundMarks {
     life: number, strength: number, color: number,
   ): void {
     this.x[i] = x;
-    this.h[i] = this.view.surface(this.terrain!, x, z);
+    this.h[i] = this.surface(x, z);
     this.z[i] = z;
     this.w[i] = w;
     this.l[i] = l;

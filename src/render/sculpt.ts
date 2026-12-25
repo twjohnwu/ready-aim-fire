@@ -67,6 +67,7 @@ const SANDBAG = [0xb09a6c, 0xa08a5e].map((c) => material(c, 1));
 const CHAR = [0x1c1613, 0x29201b, 0x3b332d, 0x4a3a2c].map((c) => material(c, 2));
 const EMBER = material(0xc4481a, 0, Tile.Plain, GLOW);
 const RUBBLE = RUBBLE_COLORS.map((c) => material(c, 1));
+const HEAP = [0xa39a8e, 0x8d847a, 0x9a6a58, 0x716a63].map((c) => material(c, 2));
 
 const ASPHALT = [0x474a52, 0x4d5058].map((c) => material(c, 1));
 const DASH = material(0xd9c65a, 0);
@@ -143,7 +144,7 @@ function worn(k: number, n: number): number {
 
 function natural(kind: number): boolean {
   return kind === Block.Grass || kind === Block.Dirt || kind === Block.Sand || kind === Block.Stone
-    || kind === Block.Scorched;
+    || kind === Block.Scorched || kind === Block.Rubble;
 }
 
 export class Sculptor {
@@ -194,6 +195,7 @@ export class Sculptor {
     else if (kind === Block.Leaf && !crater) this.tree(i, h * PER, top, cut);
     else if (cut) this.flat(i, top, natural(kind) ? STONE[0] : PAVING, h * PER);
     else if (crater) this.crater(i, h * PER);
+    else if (kind === Block.Rubble) this.heap(i, h * PER);
     else if (natural(kind)) this.natural(i, h, kind);
     else if (kind === Block.Water) this.bed(i, h * PER);
     else this.made(i, h, kind);
@@ -374,6 +376,23 @@ export class Sculptor {
         this.v.run(gx, gz, top - 1, top, mat);
         this.put(gx, gz, top);
         if (off <= 0 && n < 0.07) this.loose(gx, gz, top, RUBBLE[Math.floor(rnd(gx, gz, 7) * 4)]);
+      }
+    }
+  }
+
+  /** Broken blocks of a collapsed building: lumps two voxels wide, worn down at the edge of the heap. */
+  private heap(i: number, h: number): void {
+    const x0 = (i % MAP_W) * PER;
+    const z0 = Math.floor(i / MAP_W) * PER;
+    for (let z = 0; z < PER; z++) {
+      for (let x = 0; x < PER; x++) {
+        const gx = x0 + x;
+        const gz = z0 + z;
+        const lump = rnd(gx >> 1, gz >> 1, 40);
+        const wear = this.wear(gx, gz, false);
+        const top = h + (wear > 0 ? -wear : lump < 0.3 ? -1 : lump > 0.7 ? 1 : 0);
+        this.soil(gx, gz, top, HEAP[Math.floor(rnd(gx >> 1, gz >> 1, 41) * 4)], HEAP[3]);
+        if (rnd(gx, gz, 42) < 0.1) this.loose(gx, gz, top, RUBBLE[Math.floor(rnd(gx, gz, 43) * 4)]);
       }
     }
   }

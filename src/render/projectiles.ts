@@ -1,8 +1,9 @@
 // Meshes for the shots in the air, pooled by kind.
 import * as THREE from 'three';
 import {
-  MAP_D, MAP_W, type ProjectileState, type ShellId, type Side, type Terrain, type Vec3,
+  GRAVITY, MAP_D, MAP_W, type ProjectileState, type ShellId, type Side, type Terrain, type Vec3,
 } from '../contract';
+import { type Beyond, meet, offMap } from './beyond';
 import type { Effects } from './effects';
 import { buildShot, type ShotKind } from './models';
 import { pickQuality } from './quality';
@@ -26,6 +27,9 @@ const MIN_MARKER_PX = 8;
 const MARKER = 0.4;
 /** Size of one pellet of a split shot next to a whole one. */
 const PELLET = 0.65;
+/** A bomb rolling off the map gets over steps this high, and drops off a wall or roof at this speed. */
+const STEP = 0.6;
+const DROP = 12;
 
 /** World length that covers one screen pixel at `at`. */
 export function perPixel(camera: THREE.Camera, at: THREE.Vector3, viewHeight: number): number {
@@ -66,6 +70,11 @@ interface Shot {
   spin: number;
   trail: number;
   seen: number;
+  /** Where it was last drawn in the air, and where it came down off the map; the rules know nothing of that. */
+  last: Vec3;
+  down: Vec3 | null;
+  /** The bomb came down and rolled against a wall or into water: it stays there. */
+  stuck: boolean;
 }
 
 export function terrainTop(t: Terrain, x: number, z: number): number {
@@ -80,12 +89,16 @@ export class Projectiles {
   private free = new Map<ShotKind, Shot[]>();
   /** True while a fired shot is still in the machine: it is kept track of but not drawn. */
   loaded = false;
+  /** True once the match is decided, which takes the shots still in the air out of play. */
+  over = false;
+  /** Shots on their way down off the map that the end of the match took out of play. */
+  private strays: ProjectileState[] = [];
   private tick = 0;
   private voxels = pickQuality() === 'high';
   /** Animation frames per kind, shared by all shots of that kind. */
   private frames = new Map<AmmoKind, THREE.BufferGeometry[]>();
 
-  constructor(private res: Res, private fx: Effects) {}
+  constructor(private res: Res, private fx: Effects, private beyond: Beyond | null = null) {}
 
   private geometries(kind: AmmoKind): THREE.BufferGeometry[] {
     let list = this.frames.get(kind);
@@ -109,7 +122,7 @@ export class Projectiles {
       const shadow = this.res.cube(this.root, this.res.flat(0x14110f), MARKER, 0.04, MARKER);
       shot = {
         kind, state: p, group, glow, shadow, spark: group.getObjectByName('spark'), body,
-        pellet: false, spin: 0, trail: 0, seen: 0,
+        pellet: false, spin: 0, trail: 0, seen: 0, last: p.pos, down: null, stuck: false,
       };
       this.root.add(group);
     }
@@ -118,6 +131,9 @@ export class Projectiles {
     shot.shadow.visible = true;
     shot.spin = 0;
     shot.trail = 0;
+    shot.last = p.pos;
+    shot.down = null;
+    shot.stuck = false;
     return shot;
   }
 
@@ -132,13 +148,73 @@ export class Projectiles {
   clear(): void {
     this.live.forEach((shot) => this.release(shot));
     this.live.clear();
+    this.strays.length = 0;
+    this.over = false;
+  }
+
+  /**
+   * Off the map: notes where the shot comes down, which is seen before the rules end it below the
+   * ground, and rolls a bomb on from there.
+   */
+  private settle(shot: Shot, p: ProjectileState, dt: number): void {
+    const { beyond } = this;
+    if (!beyond) return;
+    const { x, z } = p.pos;
+    if (!shot.down) {
+      if (!offMap(x, z) || p.pos.y >= beyond.top(x, z)) {
+        shot.last = p.pos;
+        return;
+      }
+      const { last } = shot;
+      // A bomb that rolls over the border just rolls on; anything else falls until it meets something.
+      shot.down = p.rolling && !offMap(last.x, last.z) ? { x, y: Math.min(last.y, beyond.top(x, z)), z }
+        : meet(beyond, last, p.pos);
+      const { down } = shot;
+      const outside = offMap(down.x, down.z) ? down : p.pos;
+      this.fx.land(down, p.shell, beyond.wet(outside.x, outside.z), beyond.debris(outside.x, outside.z));
+    }
+    if (p.shell !== 'bomb1910') return;
+    const { down } = shot;
+    if (!shot.stuck) {
+      if (beyond.top(x, z) > down.y + STEP) shot.stuck = true;
+      else {
+        down.x = x;
+        down.z = z;
+      }
+    }
+    if (offMap(down.x, down.z)) down.y = Math.max(beyond.top(down.x, down.z), down.y - DROP * dt);
+    if (beyond.wet(down.x, down.z)) shot.stuck = true;
+  }
+
+  /** Where a shot is seen: where it lies, once it has come down off the map. */
+  shown = (p: ProjectileState): Vec3 => this.live.get(p.id)?.down ?? p.pos;
+
+  /** Where the bomb that went off at `pos` since the last update() is seen. */
+  shownAt(pos: Vec3): Vec3 {
+    for (const { state, down } of this.live.values()) {
+      if (down && state.shell === 'bomb1910' && state.pos.x === pos.x && state.pos.z === pos.z) return down;
+    }
+    return pos;
+  }
+
+  /** Flies the strays on; returns them with the shots in play. */
+  private withStrays(list: ProjectileState[], dt: number): ProjectileState[] {
+    if (this.strays.length === 0) return list;
+    this.strays = this.strays.filter((p) => !this.live.get(p.id)?.down);
+    for (const p of this.strays) {
+      const y = p.pos.y + p.vel.y * dt - (GRAVITY * dt * dt) / 2;
+      p.pos = { x: p.pos.x + p.vel.x * dt, y, z: p.pos.z + p.vel.z * dt };
+      p.vel = { ...p.vel, y: p.vel.y - GRAVITY * dt };
+    }
+    return [...list, ...this.strays];
   }
 
   update(
-    list: ProjectileState[], terrain: Terrain, view: TerrainView, dt: number, time: number, scale: number,
+    inPlay: ProjectileState[], terrain: Terrain, view: TerrainView, dt: number, time: number, scale: number,
     camera: THREE.Camera, viewHeight: number,
   ): void {
     this.tick++;
+    const list = this.withStrays(inPlay, dt);
     for (const p of list) {
       let shot = this.live.get(p.id);
       if (!shot) {
@@ -148,23 +224,29 @@ export class Projectiles {
           && list.some((o) => o !== p && !o.fragment && o.owner === p.owner && o.shell === p.shell);
       }
       shot.seen = this.tick;
-      shot.group.visible = shot.shadow.visible = !this.loaded;
-      const { x, y, z } = p.pos;
+      if (!this.loaded) this.settle(shot, p, dt);
+      const { down } = shot;
+      const rolling = p.rolling || down !== null;
+      // Only the bomb stays in sight once it is down, and not under water.
+      const gone = down !== null && (p.shell !== 'bomb1910' || this.beyond!.wet(down.x, down.z));
+      shot.group.visible = shot.shadow.visible = !this.loaded && !gone;
+      const { x, y, z } = down ?? p.pos;
       const flat = Math.hypot(p.vel.x, p.vel.z);
       shot.group.position.set(x, y, z);
       const px = perPixel(camera, shot.group.position, viewHeight);
       const size = Math.max(shot.pellet ? scale * PELLET : scale, (MIN_SHOT_PX * px) / WIDTH[shot.kind]);
       shot.group.scale.setScalar(size);
       // A rolling bomb's position is on the ground: draw it resting there, not half sunk.
-      if (p.rolling) shot.group.position.y += (WIDTH[shot.kind] / 2) * size;
+      if (rolling) shot.group.position.y += (WIDTH[shot.kind] / 2) * size;
       const yaw = Math.atan2(p.vel.x, p.vel.z);
       let pitch = -Math.atan2(p.vel.y, flat);
-      if (p.rolling || shot.kind === 'boulder' || shot.kind === 'molotov' || shot.kind === 'fragment') {
-        shot.spin += dt * (p.rolling ? flat / 0.35 : 7);
+      if (rolling || shot.kind === 'boulder' || shot.kind === 'molotov' || shot.kind === 'fragment') {
+        shot.spin += dt * (shot.stuck ? 0 : rolling ? flat / 0.35 : 7);
         pitch = shot.spin;
       }
       shot.group.rotation.set(pitch, yaw, 0);
-      shot.shadow.position.set(x, view.shownTop(terrain, x, z) + 0.05, z);
+      const floor = this.beyond && offMap(x, z) ? this.beyond.top(x, z) : view.shownTop(terrain, x, z);
+      shot.shadow.position.set(x, floor + 0.05, z);
       const marker = Math.max(MARKER, MIN_MARKER_PX * perPixel(camera, shot.shadow.position, viewHeight));
       shot.shadow.scale.set(marker, 0.04, marker);
       shot.glow.visible = p.proc;
@@ -178,18 +260,25 @@ export class Projectiles {
         shot.body.geometry = frames[Math.floor(time * speed) % frames.length];
       }
 
-      if (!this.loaded) this.trail(shot, p, dt, px);
+      if (!this.loaded && !gone) this.trail(shot, shot.group.position, p, dt, px);
     }
     this.live.forEach((shot, id) => {
       if (shot.seen === this.tick) return;
+      const { state } = shot;
+      const { x, y, z } = state.pos;
+      if (y < 0) this.settle(shot, state, 0); // the rules ended it before it was drawn that low
+      else if (this.beyond && this.over && !shot.down && state.shell !== 'bomb1910' && offMap(x, z)) {
+        shot.state = { ...state, pos: { x, y, z } };
+        this.strays.push(shot.state);
+        return;
+      }
       this.live.delete(id);
       this.release(shot);
     });
   }
 
   /** Head of light and what the shot leaves behind it: smoke, flames or feathers. */
-  private trail(shot: Shot, p: ProjectileState, dt: number, px: number): void {
-    const { x, y, z } = p.pos;
+  private trail(shot: Shot, { x, y, z }: Vec3, p: ProjectileState, dt: number, px: number): void {
     const { glow } = this.fx;
     const fiery = shot.kind === 'molotov' || shot.kind === 'fragment';
     if (fiery) glow.sprite(x, y, z, Math.max(1.3, 20 * px), 0xff7a1e, 0.8);

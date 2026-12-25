@@ -1,4 +1,5 @@
-// The match waits while the renderer plays a slow-motion scene or loads a machine that has fired.
+// The match waits while the renderer plays a slow-motion scene, loads a machine that has fired
+// or brings a large building down.
 
 /** Real seconds after which one scene no longer holds the match, whatever the renderer says. */
 export const HOLD_LIMIT = 4;

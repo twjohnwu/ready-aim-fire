@@ -98,7 +98,8 @@ export class Covers {
 
   /** True while the cell carries an object that stands as it did at the start. */
   intact(t: Terrain, i: number): boolean {
-    return this.type[i] !== Cover.None && t.crater[i] === 0 && t.height[i] === this.height[i];
+    return this.type[i] !== Cover.None && t.crater[i] === 0 && t.height[i] === this.height[i]
+      && t.kind[i] !== Block.Rubble;
   }
 
   /** Draws the part of the object in one cell; cut down to `top` voxels it is a plain stump. */

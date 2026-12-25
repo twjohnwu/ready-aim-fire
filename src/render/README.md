@@ -8,6 +8,11 @@ Terrain has two drawings behind one interface (`TerrainView` in `terrain.ts`), p
 Low is used when the device has 2 cores or fewer. `?q=low` and `?q=high` override this.
 The rules stay on the grid of one-block cells; nothing here changes heights or collision.
 
+Around the map lies country that only the picture knows: `surround.ts` builds it once per match into a few merged meshes, `outskirts.ts` says what each map has there, `skins.ts` holds its looks and noise.
+A shot that leaves the map is seen to land there (`Projectiles.settle`), a moment before the rules end it; other views ask for heights off the map through `beyond.ts`.
+The patches and bumps in `skins.ts` repeat those of `sculpt.ts`, so the ground runs on across the border: change both together.
+
 Some rules get a short slow-motion scene (`cutscenes.ts`): a thrown-back beam, a rooster shot down by a machine gun, and the three instant kills (`killscenes.ts`: lance, boulder, rooster). What they share is in `scene.ts`. A scene that cannot be shown, for example of a shot fired point-blank, leaves the plain effect of `effects.ts`.
 `slowmo.ts` is the time scale and stays inside the renderer. While `inScene()` is true the game does not step `src/sim` and ignores the player's controls (`src/game/hold.ts`, at most 4 s per scene), so nothing in the match moves until the scene is over.
+What a 1910 shell takes down falls in pieces (`collapse.ts`); the terrain below already shows the crater and the rubble. While `collapsing()` is true, for a large building only, the game waits as it does for a scene.
 The camera cuts to a scene, also from the top view. `endScene()` ends one early, for example on the way back to the title. A scene tells `onSceneCue` when the beam strikes the barrier, when it is back, when the rooster bursts and when an instant kill takes effect; `sceneAwaits()` names the cue that shows the result, and `heldUntil` the events that wait for it, so the game holds their HP bar, banner, toast and sound until then. An instant kill holds everything from its impact on, the end of the match included.

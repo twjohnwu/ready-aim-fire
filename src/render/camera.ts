@@ -3,10 +3,13 @@
 // The barrel view cuts to a close look at a vehicle when a shot strikes it or lands beside it, and
 // to a slow-motion scene, or a machine being loaded, for as long as it is staged.
 import * as THREE from 'three';
-import { MAP_D, MAP_W, PITCH_MAX, type MatchState, type Side, type SimEvent } from '../contract';
+import {
+  MAP_D, MAP_W, PITCH_MAX, type MatchState, type ProjectileState, type Side, type SimEvent, type Vec3,
+} from '../contract';
 import type { ViewMode } from '../contract';
 import { VEHICLES } from '../sim/data';
 import { distanceToHull } from '../sim/hit';
+import { type Beyond, offMap } from './beyond';
 import { terrainTop } from './projectiles';
 import type { TerrainView } from './terrain';
 
@@ -121,7 +124,11 @@ export class CameraRig {
   private stood: { x: number; z: number } = { x: 0, z: 0 };
   private standing = false;
 
-  constructor(private terrainView: TerrainView) {
+  /** `shown` is where a shot is seen: off the map it lies where it came down, though the rules fly it on. */
+  constructor(
+    private terrainView: TerrainView, private beyond: Beyond | null = null,
+    private shown: (p: ProjectileState) => Vec3 = (p) => p.pos,
+  ) {
     this.ortho.position.set(MAP_W / 2, 100, MAP_D / 2);
     this.ortho.up.set(0, 0, -1);
     this.ortho.lookAt(MAP_W / 2, 0, MAP_D / 2);
@@ -351,9 +358,10 @@ export class CameraRig {
     if (following) {
       this.centre.set(0, 0, 0);
       for (const p of shots) {
-        this.centre.x += p.pos.x / shots.length;
-        this.centre.y += Math.max(0, p.pos.y) / shots.length;
-        this.centre.z += p.pos.z / shots.length;
+        const pos = this.shown(p);
+        this.centre.x += pos.x / shots.length;
+        this.centre.y += Math.max(0, pos.y) / shots.length;
+        this.centre.z += pos.z / shots.length;
       }
       if (this.hold === 0) this.focus.copy(this.centre);
       this.hold = HOLD_SECONDS;
@@ -404,6 +412,7 @@ export class CameraRig {
 
   /** Drawn height of the column the barrel camera would be over. */
   private topAt({ terrain, player, computer }: MatchState, x: number, z: number): number {
+    if (this.beyond && offMap(x, z)) return this.beyond.top(x, z);
     return this.terrainView.topUnderCamera(terrain, x, z, player, computer);
   }
 

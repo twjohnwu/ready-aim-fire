@@ -42,6 +42,9 @@ export function isSolid(terrain: Terrain, x: number, y: number, z: number): bool
 
 class Builder {
   readonly world: World3;
+  /** Which structure each cell was built as; 0 for ground and trees. */
+  readonly footprint = new Uint16Array(MAP_W * MAP_D);
+  private footprints = 0;
 
   constructor(top: Block) {
     const size = MAP_W * MAP_D;
@@ -65,12 +68,20 @@ class Builder {
     }
   }
 
+  /** A number for a structure that takes more than one fill(). */
+  newFootprint(): number {
+    return ++this.footprints;
+  }
+
   /** Something standing on the ground: height is the top of the column. */
-  fill(x0: number, x1: number, z0: number, z1: number, height: number, kind: Block): void {
+  fill(
+    x0: number, x1: number, z0: number, z1: number, height: number, kind: Block, footprint = this.newFootprint(),
+  ): void {
     for (let z = Math.max(0, z0); z <= Math.min(MAP_D - 1, z1); z++) {
       for (let x = Math.max(0, x0); x <= Math.min(MAP_W - 1, x1); x++) {
         this.world.terrain.height[z * MAP_W + x] = height;
         this.world.terrain.kind[z * MAP_W + x] = kind;
+        this.footprint[z * MAP_W + x] = kind === Block.Leaf ? 0 : footprint;
       }
     }
   }
@@ -156,6 +167,7 @@ function downtown(rng: Rng): Builder {
       const core = OPEN_GROUND + randInt(rng, 10, 14);
       // Concrete towers step back near the top: the outer ring of the footprint is lower.
       const ring = metal ? core : core - randInt(rng, 2, 3);
+      const tower = b.newFootprint();
       for (let z = z0; z <= z1; z++) {
         for (let x = x0; x < x0 + TOWER_WIDTH; x++) {
           if (!inside(x, z)) continue;
@@ -164,7 +176,7 @@ function downtown(rng: Rng): Builder {
             continue;
           }
           const edge = !inside(x - 1, z) || !inside(x + 1, z) || !inside(x, z - 1) || !inside(x, z + 1);
-          b.fill(x, x, z, z, edge ? ring : core, metal ? Block.Metal : Block.Concrete);
+          b.fill(x, x, z, z, edge ? ring : core, metal ? Block.Metal : Block.Concrete, tower);
         }
       }
     });
@@ -289,9 +301,17 @@ export interface CoverObject {
   cells: number[];
 }
 
-/** A generated map and the small cover objects scattered on it. */
+/** A structure that comes down as a whole: a building, a wall or a cover object. */
+export interface Building {
+  /** Its cells as generated. */
+  cells: number[];
+  collapsed: boolean;
+}
+
+/** A generated map, the small cover objects scattered on it, and everything that can collapse. */
 export interface GeneratedMap extends World3 {
   cover: CoverObject[];
+  buildings: Building[];
 }
 
 const COVER_MIN = 6;
@@ -300,12 +320,17 @@ const COVER_SPAWN_DISTANCE = SPAWN_CLEAR_RADIUS + 3;
 const CONTAINER_MAPS: readonly MapId[] = ['warehouse', 'railway', 'highway'];
 const WIDEST_RADIUS = Math.max(...Object.values(VEHICLES).map((v) => v.radius));
 
+/** Whether the widest vehicle can drive from one start to the other. */
+export function startsConnected({ terrain }: World3): boolean {
+  const start = SPAWN_Z * MAP_W + PLAYER_SPAWN_X;
+  return pathExists(terrain, start, SPAWN_Z * MAP_W + COMPUTER_SPAWN_X, WIDEST_RADIUS);
+}
+
 /**
- * Whether the widest vehicle can drive from one start to the other, cell centre to cell
+ * Whether a vehicle of radius `r` can drive from one cell to another, cell centre to cell
  * centre, under the same height rules as canStand() in vehicle.ts.
  */
-function startsConnected({ terrain }: World3): boolean {
-  const r = WIDEST_RADIUS;
+export function pathExists(terrain: Terrain, start: number, goal: number, r: number): boolean {
   const reach = Math.ceil(r);
   // Cells under the hull, as offsets from its own, with the rise each may have.
   const hull: [number, number, number][] = [];
@@ -325,9 +350,8 @@ function startsConnected({ terrain }: World3): boolean {
     });
   };
 
-  const goal = SPAWN_Z * MAP_W + COMPUTER_SPAWN_X;
-  const start = SPAWN_Z * MAP_W + PLAYER_SPAWN_X;
-  const seen = new Set([start]);
+  const seen = new Uint8Array(terrain.height.length);
+  seen[start] = 1;
   const queue = [start];
   for (let head = 0; head < queue.length; head++) {
     const cell = queue[head];
@@ -336,9 +360,11 @@ function startsConnected({ terrain }: World3): boolean {
     const z = Math.floor(cell / MAP_W);
     for (const [nx, nz] of [[x + 1, z], [x - 1, z], [x, z + 1], [x, z - 1]]) {
       const next = nz * MAP_W + nx;
-      if (!inMap(nx, nz) || seen.has(next)) continue;
-      if (terrain.height[next] > terrain.height[cell] + 1 || !fits(nx, nz)) continue;
-      seen.add(next);
+      if (!inMap(nx, nz) || seen[next]) continue;
+      if (terrain.height[next] > terrain.height[cell] + 1) continue;
+      // Whatever stands at the goal is there already.
+      if (next !== goal && !fits(nx, nz)) continue;
+      seen[next] = 1;
       queue.push(next);
     }
   }
@@ -408,8 +434,34 @@ function scatterCover(world: World3, map: MapId, rng: Rng): CoverObject[] {
   return cover;
 }
 
+/** The connected cells of each footprint that still stand after the starts were cleared. */
+function listBuildings({ terrain, ground }: World3, footprint: Uint16Array): Building[] {
+  const buildings: Building[] = [];
+  const seen = new Uint8Array(footprint.length);
+  const part = (cell: number, of: number) => (
+    !seen[cell] && footprint[cell] === of && terrain.height[cell] > ground[cell]
+  );
+  for (let first = 0; first < footprint.length; first++) {
+    if (footprint[first] === 0 || !part(first, footprint[first])) continue;
+    const cells = [first];
+    seen[first] = 1;
+    for (let head = 0; head < cells.length; head++) {
+      const x = cells[head] % MAP_W;
+      const z = Math.floor(cells[head] / MAP_W);
+      for (const [nx, nz] of [[x + 1, z], [x - 1, z], [x, z + 1], [x, z - 1]]) {
+        const next = nz * MAP_W + nx;
+        if (!inMap(nx, nz) || !part(next, footprint[first])) continue;
+        seen[next] = 1;
+        cells.push(next);
+      }
+    }
+    buildings.push({ cells, collapsed: false });
+  }
+  return buildings;
+}
+
 export function generateMap(map: MapId, rng: Rng): GeneratedMap {
-  const { world } = GENERATORS[map](rng);
+  const { world, footprint } = GENERATORS[map](rng);
   const { terrain, ground } = world;
   for (let i = 0; i < terrain.height.length; i++) {
     const x = (i % MAP_W) + 0.5;
@@ -418,7 +470,10 @@ export function generateMap(map: MapId, rng: Rng): GeneratedMap {
     terrain.height[i] = ground[i] = OPEN_GROUND;
     terrain.crater[i] = 0;
   }
-  return Object.assign(world, { cover: scatterCover(world, map, rng) });
+  const buildings = listBuildings(world, footprint);
+  const cover = scatterCover(world, map, rng);
+  for (const { cells } of cover) buildings.push({ cells, collapsed: false });
+  return Object.assign(world, { cover, buildings });
 }
 
 /**

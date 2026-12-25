@@ -1,6 +1,7 @@
 import { Block, GRAVITY, MAP_D, MAP_W, MUZZLE_SPEED } from '../contract';
 import type { ProjectileState, ShellId, Side, Terrain, Vec3, VehicleState } from '../contract';
 import { direction, launchPoint, MAX_STEP, scale, traceBeam } from './ballistics';
+import { blastBuildings, rubbleRng } from './collapse';
 import {
   applyDamage, BASE_DAMAGE, BLAST_RADIUS, BLAST_SHARE, blastVictims, dealDirect, igniteVehicle,
   isStopped, killChance, otherSide, reflectBeam, reflectsBeam,
@@ -10,6 +11,7 @@ import { hitPart } from './hit';
 import type { PartHit } from './hit';
 import { randInt } from './rng';
 import { cellAt, digCrater, heightAt, inMap, isOpenGround, isSolid } from './terrain';
+import type { Building } from './terrain';
 import { refreshVehicle } from './vehicle';
 
 const DEG = Math.PI / 180;
@@ -53,7 +55,10 @@ export class Projectiles {
   private nextId = 1;
   private payloads = new Map<number, Payload>();
 
-  constructor(private readonly arena: Arena) {}
+  /** The seed of the match is for draws that must not use up rolls of its generator. */
+  constructor(
+    private readonly arena: Arena, private readonly buildings: Building[], private readonly seed: number,
+  ) {}
 
   fire(shooter: VehicleState, shell: ShellId): void {
     if (shell === 'beam') this.fireBeam(shooter);
@@ -175,11 +180,15 @@ export class Projectiles {
 
   private dig(pos: Vec3, large: boolean): void {
     const { state, world, emit } = this.arena;
-    const cells = digCrater(world, pos.x, pos.z, large);
-    if (cells.length === 0) return;
+    // Only the large crater takes structures away.
+    const { crater, fallen } = large
+      ? blastBuildings(world, this.buildings, pos, [state.player, state.computer], rubbleRng(this.seed, state.turnNumber))
+      : { crater: digCrater(world, pos.x, pos.z, false), fallen: [] };
+    if (crater.length === 0) return;
     refreshVehicle(state.player, state.terrain);
     refreshVehicle(state.computer, state.terrain);
-    emit({ type: 'terrainChanged', cells });
+    emit({ type: 'terrainChanged', cells: [...crater, ...fallen.flat()] });
+    for (const cells of fallen) emit({ type: 'collapse', cells });
   }
 
   private ignite(v: VehicleState, payload: Payload): void {
