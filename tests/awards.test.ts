@@ -25,6 +25,10 @@ vi.mock('three', async (original) => ({
   },
 }));
 
+/** What the game makes its pictures with; none unless a test sets one. */
+const portraits = vi.hoisted(() => ({ picture: undefined as import('../src/ui/pictures').Picture | undefined }));
+vi.mock('../src/render/portraits', () => ({ createPortraits: () => portraits.picture }));
+
 /** As much of an element as the overlay touches. */
 class Node extends EventTarget {
   children: Node[] = [];
@@ -34,6 +38,8 @@ class Node extends EventTarget {
   hidden = false;
   disabled = false;
   innerHTML = '';
+  alt = '';
+  src = '';
   style = { setProperty: () => {} };
   classList = {
     toggle: (name: string, on: boolean) => {
@@ -80,6 +86,7 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => void store.set(key, value),
   });
+  portraits.picture = undefined;
   resetAwards(); // forgets counts an earlier test could not write
   store.clear();
 });
@@ -441,6 +448,51 @@ describe('in a match', () => {
     }
     watch(() => notice() !== '' && notice() !== first, new Set()); // then the next one, on its own
     expect(one('raf-award-slot').all('raf-earned')).toHaveLength(1);
+  });
+});
+
+describe('the shell picker', () => {
+  it('keeps its close button in its own head, not in the corner of the screen', async () => {
+    await load();
+    const [close] = one('raf-picker').all('raf-back');
+    expect(close.className.split(' ')).not.toContain('raf-corner');
+  });
+
+  const entries = () => one('raf-picker').all('raf-card');
+  const open = () => touch(one('raf-shell'));
+  const shut = () => click(one('raf-picker').all('raf-back')[0]);
+  const settle = () => new Promise((done) => setTimeout(done, 0));
+  const alts = () => entries().map((e) => e.all('raf-picture').map((slot) => slot.children.map((image) => image.alt)));
+  const names = () => entries().map((e) => [[e.all('raf-shell-name')[0].textContent]]);
+
+  it('shows every shell with its picture, named in the language of the moment, asked for once', async () => {
+    const picture = vi.fn(async (kind: string, id: string) => `data:${kind}/${id}`);
+    portraits.picture = picture;
+    await load('vehicle=howitzer&shell=shell&enemy=tiger2');
+    expect(picture).not.toHaveBeenCalled();
+    open();
+    expect(one('raf-picker').hidden).toBe(false);
+    await settle();
+    expect(alts()).toEqual(names());
+    expect(entries()).toHaveLength(Object.keys(SHELLS).length);
+    shut();
+    open();
+    await settle();
+    expect(alts()).toEqual(names());
+    expect(picture.mock.calls).toEqual(Object.keys(SHELLS).map((id) => ['shell', id]));
+
+    const before = names();
+    touch(one('raf-tools').all('raf-tool').at(-1)!); // the language button
+    expect(names()).not.toEqual(before);
+    expect(alts()).toEqual(names());
+  });
+
+  it('is text only without a maker of pictures', async () => {
+    await load('vehicle=howitzer&shell=shell&enemy=tiger2');
+    open();
+    expect(one('raf-picker').hidden).toBe(false);
+    await settle();
+    expect(one('raf-picker').all('raf-picture')).toEqual([]);
   });
 });
 

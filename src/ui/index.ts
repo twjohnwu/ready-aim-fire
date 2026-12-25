@@ -13,7 +13,7 @@ import { fullscreenMode, readDevice, toggleFullscreen } from './fullscreen';
 import { createHud } from './hud';
 import { createHomeHint, createInstaller, isIOS, isIOSSafari } from './install';
 import { createMenus, type PairingHandlers, type VersusMenus } from './menus';
-import type { Picture } from './pictures';
+import { createPictures, type Picture } from './pictures';
 import './ui.css';
 import { lockZoom } from './zoom';
 
@@ -54,7 +54,8 @@ export type OverlayHandlers = UiHandlers & { audio: AudioHandlers; pairing?: Pai
 export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayUi => {
   localized(() => (document.documentElement.lang = getLang()));
   const wrap = el('div', 'raf', '', root);
-  const hud = createHud(wrap, handlers);
+  const addPicture = createPictures(handlers.picture); // one for both, so that each picture is made once
+  const hud = createHud(wrap, handlers, addPicture);
   const device = readDevice();
   const installer = createInstaller(
     { iOS: isIOS(device.userAgent, device.touchPoints), standalone: device.standalone },
@@ -67,7 +68,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     () => handlers.onRestart(),
     installer,
     handlers.pairing,
-    handlers.picture,
+    addPicture,
   );
   const banners = createBannerSlot(wrap);
   const toasts = el('div', 'raf-toasts', '', wrap);

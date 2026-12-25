@@ -53,12 +53,21 @@
   cursor: default;
 }
 
-.raf-primary {
+.raf-primary,
+.raf-to-versus {
   min-width: 200px;
   min-height: 60px;
   font-size: 22px;
+}
+
+.raf-primary {
   background: #4c8a34;
   box-shadow: inset 4px 4px 0 #7fbf5f, inset -4px -4px 0 #2d5a1e;
+}
+
+.raf-to-versus {
+  background: #1f3a6e;
+  box-shadow: inset 4px 4px 0 #4a6cab, inset -4px -4px 0 #10203f;
 }
 
 /* ---------- menus ---------- */
@@ -94,6 +103,28 @@
   font-size: clamp(30px, 7vw, 56px);
   color: #ffd84a;
   text-shadow: 4px 4px 0 #000;
+}
+
+/* the column stays centred and the links go to the bottom */
+.raf-title > h1,
+.raf-links {
+  margin-top: auto;
+}
+
+.raf-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px 24px;
+}
+
+/* Awards and Back: in the top left corner, level with the sound, fullscreen and language buttons on the right.
+   Above what scrolls under it, which may be see-through and so painted over what comes before it. */
+.raf-corner {
+  position: fixed;
+  z-index: 1;
+  top: calc(var(--safe-t) + 6px);
+  left: calc(var(--safe-l) + 8px);
 }
 
 .raf-record {
@@ -177,7 +208,7 @@
 }
 
 .raf-pairing:not(:has(> .raf-camera)) .raf-menu-head {
-  padding-right: 0;
+  padding: 0; /* below the tools, or beside a code */
 }
 
 /* The code takes the left side at full height; only the text beside it scrolls, below the tools. The code is
@@ -198,6 +229,7 @@
 .raf-pairing:has(> .raf-qr) .raf-menu-head {
   grid-area: 1 / 2;
   margin: 54px 0 8px;
+  justify-content: flex-start; /* Back is in this row here, not in the corner */
 }
 
 .raf-qr {
@@ -314,7 +346,14 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 4px 8px;
+}
+
+/* the word over the row, on a line of its own */
+.raf-modes > span {
+  flex-basis: 100%;
+  font-size: 0.7rem;
+  opacity: 0.6;
 }
 
 .raf-modes .raf-btn {
@@ -354,9 +393,14 @@
   margin-bottom: 10px;
 }
 
-/* room for the sound, fullscreen and language buttons */
+/* The heading in the middle of the screen: as much room on the left as the sound, fullscreen and language
+   buttons need on the right, and it wraps where that is too little. As high as Back, so that what follows
+   starts below the corners. */
 .raf-screen .raf-menu-head {
-  padding-right: 188px;
+  justify-content: center;
+  min-height: 48px;
+  padding: 0 188px;
+  text-align: center;
 }
 
 .raf-cards {
@@ -831,7 +875,11 @@
 /* short screens (phones in landscape): a smaller, see-through pad covers less of the view */
 @media (max-height: 419px) {
   .raf-title {
-    gap: 10px;
+    gap: 6px;
+  }
+
+  .raf-title > h1 {
+    font-size: min(7vw, 40px);
   }
 
   .raf-pad {
@@ -1141,7 +1189,7 @@
 }
 
 .raf-version {
-  margin: 0.6rem 0 0;
+  margin-bottom: -4px; /* close to the Start button, which it stands over */
   font-size: 0.7rem;
   opacity: 0.6;
 }
@@ -1369,6 +1417,13 @@
   align-self: start;
 }
 
+/* small and narrow: the title starts below the buttons in both top corners */
+@media (max-height: 419px) and (max-width: 600px) {
+  .raf-title:not(.raf-versus) > h1 {
+    padding-top: 48px;
+  }
+}
+
 @media (max-height: 419px) {
   .raf-picture-vehicle {
     height: 88px;
@@ -1427,10 +1482,8 @@
   text-align: right;
 }
 
-/* Link to the source, under the version line on the title screen. */
+/* The source, the licence and the notices, in one line at the foot of the title screen. */
 .raf-source {
-  display: block;
-  margin-top: 4px;
   font-size: 11px;
   color: #8f97ad;
   text-decoration: underline;

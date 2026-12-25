@@ -11,7 +11,7 @@ import { DIFFICULTIES, getDifficulty, setDifficulty } from './difficulty';
 import { button, el } from './dom';
 import type { Installer } from './install';
 import { createPairing, type Pairing } from './pairing';
-import { createPictures, type Picture } from './pictures';
+import { createPictures, type AddPicture } from './pictures';
 import { addResult, loadRecord, type MatchRecord } from './record';
 
 /** What the title screen reports about two players looking for each other. */
@@ -74,9 +74,8 @@ export function createMenus(
   onRestart: () => void,
   installer: Installer,
   pairing?: PairingHandlers,
-  picture?: Picture,
+  addPicture: AddPicture = createPictures(),
 ): Menus {
-  const addPicture = createPictures(picture);
   const screen = el('div', 'raf-screen', '', parent);
   screen.hidden = true;
 
@@ -132,10 +131,12 @@ export function createMenus(
   /** The English name as a second line, unless the name shown is already it. */
   const secondName = (name: string, english: string) => (name === english ? '' : english);
 
-  function header(root: HTMLElement, title: MessageKey, back: () => void): void {
+  function header(root: HTMLElement, title: MessageKey, back: () => void): HTMLButtonElement {
     const bar = el('div', 'raf-menu-head', '', root);
-    button('raf-back', t('menu.back'), bar).addEventListener('click', back);
+    const node = button('raf-back raf-tool raf-corner', t('menu.back'), bar); // top left corner
+    node.addEventListener('click', back);
     el('h2', '', t(title), bar);
+    return node;
   }
 
   const single: PickHandlers = { onPick: onStart, onBack: () => showTitle() };
@@ -152,6 +153,7 @@ export function createMenus(
     const root = open('raf-title');
     el('h1', '', t('title.sub'), root);
     noticeLine(notice, root);
+    el('p', 'raf-version', versionLine(), root);
     button('raf-primary', t('menu.start'), root).addEventListener('click', () => showVehicles(single));
     renderModes(root);
     const records = el('div', 'raf-record', '', root);
@@ -163,14 +165,14 @@ export function createMenus(
       const { wins, losses } = loadRecord('pvp');
       if (wins + losses > 0) el('p', 'raf-record', t('pvp.record', { wins, losses }), root);
     }
-    button('raf-to-awards', t('menu.awards'), root).addEventListener('click', showAwards);
+    button('raf-to-awards raf-tool raf-corner', t('menu.awards'), root).addEventListener('click', showAwards); // top left corner
     if (installer.mode() !== 'none') {
       button('raf-install', t('menu.install'), root).addEventListener('click', installer.install);
     }
-    el('p', 'raf-version', versionLine(), root);
-    outLink('menu.source', sourceUrl(__REPOSITORY_URL__, __BUILD_COMMIT__), root);
-    outLink('menu.licence', './LICENSE.txt', root);
-    outLink('menu.notices', './THIRD-PARTY-NOTICES.txt', root);
+    const links = el('div', 'raf-links', '', root);
+    outLink('menu.source', sourceUrl(__REPOSITORY_URL__, __BUILD_COMMIT__), links);
+    outLink('menu.licence', './LICENSE.txt', links);
+    outLink('menu.notices', './THIRD-PARTY-NOTICES.txt', links);
   }
 
   /** One button for each mode, the chosen one highlighted. */
@@ -293,8 +295,10 @@ export function createMenus(
     });
     show(() => {
       const root = open('raf-title raf-versus raf-pairing');
-      header(root, role === 'host' ? 'pvp.host' : 'pvp.join', () => showVersus());
+      const back = header(root, role === 'host' ? 'pvp.host' : 'pvp.join', () => showVersus());
       next.render(root);
+      // A code takes the top left corner: Back then stays at the head of the text beside it, which does not scroll.
+      if ([...root.children].some((node) => node.className === 'raf-qr')) back.className = 'raf-btn raf-back';
     });
     search = next;
     pairing?.onSearch?.(true);

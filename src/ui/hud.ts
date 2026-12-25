@@ -5,6 +5,7 @@ import { SHELLS, VEHICLES } from '../sim/data';
 import { createAimControls, FINE_STEP, type Turn } from './aim';
 import { button, el, localized, onChange, shownOf, tap, textOf, translated } from './dom';
 import { createGauges } from './gauges';
+import { createPictures, type AddPicture } from './pictures';
 import { createStick } from './stick';
 
 export interface Hud {
@@ -36,7 +37,11 @@ const TURN_KEYS: Record<string, [number, number]> = {
 /** The sudden-death countdown shows for this many last turns. */
 const COUNTDOWN_FROM = 10;
 
-export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
+export function createHud(
+  parent: HTMLElement,
+  handlers: UiHandlers,
+  addPicture: AddPicture = createPictures(),
+): Hud {
   const root = el('div', 'raf-hud', '', parent);
   root.hidden = true;
 
@@ -190,9 +195,11 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
     const second = el('small', '', '', node);
     const desc = el('span', '', '', node);
     const wait = el('span', 'raf-cooling', '', node); // so no swap is spent on it unawares
+    let rename: ((name: string) => void) | null = null;
     localized(() => {
       const name = t(`shell.${s.id}.name`);
       main.textContent = name;
+      rename?.(name);
       second.textContent = name === s.nameEn ? '' : s.nameEn;
       desc.textContent = t(`shell.${s.id}.desc`);
     });
@@ -200,7 +207,9 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
       picker.hidden = true;
       if (live && canChangeShell()) handlers.onChangeShell(s.id);
     });
-    return { id: s.id, node, setWait: textOf(wait), showWait: shownOf(wait) };
+    // Not before the picker is first opened: making a picture takes the graphics a moment.
+    const showPicture = () => void (rename ??= addPicture(node, 'shell', s.id, t(`shell.${s.id}.name`)));
+    return { id: s.id, node, showPicture, setWait: textOf(wait), showWait: shownOf(wait) };
   });
   closeButton.addEventListener('click', () => (picker.hidden = true));
 
@@ -223,6 +232,7 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
     tap(shellButton, () => {
       if (!active() || !canChangeShell()) return;
       releaseAll();
+      for (const o of options) o.showPicture();
       picker.hidden = false;
     }),
     tap(endMove, () => {

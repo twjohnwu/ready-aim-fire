@@ -579,7 +579,8 @@ describe('what a failed connection says', () => {
       expect(details).toContain(`This phone: ${here}`);
       expect(details).toContain(`Other phone: ${there}`);
       expect(details).toContain(`ICE: failed; connection: failed; camera allowed: ${allowed}`);
-      expect(screen.text).not.toMatch(/\d+\.\d+\.\d+|[0-9a-f]+:[0-9a-f:]+:|\.local/i);
+      // the build's own version number is three numbers too, and no address
+      expect(screen.text.replaceAll(__BUILD_VERSION__, '')).not.toMatch(/\d+\.\d+\.\d+|[0-9a-f]+:[0-9a-f:]+:|\.local/i);
       for (const step of STEPS) expect(screen.has(step), step).toBe(true);
     }
     await host.click('pair.again');

@@ -4,7 +4,7 @@ import { createPortraits, type PortraitRenderer } from '../src/render/portraits'
 import { isAmmo } from '../src/render/voxmodels/ammo';
 import { SHELLS, VEHICLES } from '../src/sim/data';
 import { createMenus } from '../src/ui/menus';
-import type { Picture } from '../src/ui/pictures';
+import { createPictures, type Picture } from '../src/ui/pictures';
 
 const vehicles = Object.values(VEHICLES).filter((v) => v.selectable).map((v) => v.id);
 const shells = Object.values(SHELLS).map((s) => s.id);
@@ -53,7 +53,7 @@ afterEach(() => void vi.unstubAllGlobals());
 function menus(picture?: Picture) {
   const root = new Node();
   const installer = { mode: () => 'none', install: () => {} } as never;
-  const made = createMenus(root as unknown as HTMLElement, () => {}, () => {}, installer, undefined, picture);
+  const made = createMenus(root as unknown as HTMLElement, () => {}, () => {}, installer, undefined, createPictures(picture));
   made.showTitle();
   click(root.all(has('raf-primary'))[0]);
   const cards = () => root.all(has('raf-card'));
