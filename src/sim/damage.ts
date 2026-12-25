@@ -14,6 +14,8 @@ export interface Arena {
   world: World3;
   rng: Rng;
   emit(event: SimEvent): void;
+  /** Set while damage lands on several vehicles at once: nobody has won until all of it is applied. */
+  batch?: boolean;
 }
 
 export const BASE_DAMAGE: Record<ShellId, number> = {
@@ -24,7 +26,7 @@ export const BLAST_RADIUS: Record<ShellId, number> = {
 };
 export const BLAST_SHARE = 0.5;
 const REFLECT_DAMAGE = 2000;
-const SHIELD_COOLDOWN = 2; // turns of the opponent, after the one of the reflection
+export const SHIELD_COOLDOWN = 2; // turns of the opponent, after the one of the reflection
 const DODGE_COST = 10;
 export const CRIT = 1.5;
 export const BURN_TURNS = 4;
@@ -64,7 +66,25 @@ function defeat(arena: Arena, v: VehicleState): void {
     emit({ type: 'transform', side: v.side, to: bike.id });
     return;
   }
-  endMatch(arena, otherSide(v.side));
+  if (!arena.batch) decideWinner(arena);
+}
+
+/** A side at 0 HP has lost. When both are, the side whose turn it is wins. */
+function decideWinner(arena: Arena): void {
+  const { state } = arena;
+  if (state.phase === 'over') return;
+  const active = state.turn;
+  const other = otherSide(active);
+  if (state[other].hp === 0) endMatch(arena, active);
+  else if (state[active].hp === 0) endMatch(arena, other);
+}
+
+/** Damage of one step, such as a blast or a burn tick: all of it is applied, then the winner is decided. */
+export function damageBatch(arena: Arena, deal: () => void): void {
+  arena.batch = true;
+  deal();
+  arena.batch = false;
+  decideWinner(arena);
 }
 
 export function endMatch(arena: Arena, winner: Side): void {

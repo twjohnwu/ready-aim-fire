@@ -3,7 +3,7 @@ import type { ProjectileState, ShellId, Side, Terrain, Vec3, VehicleState } from
 import { direction, launchPoint, MAX_STEP, scale, traceBeam } from './ballistics';
 import { blastBuildings, rubbleRng } from './collapse';
 import {
-  applyDamage, BASE_DAMAGE, BLAST_RADIUS, BLAST_SHARE, blastVictims, dealDirect, igniteVehicle,
+  applyDamage, BASE_DAMAGE, BLAST_RADIUS, BLAST_SHARE, blastVictims, damageBatch, dealDirect, igniteVehicle,
   isStopped, killChance, otherSide, reflectBeam, reflectsBeam,
 } from './damage';
 import type { Arena } from './damage';
@@ -18,6 +18,7 @@ import { refreshVehicle } from './vehicle';
 const DEG = Math.PI / 180;
 const PELLET_YAW_SPREAD = 3 * DEG;
 const PELLET_PITCH_SPREAD = 2 * DEG;
+const PELLETS_MAX = 6;
 
 export const BOMB_FUSE = 6;
 const BOMB_TICK = 1 / 60;
@@ -29,6 +30,8 @@ const ROLL_FRICTION = 3; // blocks / s^2
 const BOMB_RADIUS = 0.3;
 
 const FIREBALLS = 4;
+/** In the air at once: every pellet of a throw can break up into fireballs. */
+export const SHOTS_MAX = PELLETS_MAX * FIREBALLS;
 const FIREBALL_SCATTER = 6;
 const FIREBALL_TIME = 0.9;
 const FIREBALL_REACH = 1.5;
@@ -119,7 +122,7 @@ export class Projectiles {
     const { state, rng, emit } = this.arena;
     const from = launchPoint(shooter, state[otherSide(shooter.side)], state.terrain);
     const split = shooter.id === 'mangonel' && shell !== 'bomb1910';
-    const count = split ? randInt(rng, 4, 6) : 1;
+    const count = split ? randInt(rng, 4, PELLETS_MAX) : 1;
     const ignited = new Set<Side>();
     const chance = killChance(shooter.id, shell);
     const bomb = shell === 'bomb1910';
@@ -179,8 +182,10 @@ export class Projectiles {
     const payload = this.remove(p);
     if (isStopped(this.arena, target, p.shell)) return;
     this.arena.emit({ type: 'impact', pos: p.pos, shell: p.shell, on: 'vehicle', radius: BLAST_RADIUS[p.shell] });
-    dealDirect(this.arena, target, part, { shell: p.shell, damage: payload.damage, proc: p.proc, pos: p.pos });
-    this.blast(p, payload.damage, target);
+    damageBatch(this.arena, () => {
+      dealDirect(this.arena, target, part, { shell: p.shell, damage: payload.damage, proc: p.proc, pos: p.pos });
+      this.blast(p, payload.damage, target);
+    });
     if (p.shell === 'molotov') {
       this.ignite(target, payload);
       this.shatter(p, before, payload);
@@ -194,7 +199,9 @@ export class Projectiles {
     const victims = blastVictims(state, p.owner, before, BLAST_RADIUS[p.shell], null);
     const digs = p.shell === 'shell' || p.shell === 'boulder';
     if (digs && isOpenGround(world, p.pos.x, p.pos.z)) this.dig(p.pos, false);
-    for (const v of victims) applyDamage(this.arena, v, payload.damage * BLAST_SHARE, 'blast');
+    damageBatch(this.arena, () => {
+      for (const v of victims) applyDamage(this.arena, v, payload.damage * BLAST_SHARE, 'blast');
+    });
     if (p.shell === 'molotov') this.shatter(p, before, payload);
   }
 
@@ -281,7 +288,9 @@ export class Projectiles {
     emit({ type: 'impact', pos: p.pos, shell: p.shell, on: 'ground', radius });
     const victims = blastVictims(state, p.owner, p.pos, radius, null);
     if (p.pos.y - heightAt(state.terrain, p.pos.x, p.pos.z) <= radius) this.dig(p.pos, true);
-    for (const v of victims) applyDamage(this.arena, v, BASE_DAMAGE.bomb1910 * BLAST_SHARE, 'blast');
+    damageBatch(this.arena, () => {
+      for (const v of victims) applyDamage(this.arena, v, BASE_DAMAGE.bomb1910 * BLAST_SHARE, 'blast');
+    });
   }
 }
 

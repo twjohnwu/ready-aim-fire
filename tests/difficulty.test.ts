@@ -32,6 +32,8 @@ describe('the easy computer', () => {
    * (commit f4e87d0), in matches in which the computer never held a cooling beam.
    * Seeds 1, 2, 11, 14, 19, 20, 28 and 29 were recorded again for the owner's instant-kill change of
    * 2026-12-25 (Mangonel rooster 10%, Trebuchet boulder 20%); with the old chances all of them matched.
+   * Seed 31 was recorded again when both sides began to take all damage of one step: the player's burn tick
+   * now follows the lethal one of the computer.
    */
   const BEFORE: readonly [number, number, string][] = [
   [1, 255, '7b7a1128'], [2, 9, '13446d0c'], [3, 267, '87193c99'], [4, 290, '3eb4581b'],
@@ -41,7 +43,7 @@ describe('the easy computer', () => {
   [18, 49, 'eb4aed6c'], [19, 177, '21dbde82'], [20, 264, '510f4991'], [21, 248, 'd668c501'],
   [22, 317, '6576b8a7'], [23, 318, '1cf8004b'], [24, 34, '13b1cf80'], [25, 291, '509d8ef5'],
   [26, 363, '2780455c'], [27, 171, '2a575a94'], [28, 43, '934103cd'], [29, 21, '981e492c'],
-  [30, 335, 'f03a7971'], [31, 296, '493b3449'],
+  [30, 335, 'f03a7971'], [31, 297, '8564b5f2'],
   ];
 
   it('plays the same matches as before there were modes', () => {

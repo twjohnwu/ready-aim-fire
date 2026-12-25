@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { MAP_W, PITCH_MAX } from '../src/contract';
-import type { ShellId, SimEvent, VehicleId } from '../src/contract';
+import { Block, MAP_W, PITCH_MAX } from '../src/contract';
+import type { ShellId, Side, SimEvent, VehicleId } from '../src/contract';
 import { launchPoint } from '../src/sim/ballistics';
+import { exactAim } from '../src/sim/computer';
 import { applyDamage, dealDirect, igniteVehicle, isStopped, killChance } from '../src/sim/damage';
 import type { Arena } from '../src/sim/damage';
 import type { PartHit } from '../src/sim/hit';
 import { hitPart } from '../src/sim/hit';
 import { Projectiles } from '../src/sim/projectile';
 import { mulberry32 } from '../src/sim/rng';
-import { SHELLS, VEHICLES } from '../src/sim';
+import { refreshVehicle } from '../src/sim/vehicle';
+import { createDuel, SHELLS, VEHICLES } from '../src/sim';
 import { aimAt, IDLE, NEVER, ofType, rig, runUntil, shoot } from './helpers';
 
 function arenaFor(target: VehicleId, ...rolls: number[]) {
@@ -499,6 +501,81 @@ describe('Molotov and burn', () => {
     expect(ticks).toEqual([['computer', amount], ['player', amount], ['computer', amount], ['player', amount]]);
     expect(out).toEqual([0]);
     expect(computer.burnStacks).toBe(0);
+  });
+});
+
+describe('both sides lost at once', () => {
+  const still = { player: IDLE, computer: IDLE };
+
+  /** A match between two humans on flat open ground, so that both sides are fired by hand. */
+  function duel(shell: ShellId = 'shell', computerVehicle: VehicleId = 'tiger2') {
+    const match = createDuel({
+      playerVehicle: 'tiger2', computerVehicle, playerShell: shell, seed: 7, map: 'forest',
+      pvp: { computerShell: shell },
+    });
+    const { terrain, player, computer } = match.state;
+    terrain.height.fill(3);
+    terrain.kind.fill(Block.Grass);
+    refreshVehicle(player, terrain);
+    refreshVehicle(computer, terrain);
+    return match;
+  }
+
+  function fire(match: ReturnType<typeof duel>, yaw: number, pitch: number): SimEvent[] {
+    const side = match.state.turn;
+    match.endMove(side);
+    match.setAim(side, yaw, pitch);
+    expect(match.fire(side)).toBe(true);
+    const events: SimEvent[] = [];
+    for (let i = 0; i < 600 && match.state.turn === side && match.state.phase !== 'over'; i++) {
+      events.push(...match.step(1 / 60, still));
+    }
+    return events;
+  }
+
+  /** A shot away from the enemy. */
+  const miss = (match: ReturnType<typeof duel>) =>
+    fire(match, match.state.turn === 'player' ? -Math.PI / 2 : Math.PI / 2, 0.1);
+
+  it.each<[ShellId, Side]>([
+    ['shell', 'player'], ['shell', 'computer'], ['bomb1910', 'player'], ['bomb1910', 'computer'],
+  ])('a %s blast that is lethal to both: the shooter wins (%s)', (shell, shooter) => {
+    const match = duel(shell);
+    const { player, computer, terrain } = match.state;
+    if (shooter === 'computer') miss(match);
+    computer.x = player.x + 4;
+    player.hp = computer.hp = 100;
+    const me = match.state[shooter];
+    const foe = shooter === 'player' ? computer : player;
+    const aim = exactAim(me, foe, shell, terrain);
+    const events = fire(match, aim.yaw, aim.pitch);
+    expect(ofType(events, 'damage').map((d) => [d.side, d.hpAfter]).sort()).toEqual([['computer', 0], ['player', 0]]);
+    expect([player.hp, computer.hp]).toEqual([0, 0]);
+    expect(match.state).toMatchObject({ phase: 'over', winner: shooter });
+    expect(events.at(-1)).toEqual({ type: 'over', winner: shooter });
+  });
+
+  it.each<Side>(['player', 'computer'])('burn that is lethal to both: the side whose turn starts wins (%s)', (starting) => {
+    const match = duel();
+    const { player, computer } = match.state;
+    if (starting === 'player') miss(match);
+    for (const v of [player, computer]) Object.assign(v, { hp: 100, burnStacks: 1, burnTurnsLeft: 4 });
+    const events = miss(match);
+    expect(ofType(events, 'damage').map((d) => [d.side, d.hpAfter]).sort()).toEqual([['computer', 0], ['player', 0]]);
+    expect([player.hp, computer.hp]).toEqual([0, 0]);
+    expect(match.state).toMatchObject({ phase: 'over', turn: starting, winner: starting });
+    expect(events.at(-1)).toEqual({ type: 'over', winner: starting });
+  });
+
+  it('a Runner that splits is not lost, so its side wins when the other burns out', () => {
+    const match = duel('shell', 'runner');
+    const { player, computer } = match.state;
+    miss(match);
+    miss(match);
+    for (const v of [player, computer]) Object.assign(v, { hp: 100, burnStacks: 1, burnTurnsLeft: 4 });
+    miss(match);
+    expect(computer).toMatchObject({ id: 'runnerBike', hp: VEHICLES.runnerBike.maxHp });
+    expect(match.state).toMatchObject({ turn: 'computer', phase: 'over', winner: 'computer' });
   });
 });
 

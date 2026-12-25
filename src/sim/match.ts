@@ -5,7 +5,7 @@ import type {
 import { direction, flightAt, launchPoint, scale, traceBeam, traceShot } from './ballistics';
 import { computerAim, drawShell, drawShellButBeam, drawVehicle, evadeDirection } from './computer';
 import type { Aim } from './computer';
-import { endMatch, otherSide, reflectsBeam, tickBurn } from './damage';
+import { damageBatch, endMatch, otherSide, reflectsBeam, tickBurn } from './damage';
 import type { Arena } from './damage';
 import { BOMB_FUSE, predictBomb, Projectiles } from './projectile';
 import type { Rng, SeededRng } from './rng';
@@ -18,12 +18,12 @@ import * as trig from './trig';
 import { createVehicle, drive } from './vehicle';
 
 const TICK = 1 / 60;
-const SHELL_CHANGES = 5;
-const BEAM_COOLDOWN = 1; // own turns, after the one of the shot
+export const SHELL_CHANGES = 5;
+export const BEAM_COOLDOWN = 1; // own turns, after the one of the shot
 const BREAKDOWN_CHANCE = 0.1;
 const COMPUTER_AIM_TIME = 1.5;
 const COMPUTER_TURN_TIME = 1.2; // the barrel is on target a moment before the shot
-const SETTLE_TIME = 1; // pause after the last impact, so the explosion is seen before the next turn
+export const SETTLE_TIME = 1; // pause after the last impact, so the explosion is seen before the next turn
 const PREVIEW_POINTS = 32;
 const HP_TIE = 1e-6; // pellet damage is a fraction, so equal HP may differ by rounding
 
@@ -132,8 +132,10 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     beamFired = false;
     beamReflected = false;
     setPhase('move');
-    tickBurn(arena, state.computer);
-    tickBurn(arena, state.player);
+    damageBatch(arena, () => {
+      tickBurn(arena, state.computer);
+      tickBurn(arena, state.player);
+    });
     if (isOver()) return;
 
     const v = state[side];
