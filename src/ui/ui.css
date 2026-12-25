@@ -164,17 +164,26 @@
   text-align: left;
 }
 
-/* The code takes the left side at full height; the rest scrolls beside it, below the tools. */
+/* Ends the scrolling below the tools, so that no text runs under them. The camera needs the height, and
+   has nothing to read beside them. */
+.raf-pairing:not(:has(> .raf-camera)) {
+  border-top: calc(var(--safe-t) + 58px) solid transparent;
+  padding-top: 4px;
+}
+
+.raf-pairing:not(:has(> .raf-camera)) .raf-menu-head {
+  padding-right: 0;
+}
+
+/* The code takes the left side at full height; the rest scrolls beside it. */
 .raf-pairing:has(> .raf-qr) {
   --qr: min(100dvh - var(--safe-t) - var(--safe-b) - 16px, 50vw - var(--safe-l), 640px);
   justify-content: flex-start;
-  padding-top: calc(var(--safe-t) + 62px);
   padding-left: calc(var(--safe-l) + var(--qr) + 20px);
 }
 
 .raf-pairing:has(> .raf-qr) .raf-menu-head {
   margin-bottom: 0;
-  padding-right: 0;
 }
 
 .raf-qr {

@@ -55,7 +55,7 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
   let release: (() => void) | null = null;
   /** Whether the camera was allowed when the own code was made. */
   let allowed = false;
-  /** How the try to connect stood when it failed. As a guest the reply is still on the screen then. */
+  /** How the try to connect stood when it failed. The guest's reply stays on the screen all the same. */
   let report: Report | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let madeAt = 0;
@@ -91,8 +91,11 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     byHand = false;
   }
 
+  /** The two did not find each other, as opposed to a wrong code or browser. */
+  const unreached = (key: MessageKey | null) => key === 'pair.fail.connect' || key === 'pair.fail.replyStale';
+
   function fail(key: MessageKey): void {
-    const last = key === 'pair.fail.connect' && dial ? dial.report() : null;
+    const last = unreached(key) ? report ?? dial?.report() ?? null : null;
     reset('failed');
     report = last;
     tell(key);
@@ -129,9 +132,7 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
         onFail() {
           if (mine !== turn) return;
           if (host) return fail('pair.fail.connect');
-          report = next.report(); // the host may have yet to scan the reply
-          message = null;
-          draw();
+          report = next.report(); // told when the reply expires: the host may have yet to scan it
         },
       });
       dial = next;
@@ -222,7 +223,7 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     } catch {
       byHand = true;
     }
-    if (mine !== turn || report) return; // too late to hand it over
+    if (mine !== turn) return;
     message = byHand ? 'pair.copyByHand' : 'pair.copied';
     draw();
   }
@@ -288,24 +289,14 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
   function details({ here, there, ice, connection }: Report, root: Element): void {
     const block = el('div', 'raf-details', '', root);
     el('p', '', t('pair.detail.title'), block);
-    el('p', '', t('pair.detail.here', { addresses: reachText(here) }), block);
-    el('p', '', t('pair.detail.there', { addresses: there ? reachText(there) : t('pair.detail.noCode') }), block);
+    for (const [key, reach] of [['pair.detail.here', here], ['pair.detail.there', there]] as const) {
+      el('p', '', t(key, { addresses: reach ? reachText(reach) : t('pair.detail.noCode') }), block);
+      if (reach) el('p', '', t('pair.detail.vpn', { count: reach.vpn }), block);
+    }
     el('p', '', t('pair.detail.state', { ice, connection, camera: yesNo(allowed) }), block);
   }
 
-  /** The guest's own try is over, but the connection stays open: a host that scans the reply now may still get through. */
-  function renderLate(root: Element, last: Report): void {
-    qrPicture(text, root);
-    el('p', 'raf-notice', t('pair.late'), root).setAttribute('role', 'alert');
-    const row = el('div', 'raf-pair-row', '', root);
-    act('pair.newReply', row, () => void connect(), 'raf-new-reply');
-    act('pair.again', row, again, 'raf-again');
-    steps(root);
-    details(last, root);
-  }
-
   function renderCode(root: Element): void {
-    if (report) return renderLate(root, report);
     qrPicture(text, root);
     el('p', '', t(host ? 'pair.showInvitation' : 'pair.showReply', { minutes: OFFER_LIFE }), root);
     if (host) privacyLine(root);
@@ -317,7 +308,7 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     if (host) {
       act('pair.scanReply', row, scan, 'raf-scan');
       pasteRow(root, 'pair.pasteReply', 'pair.useReply');
-    }
+    } else act('pair.newReply', row, () => void connect(), 'raf-new-reply');
   }
 
   function again(): void {
@@ -353,7 +344,7 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
       pasteRow(root, 'pair.pasteInvitation', 'pair.useInvitation');
     } else if (step === 'failed') {
       messageLine(root);
-      if (message === 'pair.fail.connect') steps(root);
+      if (unreached(message)) steps(root);
       act('pair.again', root, again, 'raf-again');
       if (report) details(report, root);
     } else {

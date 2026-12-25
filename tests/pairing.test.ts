@@ -4,7 +4,7 @@ import type { Link, Role } from '../src/net/link';
 import { encodeSignal, decodeSignal, type Signal } from '../src/net/signal';
 import { createPairing, JOIN_LIMIT, OFFER_LIFE, type Pairing } from '../src/ui/pairing';
 import { ASK_LIMIT } from '../src/ui/scanner';
-import { FakeNet } from './fakertc';
+import { FakeNet, HOME } from './fakertc';
 
 /** The reader for browsers without their own; here it only tells that it was loaded. */
 const decoder = vi.hoisted(() => ({ loaded: 0, fails: false }));
@@ -326,11 +326,9 @@ describe('what goes wrong', () => {
     const reply = await guest.code('pair.shareReply');
     await host.paste(reply, 'pair.useReply');
     expect(host.has('pair.fail.connect')).toBe(true);
-    expect(guest.has('pair.late')).toBe(true);
+    expect(guest.has('pair.showReply')).toBe(true);
     expect(guest.qr).toBe(true);
-    expect(guest.has('pair.showReply')).toBe(false);
     await guest.click('pair.newReply');
-    expect(guest.has('pair.late')).toBe(false);
     expect(await guest.code('pair.shareReply')).not.toBe(reply);
     await host.click('pair.again');
     const second = await host.code('pair.shareLink');
@@ -546,6 +544,7 @@ describe('what a failed connection says', () => {
 
   it('the kinds of addresses on both sides, the states and the camera, but no address', async () => {
     net.reachable = false;
+    net.candidates = [...HOME, HOME[0].replace('192.168.1.23', '100.101.102.103')];
     const host = await open('host');
     const link = await host.code('pair.shareLink');
     net.candidates = HIDDEN;
@@ -553,8 +552,9 @@ describe('what a failed connection says', () => {
     const guest = await open('guest', link.split('#join=')[1]);
     await guest.join();
     await host.paste(await guest.code('pair.shareReply'), 'pair.useReply');
-    const all = 'local addresses 2 real, 0 hidden; public address: yes; IPv4: yes; IPv6: yes';
-    const few = 'local addresses 0 real, 1 hidden; public address: no; IPv4: no; IPv6: no';
+    await pass(OFFER_LIFE * 60_000);
+    const all = 'local addresses 3 real, 0 hidden; public address: yes; IPv4: yes; IPv6: yes\nVPN-range addresses: 1';
+    const few = 'local addresses 0 real, 1 hidden; public address: no; IPv4: no; IPv6: no\nVPN-range addresses: 0';
     for (const [screen, here, there, allowed] of [[host, all, few, 'yes'], [guest, few, all, 'no']] as const) {
       const details = screen.root.all((n) => n.className === 'raf-details')[0].textContent;
       expect(details).toContain(`This phone: ${here}`);
@@ -567,17 +567,51 @@ describe('what a failed connection says', () => {
     expect(host.root.all((n) => n.className === 'raf-details')).toEqual([]);
   });
 
-  it('that a reply is stale once the guest has given up by itself, with the ways on', async () => {
-    const guest = await open('guest', (await (await open('host')).code('pair.shareLink')).split('#join=')[1]);
+  /** A guest that shows its reply, and whose own try has failed after 20 s. */
+  async function waiting(): Promise<[Screen, Screen]> {
+    const host = await open('host');
+    const guest = await open('guest', (await host.code('pair.shareLink')).split('#join=')[1]);
     await guest.join();
+    const before = guest.text;
+    await pass(20_000);
     net.peers.at(-1)!.change('failed');
     guest.draw();
-    expect(guest.has('pair.late')).toBe(true);
-    expect(guest.has('pair.showReply')).toBe(false);
-    expect(guest.find('pair.shareReply')).toBeUndefined();
-    expect(guest.find('pair.newReply')).toBeDefined();
+    expect(guest.text).toBe(before);
+    return [host, guest];
+  }
+
+  it('nothing yet when the guest has given up by itself: the reply stays, with a way to a new one', async () => {
+    const [, guest] = await waiting();
+    expect(guest.qr).toBe(true);
+    expect(guest.has('pair.showReply')).toBe(true);
+    for (const key of ['pair.shareReply', 'pair.newReply'] as const) expect(guest.find(key), key).toBeDefined();
+    const reply = await guest.code('pair.shareReply');
+    expect(guest.has('pair.copied')).toBe(true);
+    await guest.click('pair.newReply');
+    expect(await guest.code('pair.shareReply')).not.toBe(reply);
+  });
+
+  it('nothing at all when the host still comes after that', async () => {
+    const [host, guest] = await waiting();
+    const reply = await guest.code('pair.shareReply');
+    await pass(180_000);
+    await host.paste(reply, 'pair.useReply');
+    await pass(OFFER_LIFE * 60_000);
+    expect([host, guest].map((s) => s.links.length)).toEqual([1, 1]);
+    expect(guest.has('pair.fail.replyStale')).toBe(false);
+  });
+
+  it('when the reply expires, how the guest\'s try had failed and what to do', async () => {
+    const [, guest] = await waiting();
+    await pass(OFFER_LIFE * 60_000 - 21_000);
+    expect(guest.has('pair.showReply')).toBe(true);
+    await pass(1000);
+    expect(guest.has('pair.fail.replyStale')).toBe(true);
+    expect(guest.text).toContain('ICE: failed; connection: failed');
+    for (const step of STEPS) expect(guest.has(step), step).toBe(true);
     await guest.click('pair.again');
     expect(guest.has('pair.enter')).toBe(true);
+    expect(guest.root.all((n) => n.className === 'raf-details')).toEqual([]);
   });
 
   it('nothing of the other phone when its code never came, and no advice for other faults', async () => {
