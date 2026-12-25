@@ -5,3 +5,4 @@ dev-dist
 *.log
 .serena
 specs/
+scripts/play.sh
