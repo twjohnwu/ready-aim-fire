@@ -113,7 +113,8 @@ export const createUi = (...[root, handlers]: Parameters<CreateUi>): OverlayUi =
 
   function toast(text: string): void {
     const node = el('div', 'raf-toast', text, toasts);
-    window.setTimeout(() => node.remove(), TOAST_MS);
+    // Longer sentences stay up longer, so they can be read.
+    window.setTimeout(() => node.remove(), Math.min(4000, Math.max(TOAST_MS, text.length * 120)));
   }
 
   return {

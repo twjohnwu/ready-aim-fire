@@ -1,13 +1,34 @@
+import { execSync } from 'node:child_process';
 import { VitePWA } from 'vite-plugin-pwa';
 import { defineConfig } from 'vitest/config';
 
+// Version shown on the title screen: commit count and short hash of the build,
+// plus the time it was built. Outside a git checkout it falls back to "dev".
+function git(args: string): string {
+  try {
+    return execSync(`git ${args}`, { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+  } catch {
+    return '';
+  }
+}
+const commits = git('rev-list --count HEAD');
+const hash = git('rev-parse --short HEAD');
+const dirty = git('status --porcelain') ? '+' : '';
+const buildVersion = commits ? `v0.${commits}${dirty} (${hash})` : 'dev';
+
 export default defineConfig({
+  define: {
+    __BUILD_VERSION__: JSON.stringify(buildVersion),
+    __BUILD_TIME__: JSON.stringify(new Date().toISOString()),
+  },
   // Relative base: the game must work under any URL path.
   base: './',
   // Extra host names the preview server accepts, comma-separated, from the environment.
   preview: { allowedHosts: (process.env.RAF_ALLOWED_HOSTS ?? '').split(',').filter(Boolean) },
   plugins: [
     VitePWA({
+      // src/pwa registers the worker, so the plugin injects no script of its own. Leave
+      // injectRegister unset: `false` would also drop skipWaiting and clientsClaim.
       registerType: 'autoUpdate',
       manifest: {
         name: 'Ready, Aim, Fire',

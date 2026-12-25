@@ -8,7 +8,7 @@ import { Aftermath } from './aftermath';
 import { AimLine } from './aimline';
 import { BoxTerrain } from './boxes';
 import { CameraRig, hitVictim } from './camera';
-import { Cutscenes } from './cutscenes';
+import { Cutscenes, isShownAt, type ResultCue, type SceneCue } from './cutscenes';
 import { Effects } from './effects';
 import { GroundMarks } from './ground';
 import { Markers } from './markers';
@@ -38,12 +38,18 @@ const SKY_OF: Record<Weather, SkyKind> = {
   clear: 'clear', leaves: 'clear', snow: 'overcast', rain: 'overcast', dust: 'haze',
 };
 
+export { isShownAt, type ResultCue, type SceneCue };
+
 /** What the scene offers on top of the contract's Renderer. */
 export interface SceneRenderer extends Renderer {
   /** True while a slow-motion scene plays; the rules have to wait for it. */
   inScene(): boolean;
   /** Ends a playing scene at once and blanks the picture until the next frame(). */
   endScene(): void;
+  /** The cue the playing scene has yet to reach to show its result; null when there is none. */
+  sceneAwaits(): ResultCue | null;
+  /** `listener` hears each cue of a scene, from within frame(). */
+  onSceneCue(listener: (cue: SceneCue) => void): void;
 }
 
 /** A point farther than this from a struck vehicle was not where it was struck. */
@@ -313,12 +319,19 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       const slow = cuts.advance(dt);
       if (!cuts.playing) rig.unstage();
       time += slow;
+      // Before the vehicles, so that a model switched on the beam's return is placed at once.
+      cuts.update(slow);
+      if (held.length > 0 && !cuts.bouncing) {
+        struck.player = struck.computer = haveStrike = false;
+        for (const e of held.splice(0)) handleOne(e, state);
+      }
       smokeIn -= slow;
       const smoke = smokeIn <= 0;
       if (smoke) smokeIn = 0.12;
       for (let i = 0; i < 2; i++) {
         const v = i === 0 ? state.player : state.computer;
-        vehicles[v.side].update(v, slow, time);
+        // A vehicle that the returning beam will change keeps its old model until then.
+        if (!held.some((e) => e.type === 'transform' && e.side === v.side)) vehicles[v.side].update(v, slow, time);
         // Shaken from outside: the root is otherwise at the origin.
         shaking[v.side] = Math.max(0, shaking[v.side] - slow);
         const amp = (HIT_SHAKE * shaking[v.side]) / HIT_SECONDS;
@@ -346,11 +359,6 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       marks.root.visible = !rig.staged; // the flag would stand in the middle of a scene
       marks.update(state, camera, viewHeight, time, rig.mode === 'barrel' && !rig.hitting);
       after.update(state.player, state.computer, slow, time);
-      cuts.update(slow);
-      if (held.length > 0 && !cuts.bouncing) {
-        struck.player = struck.computer = haveStrike = false;
-        for (const e of held.splice(0)) handleOne(e, state);
-      }
       fx.update(slow, camera);
       fx.glow.end();
       gl.render(scene, camera);
@@ -360,8 +368,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       struck.player = struck.computer = false;
       haveStrike = false;
       for (const e of events) {
-        const returned = (e.type === 'damage' && e.cause === 'reflect') || e.type === 'transform';
-        if (returned && cuts.bouncing) held.push(e);
+        if (cuts.bouncing && isShownAt(e, 'returned')) held.push(e);
         else handleOne(e, state);
       }
       // After the events, so that a shot fired in this batch does not end its own close look.
@@ -380,6 +387,10 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
 
     cameraYaw: () => rig.yaw(),
     inScene: () => cuts.playing,
+    sceneAwaits: () => cuts.awaits,
+    onSceneCue(listener) {
+      cuts.onCue = listener;
+    },
 
     endScene() {
       if (!cuts.playing) return;

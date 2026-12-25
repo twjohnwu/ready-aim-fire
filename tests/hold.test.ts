@@ -1,14 +1,27 @@
 import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Sim, UiHandlers } from '../src/contract';
+import type { HudView, Side, Sim, UiHandlers } from '../src/contract';
 import { startGame } from '../src/game/game';
 import { HOLD_LIMIT, SceneHold } from '../src/game/hold';
 import type { SceneRenderer } from '../src/render';
+import { Cutscenes } from '../src/render/cutscenes';
 
 /** What the stand-ins for the GPU and the overlay were last given. */
 const seen = vi.hoisted(() => ({
   scene: null as unknown, camera: null as unknown, frames: 0, clears: 0,
   handlers: null as unknown, stick: { x: 0, y: 0 },
+  /** The last HUD view, and every banner, toast, result and sound asked for. */
+  hud: null as unknown, banners: [] as string[], toasts: [] as string[], results: [] as string[],
+  sounds: [] as string[],
+}));
+
+vi.mock('../src/game/sound', () => ({
+  createSound: () => ({
+    play: (events: { type: string }[]) => void seen.sounds.push(...events.map((e) => e.type)),
+    effect: (name: string) => void seen.sounds.push(name),
+    muted: () => false,
+    setMuted: () => {},
+  }),
 }));
 
 vi.mock('three', async (original) => ({
@@ -33,8 +46,12 @@ vi.mock('../src/ui', () => ({
     seen.handlers = handlers;
     const nothing = () => {};
     return {
-      showTitle: nothing, showHud: nothing, updateHud: nothing, toast: nothing, hitBanner: nothing,
-      showResult: nothing, showError: nothing, setMuted: nothing, stick: () => seen.stick, paused: () => false,
+      showTitle: nothing, showHud: nothing,
+      updateHud: (view: unknown) => (seen.hud = view),
+      toast: (text: string) => void seen.toasts.push(text),
+      hitBanner: (banner: { label: string }) => void seen.banners.push(banner.label),
+      showResult: (winner: string) => void seen.results.push(winner),
+      showError: nothing, setMuted: nothing, stick: () => seen.stick, paused: () => false,
     };
   },
 }));
@@ -55,19 +72,33 @@ function frames(n: number, ms = FRAME): void {
   for (let i = 0; i < n; i++) nextFrame((now += ms));
 }
 
-/** Starts the game and plays until the scene has begun. */
-function open(name: keyof typeof SHOTS, quality = 'low') {
-  const [query, pitch] = SHOTS[name];
+/** Starts the game on the given page, ready for the shot. */
+function begin(query: string, quality = 'low') {
   const page = Object.assign(new EventTarget(), { location: { search: `?${query}&q=${quality}` } });
   vi.stubGlobal('window', page);
   vi.stubGlobal('location', page.location);
   startGame({ clientWidth: 800, clientHeight: 400 } as HTMLCanvasElement, {} as HTMLElement);
   const { sim, renderer } = (page as unknown as { __raf: { sim: Sim; renderer: SceneRenderer } }).__raf;
   frames(5);
-  // All between two frames: the camera is still in the top view when the beam is thrown back.
+  return { sim, renderer };
+}
+
+/** All between two frames: the camera is still in the top view when the beam is thrown back. */
+function shoot(sim: Sim, pitch: number): void {
   sim.endMove();
   sim.setAim(1.571, pitch);
   sim.fire();
+}
+
+/** Starts the game and plays until the scene has begun. */
+function open(name: keyof typeof SHOTS, quality = 'low', prepare: (sim: Sim) => void = () => {}) {
+  const [query, pitch] = SHOTS[name];
+  const { sim, renderer } = begin(query, quality);
+  prepare(sim);
+  // What the HUD showed before the shot.
+  const old = structuredClone(seen.hud) as HudView;
+  seen.banners.length = seen.toasts.length = seen.sounds.length = 0;
+  shoot(sim, pitch);
   let before = objects(); // in the end with the pooled shot, which stays in the graph
   for (let i = 0; i < 1200 && !renderer.inScene(); i++) {
     before = objects();
@@ -77,7 +108,7 @@ function open(name: keyof typeof SHOTS, quality = 'low') {
   const added = [...objects()].filter((o) => !before.has(o));
   expect(added.length).toBeGreaterThan(5);
   return {
-    sim, renderer, handlers: seen.handlers as UiHandlers, step: vi.spyOn(sim, 'step'),
+    sim, renderer, old, handlers: seen.handlers as UiHandlers, step: vi.spyOn(sim, 'step'),
     /** Objects of the scene that are still in the picture. */
     left: () => added.filter((o) => objects().has(o)).length,
   };
@@ -92,10 +123,18 @@ function objects(): Set<THREE.Object3D> {
 beforeEach(() => {
   now = 0;
   seen.stick = { x: 0, y: 0 };
+  seen.hud = null;
+  seen.banners = [];
+  seen.toasts = [];
+  seen.results = [];
+  seen.sounds = [];
   vi.stubGlobal('document', Object.assign(new EventTarget(), { hidden: false }));
   vi.stubGlobal('requestAnimationFrame', (run: (time: number) => void) => void (nextFrame = run));
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe('SceneHold', () => {
   it('holds while a scene plays, for no longer than the limit, and anew for the next scene', () => {
@@ -223,5 +262,137 @@ describe.each(['reflect', 'rooster'] as const)('the game loop during the %s scen
       expect(Math.max(Math.abs(spot.x), Math.abs(spot.y), Math.abs(spot.z))).toBeLessThan(1);
       frames(1);
     }
+  });
+});
+
+const hud = () => seen.hud as HudView;
+const heard = (name: string) => seen.sounds.filter((s) => s === name).length;
+const fighter = (side: Side, view: HudView) => {
+  const { id, hp, maxHp } = view[side];
+  return { id, hp, maxHp };
+};
+/** The HUD shows what the rules say, for both sides. */
+function expectTrueHud(sim: Sim): void {
+  for (const side of ['player', 'computer'] as const) {
+    expect(fighter(side, hud())).toEqual({ id: sim.state[side].id, hp: sim.state[side].hp, maxHp: sim.state[side].maxHp });
+  }
+}
+
+/** Frames until `done`, at most a scene's worth. */
+function until(done: () => boolean): number {
+  let n = 0;
+  for (; n < 300 && !done(); n++) frames(1);
+  expect(done()).toBe(true);
+  return n;
+}
+
+describe('what the game shows of a reflected beam', () => {
+  it('waits for the beam to strike the barrier, then to come back', () => {
+    const { sim, renderer, old } = open('reflect');
+    expect(sim.state.player.hp).toBeLessThan(old.player.hp);
+    expect(heard('fired')).toBe(1);
+    const waiting = () => {
+      expect(fighter('player', hud())).toEqual(fighter('player', old));
+      expect(heard('damage')).toBe(0);
+      expect(seen.banners).toEqual([]);
+    };
+    waiting();
+    expect(heard('deflect')).toBe(0);
+    const toBarrier = until(() => heard('deflect') > 0);
+    waiting();
+    let n = toBarrier;
+    while (renderer.sceneAwaits() !== null) {
+      waiting();
+      frames(1);
+      n++;
+    }
+    expect(n).toBeGreaterThan(toBarrier + 5);
+    expect(renderer.inScene()).toBe(true);
+    expectTrueHud(sim);
+    expect(seen.banners).toEqual(['banner.reflect']);
+    until(() => !renderer.inScene());
+    frames(10);
+    expect([heard('damage'), heard('deflect'), seen.banners.length]).toEqual([1, 1, 1]);
+    expectTrueHud(sim);
+  });
+
+  it('keeps the runner as it was until the beam is back, then shows the bike', () => {
+    const { sim, renderer, old } = open('reflect', 'low', (sim) => {
+      // The HUD has to have shown the runner before the shot.
+      Object.assign(sim.state.player, { id: 'runner', hp: 1, wheelsHit: [false, false, false, false] });
+      sim.state.phase = 'move';
+      frames(2);
+    });
+    expect([old.player.id, sim.state.player.id]).toEqual(['runner', 'runnerBike']);
+    expect(hud().player.id).toBe('runner');
+    expect(seen.toasts).toEqual([]);
+    until(() => renderer.sceneAwaits() === null);
+    expectTrueHud(sim);
+    expect(seen.toasts).toHaveLength(1);
+  });
+
+  it('is shown at once when there is no scene', () => {
+    vi.spyOn(Cutscenes.prototype, 'reflect').mockReturnValue(false);
+    const { sim, renderer } = begin(SHOTS.reflect[0]);
+    shoot(sim, SHOTS.reflect[1]);
+    frames(1);
+    expect(renderer.inScene()).toBe(false);
+    expectTrueHud(sim);
+    expect([heard('damage'), heard('deflect'), seen.banners.length]).toEqual([1, 0, 1]);
+  });
+
+  it('is shown at once when the limit cuts the scene off', () => {
+    const { sim, renderer } = open('reflect');
+    // A scene that never gets to its cues.
+    vi.spyOn(Cutscenes.prototype, 'update').mockImplementation(() => {});
+    until(() => !renderer.inScene());
+    expectTrueHud(sim);
+    expect([heard('damage'), seen.banners.length]).toEqual([1, 1]);
+    frames(10);
+    expect([heard('damage'), seen.banners.length]).toEqual([1, 1]);
+  });
+
+  it('is dropped by a quit, and the next match shows its own state', () => {
+    const { renderer, handlers } = open('reflect');
+    frames(5);
+    handlers.onQuit();
+    frames(200);
+    handlers.onStart('howitzer', 'shell');
+    frames(2);
+    const { sim } = (window as unknown as { __raf: { sim: Sim } }).__raf;
+    expect(renderer.inScene()).toBe(false);
+    expectTrueHud(sim);
+    expect([heard('damage'), heard('deflect'), seen.banners.length]).toEqual([0, 0, 0]);
+  });
+
+  it('that ends the match is shown at once, and then the result', () => {
+    const { sim, renderer } = begin(SHOTS.reflect[0]);
+    sim.state.player.hp = 1;
+    shoot(sim, SHOTS.reflect[1]);
+    frames(1);
+    expect([sim.state.winner, renderer.inScene()]).toEqual(['computer', false]);
+    expectTrueHud(sim);
+    expect(hud().player.hp).toBe(0);
+    expect([heard('damage'), seen.banners.length]).toEqual([1, 1]);
+    frames(200);
+    expect(seen.results).toEqual(['computer']);
+  });
+});
+
+describe('what the game shows of a rooster shot down', () => {
+  it('waits for the burst', () => {
+    const { renderer } = open('rooster');
+    expect([seen.banners, heard('shotDown')]).toEqual([[], 0]);
+    let n = 0;
+    while (renderer.sceneAwaits() !== null) {
+      expect([seen.banners, heard('shotDown')]).toEqual([[], 0]);
+      frames(1);
+      n++;
+    }
+    expect(n).toBeGreaterThan(5);
+    expect([seen.banners, heard('shotDown')]).toEqual([['banner.blocked'], 1]);
+    until(() => !renderer.inScene());
+    frames(10);
+    expect([seen.banners.length, heard('shotDown')]).toEqual([1, 1]);
   });
 });

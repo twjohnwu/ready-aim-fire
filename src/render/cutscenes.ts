@@ -27,12 +27,26 @@ export type SceneFx = Pick<Effects, 'spray' | 'haze'> & { glow: Pick<Glow, 'bloo
 export type Floor = (x: number, z: number) => number;
 type BeamEvent = Extract<SimEvent, { type: 'beam' }>;
 
+/** The moments of a scene the game is told of: the beam meets the barrier or is back, the rooster bursts. */
+export type SceneCue = 'deflected' | 'returned' | 'burst';
+/** The cues that show what the rules have already decided. */
+export type ResultCue = Exclude<SceneCue, 'deflected'>;
+/** When each cue of a scene happens, in slowed seconds, in order. */
+type Cues = readonly (readonly [number, SceneCue])[];
+
+/** True for an event whose result a scene shows only at `cue`. */
+export function isShownAt(e: SimEvent, cue: ResultCue): boolean {
+  if (cue === 'burst') return e.type === 'blocked';
+  return (e.type === 'damage' && e.cause === 'reflect') || e.type === 'transform';
+}
+
 interface Scene {
   readonly group: THREE.Group;
   /** The two sides the camera may look from. */
   readonly views: [StageView, StageView];
   /** Slowed seconds the scene lasts. */
   readonly length: number;
+  readonly cues: Cues;
   /** Draws the scene `t` slowed seconds after its start. */
   draw(t: number): void;
 }
@@ -77,6 +91,7 @@ class ReflectScene implements Scene {
   readonly group = new THREE.Group();
   readonly views: [StageView, StageView] = [view(), view()];
   readonly length = REFLECT_LENGTH;
+  readonly cues: Cues = [[STRIKE_AT, 'deflected'], [RETURN_AT, 'returned']];
   private paint: THREE.MeshLambertMaterial;
   private soldiers: { body: THREE.Mesh; shield: THREE.Mesh; y: number }[] = [];
   private shapes = new Map<number, [THREE.BufferGeometry, THREE.BufferGeometry]>();
@@ -299,6 +314,7 @@ class InterceptScene implements Scene {
   readonly group = new THREE.Group();
   readonly views: [StageView, StageView] = [view(), view()];
   readonly length = BURST_AT + FEATHER_LIFE;
+  readonly cues: Cues = [[BURST_AT, 'burst']];
   private rooster: THREE.Object3D;
   private body: THREE.Mesh | undefined;
   private frames: THREE.BufferGeometry[] = [];
@@ -500,6 +516,8 @@ export class Cutscenes {
   private scene: Scene | null = null;
   /** Slowed seconds since the scene began. */
   private t = 0;
+  /** Told of each cue as its moment is drawn; a scene that is cancelled gives no more. */
+  onCue: ((cue: SceneCue) => void) | null = null;
 
   constructor(res: Res, fx: SceneFx, quality: Quality = pickQuality()) {
     this.reflection = new ReflectScene(res, fx, quality);
@@ -515,9 +533,15 @@ export class Cutscenes {
     return this.slow.scale;
   }
 
+  /** The cue at which the playing scene shows its result; null once it has, or with no scene. */
+  get awaits(): ResultCue | null {
+    const next = this.scene?.cues.find(([at, cue]) => cue !== 'deflected' && this.t < at);
+    return next ? (next[1] as ResultCue) : null;
+  }
+
   /** True until the thrown-back beam has reached the shooter: its damage is shown then. */
   get bouncing(): boolean {
-    return this.scene === this.reflection && this.t < RETURN_AT;
+    return this.awaits === 'returned';
   }
 
   get views(): readonly [StageView, StageView] | null {
@@ -558,7 +582,9 @@ export class Cutscenes {
   /** `dt` in slowed seconds. */
   update(dt: number): void {
     if (!this.scene) return;
+    const before = this.t;
     this.t += dt;
+    for (const [at, cue] of this.scene.cues) if (before < at && this.t >= at) this.onCue?.(cue);
     if (this.t < this.scene.length) this.scene.draw(this.t);
     else this.cancel();
   }

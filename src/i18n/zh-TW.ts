@@ -122,6 +122,7 @@ export const zhTW = {
   'toast.noShellChange': '無法更換砲彈',
   'toast.noFullscreen': '無法切換全螢幕',
   'toast.suddenDeath': '驟死判定：血量較高者獲勝',
+  'toast.updateReady': '新版本已就緒：本場結束後載入',
 
   // A damaged wheel or track zone, for {zone} above.
   'zone.plain': '{part}',

@@ -2,10 +2,11 @@
 import {
   SUDDEN_DEATH_TURNS,
   type DriveInput, type HudView, type MatchState, type Renderer,
-  type ShellId, type Sim, type Ui, type VehicleId, type ViewMode,
+  type ShellId, type Sim, type SimEvent, type Ui, type VehicleId, type ViewMode,
 } from '../contract';
 import { onLangChange, t } from '../i18n';
-import { createRenderer, type SceneRenderer } from '../render';
+import type { Screen } from '../pwa/update';
+import { createRenderer, isShownAt, type SceneRenderer } from '../render';
 import { createSim } from '../sim';
 import { createUi } from '../ui';
 import { SceneHold } from './hold';
@@ -29,6 +30,10 @@ interface Match {
   announcer: Announcer;
   /** Stops the rules while the renderer plays a scene. */
   hold: SceneHold;
+  /** Events the playing scene has not shown yet: announced and put on the HUD when it does. */
+  held: SimEvent[];
+  /** What the HUD was last given. */
+  shown: HudView;
   /** What the aim line was last drawn for; null when there is none. */
   aimKey: string | null;
   /** Seconds left until the result screen, once the match is over. */
@@ -52,8 +57,9 @@ function hudView(state: MatchState): HudView {
   return {
     turn: state.turn,
     phase: state.phase,
-    player: me,
-    computer: state.computer,
+    // Copies: the view stays as it was while the rules move on.
+    player: { ...me },
+    computer: { ...state.computer },
     playerShell: state.playerShell,
     shellChangesLeft: state.shellChangesLeft,
     computerShell: state.computerShell,
@@ -65,7 +71,12 @@ function hudView(state: MatchState): HudView {
   };
 }
 
-export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
+/** Reports each change of screen to `onScreen`; returns the overlay's toast. */
+export function startGame(
+  canvas: HTMLCanvasElement,
+  root: HTMLElement,
+  onScreen: (screen: Screen) => void = () => {},
+): (text: string) => void {
   const params = readParams(window.location.search);
   let renderer: SceneRenderer;
   const sound = createSound();
@@ -105,8 +116,41 @@ export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
     const showError = () => ui.showError(t('error.webgl'));
     showError();
     onLangChange(showError);
-    return;
+    return ui.toast;
   }
+
+  /** Puts the match on the HUD; a side with a result still held keeps what was last shown. */
+  function updateHud(current: Match): void {
+    const view = hudView(current.sim.state);
+    for (const e of current.held) {
+      if (e.type !== 'damage' && e.type !== 'transform') continue;
+      view[e.side] = current.shown[e.side];
+      view.quietTurns = current.shown.quietTurns; // the countdown would give the hit away
+    }
+    current.shown = view;
+    ui.updateHud(view);
+  }
+
+  /** Banner, toast and sound of these events. */
+  function report(current: Match, events: SimEvent[]): void {
+    current.announcer.announce(events);
+    sound.play(events);
+  }
+
+  /** The visible moment of a scene has come, or the scene has gone without reaching it. */
+  function reveal(current: Match): void {
+    if (current.held.length === 0) return;
+    const events = current.held.splice(0);
+    report(current, events);
+    if (events.some((e) => e.type === 'blocked')) sound.effect('shotDown');
+    updateHud(current);
+  }
+
+  renderer.onSceneCue((cue) => {
+    if (!match) return;
+    if (cue === 'deflected') sound.effect('deflect');
+    else reveal(match);
+  });
 
   /** Drops the current match, finished or not. */
   function backToTitle(): void {
@@ -114,6 +158,7 @@ export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
     renderer.endScene();
     renderer.setAimLine(null);
     ui.showTitle();
+    onScreen('title');
   }
 
   function start(vehicle: VehicleId, shell: ShellId): void {
@@ -132,6 +177,8 @@ export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
         (banner) => ui.hitBanner(banner),
       ),
       hold: new SceneHold(() => renderer.inScene()),
+      held: [],
+      shown: hudView(sim.state),
       aimKey: null,
       resultIn: RESULT_DELAY,
       resultShown: false,
@@ -140,6 +187,7 @@ export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
     renderer.setView(viewMode(sim.state));
     renderer.loadMatch(sim.state);
     ui.showHud();
+    onScreen('match');
     window.__raf = { sim, renderer, ui };
   }
 
@@ -180,27 +228,34 @@ export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
       return;
     }
     renderer.endScene(); // only one that has reached the limit is still playing
+    reveal(current); // what a scene that was cut off never showed
     const events = sim.step(dt, drive());
     const { state } = sim;
-    current.announcer.announce(events);
+    renderer.setView(viewMode(state));
+    renderer.handle(events, state);
+    const cue = renderer.sceneAwaits();
+    if (cue) current.held.push(...events.filter((e) => isShownAt(e, cue)));
+    const visible = events.filter((e) => !current.held.includes(e));
+    report(current, visible);
+    // A rooster shot down without a scene is heard at once; a filmed one, when it bursts.
+    const shell = state.turn === 'player' ? state.playerShell : state.computerShell;
+    if (shell === 'rooster' && visible.some((e) => e.type === 'blocked')) sound.effect('shotDown');
     if (
       (state.quietTurns ?? 0) >= SUDDEN_DEATH_TURNS &&
       events.some((e) => e.type === 'over')
     ) {
       ui.toast(t('toast.suddenDeath'));
     }
-    sound.play(events);
-    renderer.setView(viewMode(state));
-    renderer.handle(events, state);
     updateAimLine(current);
     renderer.frame(state, dt);
-    ui.updateHud(hudView(state));
+    updateHud(current);
 
     if (state.winner === null) return;
     current.resultIn -= dt;
     if (current.resultIn <= 0) {
       current.resultShown = true;
       ui.showResult(state.winner);
+      onScreen('result');
     }
   }
 
@@ -224,4 +279,5 @@ export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
   if (params.vehicle) start(params.vehicle, params.shell ?? 'shell');
   else ui.showTitle();
   requestAnimationFrame(loop);
+  return ui.toast;
 }

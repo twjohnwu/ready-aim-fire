@@ -869,3 +869,9 @@
 .raf-card span {
   white-space: pre-line;
 }
+
+.raf-version {
+  margin: 0.6rem 0 0;
+  font-size: 0.7rem;
+  opacity: 0.6;
+}

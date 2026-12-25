@@ -1,4 +1,4 @@
-// A tiny WebAudio synth: fire, explosion, hit and beam, with no asset files.
+// A tiny WebAudio synth: fire, explosion, hit, beam and deflect, with no asset files.
 import type { SimEvent } from '../contract';
 
 const MUTE_KEY = 'raf-muted';
@@ -8,6 +8,8 @@ const GESTURES = ['pointerup', 'touchend', 'click', 'keydown'] as const;
 
 export interface Sound {
   play(events: SimEvent[]): void;
+  /** A moment of a slow-motion scene that no event stands for. */
+  effect(name: 'deflect' | 'shotDown'): void;
   muted(): boolean;
   setMuted(value: boolean): void;
 }
@@ -118,22 +120,33 @@ export function createSound(): Sound {
     beam(audio: AudioContext) {
       tone(audio, 'sawtooth', 1400, 200, 0.4, 0.45);
     },
+    deflect(audio: AudioContext) {
+      tone(audio, 'square', 700, 1800, 0.25, 0.1);
+    },
   };
 
   const VOICE_OF: Partial<Record<SimEvent['type'], keyof typeof VOICES>> = {
     fired: 'fire', impact: 'explosion', damage: 'hit', beam: 'beam',
   };
 
+  /** The context to play on, if anything may sound now. */
+  const audible = (): AudioContext | null => (!muted && ctx?.state === 'running' ? ctx : null);
+
   return {
     play(events) {
-      if (muted || !ctx || ctx.state !== 'running') return;
+      const audio = audible();
+      if (!audio) return;
       const wanted = new Set<keyof typeof VOICES>();
       for (const e of events) {
         const voice = VOICE_OF[e.type];
         // Burn ticks have no hit sound of their own.
         if (voice && !(e.type === 'damage' && e.cause === 'burn')) wanted.add(voice);
       }
-      for (const voice of wanted) VOICES[voice](ctx);
+      for (const voice of wanted) VOICES[voice](audio);
+    },
+    effect(name) {
+      const audio = audible();
+      if (audio) VOICES[name === 'deflect' ? 'deflect' : 'hit'](audio);
     },
     muted: () => muted,
     setMuted(value) {

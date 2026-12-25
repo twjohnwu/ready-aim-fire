@@ -10,4 +10,4 @@ The rules stay on the grid of one-block cells; nothing here changes heights or c
 
 Two rules get a short slow-motion scene (`cutscenes.ts`): a thrown-back beam and a rooster shot down by a machine gun.
 `slowmo.ts` is the time scale and stays inside the renderer. While `inScene()` is true the game does not step `src/sim` and ignores the player's controls (`src/game/hold.ts`, at most 4 s per scene), so nothing in the match moves until the scene is over.
-The camera cuts to a scene, also from the top view. `endScene()` ends one early, for example on the way back to the title.
+The camera cuts to a scene, also from the top view. `endScene()` ends one early, for example on the way back to the title. A scene tells `onSceneCue` when the beam strikes the barrier, when it is back and when the rooster bursts; `sceneAwaits()` names the cue that shows the result, and `isShownAt` the events that wait for it, so the game holds their HP bar, banner, toast and sound until then.

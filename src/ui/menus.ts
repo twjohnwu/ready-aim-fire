@@ -76,6 +76,7 @@ export function createMenus(
     if (installer.mode() !== 'none') {
       button('raf-install', t('menu.install'), root).addEventListener('click', installer.install);
     }
+    el('p', 'raf-version', versionLine(), root);
   }
 
   function renderVehicles(): void {
@@ -129,4 +130,13 @@ export function createMenus(
   }
 
   return { showTitle, showResult, close, redraw };
+}
+
+/** Build version and the time it was built, in the player's own time zone. */
+function versionLine(): string {
+  if (typeof __BUILD_VERSION__ === 'undefined') return '';
+  const built = new Date(__BUILD_TIME__);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const when = `${built.getFullYear()}-${pad(built.getMonth() + 1)}-${pad(built.getDate())} ${pad(built.getHours())}:${pad(built.getMinutes())}`;
+  return `${__BUILD_VERSION__} · ${when}`;
 }

@@ -161,6 +161,7 @@ export const enUS: Messages = {
   'toast.noShellChange': "Can't change shells",
   'toast.noFullscreen': "Can't switch full screen",
   'toast.suddenDeath': 'Sudden death: more HP wins',
+  'toast.updateReady': 'New version ready: it loads after this match',
 
   'zone.plain': '{part}',
   'zone.side': '{side} {part}',
