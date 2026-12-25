@@ -28,7 +28,9 @@ export type CreatePairing = (
 
 /** How long an invitation is good for: the way back to the host closes when nobody uses it. */
 export const OFFER_LIFE = 5; // minutes
-/** How long the two may take to reach each other once the host has the reply. */
+/** How long a reply is good for: a browser that hears nothing from the host for much longer closes the connection. */
+export const REPLY_LIFE = 3; // minutes
+/** How long the two may take to reach each other once the host has the reply, whatever the browser says before. */
 export const JOIN_LIMIT = 60; // s
 /**
  * After this long without a link the guest is told what may be wrong. The browser gives up much earlier,
@@ -186,8 +188,8 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
         },
         onFail() {
           if (mine !== turn) return;
-          if (host) return fail('pair.fail.connect');
-          // Not told yet: the host may have yet to scan the reply.
+          if (host && step !== 'joining') return fail('pair.fail.connect');
+          // Not told yet: the host may have yet to scan the reply, or the two may still meet before JOIN_LIMIT.
           const first = !report;
           report = { ...next.report(), stats: report?.stats ?? [] };
           if (first) void measure(next, report);
@@ -201,8 +203,8 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
       text = host ? invitationLink(window.location.href, code) : code;
       step = 'code';
       madeAt = Date.now();
-      // The guest's reply lasts as long: a host that never uses it must not keep the guest waiting.
-      timer = setTimeout(() => fail(host ? 'pair.fail.stale' : 'pair.fail.replyStale'), OFFER_LIFE * 60_000);
+      // The guest's reply ends too: a host that never uses it must not keep the guest waiting.
+      timer = setTimeout(() => fail(host ? 'pair.fail.stale' : 'pair.fail.replyStale'), (host ? OFFER_LIFE : REPLY_LIFE) * 60_000);
       if (!host) noticeTimer = setTimeout(() => tellLate(next), GUEST_NOTICE * 1000);
       draw();
     } catch (error) {
@@ -414,7 +416,7 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
       steps(report, root);
       details(report, root);
     }
-    el('p', '', t(host ? 'pair.showInvitation' : 'pair.showReply', { minutes: OFFER_LIFE }), root);
+    el('p', '', t(host ? 'pair.showInvitation' : 'pair.showReply', { minutes: OFFER_LIFE, reply: REPLY_LIFE }), root);
     if (host) privacyLine(root);
     if (!late) androidLine(root); // else it is above, among the steps
     messageLine(root);

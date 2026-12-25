@@ -3,9 +3,9 @@ import { setLang, t, TABLES, type MessageKey } from '../src/i18n';
 import type { Link, Role } from '../src/net/link';
 import { STATS_LIMIT } from '../src/net/rtc';
 import { encodeSignal, decodeSignal, type Signal } from '../src/net/signal';
-import { createPairing, GUEST_NOTICE, isAndroid, JOIN_LIMIT, OFFER_LIFE, STILL, type Pairing } from '../src/ui/pairing';
+import { createPairing, GUEST_NOTICE, isAndroid, JOIN_LIMIT, OFFER_LIFE, REPLY_LIFE, STILL, type Pairing } from '../src/ui/pairing';
 import { ASK_LIMIT } from '../src/ui/scanner';
-import { FakeNet, HOME } from './fakertc';
+import { FakeNet, HOME, type FakePeer } from './fakertc';
 
 /** The reader for browsers without their own; here it only tells that it was loaded. */
 const decoder = vi.hoisted(() => ({ loaded: 0, fails: false }));
@@ -66,7 +66,7 @@ class Screen {
     return this.root.textContent;
   }
   has(key: MessageKey): boolean {
-    return this.text.includes(t(key, { minutes: OFFER_LIFE }));
+    return this.text.includes(t(key, { minutes: OFFER_LIFE, reply: REPLY_LIFE }));
   }
   find(key: MessageKey): Node | undefined {
     return this.root.all((n) => n.tag === 'button' && n.textContent === t(key))[0];
@@ -326,6 +326,7 @@ describe('what goes wrong', () => {
     await guest.join();
     const reply = await guest.code('pair.shareReply');
     await host.paste(reply, 'pair.useReply');
+    await pass(JOIN_LIMIT * 1000);
     expect(host.has('pair.fail.connect')).toBe(true);
     expect(guest.has('pair.showReply')).toBe(true);
     expect(guest.qr).toBe(true);
@@ -357,14 +358,23 @@ describe('what goes wrong', () => {
     expect(host.qr).toBe(true);
   });
 
-  it('a reply the host never uses: given up after the same time, with a way to begin again', async () => {
+  it('a reply the host never uses: given up after three minutes, while the invitation lasts five, with a way to begin again', async () => {
+    expect([OFFER_LIFE, REPLY_LIFE]).toEqual([5, 3]);
+    const host = await open('host');
+    for (const text of ['good for 5 minutes', 'within 3 minutes']) expect(host.text).toContain(text);
     const guest = await open('guest', other('host'));
     await guest.join();
-    await pass(OFFER_LIFE * 60_000 - 1000);
+    expect(guest.text).toContain('within 3 minutes');
+    await pass(179_000);
     expect(guest.has('pair.showReply')).toBe(true);
     await pass(1000);
+    expect(host.has('pair.showInvitation')).toBe(true);
     expect(guest.has('pair.fail.replyStale')).toBe(true);
     expect(guest.qr).toBe(false);
+    await pass(119_900);
+    expect(host.has('pair.showInvitation')).toBe(true);
+    await pass(100);
+    expect(host.has('pair.fail.stale')).toBe(true);
     expect(net.peers.every((p) => p.connectionState === 'closed')).toBe(true);
     await guest.click('pair.again');
     expect(guest.find('pair.scanInvitation')).toBeDefined();
@@ -603,7 +613,7 @@ describe('what a failed connection says', () => {
   });
 
   /** The places of these in the text of the screen, which is in document order. */
-  const places = (screen: Screen, keys: MessageKey[]) => keys.map((key) => screen.text.indexOf(t(key)));
+  const places = (screen: Screen, keys: MessageKey[]) => keys.map((key) => screen.text.indexOf(t(key, { reply: REPLY_LIFE })));
 
   it('first of all that the guest could not reach the host, with what to do, before the details and the rest', async () => {
     for (const lang of ['en-US', 'zh-TW'] as const) {
@@ -695,7 +705,7 @@ describe('what a failed connection says', () => {
   it('nothing at all when the host still comes after that', async () => {
     const [host, guest] = await waiting();
     const reply = await guest.code('pair.shareReply');
-    await pass(180_000);
+    await pass(90_000);
     await host.paste(reply, 'pair.useReply');
     await pass(OFFER_LIFE * 60_000);
     expect([host, guest].map((s) => s.links.length)).toEqual([1, 1]);
@@ -704,12 +714,12 @@ describe('what a failed connection says', () => {
 
   it('when the reply expires, how the guest\'s try had failed and what to do', async () => {
     const [, guest] = await waiting();
-    await pass((OFFER_LIFE * 60 - GUEST_NOTICE - 1) * 1000);
+    await pass((REPLY_LIFE * 60 - GUEST_NOTICE - 1) * 1000);
     expect(guest.has('pair.showReply')).toBe(true);
     await pass(1000);
     expect(guest.has('pair.fail.replyStale')).toBe(true);
     expect(guest.text).toContain('ICE: failed; connection: failed');
-    for (const at of ['15.0', '300.0']) expect(guest.text).toContain(`stats at ${at} s:`);
+    for (const at of ['15.0', '180.0']) expect(guest.text).toContain(`stats at ${at} s:`);
     for (const step of STEPS) expect(guest.has(step), step).toBe(true);
     await guest.click('pair.again');
     expect(guest.has('pair.enter')).toBe(true);
@@ -720,22 +730,74 @@ describe('what a failed connection says', () => {
     const asked: string[] = [];
     net.reachable = false;
     for (const stats of [
-      async () => (asked.push(net.peers.at(-2)!.connectionState), []),
+      async () => [],
       () => new Promise<object[]>(() => {}),
       async () => Promise.reject(new Error()),
     ]) {
       net.stats = stats;
       const host = await open('host');
+      const peer = net.peers.at(-1)!;
+      const { getStats } = peer;
+      peer.getStats = () => (asked.push(peer.connectionState), getStats());
       const guest = await open('guest', (await host.code('pair.shareLink')).split('#join=')[1]);
       await guest.join();
       await host.paste(await guest.code('pair.shareReply'), 'pair.useReply');
+      await pass(JOIN_LIMIT * 1000);
       expect(host.has('pair.fail.connect')).toBe(true);
       expect(host.text).toContain('This phone: local addresses 2 real');
       await pass(STATS_LIMIT);
-      expect(host.text).toContain('stats at 0.');
-      expect(net.peers.at(-2)!.connectionState).toBe('closed');
+      expect(host.text).toMatch(/stats at 0\.\d s:[^]*stats at 60\.\d s:/);
+      expect(peer.connectionState).toBe('closed');
+      expect(asked.at(-1)).toBe('failed');
     }
-    expect(asked[0]).toBe('failed');
+    expect(asked).not.toContain('closed');
+  });
+
+  /** A host that has used a reply 200 ms or less ago, and whose guest cannot be reached yet. */
+  async function joining(): Promise<[Screen, FakePeer]> {
+    const host = await open('host');
+    const peer = net.peers.at(-1)!;
+    const { id } = decodeSignal((await host.code('pair.shareLink')).split('#join=')[1]) as Signal;
+    await host.paste(encodeSignal({
+      role: 'guest', id, ufrag: 'abcd', pwd: 'a'.repeat(24), fingerprint: new Uint8Array(32),
+      candidates: [{ type: 'host', kind: 'v4', address: '10.0.0.1', port: 5 }],
+    }), 'pair.useReply');
+    await pass(15_000);
+    peer.change('failed');
+    await pass(0);
+    expect(host.has('pair.joining')).toBe(true);
+    expect(host.find('pair.useReply')).toBeUndefined(); // one reply at a time
+    expect(host.root.all((n) => n.className === 'raf-details')).toEqual([]);
+    expect(peer.connectionState).toBe('failed'); // and not closed
+    return [host, peer];
+  }
+
+  it('nothing on the host either while the two may still meet, though its browser has given up', async () => {
+    const [host, peer] = await joining();
+    await pass(25_000);
+    peer.channel.start();
+    await pass(JOIN_LIMIT * 1000);
+    expect(host.links).toHaveLength(1);
+    expect(host.has('pair.fail.connect')).toBe(false);
+  });
+
+  it('on the host after the full minute, with how it had failed; then nobody asks the browser any more', async () => {
+    let asked = 0;
+    net.stats = async () => (asked++, []);
+    const [host, peer] = await joining();
+    peer.change('disconnected');
+    peer.change('failed');
+    await pass(JOIN_LIMIT * 1000 - 15_100);
+    expect(host.has('pair.joining')).toBe(true);
+    await pass(100);
+    expect(host.has('pair.fail.connect')).toBe(true);
+    expect(host.text).toContain('ICE: failed; connection: failed');
+    expect(host.text).toMatch(/stats at 15\.\d s:[^]*stats at 60\.\d s:/);
+    expect(peer.connectionState).toBe('closed');
+    const before = asked;
+    expect(before).toBeGreaterThan(50); // it went on after the failure
+    await pass(OFFER_LIFE * 60_000);
+    expect(asked).toBe(before);
   });
 
   it('can be copied as it is shown, or by hand', async () => {
@@ -797,7 +859,7 @@ describe('the permission Chrome on Android needs', () => {
       net.stats = async () => [...stats];
       const guest = await open('guest', (await (await open('host')).code('pair.shareLink')).split('#join=')[1]);
       await guest.join();
-      for (const [seconds, key] of [[GUEST_NOTICE, 'pair.late'], [OFFER_LIFE * 60 - GUEST_NOTICE, 'pair.fail.replyStale']] as const) {
+      for (const [seconds, key] of [[GUEST_NOTICE, 'pair.late'], [REPLY_LIFE * 60 - GUEST_NOTICE, 'pair.fail.replyStale']] as const) {
         await pass(seconds * 1000);
         expect(guest.has(key)).toBe(true);
         const items = guest.root.all((n) => n.tag === 'li');
