@@ -4,29 +4,38 @@ import type {
   CreateRenderer, MapId, MatchState, Renderer, Side, SimEvent, VehicleId, VehicleState,
 } from '../contract';
 import { VEHICLES } from '../sim/data';
+import { Aftermath } from './aftermath';
 import { AimLine } from './aimline';
-import { CameraRig } from './camera';
+import { CameraRig, hitVictim } from './camera';
 import { Effects } from './effects';
 import { GroundMarks } from './ground';
 import { Markers } from './markers';
 import { Projectiles } from './projectiles';
 import { Res } from './res';
-import { Sky } from './sky';
+import { Sky, type SkyKind } from './sky';
 import { TerrainView } from './terrain';
 import { VehicleView } from './vehicle';
+import { weatherFor, WeatherView, type Weather } from './weather';
 
 /** Sky (also fog), sun colour, sun strength, ground bounce. */
 const MOODS: Record<MapId, [number, number, number, number]> = {
   city: [0x9cc4ec, 0xfff2da, 2.0, 0x6a6a70],
-  downtown: [0x8fa9cf, 0xffe2c0, 1.9, 0x5c5c68],
-  battlefield: [0xb9b3a4, 0xffdcae, 1.8, 0x6a5540],
-  railway: [0xaec3d6, 0xfff0d0, 2.0, 0x665c50],
-  highway: [0xf0c795, 0xffc98a, 2.1, 0x70604c],
+  downtown: [0xb3bac4, 0xe4e9f4, 1.7, 0x70707c],
+  battlefield: [0xdcbc8e, 0xffd29a, 1.8, 0x6a5540],
+  railway: [0x98a2ae, 0xdfe6f0, 1.6, 0x5c564e],
+  highway: [0xa6cdf0, 0xffdcae, 2.1, 0x70604c],
   forest: [0x9fd0c8, 0xf4ffd8, 1.9, 0x3f5a34],
-  warehouse: [0x8e95a5, 0xe8ecff, 1.8, 0x4c4a48],
+  warehouse: [0xa4c0e2, 0xe8ecff, 1.8, 0x4c4a48],
   river: [0x92cdf2, 0xfff6e0, 2.1, 0x4f6a60],
   beach: [0x8bd8f5, 0xfff0c0, 2.3, 0x9a8660],
 };
+
+const SKY_OF: Record<Weather, SkyKind> = {
+  clear: 'clear', leaves: 'clear', snow: 'overcast', rain: 'overcast', dust: 'haze',
+};
+
+/** A point farther than this from a struck vehicle was not where it was struck. */
+const HIT_REACH = 4;
 
 const other = (side: Side): Side => (side === 'player' ? 'computer' : 'player');
 
@@ -56,6 +65,8 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
   const shots = new Projectiles(res, fx);
   const aim = new AimLine(res);
   const marks = new Markers(res);
+  const after = new Aftermath(fx);
+  const weather = new WeatherView(res);
   const rig = new CameraRig(terrain);
   const ringGeo = res.own(new THREE.RingGeometry(0.85, 1, 24));
   const vehicles: Record<Side, VehicleView> = {
@@ -64,7 +75,7 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
   };
   scene.add(
     hemi, sun, sky.mesh, terrain.group, vehicles.player.root, vehicles.computer.root, shots.root, fx.root, aim.root,
-    marks.root, ground.mesh,
+    marks.root, ground.mesh, weather.mesh,
   );
 
   let loaded = false;
@@ -79,6 +90,11 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
   const at = new THREE.Vector3();
   const eye = new THREE.Vector3();
   const look = new THREE.Vector3();
+  /** Where the last blast or beam of the events being handled ended, and where to burn. */
+  const strike = new THREE.Vector3();
+  let haveStrike = false;
+  const point = new THREE.Vector3();
+  const burnAt = new THREE.Vector3();
 
   /** Canvas height in CSS pixels, for sizes that are set in screen pixels. */
   let viewHeight = 400;
@@ -109,8 +125,11 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
     switch (e.type) {
       case 'fired':
         if (e.side === 'player') marks.newShot();
+        rig.newShot();
         break;
       case 'impact':
+        strike.set(e.pos.x, e.pos.y, e.pos.z);
+        haveStrike = true;
         // Molotov fireballs (the only molotov impacts with a radius) scatter after the landing.
         if (state.turn === 'player' && !(e.shell === 'molotov' && e.radius > 0)) marks.landed(e.pos);
         if (e.on === 'vehicle') {
@@ -133,11 +152,17 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
           if (!struck[e.side]) fx.explode(pos, 1, VEHICLE_DEBRIS.get(v.id));
           struck[e.side] = true;
           shaking[e.side] = HIT_SECONDS;
+          point.set(pos.x, pos.y, pos.z);
+          if (haveStrike && point.distanceTo(strike) <= HIT_REACH) point.copy(strike);
+          vehicles[e.side].soot(point, e.part, burnAt);
+          after.hit(v, burnAt);
         }
         fx.number(centre(v, 1.2), e.amount, e.crit);
         break;
       }
       case 'beam':
+        strike.set(e.to.x, e.to.y, e.to.z);
+        haveStrike = true;
         fx.beam(e.from, e.to);
         if (e.result === 'terrain') fx.explode(e.to, 1, terrain.debrisAt(state.terrain, e.to.x, e.to.y, e.to.z));
         // The beam has no impact event; its end is where the shot landed.
@@ -175,10 +200,12 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
         break;
       case 'transform':
         vehicles[e.side].build(e.to);
+        after.clearSide(e.side);
         fx.explode(centre(state[e.side]), 2);
         break;
       case 'terrainChanged':
         terrain.update(state.terrain, e.cells);
+        after.crater(state.terrain, e.cells);
         break;
       case 'over': {
         const v = state[other(e.winner)];
@@ -205,7 +232,9 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
   return {
     loadMatch(state) {
       const [skyColor, sunColor, strength, bounce] = MOODS[state.map];
-      sky.set(skyColor);
+      const kind = weatherFor(state.map);
+      sky.set(skyColor, SKY_OF[kind]);
+      weather.set(kind);
       fog.color.setHex(skyColor);
       sun.color.setHex(sunColor);
       sun.intensity = strength;
@@ -217,6 +246,7 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
       vehicles.computer.build(state.computer.id);
       shots.clear();
       fx.clear();
+      after.clear();
       aiming = false;
       aim.set(null);
       marks.clear();
@@ -250,19 +280,27 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
       terrain.sway(dt);
       sky.update(dt);
       ground.update(dt);
+      weather.update(camera, time);
+      fx.glow.begin(camera);
       // Shots are drawn larger from high above.
       shots.update(
         state.projectiles, state.terrain, terrain, dt, time, 1.8 - rig.blend * 0.8, camera, viewHeight,
       );
       aim.update(time);
-      marks.update(state, camera, viewHeight, time, rig.mode === 'barrel');
+      marks.update(state, camera, viewHeight, time, rig.mode === 'barrel' && !rig.hitting);
+      after.update(state.player, state.computer, dt, time);
       fx.update(dt, camera);
+      fx.glow.end();
       gl.render(scene, camera);
     },
 
     handle(events, state) {
       struck.player = struck.computer = false;
+      haveStrike = false;
       for (const e of events) handleOne(e, state);
+      // After the events, so that a shot fired in this batch does not end its own close look.
+      const victim = hitVictim(events, state);
+      if (victim) rig.hit(victim);
     },
 
     setView(mode) {

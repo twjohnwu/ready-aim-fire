@@ -8,6 +8,11 @@ const SIDE_COLOR: Record<Side, number> = { player: 0x35c8ff, computer: 0xff5a4a 
 const WRECKED_WHEEL = 0x1c1a19;
 const FLAME_COLORS = [0xffd23c, 0xff8a1e, 0xff4a12];
 const FLAMES = 12; // 4 per burn stack
+/** Share of its brightness a sooty box keeps. */
+const SOOT = 0.42;
+
+/** A hit box as built: what it is drawn with once it has been struck. */
+interface HitBox { mesh: THREE.Mesh; role: PartBox['role']; soot: THREE.Material }
 
 /** One wheel or track: its hit box and the deco on it move and darken together. */
 interface Wheel {
@@ -34,6 +39,9 @@ export class VehicleView {
   private flames = new THREE.Group();
   private ring: THREE.Mesh;
   private wheels: Wheel[] = [];
+  private boxes: HitBox[] = [];
+  private probe = new THREE.Vector3();
+  private nearest = new THREE.Vector3();
   private y = 0;
   private snap = true;
 
@@ -53,6 +61,7 @@ export class VehicleView {
       group.clear();
     }
     this.wheels.length = 0;
+    this.boxes.length = 0;
     const def = VEHICLES[id];
     const [px, py, pz] = def.pivot;
 
@@ -77,7 +86,7 @@ export class VehicleView {
       at.set(onHull ? cx : cx - px, onHull ? cy : cy - py, onHull ? cz : cz - pz);
       if (p.role === 'wheel') continue;
       if (p.role !== 'deco') {
-        this.res.cube(parent, this.res.solid(p.color), ...p.size, at.x, at.y, at.z);
+        this.hitBox(this.res.cube(parent, this.res.solid(p.color), ...p.size, at.x, at.y, at.z), p);
         continue;
       }
       const zone = onHull ? zones.find((z) => onWheel(p, z.part)) : undefined;
@@ -100,7 +109,7 @@ export class VehicleView {
     }
 
     for (const { part, group } of zones) {
-      this.res.cube(group, this.res.solid(part.color), ...part.size);
+      this.hitBox(this.res.cube(group, this.res.solid(part.color), ...part.size), part);
       this.wheels.push({
         group, index: part.wheel!, y: group.position.y, size: part.size[1],
         meshes: (group.children as THREE.Mesh[]).map((mesh) => ({ mesh, mat: mesh.material })),
@@ -108,6 +117,41 @@ export class VehicleView {
     }
     const r = def.radius + 0.35;
     this.ring.scale.set(r, r, 1);
+  }
+
+  private hitBox(mesh: THREE.Mesh, p: PartBox): void {
+    const dark = new THREE.Color(p.color).multiplyScalar(SOOT).getHex();
+    this.boxes.push({ mesh, role: p.role, soot: this.res.solid(dark) });
+  }
+
+  /**
+   * Blackens the hit box nearest to the world point `at`, of the given role if there is one; the
+   * soot stays until the model is rebuilt. `out` gets the point on top of that box to burn at.
+   */
+  soot(at: THREE.Vector3, role: PartBox['role'] | null, out: THREE.Vector3): void {
+    out.copy(at);
+    const ofRole = this.boxes.some((b) => b.role === role);
+    let best: HitBox | null = null;
+    let bestD = Infinity;
+    for (const b of this.boxes) {
+      if (ofRole && b.role !== role) continue;
+      b.mesh.updateWorldMatrix(true, false);
+      // In the box's own space it is a unit cube; back in the world, that is its nearest point.
+      b.mesh.worldToLocal(this.probe.copy(at)).clampScalar(-0.5, 0.5);
+      const d = b.mesh.localToWorld(this.probe).distanceToSquared(at);
+      if (d >= bestD) continue;
+      bestD = d;
+      best = b;
+      this.nearest.copy(this.probe);
+    }
+    if (!best) return;
+    best.mesh.material = best.soot;
+    // Wheels are repainted every frame from what they remember.
+    for (const w of this.wheels) {
+      for (const m of w.meshes) if (m.mesh === best.mesh) m.mat = best.soot;
+    }
+    best.mesh.worldToLocal(this.probe.copy(this.nearest)).y = 0.5;
+    out.copy(best.mesh.localToWorld(this.probe));
   }
 
   update(s: VehicleState, dt: number, time: number): void {

@@ -1,9 +1,10 @@
-// Pooled effects: explosions (flash, fireball, smoke, shockwave, debris), damage numbers, beam,
+// Pooled effects: explosions (bloom, embers, fireball, smoke, shockwave, debris), damage numbers, beam,
 // pillar, roosters, shield soldiers, machine-gun tracers and camera shake. Nothing is allocated
 // per frame.
 import * as THREE from 'three';
 import type { Vec3, VehicleId } from '../contract';
 import { FadeMesh } from './fade';
+import { Glow } from './glow';
 import type { GroundMarks } from './ground';
 import { buildRooster, buildSoldier, type Soldier } from './models';
 import type { Res } from './res';
@@ -14,7 +15,9 @@ const SMOKE = [0x3a3634, 0x57514d, 0x77706a];
 const DEBRIS: readonly number[] = [0x8c6440, 0x5d4630, 0x8b8f94];
 /** Colours a fireball cube goes through before it turns to smoke. */
 const RAMP = [0xffffff, 0xffe24a, 0xff8a1e, 0x8a1c10].map((c) => new THREE.Color(c));
-const MAX_PUFFS = 192;
+export const MAX_PUFFS = 384; // explosions, dust, shot trails and damaged vehicles
+const EMBER = [0xffc23c, 0xff8a1e, 0xffe27a, 0xff5a12];
+const FEATHERS = [0xffffff, 0xf4efe2, 0xd9822b];
 const MAX_RINGS = 8;
 const RING_LIFE = 0.45;
 /** Particle behaviour. */
@@ -36,8 +39,10 @@ const DIGITS = [
 ];
 const MAX_DIGITS = 6;
 
+/** Random offset within `width` blocks, centred on zero. */
+const jitter = (width: number) => (Math.random() - 0.5) * width;
+
 interface Timed { obj: THREE.Object3D; age: number; life: number }
-interface Flash extends Timed { mat: THREE.MeshBasicMaterial; size: number }
 interface DamageNumber extends Timed {
   obj: THREE.Group; face: THREE.InstancedMesh; back: THREE.InstancedMesh; base: THREE.Vector3; big: number;
   /** Offset on screen, in font pixels. */
@@ -47,7 +52,10 @@ interface Beam extends Timed { core: THREE.MeshBasicMaterial; halo: THREE.MeshBa
 interface Bird extends Timed { angle: number; reach: number; delay: number; base: THREE.Vector3 }
 interface Guard extends Timed { soldier: Soldier; baseY: number }
 interface Burst { delay: number; x: number; y: number; z: number; radius: number; debris: readonly number[] }
-interface Puff { x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; life: number; size: number }
+interface Puff {
+  x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; life: number; size: number;
+  strength: number;
+}
 interface Ring { x: number; y: number; z: number; age: number; life: number; reach: number }
 
 export class Effects {
@@ -75,8 +83,9 @@ export class Effects {
   private gravity = new Float32Array(MAX_PARTICLES);
   private tint = new Uint32Array(MAX_PARTICLES);
 
+  /** Additive light; the renderer brackets each frame with begin() and end(). */
+  readonly glow: Glow;
   private light = new THREE.PointLight(0xffa040, 0, 18, 1.4);
-  private flashes: Flash[] = [];
   private numbers: DamageNumber[] = [];
   private beams: Beam[] = [];
   private pillar: Timed & { mat: THREE.MeshBasicMaterial };
@@ -101,11 +110,12 @@ export class Effects {
     this.particles.frustumCulled = false;
     this.particles.setColorAt(0, this.color);
     this.particles.count = 0;
-    this.root.add(this.particles, this.light);
+    this.glow = new Glow(res);
+    this.root.add(this.particles, this.light, this.glow.root);
 
     this.smokePuffs = new FadeMesh(res, res.box.clone(), MAX_PUFFS);
     for (let i = 0; i < MAX_PUFFS; i++) {
-      this.puffs.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 0, life: 0, size: 0 });
+      this.puffs.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 0, life: 0, size: 0, strength: 0 });
     }
     this.shockwaves = new FadeMesh(res, new THREE.RingGeometry(0.78, 1, 28).rotateX(-Math.PI / 2), MAX_RINGS, {
       blending: THREE.AdditiveBlending,
@@ -124,12 +134,6 @@ export class Effects {
       this.root.add(o);
       return o;
     };
-
-    for (let i = 0; i < 6; i++) {
-      const mat = additive(0xffd070);
-      const obj = hidden(new THREE.Mesh(res.box, mat));
-      this.flashes.push({ obj, mat, age: 0, life: 0, size: 1 });
-    }
 
     const overlay = (color: number) => res.own(new THREE.MeshBasicMaterial({
       color, transparent: true, depthTest: false, depthWrite: false, fog: false,
@@ -200,7 +204,8 @@ export class Effects {
     this.smokePuffs.commit(0);
     this.shockwaves.commit(0);
     this.light.intensity = 0;
-    for (const list of [this.flashes, this.numbers, this.beams, this.birds, this.guards, this.tracers, [this.pillar]]) {
+    this.glow.clear();
+    for (const list of [this.numbers, this.beams, this.birds, this.guards, this.tracers, [this.pillar]]) {
       for (const e of list) {
         e.life = 0;
         e.obj.visible = false;
@@ -257,17 +262,15 @@ export class Effects {
     this.spawn(x + j(), y, z + j(), j(), 1.2, j(), 1.1, 0.3, SMOKE[(Math.random() * 3) | 0], -0.3);
   }
 
+  /** A bloom `size` blocks across, and the one light on the ground and vehicles around it. */
   private flash(x: number, y: number, z: number, size: number): void {
-    const f = this.flashes.find((e) => e.life === 0) ?? this.flashes[0];
-    f.age = 0;
-    f.life = 0.25;
-    f.size = size;
-    f.obj.visible = true;
-    f.obj.position.set(x, y, z);
-    f.obj.rotation.set(Math.random(), Math.random(), Math.random());
-    f.obj.scale.setScalar(size * 0.3);
+    this.glow.bloom(x, y, z, size);
+    // One light for all blasts: a weaker one does not take it over.
+    const intensity = 5 * size;
+    if (intensity < this.light.intensity) return;
+    this.light.intensity = intensity;
+    this.light.distance = 8 + size * 1.5;
     this.light.position.set(x, y + 1.5, z);
-    this.light.intensity = 14 * size;
   }
 
   /** Camera shake, for at most a quarter of a second. */
@@ -278,7 +281,7 @@ export class Effects {
     this.shakeLeft = SHAKE_SECONDS;
   }
 
-  /** Flash, fireball, sparks, flying debris, smoke, and on the ground a shockwave and scorch. */
+  /** Bloom, embers, fireball, sparks, flying debris, smoke, and on the ground a shockwave and scorch. */
   explode(pos: Vec3, radius: number, debris: readonly number[] = DEBRIS): void {
     const r = Math.max(0.6, Math.min(radius, 6));
     this.fireball(pos, r);
@@ -294,7 +297,8 @@ export class Effects {
         1.3 + Math.random() * 0.4, 0.3 + r * 0.17, SMOKE[(Math.random() * 3) | 0], 0.25 + Math.random() * 0.25,
       );
     }
-    this.flash(pos.x, pos.y, pos.z, 1 + r);
+    this.flash(pos.x, pos.y, pos.z, 2.5 + r * 3.2);
+    this.embers(pos, r);
     const floor = this.ground.floor(pos.x, pos.z);
     if (floor >= 0 && pos.y - floor <= r + 0.5) {
       const ring = this.rings[this.nextRing++ % MAX_RINGS];
@@ -307,6 +311,19 @@ export class Effects {
       this.ground.scorch(pos.x, pos.y, pos.z, r);
     }
     this.jolt(0.04 + 0.025 * r);
+  }
+
+  /** Glowing cubes flung out on arcs, each with a short trail. */
+  private embers(pos: Vec3, r: number): void {
+    const n = Math.round(Math.min(36, 6 + r * 6));
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const s = (2 + r * 1.5) * (0.4 + Math.random() * 0.7);
+      this.glow.ember(
+        pos.x, pos.y + 0.2, pos.z, Math.cos(a) * s, 3 + Math.random() * (3 + r * 1.6), Math.sin(a) * s,
+        0.7 + Math.random() * 0.6, 0.14 + r * 0.03, EMBER[i % EMBER.length], 11, true,
+      );
+    }
   }
 
   private fireball(pos: Vec3, r: number): void {
@@ -337,7 +354,7 @@ export class Effects {
 
   private puff(
     x: number, y: number, z: number, vx: number, vy: number, vz: number,
-    life: number, size: number, color: number, delay: number,
+    life: number, size: number, color: number, delay: number, strength = 0.75,
   ): void {
     const i = this.nextPuff++ % MAX_PUFFS;
     const p = this.puffs[i];
@@ -350,8 +367,27 @@ export class Effects {
     p.age = -delay;
     p.life = life;
     p.size = size;
+    p.strength = strength;
     this.smokePuffs.hide(i);
     this.smokePuffs.tint(i, this.color.setHex(color));
+  }
+
+  /** A thin wisp of smoke that drifts up: shot trails and damaged vehicles. */
+  haze(
+    x: number, y: number, z: number, size: number, color: number, life: number, strength: number, rise: number,
+  ): void {
+    this.puff(
+      x + jitter(0.2), y + jitter(0.2), z + jitter(0.2), jitter(0.2), rise, jitter(0.2),
+      life, size, color, 0, strength,
+    );
+  }
+
+  /** One feather drifting down from a rooster. */
+  feather(x: number, y: number, z: number, size: number): void {
+    this.spawn(
+      x + jitter(0.3), y + jitter(0.3), z + jitter(0.3), jitter(1.6), jitter(0.8), jitter(1.6),
+      0.9, size, FEATHERS[(Math.random() * FEATHERS.length) | 0], 1.5,
+    );
   }
 
   /** Dust behind a moving vehicle, spread over `half` blocks to each side. */
@@ -492,7 +528,7 @@ export class Effects {
       t.obj.visible = false;
     });
     this.spray(at, 26, 3, 0.25, [0xfff3a0, 0x999999, 0xdddddd], 0.6, 2);
-    this.flash(at.x, at.y, at.z, 1.2);
+    this.flash(at.x, at.y, at.z, 3);
   }
 
   // ---------- per frame ----------
@@ -500,7 +536,7 @@ export class Effects {
   update(dt: number, camera: THREE.Camera): void {
     this.shakeLeft = Math.max(0, this.shakeLeft - dt);
     this.shake = (this.shakePeak * this.shakeLeft) / SHAKE_SECONDS;
-    this.light.intensity *= Math.exp(-dt * 12);
+    this.light.intensity *= Math.exp(-dt * 7);
 
     this.updateParticles(dt);
     this.updatePuffs(dt);
@@ -514,12 +550,7 @@ export class Effects {
       b.radius = 0;
     }
 
-    for (const f of this.flashes) {
-      if (!this.advance(f, dt)) continue;
-      const k = f.age / f.life;
-      f.obj.scale.setScalar(f.size * (0.3 + Math.sqrt(k) * 1.1));
-      f.mat.opacity = 0.9 * (1 - k);
-    }
+    this.glow.update(dt);
 
     this.up.set(0, 1, 0).applyQuaternion(camera.quaternion);
     this.right.set(1, 0, 0).applyQuaternion(camera.quaternion);
@@ -696,7 +727,7 @@ export class Effects {
       const s = p.size * (0.6 + k);
       this.m.makeScale(s, s, s).setPosition(p.x, p.y, p.z);
       this.smokePuffs.place(i, this.m);
-      this.smokePuffs.opacity(i, 0.75 * Math.min(1, p.age * 8) * (1 - k));
+      this.smokePuffs.opacity(i, p.strength * Math.min(1, p.age * 8) * (1 - k));
     }
     this.smokePuffs.commit(alive > 0 ? MAX_PUFFS : 0);
   }

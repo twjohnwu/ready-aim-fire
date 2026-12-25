@@ -122,19 +122,41 @@ export class Projectiles {
         shot.spark.visible = Math.floor(time * rate) % 2 === 0;
       }
 
-      shot.trail -= dt;
-      const fiery = shot.kind === 'molotov' || shot.kind === 'fragment';
-      if (shot.trail <= 0) {
-        shot.trail = 0.025;
-        const color = p.proc ? GLOW[p.shell] : fiery ? 0xff8a1e : 0xe8e4dc;
-        this.fx.trail(x, y, z, color, Math.max(0.22, 5 * px), p.proc || fiery ? 0.45 : 0.25);
-      }
+      this.trail(shot, p, dt, px);
     }
     this.live.forEach((shot, id) => {
       if (shot.seen === this.tick) return;
       this.live.delete(id);
       this.release(shot);
     });
+  }
+
+  /** Head of light and what the shot leaves behind it: smoke, flames or feathers. */
+  private trail(shot: Shot, p: ProjectileState, dt: number, px: number): void {
+    const { x, y, z } = p.pos;
+    const { glow } = this.fx;
+    const fiery = shot.kind === 'molotov' || shot.kind === 'fragment';
+    if (fiery) glow.sprite(x, y, z, Math.max(1.3, 20 * px), 0xff7a1e, 0.8);
+    else if (shot.kind !== 'rooster' && shot.kind !== 'beam') {
+      glow.sprite(x, y, z, Math.max(0.8, 14 * px), 0xffe6a0, 0.75);
+    }
+    shot.trail -= dt;
+    if (shot.trail > 0) return;
+    shot.trail = 0.022;
+    if (p.proc) this.fx.trail(x, y, z, GLOW[p.shell], Math.max(0.22, 5 * px), 0.45);
+    if (fiery) {
+      for (let i = 0; i < 2; i++) {
+        glow.ember(
+          x + (Math.random() - 0.5) * 0.24, y + (Math.random() - 0.5) * 0.24, z + (Math.random() - 0.5) * 0.24,
+          (Math.random() - 0.5) * 0.8, 0.2 + Math.random() * 0.8, (Math.random() - 0.5) * 0.8,
+          0.38, Math.max(0.24, 5 * px), i === 0 ? 0xff7a1e : 0xffc23c, -1, false,
+        );
+      }
+    } else if (shot.kind === 'rooster') {
+      if (Math.random() < 0.45) this.fx.feather(x, y, z, Math.max(0.16, 4 * px));
+    } else {
+      this.fx.haze(x, y, z, Math.max(0.15, 3 * px), 0xbdb8b0, 0.55, 0.55, 0.3);
+    }
   }
 
   /** Position of the live shot closest to `from`, within `range`. */

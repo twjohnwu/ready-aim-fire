@@ -1,9 +1,11 @@
 // The two views and the blend between them. The top view is orthographic; the blend
 // runs on a perspective camera that starts from an equivalent narrow-angle framing.
+// The barrel view cuts to a close look at a vehicle when a shot strikes it or lands beside it.
 import * as THREE from 'three';
-import { MAP_D, MAP_W, PITCH_MAX, type MatchState } from '../contract';
+import { MAP_D, MAP_W, PITCH_MAX, type MatchState, type Side, type SimEvent } from '../contract';
 import type { ViewMode } from '../contract';
 import { VEHICLES } from '../sim/data';
+import { distanceToHull } from '../sim/hit';
 import type { TerrainView } from './terrain';
 
 const BLEND_SECONDS = 0.5;
@@ -25,8 +27,33 @@ const CLEAR_AHEAD = 5;
 /** Screen-up in the top view is world -z, so +x (the long axis) points right. */
 const TOP_YAW = Math.PI;
 
-/** aim: behind the player's gun. follow: behind the player's shot. watch: facing the computer. */
-type Framing = 'aim' | 'follow' | 'watch';
+/** How long the close look at a struck vehicle lasts, and how near a landing must be to earn it. */
+export const HIT_CAM_SECONDS = 1.6;
+const HIT_NEAR = 3;
+/** Angle of the close camera off the line from the shooter to the victim: a three-quarter view. */
+const HIT_ANGLE = 0.75;
+
+/**
+ * The vehicle to look at closely because of these events: the opponent of the turn owner, when the
+ * shot struck it or landed within a few blocks. Fire that ticks and reflected shots do not count.
+ */
+export function hitVictim(events: SimEvent[], state: MatchState): Side | null {
+  const victim: Side = state.turn === 'player' ? 'computer' : 'player';
+  const v = state[victim];
+  for (const e of events) {
+    if (e.type === 'damage') {
+      if (e.side === victim && e.cause !== 'burn' && e.cause !== 'reflect') return victim;
+    } else if (e.type === 'impact') {
+      if (distanceToHull(v, e.pos) <= HIT_NEAR) return victim;
+    } else if (e.type === 'beam' && e.result === 'terrain') {
+      if (distanceToHull(v, e.to) <= HIT_NEAR) return victim;
+    }
+  }
+  return null;
+}
+
+/** aim: behind the player's gun. follow: behind the player's shot. watch: facing the computer. hit: close on a victim. */
+type Framing = 'aim' | 'follow' | 'watch' | 'hit';
 
 interface Pose { pos: THREE.Vector3; yaw: number; pitch: number }
 
@@ -57,6 +84,13 @@ export class CameraRig {
   private focus = new THREE.Vector3();
   private followYaw = 0;
   private time = 0;
+  /** Seconds left of the close look, whom it is at, and whether this shot has had one. */
+  private hitLeft = 0;
+  private victim: Side = 'computer';
+  private hitUsed = false;
+  /** Where the player stood when the own move phase began under the close look. */
+  private stood: { x: number; z: number } = { x: 0, z: 0 };
+  private standing = false;
 
   constructor(private terrainView: TerrainView) {
     this.ortho.position.set(MAP_W / 2, 100, MAP_D / 2);
@@ -84,14 +118,53 @@ export class CameraRig {
     return this.drawnYaw;
   }
 
+  /** True while the close look at a struck vehicle is on. */
+  get hitting(): boolean {
+    return this.hitLeft > 0;
+  }
+
+  /** A shot was fired: any close look ends, and this shot may earn one. */
+  newShot(): void {
+    this.hitLeft = 0;
+    this.hitUsed = false;
+  }
+
+  /** Cuts to a close look at `victim`; once per shot, and only from the barrel view. */
+  hit(victim: Side): void {
+    if (this.hitUsed || this.mode !== 'barrel') return;
+    this.hitUsed = true;
+    this.victim = victim;
+    this.hitLeft = HIT_CAM_SECONDS;
+    this.standing = false;
+  }
+
+  /** Runs the close look down. It gives way at once to the player's aiming, and to driving. */
+  private tickHit({ turn, phase, player }: MatchState, dt: number): void {
+    if (this.hitLeft === 0) return;
+    this.hitLeft = Math.max(0, this.hitLeft - dt);
+    if (turn !== 'player') return;
+    if (phase === 'aim') this.hitLeft = 0;
+    if (phase !== 'move') return;
+    if (!this.standing) {
+      this.standing = true;
+      this.stood.x = player.x;
+      this.stood.z = player.z;
+    } else if (player.x !== this.stood.x || player.z !== this.stood.z) this.hitLeft = 0;
+  }
+
   /**
    * The barrel camera's eye and what it looks at, for clearing terrain out of the way.
    * False once the picture is the top view. Call after update().
    */
-  sight({ player }: MatchState, eye: THREE.Vector3, at: THREE.Vector3): boolean {
+  sight({ player, computer }: MatchState, eye: THREE.Vector3, at: THREE.Vector3): boolean {
     // Stays true while the camera leaves the gun, so cut columns do not rise around it.
     if (this.blend === 0) return false;
     eye.copy(this.current.pos);
+    if (this.framing === 'hit') {
+      const v = this.victim === 'player' ? player : computer;
+      at.set(v.x, v.y, v.z);
+      return true;
+    }
     if (this.framing === 'follow') {
       at.copy(this.focus);
       return true;
@@ -107,6 +180,7 @@ export class CameraRig {
     this.fresh = true;
     this.framing = 'aim';
     this.hold = 0;
+    this.newShot();
     this.mix = 1;
     this.drawnYaw = TOP_YAW;
     this.swing = 0;
@@ -127,8 +201,10 @@ export class CameraRig {
     this.time += dt;
     // Coming from the top view, the top blend does the smoothing.
     if (this.blend === 0) this.fresh = true;
+    this.tickHit(state, dt);
     const step = dt / BLEND_SECONDS;
-    this.blend = this.mode === 'barrel' ? Math.min(1, this.blend + step) : Math.max(0, this.blend - step);
+    // The close look outlasts the turn's end by a moment before the view rises.
+    this.blend = this.mode === 'barrel' || this.hitting ? Math.min(1, this.blend + step) : Math.max(0, this.blend - step);
     this.frameBarrel(state, dt);
     const sx = Math.sin(this.time * 61) * shake;
     const sz = Math.cos(this.time * 47) * shake;
@@ -181,15 +257,18 @@ export class CameraRig {
     this.focus.lerp(this.centre, Math.min(1, dt * 12));
 
     let next: Framing = this.framing;
-    if (following || this.hold > 0) next = 'follow';
+    if (this.hitting) next = 'hit';
+    else if (following || this.hold > 0) next = 'follow';
     else if (state.phase !== 'over') next = state.turn === 'computer' ? 'watch' : 'aim';
 
     if (next === 'aim') this.aimPose(state);
     else if (next === 'follow') this.followPose(state);
-    else this.watchPose(state);
+    else if (next === 'watch') this.watchPose(state);
+    else this.hitPose(state);
 
     const { current, goal, from } = this;
-    if (this.fresh) {
+    // Going to the close look is a cut; leaving it is blended like the others.
+    if (this.fresh || (next === 'hit' && this.framing !== 'hit')) {
       this.mix = 1;
       this.fresh = false;
     } else if (next !== this.framing) {
@@ -244,6 +323,20 @@ export class CameraRig {
     this.goal.pos.set(x, y, z);
     this.goal.yaw = this.followYaw;
     this.goal.pitch = Math.atan2(this.focus.y - y, back);
+  }
+
+  /** Close on the struck vehicle, three quarters on from the shooter's side. */
+  private hitPose(state: MatchState): void {
+    const v = state[this.victim];
+    const foe = state[this.victim === 'player' ? 'computer' : 'player'];
+    const back = VEHICLES[v.id].radius * 1.5 + 6;
+    const yaw = Math.atan2(v.x - foe.x, v.z - foe.z) + HIT_ANGLE;
+    const x = v.x - Math.sin(yaw) * back;
+    const z = v.z - Math.cos(yaw) * back;
+    const y = Math.max(v.y + 4.5, this.topAt(state, x, z) + 1.5);
+    this.goal.pos.set(x, y, z);
+    this.goal.yaw = yaw;
+    this.goal.pitch = Math.atan2(v.y + 1.4 - y, back);
   }
 
   /** Behind and above the player's vehicle, facing the computer's; independent of the barrel. */

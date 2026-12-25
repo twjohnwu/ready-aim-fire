@@ -24,6 +24,12 @@ const MAX_DECOR = 4096;
 /** Opacity of the outline left where a column is drawn cut down. */
 const GHOST_OPACITY = 0.18;
 
+/** Brightness kept by the cells around a crater. */
+const SINGED = 0.68;
+/** Share of the cells around a crater that carry loose rubble. */
+const RUBBLE = 0.45;
+const RUBBLE_COLORS = [0x6d5a48, 0x4a3d33, 0x8b8f94, 0x2c241f];
+
 const COLORS: Record<Block, number> = {
   [Block.Grass]: 0x6fae4a,
   [Block.Dirt]: 0x8c6440,
@@ -174,7 +180,16 @@ export class TerrainView {
   }
 
   update(t: Terrain, cells: number[]): void {
-    for (const i of cells) if (i >= 0 && i < CELLS) this.setCell(t, i);
+    for (const i of cells) {
+      if (i < 0 || i >= CELLS) continue;
+      this.setCell(t, i);
+      // The neighbours of a new crater are singed.
+      const x = i % MAP_W;
+      const z = Math.floor(i / MAP_W);
+      for (let nz = Math.max(0, z - 1); nz <= Math.min(MAP_D - 1, z + 1); nz++) {
+        for (let nx = Math.max(0, x - 1); nx <= Math.min(MAP_W - 1, x + 1); nx++) this.setCell(t, nz * MAP_W + nx);
+      }
+    }
     this.flush();
     this.dress(t);
     if (cells.some((i) => this.cut[i] === 1)) this.drawGhosts(t);
@@ -307,7 +322,9 @@ export class TerrainView {
   private dress(t: Terrain): void {
     this.decor.count = 0;
     for (let i = 0; i < CELLS; i++) {
-      if (this.cut[i] === 0 && this.buildings.intact(t, i)) this.buildings.decorate(t, i, this.addBox);
+      if (this.cut[i] !== 0) continue;
+      if (this.buildings.intact(t, i)) this.buildings.decorate(t, i, this.addBox);
+      this.rubble(t, i);
     }
     this.decor.instanceMatrix.needsUpdate = true;
     this.decor.instanceColor!.needsUpdate = true;
@@ -323,6 +340,38 @@ export class TerrainView {
     this.decor.setColorAt(k, this.color.setHex(color));
     this.decorTile.setXYZW(k, top, side, below, lit);
   };
+
+  /** True for a cell that is not a crater itself but touches one. */
+  private rim(t: Terrain, i: number): boolean {
+    if (t.crater[i] === 1) return false;
+    const x = i % MAP_W;
+    const z = Math.floor(i / MAP_W);
+    for (let nz = Math.max(0, z - 1); nz <= Math.min(MAP_D - 1, z + 1); nz++) {
+      for (let nx = Math.max(0, x - 1); nx <= Math.min(MAP_W - 1, x + 1); nx++) {
+        if (t.crater[nz * MAP_W + nx] === 1) return true;
+      }
+    }
+    return false;
+  }
+
+  /** A loose cube or two on the open ground at the edge of a crater, the same at every rebuild. */
+  private rubble(t: Terrain, i: number): void {
+    const kind = t.kind[i] as Block;
+    if (kind === Block.Water || kind === Block.Leaf || this.buildings.style[i] !== Style.None) return;
+    const n = noise(i + CELLS);
+    if (n >= RUBBLE || !this.rim(t, i)) return;
+    const pieces = n < RUBBLE / 3 ? 2 : 1;
+    for (let k = 0; k < pieces; k++) {
+      const a = noise(i + CELLS * (2 + k));
+      const b = noise(i + CELLS * (4 + k));
+      const size = 0.14 + a * 0.2;
+      this.addBox(
+        (i % MAP_W) + 0.2 + b * 0.6, t.height[i] + size * 0.4, Math.floor(i / MAP_W) + 0.2 + ((a * 7) % 1) * 0.6,
+        size, size * 0.8, size * (0.8 + b * 0.5),
+        RUBBLE_COLORS[Math.floor(b * RUBBLE_COLORS.length)], Tile.Plain, Tile.Plain, Tile.Plain, 0,
+      );
+    }
+  }
 
   /** Lane dashes go down the middle of a street 3 to 9 cells wide, along its long way. */
   private markLanes(t: Terrain): void {
@@ -433,7 +482,8 @@ export class TerrainView {
     const building = style !== Style.None && !crater && kind !== Block.Scorched;
     // Higher columns are lighter so height reads in the straight-down view; facades less so.
     const shade = (building ? this.buildings.tone[i] : 0.9 + n * 0.16)
-      * (1 + Math.max(-3, Math.min(h - 3, 8)) * (building ? 0.025 : 0.07));
+      * (1 + Math.max(-3, Math.min(h - 3, 8)) * (building ? 0.025 : 0.07))
+      * (this.rim(t, i) ? SINGED : 1);
     // The top two levels of an Art Deco tower are decorations, set back from the edge.
     if (!cut && style === Style.Deco && this.buildings.intact(t, i)) h -= 2;
 
@@ -451,7 +501,7 @@ export class TerrainView {
     } else if (kind === Block.Road && this.lane[i]) {
       face = [this.lane[i] === 1 ? Tile.RoadDashX : Tile.RoadDashZ, face[1], face[2]];
     }
-    if (crater) face = TILES[Block.Scorched];
+    if (crater) face = [Tile.Char, Tile.Scorched, Tile.Scorched];
 
     if (kind === Block.Leaf && cut) {
       face = TILES[Block.Grass];

@@ -10,7 +10,7 @@ export const enum Tile {
   Planks, Leaf, Bark, Brick, Concrete, Metal, Water, Scorched,
   // A lit variant follows each window tile.
   Brownstone, BrownstoneLit, Deco, DecoLit, Glass, GlassLit,
-  Louvre, Roof, Plain, Count,
+  Louvre, Roof, Plain, Char, Count,
 }
 
 type Paint = (x: number, y: number) => number;
@@ -129,6 +129,8 @@ const PAINTS: Paint[] = [
   (x, y) => (y % 4 < 2 ? 0x3d4a52 : x % 8 === 0 ? 0x9aa9b0 : 0x6d7d86),
   grain(17, [0x68645f, 0x5c5955, 0x736f69]),
   grain(18, [0xffffff, 0xf4f4f4, 0xe9e9e9]),
+  // Charred: black and ash, with a few dull red coals.
+  (x, y) => (speck(x, y, 40) > 0.95 ? 0x7a2e14 : grain(19, [0x1c1613, 0x120e0c, 0x29201b, 0x3b332d])(x, y)),
 ];
 
 /** Pixels painted this colour in a lit window glow. */
