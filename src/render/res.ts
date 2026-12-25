@@ -11,9 +11,18 @@ export class Res {
   /** Unit cube; every voxel is this, scaled. */
   readonly box = this.own(new THREE.BoxGeometry(1, 1, 1));
 
+  private painted: THREE.MeshLambertMaterial | null = null;
+
   own<T extends Disposable>(r: T): T {
     this.owned.push(r);
     return r;
+  }
+
+  /** Frees one owned resource before the renderer goes. */
+  release(r: Disposable): void {
+    const i = this.owned.indexOf(r);
+    if (i >= 0) this.owned.splice(i, 1);
+    r.dispose();
   }
 
   /** Lit material. */
@@ -42,6 +51,11 @@ export class Res {
     return m;
   }
 
+  /** Lit material that takes its colour from the vertices, for the voxel models. */
+  voxel(): THREE.MeshLambertMaterial {
+    return (this.painted ??= this.own(new THREE.MeshLambertMaterial({ vertexColors: true })));
+  }
+
   cube(
     parent: THREE.Object3D, mat: THREE.Material,
     sx: number, sy: number, sz: number, x = 0, y = 0, z = 0,
@@ -59,5 +73,6 @@ export class Res {
     this.solids.clear();
     this.flats.clear();
     this.adds.clear();
+    this.painted = null;
   }
 }

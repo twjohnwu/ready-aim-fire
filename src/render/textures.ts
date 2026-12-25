@@ -214,3 +214,87 @@ export function tiledMaterial(
   };
   return material;
 }
+
+// ---------- fine voxels ----------
+
+/** Vertex positions of voxel meshes are whole numbers of this fraction of a block. */
+export const VERTEX_UNIT = 1 / 16;
+/** Bits of a face's look: it shines by itself; it twinkles like water. */
+export const FACE_GLOW = 4;
+export const FACE_GLINT = 8;
+
+// aColor: sRGB tint and opacity. aFace: texture layer, face direction (0..5: +x -x +y -y +z -z),
+// shade spread in the low 2 bits with FACE_GLOW and FACE_GLINT, share of the wind's lean.
+const VOXEL_VERTEX_HEAD = `attribute vec4 aColor;
+attribute vec4 aFace;
+uniform float uTime;
+uniform vec3 uWind;
+varying vec4 vTint;
+varying vec3 vAt;
+varying vec3 vFace;
+varying vec2 vLook;
+`;
+const VOXEL_VERTEX_NORMAL = `
+float side = 1.0 - 2.0 * mod(aFace.y, 2.0);
+vec3 objectNormal = aFace.y < 1.5 ? vec3(side, 0.0, 0.0) : aFace.y < 3.5 ? vec3(0.0, side, 0.0) : vec3(0.0, 0.0, side);
+`;
+// The lean varies smoothly with the place, so faces that meet stay together; it is within
+// -0.5 .. 1, so the reach of a crown is bounded.
+const VOXEL_VERTEX_BODY = `#include <begin_vertex>
+vTint = aColor;
+vLook = aFace.xz;
+vFace = objectNormal;
+vAt = position * ${VERTEX_UNIT};
+if (aFace.w > 0.0) {
+  float gust = pow(max(0.0, sin(dot(vAt.xz, uWind.xy) * 0.11 - uTime * 1.1)), 8.0);
+  float lean = sin(uTime * 1.7 + vAt.x * 0.35 + vAt.z * 0.5) * 0.5 + gust * 0.5;
+  transformed.xz += uWind.xy * (lean * uWind.z * aFace.w / 255.0 / ${VERTEX_UNIT});
+}
+`;
+const VOXEL_FRAGMENT_HEAD = `uniform highp sampler2DArray tiles;
+uniform float uTime;
+varying vec4 vTint;
+varying vec3 vAt;
+varying vec3 vFace;
+varying vec2 vLook;
+`;
+// Each voxel takes one of four close shades by its position, so merged faces still read as
+// voxels. The shades fade out where a voxel is about a pixel wide, or they would shimmer.
+const VOXEL_FRAGMENT_BODY = `
+vec3 voxel = floor(vAt * 4.0 - vFace * 0.5);
+vec3 mixed = fract(voxel * 0.1031);
+mixed += dot(mixed, mixed.zyx + 31.32);
+float pick = fract((mixed.x + mixed.y) * mixed.z);
+vec3 step3 = fwidth(vAt * 4.0);
+float near = 1.0 - smoothstep(0.35, 1.1, max(step3.x, max(step3.y, step3.z)));
+int look = int(vLook.y + 0.5);
+float shade = (floor(pick * 4.0) - 1.5) * float(look & 3) * 0.035;
+if ((look & ${FACE_GLINT}) != 0) shade += 0.22 * max(0.0, sin(uTime * 1.5 + pick * 6.2832)) - 0.06;
+vec2 tileUv = abs(vFace.y) > 0.5 ? vAt.xz : vec2(abs(vFace.x) > 0.5 ? vAt.z : vAt.x, vAt.y);
+vec4 texel = texture(tiles, vec3(tileUv, floor(vLook.x + 0.5)));
+diffuseColor.rgb *= texel.rgb * pow(vTint.rgb, vec3(2.2)) * (1.0 + shade * near);
+diffuseColor.a *= vTint.a;
+`;
+
+/** Uniforms that the voxel materials of one terrain share. */
+export interface VoxelUniforms { uTime: { value: number }; uWind: { value: THREE.Vector3 } }
+
+/** A lit material for merged voxel meshes: `position`, `aColor` and `aFace`, no normals. */
+export function voxelMaterial(
+  res: Res, tiles: THREE.DataArrayTexture, uniforms: VoxelUniforms, params: THREE.MeshLambertMaterialParameters = {},
+): THREE.MeshLambertMaterial {
+  const material = res.own(new THREE.MeshLambertMaterial({ color: 0xffffff, ...params }));
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.tiles = { value: tiles };
+    shader.uniforms.uTime = uniforms.uTime;
+    shader.uniforms.uWind = uniforms.uWind;
+    shader.vertexShader = VOXEL_VERTEX_HEAD + shader.vertexShader
+      .replace('#include <beginnormal_vertex>', VOXEL_VERTEX_NORMAL)
+      .replace('#include <begin_vertex>', VOXEL_VERTEX_BODY);
+    shader.fragmentShader = VOXEL_FRAGMENT_HEAD + shader.fragmentShader
+      .replace('#include <map_fragment>', VOXEL_FRAGMENT_BODY)
+      .replace('#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>\nif ((int(vLook.y + 0.5) & ${FACE_GLOW}) != 0) totalEmissiveRadiance += diffuseColor.rgb * 0.8;`);
+  };
+  return material;
+}

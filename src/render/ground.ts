@@ -1,5 +1,6 @@
 // Marks on the ground: ruts behind moving vehicles and scorch patches under explosions.
-// Both are thin quads in one pooled mesh. Nothing is allocated per frame.
+// Both are thin quads in one pooled mesh. On voxel terrain a scorch patch is one quad per voxel,
+// so it follows the bumps. Nothing is allocated per frame.
 import * as THREE from 'three';
 import { MAP_D, MAP_W, type Terrain, type VehicleId, type VehicleState } from '../contract';
 import { VEHICLES } from '../sim/data';
@@ -10,8 +11,9 @@ import type { Res } from './res';
 import type { TerrainView } from './terrain';
 
 const MAX_RUTS = 400;
+/** Scorch quads: one per cell, or one per voxel on voxel terrain. */
 const MAX_SCORCH = 160;
-const MAX_DECALS = MAX_RUTS + MAX_SCORCH;
+const MAX_FINE_SCORCH = 2400;
 const RUT_LIFE = 40;
 const SCORCH_LIFE = 20;
 /** Distance driven between two pieces of rut. */
@@ -38,15 +40,19 @@ interface Tracked { x: number; z: number; known: boolean; dust: number }
 
 export class GroundMarks {
   private decals: FadeMesh;
-  private x = new Float32Array(MAX_DECALS);
-  private z = new Float32Array(MAX_DECALS);
-  private h = new Float32Array(MAX_DECALS);
-  private w = new Float32Array(MAX_DECALS);
-  private l = new Float32Array(MAX_DECALS);
-  private yaw = new Float32Array(MAX_DECALS);
-  private age = new Float32Array(MAX_DECALS);
-  private life = new Float32Array(MAX_DECALS);
-  private strength = new Float32Array(MAX_DECALS);
+  /** Size of a scorch quad in blocks, and how many there are. */
+  private grain: number;
+  private maxScorch: number;
+  private max: number;
+  private x: Float32Array;
+  private z: Float32Array;
+  private h: Float32Array;
+  private w: Float32Array;
+  private l: Float32Array;
+  private yaw: Float32Array;
+  private age: Float32Array;
+  private life: Float32Array;
+  private strength: Float32Array;
   private nextRut = 0;
   private nextScorch = 0;
   private terrain: Terrain | null = null;
@@ -57,7 +63,13 @@ export class GroundMarks {
   private color = new THREE.Color();
 
   constructor(res: Res, private view: TerrainView) {
-    this.decals = new FadeMesh(res, new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), MAX_DECALS, {
+    this.grain = view.fine ? 0.25 : 1;
+    this.maxScorch = view.fine ? MAX_FINE_SCORCH : MAX_SCORCH;
+    this.max = MAX_RUTS + this.maxScorch;
+    const list = () => new Float32Array(this.max);
+    [this.x, this.z, this.h, this.w, this.l] = [list(), list(), list(), list(), list()];
+    [this.yaw, this.age, this.life, this.strength] = [list(), list(), list(), list()];
+    this.decals = new FadeMesh(res, new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), this.max, {
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     });
     this.decals.mesh.renderOrder = -1; // under smoke, ghosts and glows
@@ -71,7 +83,7 @@ export class GroundMarks {
   load(t: Terrain): void {
     this.terrain = t;
     this.life.fill(0);
-    for (let i = 0; i < MAX_DECALS; i++) this.decals.hide(i);
+    for (let i = 0; i < this.max; i++) this.decals.hide(i);
     this.decals.commit(0);
     this.nextRut = this.nextScorch = 0;
     for (const v of this.vehicles) v.known = false;
@@ -83,21 +95,22 @@ export class GroundMarks {
     return terrainTop(this.terrain, x, z);
   }
 
-  /** Darkens the cells around a blast that reaches the ground. */
+  /** Darkens the ground around a blast that reaches it. */
   scorch(x: number, y: number, z: number, radius: number): void {
+    const { grain } = this;
     const reach = Math.max(0.6, radius * 0.8);
-    for (let cz = Math.floor(z - reach); cz <= Math.floor(z + reach); cz++) {
-      for (let cx = Math.floor(x - reach); cx <= Math.floor(x + reach); cx++) {
-        const px = cx + 0.5;
-        const pz = cz + 0.5;
+    for (let cz = Math.floor((z - reach) / grain); cz <= Math.floor((z + reach) / grain); cz++) {
+      for (let cx = Math.floor((x - reach) / grain); cx <= Math.floor((x + reach) / grain); cx++) {
+        const px = (cx + 0.5) * grain;
+        const pz = (cz + 0.5) * grain;
         const d = Math.hypot(px - x, pz - z);
-        const own = cx === Math.floor(x) && cz === Math.floor(z);
+        const own = cx === Math.floor(x / grain) && cz === Math.floor(z / grain);
         if (!own && d > reach) continue;
         const h = this.floor(px, pz);
         if (h < 0 || Math.abs(h - y) > radius + 1 || this.view.wet(px, pz)) continue;
-        const i = MAX_RUTS + (this.nextScorch++ % MAX_SCORCH);
+        const i = MAX_RUTS + (this.nextScorch++ % this.maxScorch);
         const strength = 0.65 * (1 - Math.min(1, d / (reach + 0.6)) * 0.6);
-        this.add(i, px, h, pz, 0.98, 0.98, 0, SCORCH_LIFE, strength, 0x14100c);
+        this.add(i, px, pz, 0.98 * grain, 0.98 * grain, 0, SCORCH_LIFE, strength, 0x14100c);
       }
     }
   }
@@ -129,7 +142,7 @@ export class GroundMarks {
       const h = this.floor(x, z);
       // Not on water, up a wall, or out over a drop.
       if (h < 0 || h > v.y + 0.5 || h < v.y - 1.2 || this.view.wet(x, z)) continue;
-      this.add(this.nextRut++ % MAX_RUTS, x, h, z, width, moved + 0.08, yaw, RUT_LIFE, 0.6, 0x1c150e);
+      this.add(this.nextRut++ % MAX_RUTS, x, z, width, moved + 0.08, yaw, RUT_LIFE, 0.6, 0x1c150e);
     }
     last.dust -= dt;
     if (last.dust > 0 || this.view.wet(v.x, v.z)) return;
@@ -142,7 +155,7 @@ export class GroundMarks {
     const t = this.terrain;
     if (!t) return;
     let alive = 0;
-    for (let i = 0; i < MAX_DECALS; i++) {
+    for (let i = 0; i < this.max; i++) {
       if (this.life[i] === 0) continue;
       this.age[i] += dt;
       if (this.age[i] >= this.life[i]) {
@@ -153,26 +166,26 @@ export class GroundMarks {
       alive++;
       const x = this.x[i];
       const z = this.z[i];
-      const real = terrainTop(t, x, z);
+      const real = this.view.surface(t, x, z);
       if (real !== this.h[i]) {
-        // A crater was dug under the mark.
+        // A crater was dug under the mark, or its voxels were drawn anew.
         this.h[i] = real;
         this.write(i);
       }
       const left = 1 - this.age[i] / this.life[i];
       // Hidden while its column is drawn cut down.
-      const shown = this.view.shownTop(t, x, z) === real;
+      const shown = real >= 0 && !this.view.isCut(x, z);
       this.decals.opacity(i, shown ? this.strength[i] * Math.min(1, left * 1.7) : 0);
     }
-    this.decals.commit(alive > 0 ? MAX_DECALS : 0);
+    this.decals.commit(alive > 0 ? this.max : 0);
   }
 
   private add(
-    i: number, x: number, h: number, z: number, w: number, l: number, yaw: number,
+    i: number, x: number, z: number, w: number, l: number, yaw: number,
     life: number, strength: number, color: number,
   ): void {
     this.x[i] = x;
-    this.h[i] = h;
+    this.h[i] = this.view.surface(this.terrain!, x, z);
     this.z[i] = z;
     this.w[i] = w;
     this.l[i] = l;

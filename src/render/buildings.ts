@@ -10,11 +10,11 @@ const MIN_STOREYS = 3;
 
 export const enum Style { None, Brick, Deco, Glass }
 
-const enum Prop { Tank = 1, AirCon = 2, Hut = 4, Spire = 8, Escape = 16, Stoop = 32 }
+export const enum Prop { Tank = 1, AirCon = 2, Hut = 4, Spire = 8, Escape = 16, Stoop = 32 }
 
 /** Neighbour steps: +x, -x, +z, -z. */
-const DX = [1, -1, 0, 0];
-const DZ = [0, 0, 1, -1];
+export const DX = [1, -1, 0, 0];
+export const DZ = [0, 0, 1, -1];
 /** How far each side of the two upper levels of an Art Deco tower is drawn in. */
 const SETBACK = [0.14, 0.3];
 
@@ -24,7 +24,7 @@ export type AddBox = (
   color: number, top: number, side: number, below: number, lit: number,
 ) => void;
 
-function hash(n: number): number {
+export function hash(n: number): number {
   let h = Math.imul(n + 1, 2654435761);
   h = Math.imul(h ^ (h >>> 15), 2246822519);
   return (h ^ (h >>> 13)) >>> 0;
@@ -37,9 +37,11 @@ export class Buildings {
   readonly tone = new Float32Array(CELLS);
   private height = new Uint8Array(CELLS);
   private kind = new Uint8Array(CELLS);
-  private props = new Uint8Array(CELLS);
+  /** A number that differs from footprint to footprint, for choices made per building. */
+  readonly seed = new Uint32Array(CELLS);
+  readonly props = new Uint8Array(CELLS);
   /** Street face of a fire escape or stoop. */
-  private face = new Uint8Array(CELLS);
+  readonly face = new Uint8Array(CELLS);
 
   load(t: Terrain): void {
     this.style.fill(0);
@@ -128,14 +130,14 @@ export class Buildings {
       : kind === Block.Metal ? Style.Glass : Style.None;
   }
 
-  private next(i: number, side: number): number {
+  next(i: number, side: number): number {
     const x = (i % MAP_W) + DX[side];
     const z = Math.floor(i / MAP_W) + DZ[side];
     return x < 0 || z < 0 || x >= MAP_W || z >= MAP_D ? -1 : z * MAP_W + x;
   }
 
   /** True where the neighbour on that side is lower, so the face shows at the top. */
-  private open(t: Terrain, i: number, side: number): boolean {
+  open(t: Terrain, i: number, side: number): boolean {
     const j = this.next(i, side);
     return j < 0 || t.height[j] < t.height[i];
   }
@@ -149,6 +151,7 @@ export class Buildings {
     for (const i of cells) {
       this.style[i] = style;
       this.tone[i] = tone;
+      this.seed[i] = seed;
       cx += i % MAP_W;
       cz += Math.floor(i / MAP_W);
     }

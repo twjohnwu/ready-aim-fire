@@ -1,8 +1,12 @@
-// A vehicle built from VehicleDef.parts: hull, turret and barrel groups, ring marker and flames.
+// A vehicle: hull, turret and barrel groups, ring marker and flames. Drawn from its fine-voxel
+// model, or as the plain boxes of VehicleDef.parts on weak devices.
+import { pickQuality } from './quality';
 import * as THREE from 'three';
 import type { PartBox, Side, VehicleId, VehicleState } from '../contract';
 import { VEHICLES } from '../sim/data';
 import type { Res } from './res';
+import { voxelModel } from './voxmodels';
+import { hitBoxesOf, type VoxelMesh } from './voxmodels/kit';
 
 const SIDE_COLOR: Record<Side, number> = { player: 0x35c8ff, computer: 0xff5a4a };
 const WRECKED_WHEEL = 0x1c1a19;
@@ -11,8 +15,11 @@ const FLAMES = 12; // 4 per burn stack
 /** Share of its brightness a sooty box keeps. */
 const SOOT = 0.42;
 
-/** A hit box as built: what it is drawn with once it has been struck. */
-interface HitBox { mesh: THREE.Mesh; role: PartBox['role']; soot: THREE.Material }
+/**
+ * A hit box as built. `mesh` is a unit cube fitted to it (hidden under a voxel model);
+ * `blacken` draws the box sooty.
+ */
+interface HitBox { mesh: THREE.Mesh; role: PartBox['role']; blacken: () => void }
 
 /** One wheel or track: its hit box and the deco on it move and darken together. */
 interface Wheel {
@@ -30,6 +37,11 @@ function onWheel(deco: PartBox, wheel: PartBox): boolean {
   return deco.center.every((c, axis) => Math.abs(c - wheel.center[axis]) <= wheel.size[axis] / 2 + ON_WHEEL[axis]);
 }
 
+/** Voxel models follow the same quality rule as the terrain. */
+function useVoxels(): boolean {
+  return pickQuality() === 'high';
+}
+
 export class VehicleView {
   readonly root = new THREE.Group();
   id: VehicleId | null = null;
@@ -40,6 +52,9 @@ export class VehicleView {
   private ring: THREE.Mesh;
   private wheels: Wheel[] = [];
   private boxes: HitBox[] = [];
+  /** Voxel geometry of this view: soot repaints it, so it is not shared between views. */
+  private geometries: THREE.BufferGeometry[] = [];
+  private voxels = useVoxels();
   private probe = new THREE.Vector3();
   private nearest = new THREE.Vector3();
   private y = 0;
@@ -60,8 +75,74 @@ export class VehicleView {
       group.traverse((o) => { if (o instanceof THREE.InstancedMesh) o.dispose(); });
       group.clear();
     }
+    for (const g of this.geometries) this.res.release(g);
+    this.geometries.length = 0;
     this.wheels.length = 0;
     this.boxes.length = 0;
+    const def = VEHICLES[id];
+    const r = def.radius + 0.35;
+    this.ring.scale.set(r, r, 1);
+    if (this.voxels) this.buildVoxels(id);
+    else this.buildBoxes(id);
+  }
+
+  private buildVoxels(id: VehicleId): void {
+    const def = VEHICLES[id];
+    for (const data of voxelModel(id)) {
+      const { key, origin } = data;
+      const boxes = hitBoxesOf(def, key);
+      const parent = key === 'turret' ? this.turret : key === 'barrel' ? this.barrel : new THREE.Group();
+      if (parent !== this.turret && parent !== this.barrel) {
+        if (typeof key === 'number') parent.position.set(...origin);
+        this.hull.add(parent);
+      }
+      const geometry = this.voxelGeometry(data);
+      const mesh = new THREE.Mesh(geometry, this.res.voxel());
+      parent.add(mesh);
+      boxes.forEach((p, i) => {
+        const [x, y, z] = p.center;
+        const proxy = this.res.cube(parent, this.res.voxel(), ...p.size, x - origin[0], y - origin[1], z - origin[2]);
+        proxy.visible = false;
+        this.boxes.push({ mesh: proxy, role: p.role, blacken: () => this.sootVertices(geometry, data, i) });
+      });
+      if (typeof key === 'number') {
+        this.wheels.push({
+          group: parent, index: key, y: parent.position.y, size: boxes[0].size[1],
+          meshes: [{ mesh, mat: mesh.material }],
+        });
+      }
+    }
+  }
+
+  private voxelGeometry(data: VoxelMesh): THREE.BufferGeometry {
+    const colors = new Float32Array(data.colors.length);
+    const c = new THREE.Color();
+    for (let i = 0; i < colors.length; i += 3) {
+      c.setRGB(data.colors[i], data.colors[i + 1], data.colors[i + 2], THREE.SRGBColorSpace).toArray(colors, i);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    g.setIndex(new THREE.BufferAttribute(data.index, 1));
+    g.userData.sooty = new Set<number>();
+    this.geometries.push(this.res.own(g));
+    return g;
+  }
+
+  /** Darkens the vertices belonging to one hit box, once. */
+  private sootVertices(geometry: THREE.BufferGeometry, data: VoxelMesh, box: number): void {
+    const done = geometry.userData.sooty as Set<number>;
+    if (done.has(box)) return;
+    done.add(box);
+    const color = geometry.getAttribute('color') as THREE.BufferAttribute;
+    for (let v = 0; v < data.owner.length; v++) {
+      if (data.owner[v] === box) color.setXYZ(v, color.getX(v) * SOOT, color.getY(v) * SOOT, color.getZ(v) * SOOT);
+    }
+    color.needsUpdate = true;
+  }
+
+  private buildBoxes(id: VehicleId): void {
     const def = VEHICLES[id];
     const [px, py, pz] = def.pivot;
 
@@ -115,13 +196,22 @@ export class VehicleView {
         meshes: (group.children as THREE.Mesh[]).map((mesh) => ({ mesh, mat: mesh.material })),
       });
     }
-    const r = def.radius + 0.35;
-    this.ring.scale.set(r, r, 1);
   }
 
   private hitBox(mesh: THREE.Mesh, p: PartBox): void {
     const dark = new THREE.Color(p.color).multiplyScalar(SOOT).getHex();
-    this.boxes.push({ mesh, role: p.role, soot: this.res.solid(dark) });
+    const soot = this.res.solid(dark);
+    this.boxes.push({
+      mesh,
+      role: p.role,
+      blacken: () => {
+        mesh.material = soot;
+        // Wheels are repainted every frame from what they remember.
+        for (const w of this.wheels) {
+          for (const m of w.meshes) if (m.mesh === mesh) m.mat = soot;
+        }
+      },
+    });
   }
 
   /**
@@ -145,11 +235,7 @@ export class VehicleView {
       this.nearest.copy(this.probe);
     }
     if (!best) return;
-    best.mesh.material = best.soot;
-    // Wheels are repainted every frame from what they remember.
-    for (const w of this.wheels) {
-      for (const m of w.meshes) if (m.mesh === best.mesh) m.mat = best.soot;
-    }
+    best.blacken();
     best.mesh.worldToLocal(this.probe.copy(this.nearest)).y = 0.5;
     out.copy(best.mesh.localToWorld(this.probe));
   }

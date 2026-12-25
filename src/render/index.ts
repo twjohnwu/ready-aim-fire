@@ -6,15 +6,18 @@ import type {
 import { VEHICLES } from '../sim/data';
 import { Aftermath } from './aftermath';
 import { AimLine } from './aimline';
+import { BoxTerrain } from './boxes';
 import { CameraRig, hitVictim } from './camera';
 import { Effects } from './effects';
 import { GroundMarks } from './ground';
 import { Markers } from './markers';
 import { Projectiles } from './projectiles';
+import { pickQuality } from './quality';
 import { Res } from './res';
 import { Sky, type SkyKind } from './sky';
-import { TerrainView } from './terrain';
+import type { TerrainView } from './terrain';
 import { VehicleView } from './vehicle';
+import { VoxelTerrain } from './voxels';
 import { weatherFor, WeatherView, type Weather } from './weather';
 
 /** Sky (also fog), sun colour, sun strength, ground bounce. */
@@ -59,7 +62,7 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
   sun.position.set(-0.5, 1, 0.35);
 
   const sky = new Sky(res);
-  const terrain = new TerrainView(res);
+  const terrain: TerrainView = pickQuality() === 'high' ? new VoxelTerrain(res) : new BoxTerrain(res);
   const ground = new GroundMarks(res, terrain);
   const fx = new Effects(res, ground);
   const shots = new Projectiles(res, fx);
@@ -277,7 +280,7 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
       rig.fog(fog);
       const barrel = rig.sight(state, eye, look);
       terrain.clearView(state.terrain, barrel ? eye : null, look, state.player, state.computer);
-      terrain.sway(dt);
+      terrain.animate(state.terrain, dt);
       sky.update(dt);
       ground.update(dt);
       weather.update(camera, time);
