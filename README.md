@@ -32,9 +32,10 @@ when you build. The source link in the game then points at your repository.
 Two phones connect directly to each other with WebRTC. Pairing contacts a public
 STUN server (Cloudflare), so that each phone can learn its public address. There
 is no relay server, so some networks cannot connect. Invitation links and reply
-codes contain the device's network addresses. On Android, Chrome also needs the
-"Nearby devices" permission (Settings > Apps > Chrome > Permissions): without it
-the phones never connect, and the game gets no error.
+codes contain the device's network addresses. On Android, your
+browser (for example Chrome) also needs the "Nearby devices" permission
+(Settings > Apps > the browser > Permissions): without it the phones never
+connect, and the game gets no error. Force stop that browser after allowing it.
 
 When you host or join, the game asks for the camera. It is used to scan the other
 phone's code, and browsers only share a phone's local network address with a

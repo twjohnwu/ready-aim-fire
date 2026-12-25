@@ -183,7 +183,9 @@
 /* The code takes the left side at full height; only the text beside it scrolls, below the tools. The code is
    outside of what scrolls: iPhones cut even a fixed picture off at the edges of the scrolling box around it. */
 .raf-pairing:has(> .raf-qr) {
-  --qr: min(100dvh - var(--safe-t) - var(--safe-b) - 16px, 50vw - var(--safe-l), 640px);
+  --free: calc(100vw - var(--safe-l) - var(--safe-r));
+  /* never under the tools: at most three of them, 200px, with 8px at each end and the gap */
+  --qr: min(100dvh - var(--safe-t) - var(--safe-b) - 16px, var(--free) / 2, var(--free) - 228px, 640px);
   display: grid;
   grid-template: auto minmax(0, 1fr) / var(--qr) minmax(0, 1fr);
   gap: 0 12px;

@@ -35,24 +35,27 @@ function turnOff(stream: MediaStream | null): void {
 /**
  * Turns the camera on without looking at the picture: only a page that may use it is told this device's real
  * address in the Wi-Fi, which the other device needs. Resolves with what turns it off, or null when it was
- * refused, is missing or nobody answered. Never fails.
+ * refused, is missing, nobody answered or the player left. Never fails.
  */
-export function holdCamera(): Promise<(() => void) | null> {
+export function holdCamera(left?: AbortSignal): Promise<(() => void) | null> {
   return new Promise((resolve) => {
     let late = false;
-    const timer = setTimeout(() => {
+    const giveUp = () => {
       late = true;
-      resolve(null);
-    }, ASK_LIMIT);
+      settle(null);
+    };
+    const settle = (off: (() => void) | null) => {
+      clearTimeout(timer);
+      left?.removeEventListener('abort', giveUp);
+      resolve(off);
+    };
+    const timer = setTimeout(giveUp, ASK_LIMIT);
+    left?.addEventListener('abort', giveUp);
     const ask = async () => navigator.mediaDevices.getUserMedia(CAMERA);
     ask().then((stream) => {
-      clearTimeout(timer);
       if (late) turnOff(stream);
-      else resolve(() => turnOff(stream));
-    }, () => {
-      clearTimeout(timer);
-      resolve(null);
-    });
+      else settle(() => turnOff(stream));
+    }, () => settle(null));
   });
 }
 

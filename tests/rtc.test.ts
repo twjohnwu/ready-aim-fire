@@ -329,7 +329,15 @@ describe('the connection between two devices', () => {
     void new Dial('host', { onLink: () => {}, onFail }).invite();
     await pass(10);
     net.peers[0].channel.end();
+    expect(onFail).toHaveBeenCalledExactlyOnceWith(true); // for good
+    net.peers[0].change('failed');
     expect(onFail).toHaveBeenCalledTimes(1);
+
+    const mayYet = vi.fn();
+    void new Dial('host', { onLink: () => {}, onFail: mayYet }).invite();
+    await pass(10);
+    net.peers[1].change('failed');
+    expect(mayYet).toHaveBeenCalledExactlyOnceWith(false);
   });
 
   it('writes down every change with its time, and how long the reply took', async () => {
@@ -393,6 +401,45 @@ describe('the connection between two devices', () => {
     await join();
     await pass(10_000);
     expect(asked).toBe(1);
+  });
+
+  it('asks it as often again once the host has a reply, and never twice at a time', async () => {
+    const dials = (['host', 'guest'] as const).map((role) => new Dial(role, { onLink: () => {}, onFail: () => {} }));
+    net.reachable = false;
+    const offer = dials[0].invite();
+    await pass(10);
+    const reply = dials[1].reply(readCode(await offer, 'host'));
+    await pass(10);
+    const code = await reply;
+    dials[1].close();
+    let asked = 0;
+    let answer = () => {};
+    net.stats = async () => {
+      asked++;
+      await new Promise<void>((resolve) => (answer = resolve));
+      return [];
+    };
+    await pass(1000);
+    expect(asked).toBe(1); // and it has not answered when the reply comes
+    const first = answer;
+    net.stats = async () => (asked++, []);
+    await dials[0].accept(code);
+    first();
+    await pass(10_000);
+    expect(asked).toBe(11);
+    await pass(400_000);
+    expect(asked).toBe(301);
+    dials[0].close();
+  });
+
+  it('gives up the search for addresses at once when closed', async () => {
+    net.completes = false;
+    const dial = new Dial('host', { onLink: () => {}, onFail: () => {} });
+    const code = dial.invite();
+    await pass(10);
+    dial.close();
+    await expect(code).rejects.toThrow('connect');
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('tells what the browser knows of the wire, or why it does not, within a time', async () => {

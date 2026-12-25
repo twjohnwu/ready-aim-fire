@@ -45,8 +45,11 @@ export function readCode(code: string, from: Role): Signal {
 export interface DialHooks {
   /** Called once: the way to the other device is open. */
   onLink(link: Link): void;
-  /** The browser found no way to the other device; on the guest's side the host may still come. */
-  onFail(): void;
+  /**
+   * The browser found no way to the other device. over: and never will. Otherwise it may still, once
+   * the other one tries (again).
+   */
+  onFail(over: boolean): void;
 }
 
 /** Whether this browser can connect two devices at all. */
@@ -61,11 +64,16 @@ export class Dial {
   private here: Signal | null = null;
   private there: Signal | null = null;
   private open = false;
+  private ended = false;
+  /** Stops the search for addresses. */
+  private readonly left = new AbortController();
   private readonly timeline = new Timeline();
   private readonly samples: Sample[] = [];
   private lastPairs: Report['lastPairs'] = null;
   private readonly followed = new Set<EventTarget>();
   private sampler: ReturnType<typeof setTimeout> | undefined;
+  /** Goes up when the samples begin anew; those before no longer go on. */
+  private sampling = 0;
   /** Neither linked nor given up. */
   private trying = true;
   private hidden = false;
@@ -90,10 +98,12 @@ export class Dial {
       hooks.onLink(this.end);
     });
     channel.addEventListener('close', () => {
-      if (!this.open) hooks.onFail(); // the two met, but could not agree
+      if (this.open || this.ended) return;
+      this.ended = true; // the two met, but could not agree
+      hooks.onFail(true);
     });
     this.pc.addEventListener('connectionstatechange', () => {
-      if (!this.open && this.pc.connectionState === 'failed') hooks.onFail();
+      if (!this.open && !this.ended && this.pc.connectionState === 'failed') hooks.onFail(false);
     });
   }
 
@@ -113,11 +123,23 @@ export class Dial {
     });
   }
 
-  /** The host's second step. After a code that is no reply to this invitation it still waits for the right one. */
-  async accept(code: string): Promise<void> {
+  /** Whether there can be no link any more. */
+  get over(): boolean {
+    return this.ended;
+  }
+
+  /** The reply in this code; throws when it is none to this invitation. */
+  check(code: string): Signal {
     const signal = readCode(code, 'guest');
     if (signal.id !== this.id) throw new DialError('mismatch');
+    return signal;
+  }
+
+  /** The host's second step. After a code that check() refuses it still waits for the right one. */
+  async accept(code: string): Promise<void> {
+    const signal = this.check(code);
     this.there = signal;
+    this.sample(SAMPLES);
     try {
       this.accepts++;
       await this.pc.setRemoteDescription(writeDescription(signal));
@@ -135,8 +157,8 @@ export class Dial {
     return {
       here: reachOf(this.here?.candidates ?? []),
       there: this.there && reachOf(this.there.candidates),
-      ice,
-      connection,
+      ice: word('ice', ice),
+      connection: word('connection', connection),
       role: this.role,
       waited: this.madeAt === null || until === null ? null : until - this.madeAt,
       accepts: this.accepts,
@@ -163,6 +185,8 @@ export class Dial {
 
   /** Gives up. Not once there is a link: that has its own close(). */
   close(): void {
+    this.ended = true;
+    this.left.abort();
     this.stopRecording();
     this.pc.close();
   }
@@ -180,16 +204,16 @@ export class Dial {
 
   private record(channel: RTCDataChannel): void {
     const { pc } = this;
-    pc.addEventListener('icegatheringstatechange', () => this.note('gathering', word(pc.iceGatheringState)));
+    pc.addEventListener('icegatheringstatechange', () => this.note('gathering', word('gathering', pc.iceGatheringState)));
     pc.addEventListener('iceconnectionstatechange', () => {
-      this.note('ice', word(pc.iceConnectionState));
+      this.note('ice', word('ice', pc.iceConnectionState));
       this.followTransports();
     });
     pc.addEventListener('connectionstatechange', () => {
-      this.note('connection', word(pc.connectionState));
+      this.note('connection', word('connection', pc.connectionState));
       this.followTransports();
     });
-    for (const type of ['open', 'closing', 'close']) channel.addEventListener(type, () => this.note('channel', word(channel.readyState)));
+    for (const type of ['open', 'closing', 'close']) channel.addEventListener(type, () => this.note('channel', word('channel', channel.readyState)));
     channel.addEventListener('error', (event) => this.note('channel error', errorText(event.error)));
     if (typeof document === 'undefined') return;
     const page = document;
@@ -209,10 +233,10 @@ export class Dial {
     this.follow('dtls', sctp?.transport);
   }
 
-  private follow(part: string, target: (EventTarget & { state: string }) | null | undefined): void {
+  private follow(part: 'sctp' | 'dtls', target: (EventTarget & { state: string }) | null | undefined): void {
     if (!target || this.followed.has(target)) return;
     this.followed.add(target);
-    const look = () => this.note(part, word(target.state));
+    const look = () => this.note(part, word(part, target.state));
     look();
     target.addEventListener('statechange', look);
     target.addEventListener('error', (event) => this.note(`${part} error`, errorText((event as RTCErrorEvent).error)));
@@ -229,15 +253,18 @@ export class Dial {
   }
 
   private read(entries: unknown[]): Stats {
-    return statsOf(entries, this.here?.candidates, this.there?.candidates);
+    return statsOf(entries, this.there?.candidates);
   }
 
-  /** One at a time: a browser that does not answer is not asked again. */
+  /** One at a time: a browser that does not answer is not asked again. Takes the place of an earlier call. */
   private sample(left: number): void {
+    clearTimeout(this.sampler);
+    const mine = ++this.sampling;
     if (!this.trying || left === 0 || !this.hasStats()) return;
     this.sampler = setTimeout(async () => {
       const at = this.now();
       const entries = await this.entries().catch(() => null);
+      if (mine !== this.sampling) return;
       if (entries && this.trying) {
         addSample(this.samples, sampleOf(entries, at));
         const { pairs } = this.read(entries);
@@ -247,7 +274,8 @@ export class Dial {
     }, SAMPLE_EVERY);
   }
 
-  private stopRecording(): void {
+  /** What comes after this is not written down any more. */
+  stopRecording(): void {
     this.trying = false;
     clearTimeout(this.sampler);
     this.unwatchPage();
@@ -261,31 +289,33 @@ export class Dial {
       await this.pc.setLocalDescription(description);
       this.followTransports();
       this.sample(SAMPLES);
-      await gathered(this.pc);
+      await gathered(this.pc, this.left.signal);
       signal = readDescription(this.pc.localDescription?.sdp ?? '', this.role, this.id);
     } catch {
       // told below, like a description without an address
     }
-    if (!signal) throw new DialError('connect');
+    if (!signal || this.left.signal.aborted) throw new DialError('connect');
     this.here = signal;
     this.madeAt = Date.now();
     return encodeSignal(signal);
   }
 }
 
-/** Resolves when all addresses are found, or after GATHER_LIMIT: some browsers never say so. */
-function gathered(pc: RTCPeerConnection): Promise<void> {
+/** Resolves when all addresses are found, when nobody waits any more, or after GATHER_LIMIT: some browsers never say so. */
+function gathered(pc: RTCPeerConnection, left: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     const done = () => {
       clearTimeout(timer);
       pc.removeEventListener('icegatheringstatechange', look);
+      left.removeEventListener('abort', done);
       resolve();
     };
     const look = () => {
-      if (pc.iceGatheringState === 'complete') done();
+      if (pc.iceGatheringState === 'complete' || left.aborted) done();
     };
     const timer = setTimeout(done, GATHER_LIMIT);
     pc.addEventListener('icegatheringstatechange', look);
+    left.addEventListener('abort', done);
     look();
   });
 }

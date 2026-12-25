@@ -64,10 +64,10 @@ const report = (more: Partial<Report> = {}): Report => ({
 describe('the log of a connection', () => {
   it('tells what each pair did, the most active first, and nothing that names a device or opens a connection', () => {
     const timeline = new Timeline();
-    timeline.add(0, 'ice', word('checking'));
-    timeline.add(420, 'ice', word('connected'));
-    timeline.add(430, 'dtls', word('connecting'));
-    timeline.add(25_600, 'dtls', word('192.168.1.23'));
+    timeline.add(0, 'ice', word('ice', 'checking'));
+    timeline.add(420, 'ice', word('ice', 'connected'));
+    timeline.add(430, 'dtls', word('dtls', 'connecting'));
+    timeline.add(25_600, 'dtls', word('dtls', '192.168.1.23'));
     timeline.add(25_600, 'dtls error', errorText({ errorDetail: 'dtls-failure', sentAlert: 40, receivedAlert: null, message: '192.168.1.23' }));
     const { changes } = timeline;
     const samples = [sampleOf(entries, 1000)];
@@ -116,6 +116,23 @@ describe('the log of a connection', () => {
     expect(statsOf([])).toEqual({ pairs: [], total: 0, transports: [], prflx: false });
     expect(sampleOf([], 5)).toEqual({ at: 5, checks: [null, null, null, null], dtls: '?', ice: '?' });
     expect([undefined, null, {}, 'x'].map(errorText)).toEqual(['?', '?', '?', '?']);
+  });
+
+  it('lets nothing through where a key stands in for a state', () => {
+    const key = 'fade'; // a real ufrag could be this
+    const wrong = [
+      { type: 'candidate-pair', id: 'p', state: key, localCandidateId: 'l', remoteCandidateId: 'r' },
+      { type: 'local-candidate', id: 'l', candidateType: key, protocol: key, address: key },
+      { type: 'remote-candidate', id: 'r', candidateType: key, protocol: key, foundation: key },
+      { type: 'transport', dtlsState: key, dtlsRole: key, tlsVersion: key, dtlsCipher: key, iceState: key, iceRole: key },
+    ];
+    const timeline = new Timeline();
+    timeline.add(0, 'dtls error', errorText({ errorDetail: key, sentAlert: key }));
+    timeline.add(0, 'ice', word('ice', key));
+    const { changes } = timeline;
+    const lines = traceLines(report({ changes, samples: [sampleOf(wrong, 0)], stats: [{ at: 0, stats: statsOf(wrong) }] }), []);
+    expect(lines).toContain('dtls error: 0.0 ?');
+    expect(lines.join('\n').toLowerCase()).not.toContain(key);
   });
 
   it('has a limit, which leaves the beginning and the end', () => {
@@ -186,13 +203,15 @@ describe('the networks of the two devices', () => {
     expect(networkLines([at('203.0.113.7', 'srflx')], [at('203.0.113.8', 'srflx')])[2]).toBe(none[0]);
   });
 
-  it('are told of a pair without addresses by its port or number, if that is clear', () => {
+  it('are told of a pair without addresses by the number in the other code, never by a port', () => {
     const pair = (local: object, remote: object) => statsOf([
       { type: 'candidate-pair', localCandidateId: 'l', remoteCandidateId: 'r' },
       { type: 'local-candidate', id: 'l', candidateType: 'host', ...local },
       { type: 'remote-candidate', id: 'r', candidateType: 'host', ...remote },
-    ], [real, seen], [real6, tailscale]).pairs.map(({ local: a, remote: b }) => [a.network, b.network])[0];
-    expect(pair({ port: real.port }, { port: tailscale.port })).toEqual(['v4-192.168', 'v4-cgnat']);
+    ], [real6, tailscale]).pairs.map(({ local: a, remote: b }) => [a.network, b.network])[0];
+    expect(pair({ port: real.port }, { port: tailscale.port })).toEqual(['?', '?']);
+    expect(pair({ address: '', ip: '10.0.0.1' }, { address: '10.0.0.1', ip: '' })).toEqual(['v4-10', 'v4-10']);
+    expect(pair({}, { foundation: '1', candidateType: 'srflx' })).toEqual(['?', '?']);
     expect(pair({ port: 1, foundation: '1' }, { foundation: '1' })).toEqual(['?', 'v6-global']);
     expect(pair({ address: '', port: seen.port }, { foundation: '9' })).toEqual(['?', '?']);
   });

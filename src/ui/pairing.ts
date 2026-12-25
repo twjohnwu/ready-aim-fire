@@ -21,15 +21,21 @@ export interface Pairing {
  * Calls onLink once, with an open link; the screen closes and the session begins.
  * invitation: the code of the link the guest's page was opened with.
  * leave: the player turned an invitation down; back to the title.
+ * clock: in ms, from any start.
  */
 export type CreatePairing = (
   role: Role, onLink: (link: Link) => void, redraw: () => void, invitation?: string, leave?: () => void,
+  clock?: () => number,
 ) => Pairing;
 
 /** How long an invitation is good for: the way back to the host closes when nobody uses it. */
 export const OFFER_LIFE = 5; // minutes
 /** How long a reply is good for: a browser that hears nothing from the host for much longer closes the connection. */
 export const REPLY_LIFE = 3; // minutes
+/** An expired reply is no longer shown, but a host that has just used it may get through for this long. */
+export const REPLY_GRACE = 60; // s
+/** How long the host's browser may take to read the reply. */
+export const APPLY_LIMIT = 10; // s
 /** How long the two may take to reach each other once the host has the reply, whatever the browser says before. */
 export const JOIN_LIMIT = 60; // s
 /**
@@ -37,6 +43,20 @@ export const JOIN_LIMIT = 60; // s
  * but a host that uses the reply after that still gets through.
  */
 export const GUEST_NOTICE = 60; // s
+
+/**
+ * A clock for deadlines. Some browsers stop performance.now() while the phone sleeps, and Date.now() may be set
+ * back: this one goes by whichever has gone on further.
+ */
+export function createClock(): () => number {
+  let [steady, wall, total] = [performance.now(), Date.now(), 0];
+  return () => {
+    const next = [performance.now(), Date.now()];
+    total += Math.max(next[0] - steady, next[1] - wall, 0);
+    [steady, wall] = next;
+    return total;
+  };
+}
 
 /** The text beside the code counts as being scrolled until it has been still for this long. */
 export const STILL = 500; // ms
@@ -47,7 +67,7 @@ export const STILL = 500; // ms
  */
 type Step = 'enter' | 'confirm' | 'making' | 'code' | 'joining' | 'failed';
 
-export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave) => {
+export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave, clock = createClock()) => {
   const host = role === 'host';
   let step: Step = 'enter';
   /** What went wrong, or that something was copied. */
@@ -60,6 +80,10 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
   let draft = '';
   let invitation: Signal | null = null;
   let dial: Dial | null = null;
+  /** One that has failed and is only kept until the browser has told what happened. */
+  let ending: Dial | null = null;
+  /** Tells the camera's question that nobody waits for the answer any more. */
+  let asking: AbortController | null = null;
   let scanner: Scanner | null = null;
   /** Turns the camera off that is on for the sake of the connection. */
   let release: (() => void) | null = null;
@@ -79,7 +103,8 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
   let late = false;
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let madeAt = 0;
+  /** Whether it is too late for a link, or for a reply. The timers may be late: they stand still while the phone sleeps. */
+  let expired = () => false;
   /** Goes up with every new start; what belongs to an earlier one no longer counts. */
   let turn = 0;
   let drawn = false;
@@ -115,6 +140,11 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     scanner = release = null;
   }
 
+  function deadlineIn(ms: number): () => boolean {
+    const end = clock() + ms;
+    return () => clock() >= end;
+  }
+
   function clearTimers(): void {
     for (const each of [timer, noticeTimer, stillTimer]) clearTimeout(each);
   }
@@ -122,7 +152,10 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
   function reset(next: Step): void {
     turn++;
     dial?.close();
-    dial = null;
+    ending?.close();
+    asking?.abort();
+    dial = ending = asking = null;
+    expired = () => false;
     clearTimers();
     toTop = late = false;
     closeCamera();
@@ -142,7 +175,32 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     reset('failed');
     report = last;
     tell(key);
-    if (ended && last) void measure(ended, last).then(() => ended.close());
+    if (!ended || !last) return;
+    ended.stopRecording();
+    ending = ended;
+    void measure(ended, last).then(() => ended.close());
+  }
+
+  /** The time of the own code is over. */
+  function expire(): void {
+    if (host) return fail('pair.fail.stale');
+    const from = dial;
+    if (!from || from.over || expired()) return fail('pair.fail.replyStale');
+    clearTimers();
+    report = lastReport(from);
+    step = 'failed';
+    message = 'pair.fail.replyStale';
+    detailsNote = null;
+    draw();
+    void measure(from, report);
+    timer = setTimeout(hangUp, REPLY_GRACE * 1000);
+  }
+
+  /** Ends what may still have come after expire(); the screen has said it all. */
+  function hangUp(): void {
+    clearTimeout(timer);
+    dial?.close();
+    dial = null;
   }
 
   /** The states are those of the failure, if there was one before; the rest is as of now. */
@@ -174,21 +232,27 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     draw();
     try {
       // Before there is a connection: it is made with the addresses the page may know of by then.
-      const off = canDial() ? await holdCamera() : null;
+      asking = new AbortController();
+      const off = canDial() ? await holdCamera(asking.signal) : null;
       if (mine !== turn) return off?.();
       release = off;
       allowed = off !== null;
       const next = new Dial(role, {
         onLink(link) {
           if (mine !== turn) return link.close();
+          if (expired()) {
+            link.close();
+            return fail(host ? 'pair.fail.connect' : 'pair.fail.replyStale');
+          }
           turn++;
           clearTimers();
           closeCamera();
           onLink(link);
         },
-        onFail() {
+        onFail(over) {
           if (mine !== turn) return;
-          if (host && step !== 'joining') return fail('pair.fail.connect');
+          if (step === 'failed') return over ? hangUp() : undefined; // after expire()
+          if (over || (host && step !== 'joining')) return fail('pair.fail.connect');
           // Not told yet: the host may have yet to scan the reply, or the two may still meet before JOIN_LIMIT.
           const first = !report;
           report = { ...next.report(), stats: report?.stats ?? [] };
@@ -202,9 +266,10 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
       closeCamera();
       text = host ? invitationLink(window.location.href, code) : code;
       step = 'code';
-      madeAt = Date.now();
+      const life = (host ? OFFER_LIFE : REPLY_LIFE) * 60_000;
+      expired = deadlineIn(host ? life : life + REPLY_GRACE * 1000);
       // The guest's reply ends too: a host that never uses it must not keep the guest waiting.
-      timer = setTimeout(() => fail(host ? 'pair.fail.stale' : 'pair.fail.replyStale'), (host ? OFFER_LIFE : REPLY_LIFE) * 60_000);
+      timer = setTimeout(expire, life);
       if (!host) noticeTimer = setTimeout(() => tellLate(next), GUEST_NOTICE * 1000);
       draw();
     } catch (error) {
@@ -240,25 +305,35 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
 
   async function useReply(input: string): Promise<void> {
     if (step !== 'code' || !dial) return;
-    // Timers stand still on a page that is put to sleep.
-    if (Date.now() - madeAt > OFFER_LIFE * 60_000) return fail('pair.fail.stale');
+    if (expired()) return fail('pair.fail.stale');
+    const code = codeIn(input);
+    try {
+      dial.check(code);
+    } catch (error) {
+      return tell(faultOf(error)); // the right reply may still come
+    }
     const mine = turn;
     step = 'joining';
-    try {
-      await dial.accept(codeIn(input));
-    } catch (error) {
-      if (mine !== turn) return;
-      const key = faultOf(error);
-      if (key === 'pair.fail.connect') return fail(key);
-      step = 'code'; // the right reply may still come
-      return tell(key);
-    }
-    if (mine !== turn) return;
-    clearTimeout(timer);
-    timer = setTimeout(() => fail('pair.fail.connect'), JOIN_LIMIT * 1000);
+    limit(APPLY_LIMIT); // and no longer that of the invitation, which was in time
     closeCamera();
     message = null;
     draw();
+    try {
+      await dial.accept(code);
+    } catch (error) {
+      if (mine === turn) fail(faultOf(error));
+      return;
+    }
+    if (mine !== turn) return;
+    if (expired()) return fail('pair.fail.connect');
+    limit(JOIN_LIMIT);
+  }
+
+  /** The host gives up after this many seconds. */
+  function limit(s: number): void {
+    clearTimeout(timer);
+    timer = setTimeout(() => fail('pair.fail.connect'), s * 1000);
+    expired = deadlineIn(s * 1000);
   }
 
   const use = (input: string) => (host ? void useReply(input) : useInvitation(input));
@@ -306,7 +381,7 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
   async function copy(): Promise<void> {
     const mine = turn;
     const done = await toClipboard(text);
-    if (mine !== turn) return;
+    if (mine !== turn || step !== 'code') return;
     byHand = !done;
     message = byHand ? 'pair.copyByHand' : 'pair.copied';
     draw();
@@ -389,9 +464,9 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
   }
 
   /** What to do about a failed connection comes first, as the details are longer than any screen. */
-  function failedRow(of: Report | null, root: Element, key: MessageKey, action: () => void, className: string): void {
+  function failedRow(of: Report | null, root: Element, ways: [MessageKey, () => void, string][]): void {
     const row = el('div', 'raf-pair-row', '', root);
-    act(key, row, action, className);
+    for (const [key, action, className] of ways) act(key, row, action, className);
     if (!of) return;
     const { lines, trace } = detailLines(of);
     act('pair.detail.copy', row, () => void copyDetails([...lines, trace].join('\n')), 'raf-copy-details');
@@ -412,7 +487,9 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     root.addEventListener('scroll', () => (scrolledAt = Date.now()));
     if (late && report) {
       el('p', 'raf-notice raf-late', t('pair.late'), root).setAttribute('role', 'alert');
-      failedRow(report, root, 'pair.newReply', () => void connect(), 'raf-new-reply');
+      failedRow(report, root, [
+        ['pair.newInvitation', again, 'raf-again'], ['pair.newReply', () => void connect(), 'raf-new-reply'],
+      ]);
       steps(report, root);
       details(report, root);
     }
@@ -465,7 +542,7 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
       pasteRow(root, 'pair.pasteInvitation', 'pair.useInvitation');
     } else if (step === 'failed') {
       messageLine(root);
-      failedRow(report, root, 'pair.again', again, 'raf-again');
+      failedRow(report, root, [['pair.again', again, 'raf-again']]);
       if (unreached(message)) steps(report, root);
       if (report) details(report, root);
     } else {

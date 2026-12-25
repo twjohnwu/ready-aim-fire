@@ -3,7 +3,9 @@ import { setLang, t, TABLES, type MessageKey } from '../src/i18n';
 import type { Link, Role } from '../src/net/link';
 import { STATS_LIMIT } from '../src/net/rtc';
 import { encodeSignal, decodeSignal, type Signal } from '../src/net/signal';
-import { createPairing, GUEST_NOTICE, isAndroid, JOIN_LIMIT, OFFER_LIFE, REPLY_LIFE, STILL, type Pairing } from '../src/ui/pairing';
+import {
+  APPLY_LIMIT, createClock, createPairing, GUEST_NOTICE, isAndroid, JOIN_LIMIT, OFFER_LIFE, REPLY_GRACE, REPLY_LIFE, STILL, type Pairing,
+} from '../src/ui/pairing';
 import { ASK_LIMIT } from '../src/ui/scanner';
 import { FakeNet, HOME, type FakePeer } from './fakertc';
 
@@ -53,9 +55,12 @@ class Node extends EventTarget {
 class Screen {
   readonly root = new Node();
   readonly links: Link[] = [];
+  /** How long the phone has slept, ms; timers did not run then. */
+  slept = 0;
   readonly pairing: Pairing;
   constructor(role: Role, invitation?: string, leave?: () => void) {
-    this.pairing = createPairing(role, (link) => this.links.push(link), () => this.draw(), invitation, leave);
+    const clock = () => Date.now() + this.slept;
+    this.pairing = createPairing(role, (link) => this.links.push(link), () => this.draw(), invitation, leave, clock);
     this.draw();
   }
   draw(): void {
@@ -622,7 +627,7 @@ describe('what a failed connection says', () => {
       const notice = guest.root.all((n) => n.className.includes('raf-late'));
       expect(notice.map((n) => n.textContent)).toEqual([t('pair.late')]);
       const buttons = guest.root.all((n) => n.tag === 'button').map((n) => n.textContent);
-      expect(buttons.slice(0, 2)).toEqual([t('pair.newReply'), t('pair.detail.copy')]);
+      expect(buttons.slice(0, 3)).toEqual([t('pair.newInvitation'), t('pair.newReply'), t('pair.detail.copy')]);
       expect(buttons.filter((text) => text === t('pair.newReply'))).toHaveLength(1);
       const order = places(guest, ['pair.late', 'pair.detail.copy', 'pair.step.android', 'pair.detail.title', 'pair.showReply', 'pair.shareReply']);
       expect(order[0]).toBeGreaterThanOrEqual(0);
@@ -800,6 +805,34 @@ describe('what a failed connection says', () => {
     expect(asked).toBe(before);
   });
 
+  it('that a new reply is no use once the host has used one: it belongs to another invitation', async () => {
+    net.reachable = false;
+    const host = await open('host');
+    const guest = await open('guest', (await host.code('pair.shareLink')).split('#join=')[1]);
+    await guest.join();
+    await host.paste(await guest.code('pair.shareReply'), 'pair.useReply');
+    await pass(JOIN_LIMIT * 1000);
+    expect(guest.has('pair.late')).toBe(true);
+    await host.click('pair.again');
+    await guest.click('pair.newReply');
+    await host.paste(await guest.code('pair.shareReply'), 'pair.useReply');
+    expect(host.has('pair.fail.mismatch')).toBe(true);
+    await pass(GUEST_NOTICE * 1000);
+    await guest.click('pair.newInvitation');
+    expect(guest.has('pair.enter')).toBe(true);
+  });
+
+  it('at once when the other side has closed the channel: there is nothing more to wait for', async () => {
+    const [host, hosting] = await joining();
+    const [, guest] = await waiting();
+    for (const [screen, peer] of [[host, hosting], [guest, net.peers.at(-1)!]] as const) {
+      peer.channel.end();
+      expect(screen.has('pair.fail.connect')).toBe(true);
+      await pass(0);
+      expect(peer.connectionState).toBe('closed');
+    }
+  });
+
   it('can be copied as it is shown, or by hand', async () => {
     navigate({ userAgent: 'Mozilla/5.0 (Linux; Android 16; Pixel 9) Chrome/143.0.0.0 Mobile Safari/537.36' });
     const [, guest] = await waiting();
@@ -824,6 +857,151 @@ describe('what a failed connection says', () => {
     await pass(OFFER_LIFE * 60_000);
     expect(host.has('pair.fail.stale')).toBe(true);
     for (const step of STEPS) expect(host.has(step), step).toBe(false);
+  });
+});
+
+describe('the time that is left', () => {
+  /** A guest with its reply, and the host it is for. */
+  async function both(): Promise<{ host: Screen; guest: Screen; reply: string; peers: FakePeer[] }> {
+    const host = await open('host');
+    const guest = await open('guest', (await host.code('pair.shareLink')).split('#join=')[1]);
+    await guest.join();
+    return { host, guest, reply: await guest.code('pair.shareReply'), peers: net.peers.slice(-2) };
+  }
+
+  it('an expired reply is not shown any more, but a host that has used it gets through for another minute', async () => {
+    const { host, guest, reply, peers } = await both();
+    await pass(REPLY_LIFE * 60_000);
+    expect(guest.has('pair.fail.replyStale')).toBe(true);
+    expect(guest.qr).toBe(false);
+    await pass(REPLY_GRACE * 1000 - 1000);
+    peers[1].change('failed'); // which is not the end
+    await host.paste(reply, 'pair.useReply');
+    expect([host, guest].map((s) => s.links.length)).toEqual([1, 1]);
+
+    const next = await both();
+    await pass((REPLY_LIFE * 60 + REPLY_GRACE) * 1000);
+    expect(next.peers[1].connectionState).toBe('closed');
+    expect(next.guest.has('pair.fail.replyStale')).toBe(true);
+
+    const left = await both();
+    await pass(REPLY_LIFE * 60_000);
+    expect(left.peers[1].connectionState).not.toBe('closed');
+    await left.guest.click('pair.again');
+    expect(left.peers[1].connectionState).toBe('closed');
+  });
+
+  it('a link that opens after a sleep past the end is closed, whatever the timers say', async () => {
+    const { guest, peers } = await both();
+    guest.slept = (REPLY_LIFE * 60 + REPLY_GRACE) * 1000;
+    peers[1].channel.start();
+    expect(guest.links).toEqual([]);
+    expect(guest.has('pair.fail.replyStale')).toBe(true);
+
+    const other = await both();
+    net.reachable = false;
+    await other.host.paste(other.reply, 'pair.useReply');
+    expect(other.host.has('pair.joining')).toBe(true);
+    other.host.slept = JOIN_LIMIT * 1000;
+    other.peers[0].channel.start();
+    expect(other.host.links).toEqual([]);
+    expect(other.host.has('pair.fail.connect')).toBe(true);
+    await pass(STATS_LIMIT);
+    for (const peer of [peers[1], other.peers[0]]) expect(peer.connectionState).toBe('closed');
+  });
+
+  it('goes on while either clock of the browser does, and never back', () => {
+    const steady = vi.spyOn(performance, 'now').mockReturnValue(5000);
+    const clock = createClock();
+    vi.setSystemTime(Date.now() + 1000);
+    expect(clock()).toBe(1000); // asleep: only the wall clock went on
+    vi.setSystemTime(Date.now() - 50_000);
+    expect(clock()).toBe(1000);
+    steady.mockReturnValue(5300);
+    expect(clock()).toBe(1300);
+    steady.mockRestore();
+  });
+
+  it('a reply that came in time is not lost to the end of the invitation while the browser reads it', async () => {
+    const { host, peers: [peer], reply: early } = await both();
+    await pass(OFFER_LIFE * 60_000 - 1000);
+    const read = peer.setRemoteDescription.bind(peer);
+    net.reachable = false;
+    peer.setRemoteDescription = async (description) => {
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+      return read(description);
+    };
+    await host.paste(early, 'pair.useReply');
+    await pass(4000);
+    expect(host.has('pair.joining')).toBe(true);
+    await pass(JOIN_LIMIT * 1000); // which begin when it is read
+    expect(host.has('pair.joining')).toBe(true);
+    await pass(1000);
+    expect(host.has('pair.fail.connect')).toBe(true);
+  });
+
+  it('a browser that never finishes reading the reply, or cannot', async () => {
+    const slow = await both();
+    slow.peers[0].setRemoteDescription = () => new Promise(() => {});
+    await slow.host.paste(slow.reply, 'pair.useReply');
+    await pass(APPLY_LIMIT * 1000 - 100);
+    expect(slow.host.has('pair.joining')).toBe(true);
+    await pass(100);
+    expect(slow.host.has('pair.fail.connect')).toBe(true);
+
+    const bad = await both();
+    bad.peers[0].setRemoteDescription = async () => Promise.reject(new Error());
+    await bad.host.paste(bad.reply, 'pair.useReply');
+    expect(bad.host.has('pair.fail.connect')).toBe(true);
+  });
+
+  it('after a failure the connection is kept for its statistics only: no link, a second at most, less if the player goes on', async () => {
+    for (const go of [(s: Screen) => s.click('pair.again'), (s: Screen) => s.pairing.stop(), null]) {
+      net.stats = () => new Promise(() => {}); // a browser that never answers
+      net.reachable = false;
+      const { host, reply, peers: [peer] } = await both();
+      await host.paste(reply, 'pair.useReply');
+      await pass(JOIN_LIMIT * 1000);
+      expect(host.has('pair.fail.connect')).toBe(true);
+      expect(peer.connectionState).not.toBe('closed');
+      if (go) await go(host);
+      else {
+        peer.channel.start();
+        expect(host.links).toEqual([]);
+        expect(peer.channel.readyState).toBe('closing');
+        await pass(STATS_LIMIT);
+      }
+      expect(peer.connectionState).toBe('closed');
+    }
+  });
+
+  it('nothing goes on when the player leaves during the question for the camera or the search for addresses', async () => {
+    camera.mockImplementationOnce(() => new Promise(() => {}));
+    const asked = await open('host');
+    asked.pairing.stop();
+    expect(vi.getTimerCount()).toBe(0);
+    net.completes = false;
+    const searching = await open('host');
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    searching.pairing.stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('asks the browser once more at the failure and never again, and waits one second for it', async () => {
+    net.reachable = false;
+    // So the samples fall between the seconds, and one would come during the last.
+    net.stats = () => new Promise((resolve) => setTimeout(resolve, 5, []));
+    const { host, reply, peers: [peer] } = await both();
+    await host.paste(reply, 'pair.useReply');
+    await pass(JOIN_LIMIT * 1000 - 120); // paste() took 20 ms
+    let asked = 0;
+    peer.getStats = () => (asked++, new Promise(() => {})); // of the host alone
+    await pass(100);
+    expect(host.has('pair.fail.connect')).toBe(true);
+    await pass(990);
+    expect([asked, peer.connectionState === 'closed']).toEqual([1, false]);
+    await pass(10);
+    expect([asked, peer.connectionState === 'closed']).toEqual([1, true]);
   });
 });
 

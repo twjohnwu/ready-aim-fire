@@ -186,8 +186,8 @@ export class FakeChannel extends EventTarget {
   close(): void {
     if (this.readyState !== 'open') return;
     this.readyState = 'closing';
-    const { far } = this;
-    this.peer.net.schedule(() => [far, this].forEach((c) => c.end()), DELAY);
+    const far = this.peer.other?.channel; // a test may open one side alone
+    this.peer.net.schedule(() => [far, this].forEach((c) => c?.end()), DELAY);
   }
 
   end(): void {

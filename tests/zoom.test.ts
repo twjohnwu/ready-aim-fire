@@ -21,6 +21,24 @@ describe('zoom lock', () => {
     expect(blocked('touchmove', { touches: [{}] })).toBe(true);
   });
 
+  it('lets one finger scroll the innermost list, if there is more of it than fits', () => {
+    const list = (more: boolean) => ({ scrollHeight: more ? 900 : 200, clientHeight: 200 });
+    /** A finger in the text beside the QR code, inside a screen that does not scroll itself. */
+    const over = (column: object | null) => {
+      const target = Object.assign(new EventTarget(), {
+        closest: (selector: string) => (column && selector.includes('.raf-pair-side') ? column : list(false)),
+      });
+      const event = Object.assign(new Event('touchmove', { cancelable: true }), { touches: [{}] });
+      Object.defineProperty(event, 'target', { value: target });
+      const doc = { addEventListener: (type: string, run: (e: Event) => void) => void (type === 'touchmove' && run(event)) };
+      lockZoom(doc as unknown as EventTarget);
+      return event.defaultPrevented;
+    };
+    expect(over(list(true))).toBe(false);
+    expect(over(list(false))).toBe(true);
+    expect(over(null)).toBe(true);
+  });
+
   it('leaves taps, clicks and plain scrolling alone', () => {
     for (const type of ['touchstart', 'touchend', 'pointerdown', 'pointerup', 'click']) {
       expect(blocked(type), type).toBe(false);

@@ -22,8 +22,8 @@ export interface Report {
   here: Reach;
   /** null: this device never had the other one's code. */
   there: Reach | null;
-  ice: RTCIceConnectionState;
-  connection: RTCPeerConnectionState;
+  ice: string;
+  connection: string;
   role: Role;
   /** Host: from the invitation to the use of the reply, null without one. Guest: since the reply was made. */
   waited: number | null; // ms
@@ -132,8 +132,30 @@ export function reachOf(candidates: readonly Candidate[]): Reach {
   };
 }
 
-/** A state as browsers name them; anything else, which might be an address or a key, is not let through. */
-export const word = (value: unknown): string => (typeof value === 'string' && /^[a-z][a-z-]{1,24}$/.test(value) ? value : '?');
+const ICE = ['new', 'checking', 'connected', 'completed', 'disconnected', 'failed', 'closed'];
+/** All that browsers may say in each place, by the standards. */
+const WORDS = {
+  ice: ICE,
+  connection: ['new', 'connecting', 'connected', 'disconnected', 'failed', 'closed'],
+  gathering: ['new', 'gathering', 'complete'],
+  channel: ['connecting', 'open', 'closing', 'closed'],
+  sctp: ['connecting', 'connected', 'closed'],
+  dtls: ['new', 'connecting', 'connected', 'closed', 'failed'],
+  pair: ['frozen', 'waiting', 'in-progress', 'failed', 'succeeded', 'cancelled'],
+  candidate: ['host', 'srflx', 'prflx', 'relay'],
+  protocol: ['udp', 'tcp'],
+  iceRole: ['controlling', 'controlled', 'unknown'],
+  dtlsRole: ['client', 'server', 'unknown'],
+  tls: ['FEFF', 'FEFD', 'FEFC'], // DTLS 1.0, 1.2 and 1.3
+  error: [
+    'data-channel-failure', 'dtls-failure', 'fingerprint-failure', 'sctp-failure', 'sdp-syntax-error',
+    'hardware-encoder-not-available', 'hardware-encoder-error',
+  ],
+};
+
+/** What the browser says there; anything else, which might be an address or a key, is not let through. */
+export const word = (place: keyof typeof WORDS, value: unknown): string => (
+  typeof value === 'string' && WORDS[place].includes(value) ? value : '?');
 const count = (value: unknown): number | null => (Number.isFinite(value) ? Math.round(value as number) : null);
 
 type Entry = Record<string, unknown>;
@@ -146,7 +168,7 @@ export function errorText(error: unknown): string {
     const n = count(told[name]);
     return n === null ? [] : [`${name} ${n}`];
   });
-  return [word(told.errorDetail), ...numbers].join(' ');
+  return [word('error', told.errorDetail), ...numbers].join(' ');
 }
 
 /** What happened when. With too much, the middle goes: how it began and how it ended is worth the most. */
@@ -173,8 +195,8 @@ export function sampleOf(entries: readonly unknown[], at: number): Sample {
       const known = pairs.map((e) => count(e[name])).filter((n) => n !== null);
       return known.length > 0 ? known.reduce((sum, n) => sum + n, 0) : null;
     }),
-    dtls: word(transport?.dtlsState),
-    ice: word(transport?.iceState),
+    dtls: word('dtls', transport?.dtlsState),
+    ice: word('ice', transport?.iceState),
   };
 }
 
@@ -244,57 +266,56 @@ export function networkLines(here: readonly Candidate[], there: readonly Candida
   ];
 }
 
-/** The class of an address that the browser keeps to itself, by what else it says of a candidate of the codes. */
-function classOf(entry: Entry, known: readonly Candidate[]): string {
-  const { address = entry.ip, candidateType: type, port, foundation } = entry; // ip: the older name
-  if (typeof address === 'string' && address !== '') return addressClass(address);
-  const alike = known.filter((c) => c.port === port && (c.type === type || type === 'prflx'));
-  const classes = new Set(alike.map((c) => addressClass(c.address)));
-  if (classes.size === 1) return [...classes][0];
-  // writeDescription() numbers the other device's candidates from 1.
-  const numbered = entry.type === 'remote-candidate' && typeof foundation === 'string' && /^[1-9]$/.test(foundation)
-    ? known[Number(foundation) - 1] : undefined;
-  return numbered && numbered.type === type ? addressClass(numbered.address) : '?';
+/**
+ * The class of an address. Of one that the browser keeps to itself, only the other device's can be told, by the
+ * number writeDescription() gave it: a port alone may be another candidate's.
+ */
+function classOf(entry: Entry, there: readonly Candidate[]): string {
+  const { candidateType, foundation } = entry;
+  const address = [entry.address, entry.ip].find((a) => typeof a === 'string' && a !== ''); // ip: the older name
+  if (typeof address === 'string') return addressClass(address);
+  if (entry.type !== 'remote-candidate' || typeof foundation !== 'string' || !/^[1-9]$/.test(foundation)) return '?';
+  const numbered = there[Number(foundation) - 1];
+  return numbered?.type === candidateType ? addressClass(numbered.address) : '?';
 }
 
-function endOf(candidate: Entry = {}, known: readonly Candidate[] = []): End {
+function endOf(candidate: Entry = {}, there: readonly Candidate[] = []): End {
   return {
-    type: word(candidate.candidateType),
-    protocol: word(candidate.protocol),
-    network: classOf(candidate, known),
+    type: word('candidate', candidate.candidateType),
+    protocol: word('protocol', candidate.protocol),
+    network: classOf(candidate, there),
   };
 }
 
 /**
  * The entries of getStats(), which every browser fills in its own way: whatever is not there is told as such.
- * here, there: the candidates in the two codes.
+ * there: the candidates in the other device's code.
  */
-export function statsOf(entries: readonly unknown[], here: readonly Candidate[] = [], there: readonly Candidate[] = []): Stats {
+export function statsOf(entries: readonly unknown[], there: readonly Candidate[] = []): Stats {
   const all = entries.filter(isEntry);
   const of = (type: string) => all.filter((e) => e.type === type);
   const byId = new Map(all.map((e) => [e.id, e]));
   const transports = of('transport');
   const chosen: unknown[] = transports.map((e) => e.selectedCandidatePairId).filter((id) => id !== undefined);
   const pairs = of('candidate-pair').map((e): PairStats => ({
-    state: word(e.state),
+    state: word('pair', e.state),
     nominated: typeof e.nominated === 'boolean' ? e.nominated : null,
     selected: e.selected === true || chosen.includes(e.id),
-    local: endOf(byId.get(e.localCandidateId), here),
+    local: endOf(byId.get(e.localCandidateId)),
     remote: endOf(byId.get(e.remoteCandidateId), there),
     counts: COUNTS.map((name) => count(e[name])),
   }));
   const activity = ({ counts }: PairStats) => counts.reduce<number>((sum, n) => sum + (n ?? 0), 0);
-  const matching = (value: unknown, shape: RegExp) => (typeof value === 'string' && shape.test(value) ? value : '?');
   return {
     pairs: pairs.sort((a, b) => activity(b) - activity(a)).slice(0, PAIRS_MAX),
     total: pairs.length,
     transports: transports.map((e) => ({
-      dtls: word(e.dtlsState),
-      dtlsRole: word(e.dtlsRole),
-      tls: matching(e.tlsVersion, /^[0-9A-F]{4}$/i),
-      cipher: matching(e.dtlsCipher, /^TLS_[A-Z0-9_]{4,60}$/),
-      ice: word(e.iceState),
-      iceRole: word(e.iceRole),
+      dtls: word('dtls', e.dtlsState),
+      dtlsRole: word('dtlsRole', e.dtlsRole),
+      tls: word('tls', typeof e.tlsVersion === 'string' ? e.tlsVersion.toUpperCase() : null),
+      cipher: typeof e.dtlsCipher === 'string' && /^TLS_[A-Z0-9_]{4,60}$/.test(e.dtlsCipher) ? e.dtlsCipher : '?',
+      ice: word('ice', e.iceState),
+      iceRole: word('iceRole', e.iceRole),
       selected: chosen.includes(e.selectedCandidatePairId),
       switches: count(e.selectedCandidatePairChanges),
     })),
