@@ -150,9 +150,7 @@ export function createMenus(
 
   function renderTitle(notice: readonly MessageKey[]): void {
     const root = open('raf-title');
-    const h1 = el('h1', '', 'Ready, Aim, Fire', root);
-    const sub = t('title.sub');
-    if (sub !== h1.textContent) el('span', 'raf-title-zh', sub, h1);
+    el('h1', '', t('title.sub'), root);
     noticeLine(notice, root);
     button('raf-primary', t('menu.start'), root).addEventListener('click', () => showVehicles(single));
     renderModes(root);
