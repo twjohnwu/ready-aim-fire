@@ -27,6 +27,7 @@ export const zhTW = {
 
   'title.sub': '預備、瞄準、開火',
   'menu.start': '開始遊戲',
+  'menu.install': '安裝遊戲',
   'menu.back': '返回',
   'menu.pickVehicle': '選擇載具',
   'menu.pickShell': '選擇起始砲彈',
@@ -41,6 +42,9 @@ export const zhTW = {
   'tool.soundOff': '音效關',
   'tool.fullscreen': '全螢幕',
   'tool.quit': '新對戰',
+  'hint.addToHome': '安裝遊戲即可全螢幕遊玩：\n1. 點「分享」\n2. 選「加入主畫面」\n3. 從主畫面的圖示開啟遊戲',
+  'hint.openInSafari': '這個瀏覽器可能沒有「加入主畫面」，請先用 Safari 開啟此網頁。',
+  'hint.close': '知道了',
   'confirm.quit': '確定要放棄這場對戰嗎？',
   'confirm.yes': '確定',
   'confirm.no': '取消',

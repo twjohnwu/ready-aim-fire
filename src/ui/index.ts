@@ -4,9 +4,12 @@ import { getLang, nextLang, setLang, switchLabel, t } from '../i18n';
 import { createBannerSlot, type HitBanner } from './banner';
 import { createConfirm } from './confirm';
 import { button, el, localized, tap, translated } from './dom';
+import { fullscreenMode, readDevice, toggleFullscreen } from './fullscreen';
 import { createHud } from './hud';
+import { createHomeHint, createInstaller, isIOS, isIOSSafari } from './install';
 import { createMenus } from './menus';
 import './ui.css';
+import { lockZoom } from './zoom';
 
 const TOAST_MS = 1200;
 const ROTATE_QUERY = '(orientation: portrait) and (max-width: 699px)';
@@ -20,10 +23,17 @@ export const createUi = (...[root, handlers]: Parameters<CreateUi>): OverlayUi =
   localized(() => (document.documentElement.lang = getLang()));
   const wrap = el('div', 'raf', '', root);
   const hud = createHud(wrap, handlers);
+  const device = readDevice();
+  const installer = createInstaller(
+    { iOS: isIOS(device.userAgent, device.touchPoints), standalone: device.standalone },
+    () => homeHint.open(),
+    () => menus.redraw(),
+  );
   const menus = createMenus(
     wrap,
     (vehicle, shell) => handlers.onStart(vehicle, shell),
     () => handlers.onRestart(),
+    installer,
   );
   const banners = createBannerSlot(wrap);
   const toasts = el('div', 'raf-toasts', '', wrap);
@@ -34,7 +44,8 @@ export const createUi = (...[root, handlers]: Parameters<CreateUi>): OverlayUi =
   translated(el('p', '', '', rotate), 'screen.rotate');
   const portrait = window.matchMedia(ROTATE_QUERY);
   let confirming = false;
-  const syncBlock = () => hud.block(portrait.matches || confirming);
+  let hinting = false;
+  const syncBlock = () => hud.block(portrait.matches || confirming || hinting);
   const syncRotate = () => {
     rotate.hidden = !portrait.matches;
     syncBlock();
@@ -56,14 +67,19 @@ export const createUi = (...[root, handlers]: Parameters<CreateUi>): OverlayUi =
     handlers.onMute(muted);
   });
 
-  if (document.fullscreenEnabled) {
+  const homeHint = createHomeHint(wrap, isIOSSafari(device.userAgent), (open) => {
+    hinting = open;
+    syncBlock();
+  });
+
+  const fullMode = fullscreenMode(device);
+  if (fullMode !== 'none') {
     const full = translated(button('raf-tool', '', tools), 'tool.fullscreen');
-    tap(full, () => {
-      const change = document.fullscreenElement
-        ? document.exitFullscreen()
-        : document.documentElement.requestFullscreen();
-      change.catch(() => toast(t('toast.noFullscreen')));
-    });
+    if (fullMode === 'toggle') {
+      tap(full, () => void toggleFullscreen().catch(() => toast(t('toast.noFullscreen'))));
+    } else {
+      tap(full, () => homeHint.open());
+    }
   }
 
   // New match: only while a match is running, and only after a yes.
@@ -89,10 +105,7 @@ export const createUi = (...[root, handlers]: Parameters<CreateUi>): OverlayUi =
     if (!on) quitDialog.close();
   }
 
-  // No zoom or long-press menu from the overlay (iOS Safari ignores user-scalable=no).
-  wrap.addEventListener('dblclick', (e) => e.preventDefault());
-  wrap.addEventListener('contextmenu', (e) => e.preventDefault());
-  document.addEventListener('gesturestart', (e) => e.preventDefault());
+  lockZoom(document);
 
   let resultShown = false;
 
@@ -134,7 +147,7 @@ export const createUi = (...[root, handlers]: Parameters<CreateUi>): OverlayUi =
       menus.showResult(winner);
     },
     stick: () => hud.stick(),
-    paused: () => !rotate.hidden || confirming, // no shot may land behind the dialog
+    paused: () => !rotate.hidden || confirming || hinting, // no shot may land behind a dialog
     showError(text) {
       if (!errorNode) {
         errorNode = el('p', '', '', el('div', 'raf-error', '', wrap));

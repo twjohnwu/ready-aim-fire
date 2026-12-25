@@ -2,7 +2,9 @@
 import type { SimEvent } from '../contract';
 
 const MUTE_KEY = 'raf-muted';
-const VOLUME = 0.25;
+const VOLUME = 0.5; // phone speakers lose the low notes; the compressor stops clipping
+/** Events that browsers count as a user gesture; iOS versions differ in which. */
+const GESTURES = ['pointerup', 'touchend', 'click', 'keydown'] as const;
 
 export interface Sound {
   play(events: SimEvent[]): void;
@@ -18,11 +20,28 @@ function loadMuted(): boolean {
   }
 }
 
+/**
+ * iOS mutes Web Audio while the ring/silent switch is on silent, unless the page says
+ * it is playing media (Safari 16.4 and later). Muted, it leaves other apps' music alone.
+ */
+function setAudioSession(muted: boolean): void {
+  const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+  if (session) session.type = muted ? 'ambient' : 'playback';
+}
+
 export function createSound(): Sound {
   let muted = loadMuted();
   let ctx: AudioContext | null = null;
   let out: GainNode | null = null;
   let noise: AudioBuffer | null = null;
+
+  /** A refusal leaves the game silent; the next gesture tries again. */
+  function resume(audio: AudioContext): boolean {
+    // Besides 'suspended', iOS has 'interrupted' (call, lock screen, app switch).
+    if (audio.state === 'running' || audio.state === 'closed') return false;
+    audio.resume().catch(() => {});
+    return true;
+  }
 
   // Browsers only allow audio from a user gesture.
   function unlock(): void {
@@ -31,16 +50,26 @@ export function createSound(): Sound {
       ctx = new AudioContext();
       out = ctx.createGain();
       out.gain.value = VOLUME;
-      out.connect(ctx.destination);
+      const limiter = ctx.createDynamicsCompressor();
+      out.connect(limiter);
+      limiter.connect(ctx.destination);
       noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
       const data = noise.getChannelData(0);
       for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+      setAudioSession(muted);
     }
-    // A refusal leaves the game silent; the next gesture tries again.
-    if (ctx.state !== 'running') ctx.resume().catch(() => {});
+    if (!resume(ctx)) return;
+    // Older iOS also wants a sound started inside the gesture: one silent sample.
+    const kick = ctx.createBufferSource();
+    kick.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
+    kick.connect(ctx.destination);
+    kick.start();
   }
-  window.addEventListener('pointerup', unlock);
-  window.addEventListener('keydown', unlock);
+  // Capture: audio is unlocked before the button that was pressed acts.
+  for (const type of GESTURES) window.addEventListener(type, unlock, true);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && ctx) resume(ctx);
+  });
 
   /** Gain that falls from level to silence over the given seconds. */
   function envelope(audio: AudioContext, level: number, seconds: number): GainNode {
@@ -109,6 +138,7 @@ export function createSound(): Sound {
     muted: () => muted,
     setMuted(value) {
       muted = value;
+      setAudioSession(value);
       try {
         localStorage.setItem(MUTE_KEY, value ? '1' : '0');
       } catch {

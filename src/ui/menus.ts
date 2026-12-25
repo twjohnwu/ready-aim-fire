@@ -3,29 +3,34 @@ import type { ShellId, Side, VehicleId } from '../contract';
 import { onLangChange, t, type MessageKey } from '../i18n';
 import { SHELLS, VEHICLES } from '../sim/data';
 import { button, el } from './dom';
+import type { Installer } from './install';
 import { addResult, loadRecord, type MatchRecord } from './record';
 
 export interface Menus {
   showTitle(): void;
   showResult(winner: Side): void;
   close(): void;
+  /** Draws the open screen again, keeping the scroll position. */
+  redraw(): void;
 }
 
 export function createMenus(
   parent: HTMLElement,
   onStart: (vehicle: VehicleId, shell: ShellId) => void,
   onRestart: () => void,
+  installer: Installer,
 ): Menus {
   const screen = el('div', 'raf-screen', '', parent);
   screen.hidden = true;
 
   /** Draws the open screen again; a language change calls it. */
   let current: (() => void) | null = null;
-  onLangChange(() => {
+  function redraw(): void {
     const top = screen.scrollTop;
     current?.();
     screen.scrollTop = top;
-  });
+  }
+  onLangChange(redraw);
 
   function open(className: string): HTMLElement {
     screen.className = `raf-screen ${className}`;
@@ -68,6 +73,9 @@ export function createMenus(
     if (sub !== h1.textContent) el('span', 'raf-title-zh', sub, h1);
     button('raf-primary', t('menu.start'), root).addEventListener('click', showVehicles);
     el('p', 'raf-record', recordLine(loadRecord()), root);
+    if (installer.mode() !== 'none') {
+      button('raf-install', t('menu.install'), root).addEventListener('click', installer.install);
+    }
   }
 
   function renderVehicles(): void {
@@ -120,5 +128,5 @@ export function createMenus(
     });
   }
 
-  return { showTitle, showResult, close };
+  return { showTitle, showResult, close, redraw };
 }

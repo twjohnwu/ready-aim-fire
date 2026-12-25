@@ -8,6 +8,8 @@
   --safe-l: env(safe-area-inset-left, 0px);
   position: fixed;
   inset: 0;
+  height: 100%;
+  height: 100dvh; /* what is visible now, without the browser's bars */
   pointer-events: none;
   color: #fff;
   font-family: ui-monospace, 'Courier New', 'PingFang TC', 'Noto Sans TC', monospace;
@@ -625,6 +627,21 @@
   font-size: 18px;
   font-weight: bold;
   text-align: center;
+}
+
+.raf-hint {
+  max-width: 420px;
+  max-height: 100%;
+  overflow-y: auto;
+  touch-action: pan-y;
+}
+
+.raf-hint p {
+  white-space: pre-line;
+}
+
+.raf-hint .raf-btn {
+  touch-action: pan-y;
 }
 
 .raf-confirm-row {

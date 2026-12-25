@@ -66,6 +66,7 @@ export const enUS: Messages = {
 
   'title.sub': 'Ready, Aim, Fire',
   'menu.start': 'Start game',
+  'menu.install': 'Install game',
   'menu.back': 'Back',
   'menu.pickVehicle': 'Choose a vehicle',
   'menu.pickShell': 'Choose your first shell',
@@ -80,6 +81,11 @@ export const enUS: Messages = {
   'tool.soundOff': 'Sound off',
   'tool.fullscreen': 'Full screen',
   'tool.quit': 'New match',
+  'hint.addToHome':
+    'Install the game to play full screen:\n1. Tap Share\n2. Choose Add to Home Screen\n3. Open the game from the new icon',
+  'hint.openInSafari':
+    'This browser may not offer Add to Home Screen. Open this page in Safari first.',
+  'hint.close': 'Got it',
   'confirm.quit': 'Abandon this match?',
   'confirm.yes': 'Yes',
   'confirm.no': 'Cancel',
