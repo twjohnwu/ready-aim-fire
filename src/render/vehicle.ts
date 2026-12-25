@@ -130,6 +130,27 @@ export class VehicleView {
     return node.localToWorld(out.set(at[0] - pivot[0], at[1] - pivot[1], at[2] - pivot[2]));
   }
 
+  /** Puts `obj` where the hull is drawn. */
+  carry(obj: THREE.Object3D): void {
+    obj.position.copy(this.hull.position).add(this.root.position);
+    obj.rotation.y = this.hull.rotation.y;
+  }
+
+  /**
+   * A copy of the model as it is drawn now, all in `material`. It shares the geometry; its instanced
+   * meshes are its own, to be disposed of.
+   */
+  shadow(material: THREE.Material): THREE.Group {
+    const copy = new THREE.Group().add(this.hull.clone(), this.turret.clone(), this.barrel.clone());
+    const unseen: THREE.Object3D[] = [];
+    copy.traverse((o) => {
+      if (!o.visible) unseen.push(o);
+      else if (o instanceof THREE.Mesh) o.material = material;
+    });
+    for (const o of unseen) o.removeFromParent();
+    return copy;
+  }
+
   /** Puts every movable piece back in place. */
   rest(): void {
     for (const { node } of this.pieces.values()) {

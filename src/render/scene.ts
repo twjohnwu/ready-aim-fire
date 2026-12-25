@@ -15,11 +15,13 @@ export type Floor = (x: number, z: number) => number;
 
 /**
  * The moments of a scene the game is told of: the beam meets the barrier or is back, the rooster
- * bursts, an instant kill takes effect, the bike comes out of the runner (split.ts).
+ * bursts, another shell is shot down, a vehicle slips aside or the shot has missed it, an instant kill
+ * takes effect, the bike comes out of the runner (split.ts).
  */
-export type SceneCue = 'deflected' | 'returned' | 'burst' | 'killed' | 'split';
+export type SceneCue = 'deflected' | 'returned' | 'burst' | 'downed' | 'slipped' | 'missed' | 'killed' | 'split';
 /** The cues that show what the rules have already decided. */
-export type ResultCue = Exclude<SceneCue, 'deflected'>;
+export type ResultCue = Exclude<SceneCue, 'deflected' | 'slipped'>;
+export const isResult = (cue: SceneCue): cue is ResultCue => cue !== 'deflected' && cue !== 'slipped';
 /** When each cue of a scene happens, in slowed seconds, in order. */
 export type Cues = readonly (readonly [number, SceneCue])[];
 
@@ -32,6 +34,8 @@ export interface Scene {
   readonly cues: Cues;
   /** Draws the scene `t` slowed seconds after its start. */
   draw(t: number): void;
+  /** Frees what was made for this showing only, once it is over. */
+  clear?(): void;
 }
 
 /** Where the first instant kill among these events begins: at the impact of its shot. -1 without one. */
@@ -57,7 +61,10 @@ export function heldUntil(cue: ResultCue, events: readonly SimEvent[]): SimEvent
       return at < 0 ? [] : events.slice(at);
     }
     case 'burst':
+    case 'downed':
       return events.filter((e) => e.type === 'blocked');
+    case 'missed':
+      return events.filter((e) => e.type === 'dodged');
     case 'returned':
       return events.filter((e) => (e.type === 'damage' && e.cause === 'reflect') || e.type === 'transform');
     case 'split': {

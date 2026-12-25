@@ -5,7 +5,8 @@ import * as THREE from 'three';
 import type { ProjectileState, VehicleState } from '../contract';
 import { VEHICLES } from '../sim/data';
 import type { StageView } from './camera';
-import { buildRooster, buildShot } from './models';
+import { shotModel } from './filmedshot';
+import { buildRooster } from './models';
 import { voxelGeometry } from './projectiles';
 import type { Quality } from './quality';
 import type { Res } from './res';
@@ -118,15 +119,6 @@ export abstract class KillScene implements Scene {
   }
 }
 
-/** The voxel model of a shell, or the plain one on low quality. */
-function model(res: Res, kind: 'lance' | 'boulder', quality: Quality): THREE.Group {
-  const obj = quality === 'high'
-    ? new THREE.Group().add(new THREE.Mesh(res.own(voxelGeometry(ammoFrames(kind)[0])), res.voxel()))
-    : buildShot(res, kind);
-  obj.rotation.order = 'YXZ';
-  return obj;
-}
-
 // ---------- the lance strikes in a shaft of light; times in slowed seconds ----------
 
 const LANCE_HIT = 0.36;
@@ -151,7 +143,7 @@ export class LanceScene extends KillScene {
   constructor(res: Res, private fx: SceneFx, private quality: Quality) {
     super(LANCE_HIT, LANCE_HIT, 4.6);
     const high = quality === 'high';
-    this.lance = model(res, 'lance', quality);
+    this.lance = shotModel(res, 'lance', quality);
     this.lance.scale.setScalar(1.7);
     res.cube(this.lance, res.add(0xfff1a8), 0.5, 0.5, 2.5, 0, 0, 0.15);
 
@@ -264,7 +256,7 @@ export class BoulderScene extends KillScene {
 
   constructor(res: Res, private fx: SceneFx, private quality: Quality) {
     super(BOULDER_HIT, BOULDER_HIT, 4.6);
-    this.rock = model(res, 'boulder', quality);
+    this.rock = shotModel(res, 'boulder', quality);
     this.rock.scale.setScalar(2);
     res.cube(this.rock, res.add(0xff7a1e), 0.95, 0.95, 0.95);
     this.group.add(this.rock);

@@ -113,6 +113,15 @@ describe('Cutscenes', () => {
       const { shots, state } = shootFor(rig('howitzer', 'abrams', 'rooster'), 'blocked', 0.5, 0);
       return { played: cuts.intercept(shots[0], state.computer, state.player, floor), state };
     },
+    shotDown: (cuts) => {
+      const { shots, state } = shootFor(rig('howitzer', 'abrams', 'shell'), 'blocked', 0);
+      return { played: cuts.intercept(shots[0], state.computer, state.player, floor), state };
+    },
+    dodge: (cuts) => {
+      const { shots, state } = shootFor(rig('howitzer', 'mortar', 'shell'), 'dodged', 0);
+      const shadow = () => new THREE.Group().add(new THREE.Mesh());
+      return { played: cuts.dodge(shots[0], state.computer, state.player, floor, shadow), state };
+    },
     lance: (cuts) => kill(cuts, 'ballista', 'lance'),
     boulder: (cuts) => kill(cuts, 'trebuchet', 'boulder'),
     rooster: (cuts) => kill(cuts, 'howitzer', 'rooster'),
@@ -276,9 +285,11 @@ describe.each(QUALITIES)('the renderer with a real match, %s quality', (quality)
   }
 
   it.each([
-    ['beam', 'howitzer', 'ballista', []], ['blocked', 'howitzer', 'abrams', [0.5, 0]],
-  ] as const)('%s adds a scene, the turn waits for it, and it is gone after 3 s', (type, shooter, target, rolls) => {
-    const { match, before } = play(shooter, target, type === 'beam' ? 'beam' : 'rooster', type, ...rolls);
+    ['beam', 'howitzer', 'ballista', 'beam', []], ['blocked', 'howitzer', 'abrams', 'rooster', [0.5, 0]],
+    ['blocked', 'howitzer', 'abrams', 'shell', [0]], ['dodged', 'howitzer', 'mortar', 'shell', [0]],
+    ['dodged', 'abrams', 'howitzer', 'molotov', [0]],
+  ] as const)('%s adds a scene, the turn waits for it, and it is gone after 3 s: %s at %s, %s', (type, shooter, target, shell, rolls) => {
+    const { match, before } = play(shooter, target, shell, type, ...rolls);
     const added = [...inScene()].filter((o) => !before.has(o));
     expect(added.length).toBeGreaterThan(5);
     const { state } = match.sim;

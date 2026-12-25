@@ -305,14 +305,14 @@ export class Projectiles {
   }
 
   /**
-   * The rooster of `owner` that has gone out of play since the last update(), as the rules left
+   * The shot of `owner` that has gone out of play since the last update(), as the rules left
    * it; the one closest to (x, z) if there are several. `list` is what is still in play.
    */
-  stoppedRooster(list: ProjectileState[], owner: Side, x: number, z: number): ProjectileState | null {
+  stopped(list: ProjectileState[], owner: Side, x: number, z: number): ProjectileState | null {
     let best = Infinity;
     let found: ProjectileState | null = null;
     this.live.forEach(({ kind, state }) => {
-      if (kind !== 'rooster' || state.owner !== owner || list.includes(state)) return;
+      if (kind === 'fragment' || state.owner !== owner || list.includes(state)) return;
       const d = Math.hypot(state.pos.x - x, state.pos.z - z);
       if (d >= best) return;
       best = d;

@@ -132,6 +132,9 @@ function sceneSound(events: SimEvent[], cue: SceneCue | FireCue | null, moment: 
   return shell === 'lance' || shell === 'boulder' || shell === 'rooster' ? `${shell}${moment}` : undefined;
 }
 
+/** The shell of the side on turn. */
+const shellInPlay = ({ turn, playerShell, computerShell }: MatchState): ShellId => (turn === 'player' ? playerShell : computerShell);
+
 /** By what the HUD shows, so that the music does not give a hit away before its scene does. */
 function isTense({ quietTurns, player, computer }: HudView): boolean {
   return quietTurns >= SUDDEN_DEATH_TURNS - LAST_TURNS
@@ -310,14 +313,18 @@ export function startGame(
       events = events.filter((e) => !current.held.includes(e));
     }
     report(current, events, sceneSound(events, cue, 'Strike'));
-    if (events.some((e) => e.type === 'blocked')) sound.effect('shotDown');
+    // Its squawk and feathers suit no other shell.
+    const rooster = shellInPlay(current.sim.state) === 'rooster';
+    if (rooster && events.some((e) => e.type === 'blocked')) sound.effect('shotDown');
     updateHud(current);
   }
 
   renderer.onSceneCue((cue) => {
     if (!match) return;
     if (cue === 'deflected') sound.effect('deflect');
-    else {
+    else if (cue === 'slipped') {
+      for (const e of match.held) if (e.type === 'dodged') sound.drive?.(e.side, 'skid');
+    } else {
       if (cue === 'split') sound.effect('splitBurst');
       reveal(match, cue);
     }
@@ -634,13 +641,12 @@ export function startGame(
     const cue = renderer.sceneAwaits();
     if (cue) current.held.push(...heldUntil(cue, events));
     if (cue === 'returned') current.held.push(...events.filter((e) => e.type === 'shieldDown'));
-    if (cue === 'burst') current.held.push(...heldUntil('split', events));
+    if (cue === 'burst' || cue === 'downed' || cue === 'missed') current.held.push(...heldUntil('split', events));
     const visible = events.filter((e) => !current.held.includes(e));
     report(current, visible, sceneSound(events, cue, 'Rise'));
     if (state.projectiles.some((p) => p.shell === 'bomb1910' && p.rolling)) sound.effect('fuse');
     // A rooster shot down without a scene is heard at once; a filmed one, when it bursts.
-    const shell = state.turn === 'player' ? state.playerShell : state.computerShell;
-    if (shell === 'rooster' && visible.some((e) => e.type === 'blocked')) sound.effect('shotDown');
+    if (shellInPlay(state) === 'rooster' && visible.some((e) => e.type === 'blocked')) sound.effect('shotDown');
     if (
       (state.quietTurns ?? 0) >= SUDDEN_DEATH_TURNS &&
       events.some((e) => e.type === 'over')

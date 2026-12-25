@@ -1,27 +1,29 @@
 // The slow-motion scenes and their director. Two are here: a shield squad throws the beam back, and a
-// machine gun shoots the rooster down; those of an instant kill are in killscenes.ts. They only show what the rules have already decided; the game holds the rules until
-// a scene is over, so nothing it shows can move meanwhile. Everything is built once and
-// belongs to Res; a scene's objects are in the scene graph only while it plays.
+// machine gun shoots the rooster down; what it does to any other shell is in gunscenes.ts, a dodge in
+// dodgescene.ts, and those of an instant kill are in killscenes.ts. They only show what the rules have
+// already decided; the game holds the rules until a scene is over, so nothing it shows can move
+// meanwhile. Everything but the after-images of a dodge is built once and belongs to Res; a scene's
+// objects are in the scene graph only while it plays.
 import * as THREE from 'three';
 import {
-  GRAVITY, type ProjectileState, type ShellId, type SimEvent, type VehicleId, type VehicleState,
+  GRAVITY, type ProjectileState, type ShellId, type Side, type SimEvent, type VehicleId, type VehicleState,
 } from '../contract';
 import { VEHICLES } from '../sim/data';
 import type { StageView } from './camera';
+import { DodgeScene, type Shadow } from './dodgescene';
+import { BURST_AT, GunScene, SHORT_OF, ShotDownScene } from './gunscenes';
 import { BoulderScene, FlockScene, KillScene, LanceScene } from './killscenes';
 import { armorColor, buildRooster } from './models';
 import { voxelGeometry } from './projectiles';
 import { pickQuality, type Quality } from './quality';
 import type { Res } from './res';
 import {
-  between, flownFor, groundBy, onArc, roof, share, view,
+  between, groundBy, isResult, share, view,
   type Cues, type Floor, type ResultCue, type Scene, type SceneCue, type SceneFx,
 } from './scene';
 import { SlowMotion } from './slowmo';
 import { ammoFrames } from './voxmodels/ammo';
-import {
-  COARSE, FINE, GUN_FOOT, GUN_LENGTH, gunModel, gunPostModel, SHOULDER, shieldModel, soldierModel,
-} from './voxmodels/squad';
+import { COARSE, FINE, SHOULDER, shieldModel, soldierModel } from './voxmodels/squad';
 
 /** Real seconds from the event until time runs normally again; the feathers fall for a moment longer. */
 export const SLOW_SECONDS = 2.4;
@@ -254,72 +256,34 @@ class ReflectScene implements Scene {
 // ---------- the machine gun stops the rooster ----------
 
 export const FEATHER_COUNT: Record<Quality, number> = { high: 64, low: 24 };
-const ROUNDS: Record<Quality, number> = { high: 10, low: 6 };
 const FEATHER_COLORS = [0xffffff, 0x8f3b1e, 0xf4efe2, 0xa8481f];
-const AIMED_AT = 0.14;
-const FIRE_AT = 0.15;
-const BURST_AT = 0.3;
-/** The rooster bursts this long before the point where the rules stopped it, which is at the hull. */
-const SHORT_OF = 0.2;
-const TRACER_SPEED = 55; // blocks / s
-const TRACER_LENGTH = 0.55;
-const FLASH_TIME = 0.02;
 const FEATHER_LIFE = 1.05;
 const FEATHER_DRAG = 7;
 const FEATHER_FALL = 1.2; // blocks / s
-const GUN_SCALE = 1.6;
 
 interface Feather { dir: THREE.Vector3; speed: number; phase: number; spin: number; size: number }
 
-class InterceptScene implements Scene {
-  readonly group = new THREE.Group();
-  readonly views: [StageView, StageView] = [view(), view()];
-  readonly length = BURST_AT + FEATHER_LIFE;
-  readonly cues: Cues = [[BURST_AT, 'burst']];
+class InterceptScene extends GunScene {
   private rooster: THREE.Object3D;
   private body: THREE.Mesh | undefined;
   private frames: THREE.BufferGeometry[] = [];
-  private mount = new THREE.Group();
-  private gun = new THREE.Group();
-  private tracers: { mesh: THREE.Mesh; miss: THREE.Vector3 }[] = [];
   private plume: THREE.InstancedMesh;
   private feathers: Feather[] = [];
-  /** The rooster where the rules stopped it, and how long it had flown. */
-  private stop = new THREE.Vector3();
-  private vel = new THREE.Vector3();
-  private flown = 0;
-  private restYaw = 0;
-  private ground = 0;
-  private burst = false;
-  private swivel = new THREE.Vector3();
-  private target = new THREE.Vector3();
-  private muzzle = new THREE.Vector3();
-  private at = new THREE.Vector3();
   private size = new THREE.Vector3();
   private turn = new THREE.Quaternion();
   private euler = new THREE.Euler();
   private m = new THREE.Matrix4();
 
-  constructor(res: Res, private fx: SceneFx, private quality: Quality) {
-    const high = quality === 'high';
-    if (high) {
+  constructor(res: Res, fx: SceneFx, quality: Quality) {
+    super(res, fx, quality, FEATHER_LIFE, 'burst');
+    if (quality === 'high') {
       this.frames = ammoFrames('rooster').map((m) => res.own(voxelGeometry(m)));
       this.body = new THREE.Mesh(this.frames[0], res.voxel());
       this.rooster = new THREE.Group().add(this.body);
     } else this.rooster = buildRooster(res);
     this.rooster.rotation.order = 'YXZ';
     this.rooster.scale.setScalar(1.4);
-
-    const voxel = high ? FINE : COARSE;
-    this.gun.rotation.order = 'YXZ';
-    this.gun.add(new THREE.Mesh(res.own(voxelGeometry(gunModel(voxel))), res.voxel()));
-    this.mount.add(new THREE.Mesh(res.own(voxelGeometry(gunPostModel(voxel))), res.voxel()), this.gun);
-    this.group.add(this.rooster, this.mount);
-
-    for (let i = 0; i < ROUNDS[quality]; i++) {
-      const mesh = res.cube(this.group, res.flat(0xfff3a0), 0.07, 0.07, TRACER_LENGTH);
-      this.tracers.push({ mesh, miss: new THREE.Vector3() });
-    }
+    this.group.add(this.rooster);
 
     const count = FEATHER_COUNT[quality];
     this.plume = res.own(new THREE.InstancedMesh(
@@ -334,18 +298,7 @@ class InterceptScene implements Scene {
     this.group.add(this.plume);
   }
 
-  /** Sets the scene up from the shot as the rules left it; false when it was fired point-blank. */
-  set(shot: ProjectileState, defender: VehicleState, shooter: VehicleState, floor: Floor): boolean {
-    this.flown = flownFor(shot, shooter);
-    if (this.flown < SHORT_OF * 2) return false;
-    this.stop.set(shot.pos.x, shot.pos.y, shot.pos.z);
-    this.vel.set(shot.vel.x, shot.vel.y, shot.vel.z);
-    this.restYaw = defender.yaw;
-    this.swivel.set(defender.x, defender.y + roof(defender.id) + GUN_FOOT * GUN_SCALE, defender.z);
-    this.mount.position.copy(this.swivel);
-    this.burst = false;
-    for (const t of this.tracers) t.miss.randomDirection().multiplyScalar(0.25 + Math.random() * 0.3);
-    this.tracers[this.tracers.length - 1].miss.set(0, 0, 0);
+  protected prepare(): void {
     for (const f of this.feathers) {
       f.dir.randomDirection();
       f.dir.y = f.dir.y * 0.8 + 0.25;
@@ -354,32 +307,9 @@ class InterceptScene implements Scene {
       f.spin = (Math.random() - 0.5) * 14;
       f.size = 0.75 + Math.random() * 0.6;
     }
-
-    this.pathAt(-SHORT_OF, this.at);
-    this.ground = groundBy(defender, floor, this.at.x, this.at.z);
-    const facing = Math.atan2(shooter.x - defender.x, shooter.z - defender.z);
-    // A shot from high above needs a wider picture.
-    const steep = Math.abs(shot.vel.y) / Math.max(1, Math.hypot(shot.vel.x, shot.vel.y, shot.vel.z));
-    this.views.forEach((v, i) => {
-      v.at.set(
-        defender.x + Math.sin(facing) * 2.6, this.swivel.y + (this.at.y - this.swivel.y) * 0.6,
-        defender.z + Math.cos(facing) * 2.6,
-      );
-      // From beside and a little behind the defender: it stands on one side, the rooster comes in on the other.
-      v.yaw = facing + Math.PI + (i === 0 ? 2.06 : -2.06);
-      v.back = 7 * (1 + steep * 0.4);
-      v.lift = 1;
-    });
-    return true;
   }
 
-  /** The rooster's own arc, `s` seconds after (or, below 0, before) the rules stopped it. */
-  private pathAt(s: number, out: THREE.Vector3): THREE.Vector3 {
-    return onArc(this.stop, this.vel, s, out);
-  }
-
-  draw(t: number): void {
-    const s = t - BURST_AT - SHORT_OF;
+  protected drawShot(t: number, s: number): void {
     const flying = t < BURST_AT;
     this.rooster.visible = flying && s >= -this.flown;
     if (flying) {
@@ -388,52 +318,10 @@ class InterceptScene implements Scene {
       this.rooster.rotation.set(-Math.atan2(y - GRAVITY * s, Math.hypot(x, z)), Math.atan2(x, z), Math.sin(t * 60) * 0.12);
       if (this.body) this.body.geometry = this.frames[Math.floor(t * 28) % this.frames.length];
     }
-    this.drawGun(t);
-    if (!flying && !this.burst) this.pop();
     this.drawFeathers(t - BURST_AT);
   }
 
-  private drawGun(t: number): void {
-    this.mount.scale.setScalar(GUN_SCALE * Math.max(0.01, 1 - between(t, this.length - 0.15, this.length)));
-
-    // Turns from where the turret points onto the rooster, then follows it to the end.
-    this.pathAt(Math.min(t, BURST_AT) - BURST_AT - SHORT_OF, this.target).sub(this.swivel);
-    const yaw = Math.atan2(this.target.x, this.target.z);
-    const pitch = Math.atan2(this.target.y, Math.hypot(this.target.x, this.target.z));
-    const aim = between(t, 0.02, AIMED_AT);
-    const swing = Math.atan2(Math.sin(yaw - this.restYaw), Math.cos(yaw - this.restYaw));
-    this.gun.rotation.set(-pitch * aim, this.restYaw + swing * aim, 0);
-
-    // The last round reaches the rooster at the moment it bursts.
-    const reach = GUN_LENGTH * GUN_SCALE;
-    const flight = Math.min(
-      0.1, Math.max(0.02, (this.pathAt(-SHORT_OF, this.at).distanceTo(this.swivel) - reach) / TRACER_SPEED),
-    );
-    const every = (BURST_AT - flight - FIRE_AT) / (this.tracers.length - 1);
-    let flash = 0;
-    this.tracers.forEach(({ mesh, miss }, i) => {
-      const age = t - FIRE_AT - i * every;
-      if (age >= 0 && age < FLASH_TIME) flash = 1 - age / FLASH_TIME;
-      // Rounds that miss fly on past the rooster.
-      const k = age / flight;
-      mesh.visible = k >= 0 && k <= (i === this.tracers.length - 1 ? 1 : 1.8);
-      if (!mesh.visible) return;
-      this.pathAt(t - age + flight - BURST_AT - SHORT_OF, this.target).add(miss);
-      this.muzzle.copy(this.target).sub(this.swivel).setLength(reach).add(this.swivel);
-      mesh.position.copy(this.muzzle).lerp(this.target, k);
-      mesh.lookAt(this.at.copy(this.target).sub(this.muzzle).add(mesh.position));
-      this.fx.glow.sprite(mesh.position.x, mesh.position.y, mesh.position.z, 0.5, 0xffd070, 0.7);
-    });
-
-    this.muzzle.set(0, 0, 1).applyEuler(this.gun.rotation);
-    this.gun.position.copy(this.muzzle).multiplyScalar(-0.07 * flash);
-    if (flash === 0) return;
-    this.muzzle.multiplyScalar(reach + 0.1).add(this.swivel);
-    this.fx.glow.sprite(this.muzzle.x, this.muzzle.y, this.muzzle.z, 0.5 + flash, 0xffc04a, 0.5 + flash);
-  }
-
-  private pop(): void {
-    this.burst = true;
+  protected pop(): void {
     const { x, y, z } = this.pathAt(-SHORT_OF, this.at);
     const high = this.quality === 'high';
     this.fx.glow.bloom(x, y, z, 1.8);
@@ -470,6 +358,8 @@ export class Cutscenes {
   private readonly slow = new SlowMotion();
   private readonly reflection: ReflectScene;
   private readonly interception: InterceptScene;
+  private readonly shooting: ShotDownScene;
+  private readonly dodging: DodgeScene;
   private readonly kills: Partial<Record<ShellId, KillScene>>;
   private scene: Scene | null = null;
   /** Slowed seconds since the scene began. */
@@ -480,6 +370,8 @@ export class Cutscenes {
   constructor(res: Res, fx: SceneFx, quality: Quality = pickQuality()) {
     this.reflection = new ReflectScene(res, fx, quality);
     this.interception = new InterceptScene(res, fx, quality);
+    this.shooting = new ShotDownScene(res, fx, quality);
+    this.dodging = new DodgeScene(res, fx, quality);
     this.kills = {
       lance: new LanceScene(res, fx, quality),
       boulder: new BoulderScene(res, fx, quality),
@@ -498,7 +390,7 @@ export class Cutscenes {
 
   /** The cue at which the playing scene shows its result; null once it has, or with no scene. */
   get awaits(): ResultCue | null {
-    const next = this.scene?.cues.find(([at, cue]) => cue !== 'deflected' && this.t < at);
+    const next = this.scene?.cues.find(([at, cue]) => isResult(cue) && this.t < at);
     return next ? (next[1] as ResultCue) : null;
   }
 
@@ -521,9 +413,22 @@ export class Cutscenes {
     return this.reflection.set(beam, defender, shooter, floor) && this.play(this.reflection);
   }
 
-  /** The defender's machine gun stops the rooster `shot`. False if the scene cannot be shown. */
+  /** The defender's machine gun stops `shot`, a rooster or another shell. False if the scene cannot be shown. */
   intercept(shot: ProjectileState, defender: VehicleState, shooter: VehicleState, floor: Floor): boolean {
-    return this.interception.set(shot, defender, shooter, floor) && this.play(this.interception);
+    const scene = shot.shell === 'rooster' ? this.interception : this.shooting;
+    return scene.set(shot, defender, shooter, floor) && this.play(scene);
+  }
+
+  /** The defender dodges `shot`; `shadow` makes the after-images it leaves. */
+  dodge(shot: ProjectileState, defender: VehicleState, shooter: VehicleState, floor: Floor, shadow: Shadow): true {
+    this.cancel(); // first, as it takes the after-images away
+    this.dodging.set(shot, defender, shooter, floor, shadow);
+    return this.play(this.dodging);
+  }
+
+  /** Adds to `out` how far this side's vehicle is drawn from where the rules have it. */
+  shift(side: Side, out: THREE.Vector3): void {
+    if (this.scene === this.dodging) this.dodging.shift(side, this.t, out);
   }
 
   /** The shot `shot` kills the defender, given as it was before. False if the scene cannot be shown. */
@@ -544,6 +449,7 @@ export class Cutscenes {
   /** Ends the scene at once: its objects go and time runs normally. */
   cancel(): void {
     this.root.clear();
+    this.scene?.clear?.();
     this.scene = null;
     this.slow.cancel();
   }

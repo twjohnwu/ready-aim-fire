@@ -24,6 +24,7 @@ vi.mock('../src/game/sound', () => ({
   createSound: () => ({
     play: (events: { type: string }[]) => void seen.sounds.push(...events.map((e) => e.type)),
     effect: (name: string) => void seen.sounds.push(name),
+    drive: (side: string, motion: unknown) => void (motion === 'skid' && seen.sounds.push(`skid ${side}`)),
     muted: () => false,
     setMuted: () => {},
   }),
@@ -63,10 +64,12 @@ vi.mock('../src/ui', () => ({
 
 const FRAME = 1000 / 60; // ms
 
-/** The two ways to a scene from a fixed match: the query of the page, and the aim of the shot. */
+/** The ways to a scene from a fixed match: the query of the page, and the aim of the shot. */
 const SHOTS = {
   reflect: ['vehicle=howitzer&shell=beam&enemy=ballista&map=battlefield&seed=1', -0.012],
   rooster: ['vehicle=howitzer&shell=rooster&enemy=abrams&map=battlefield&seed=9', 0.247],
+  shotDown: ['vehicle=howitzer&shell=shell&enemy=abrams&map=battlefield&seed=11', 0.247],
+  dodge: ['vehicle=howitzer&shell=shell&enemy=mortar&map=battlefield&seed=1', 0.24],
 } as const;
 
 let nextFrame: (time: number) => void;
@@ -158,7 +161,7 @@ describe('SceneHold', () => {
   });
 });
 
-describe.each(['reflect', 'rooster'] as const)('the game loop during the %s scene', (name) => {
+describe.each(['reflect', 'rooster', 'shotDown', 'dodge'] as const)('the game loop during the %s scene', (name) => {
   it('leaves the rules alone, then takes one normal step', () => {
     const { sim, renderer, step, left } = open(name);
     const before = JSON.stringify(sim.state);
@@ -413,6 +416,46 @@ describe('what the game shows of a rooster shot down', () => {
   });
 });
 
+describe('what the game shows of another shell shot down, and of a dodge', () => {
+  it.each([['shotDown', 'downed', 'blocked'], ['dodge', 'missed', 'dodged']] as const)('%s waits for its cue', (name, cue, type) => {
+    const { renderer } = open(name);
+    let n = 0;
+    while (renderer.sceneAwaits() !== null) {
+      expect([renderer.sceneAwaits(), seen.banners, heard(type)]).toEqual([cue, [], 0]);
+      frames(1);
+      n++;
+    }
+    expect(n).toBeGreaterThan(20);
+    expect([seen.banners, heard(type), renderer.inScene()]).toEqual([[`banner.${type}`], 1, true]);
+    until(() => !renderer.inScene());
+    frames(10);
+    expect([seen.banners.length, heard(type)]).toEqual([1, 1]);
+  });
+
+  it('has nothing of the rooster in the sound of a shell', () => {
+    const { renderer } = open('shotDown');
+    until(() => !renderer.inScene());
+    expect(heard('shotDown')).toBe(0);
+  });
+
+  it('is told once, without the rooster, when the limit cuts the scene off', () => {
+    const { renderer } = open('shotDown');
+    vi.spyOn(Cutscenes.prototype, 'update').mockImplementation(() => {});
+    until(() => !renderer.inScene());
+    frames(5);
+    expect([heard('blocked'), heard('shotDown'), seen.banners.length]).toEqual([1, 0, 1]);
+  });
+
+  it('skids as the vehicle slips aside, once', () => {
+    const { renderer } = open('dodge');
+    expect(heard('skid computer')).toBe(0);
+    until(() => heard('skid computer') > 0);
+    expect(renderer.sceneAwaits()).toBe('missed');
+    until(() => !renderer.inScene());
+    expect([heard('skid computer'), heard('skid player')]).toEqual([1, 0]);
+  });
+});
+
 const CREWED: VehicleId[] = ['ballista', 'mangonel', 'trebuchet', 'howitzer', 'mortar'];
 const CREWLESS: VehicleId[] = ['tiger2', 'abrams', 'runner', 'quarryback'];
 
@@ -659,7 +702,7 @@ describe.each(KILLERS)('an instant kill by the %s', (shell) => {
     sim.fire();
     for (const p of sim.state.projectiles) p.proc = kills;
     let before = objects();
-    for (let i = 0; i < 1500 && !renderer.inScene() && sim.state.phase !== 'move' && !sim.state.winner; i++) {
+    for (let i = 0; i < 1500 && !renderer.inScene() && sim.state.turn === 'player' && !sim.state.winner; i++) {
       before = objects();
       frames(1);
     }

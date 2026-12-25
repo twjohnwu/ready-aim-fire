@@ -17,6 +17,7 @@ import { Firing, type FireCue } from './firing';
 import { GroundMarks } from './ground';
 import { DESTROY_AFTER } from './killscenes';
 import { Markers } from './markers';
+import { Plating } from './plating';
 import { Projectiles } from './projectiles';
 import { pickQuality } from './quality';
 import { Res } from './res';
@@ -90,6 +91,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   const falling = new Falling(res, fx, pickQuality());
   const broken = new Breakdown(res, fx, pickQuality());
   const split = new Split(res, fx, pickQuality());
+  const plating = new Plating(res, pickQuality());
   const weather = new WeatherView(res);
   const rig = new CameraRig(terrain, surround, shots.shown);
   const ringGeo = res.own(new THREE.RingGeometry(0.85, 1, 24));
@@ -100,6 +102,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   scene.add(
     hemi, sun, sky.mesh, terrain.group, surround.group, vehicles.player.root, vehicles.computer.root, shots.root, fx.root, aim.root,
     cuts.root, firing.root, marks.root, ground.mesh, weather.mesh, falling.root, broken.root, split.root,
+    plating.root,
   );
 
   let loaded = false;
@@ -193,15 +196,27 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     return true;
   }
 
-  /** Shows a rooster being shot down as a slow-motion scene; false if it has to be the plain effect. */
+  /** Shows a shot being shot down as a slow-motion scene; false if it has to be the plain effect. */
   function filmInterception(side: Side, state: MatchState): boolean {
     if (filmed || killAhead) return false;
     const v = state[side];
     const floor = (x: number, z: number) => terrain.shownTop(state.terrain, x, z);
-    const shot = shots.stoppedRooster(state.projectiles, other(side), v.x, v.z);
+    const shot = shots.stopped(state.projectiles, other(side), v.x, v.z);
     if (!shot || state.phase === 'over' || !cuts.intercept(shot, v, state[other(side)], floor)) return false;
     film(state);
     return true;
+  }
+
+  /** Shows a dodge as a slow-motion scene, unless this shot has or gets another. */
+  function filmDodge(side: Side, state: MatchState): void {
+    if (filmed || killAhead || state.phase === 'over') return;
+    const v = state[side];
+    const floor = (x: number, z: number) => terrain.shownTop(state.terrain, x, z);
+    const shot = shots.stopped(state.projectiles, other(side), v.x, v.z);
+    if (!shot) return;
+    vehicles[side].update(v, 0, time); // the after-images stand where the rules have it now
+    cuts.dodge(shot, v, state[other(side)], floor, (material) => vehicles[side].shadow(material));
+    film(state);
   }
 
   /** Shows the first instant kill of a shot as a slow-motion scene; false if it has to be the plain effect. */
@@ -286,6 +301,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
           vehicles[e.side].soot(point, e.part, burnAt);
           after.hit(v, burnAt);
         }
+        if (e.halved) plating.flash(e.side, v.id);
         fx.number(centre(v, 1.2), e.amount, e.crit);
         break;
       }
@@ -364,8 +380,10 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         }
         break;
       }
-      case 'phase':
       case 'dodged':
+        filmDodge(e.side, state);
+        break;
+      case 'phase':
       case 'wheelHit':
       case 'burn':
         // No one-off effect: the UI announces these, and wheels, flames and shots
@@ -399,6 +417,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       firing.cancel();
       split.cancel();
       broken.clear();
+      plating.clear();
       held.length = parted.length = 0;
       cutShort = ended = false;
       filmed = false;
@@ -452,10 +471,12 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         shaking[v.side] = Math.max(0, shaking[v.side] - slow);
         const amp = (HIT_SHAKE * shaking[v.side]) / HIT_SECONDS;
         vehicles[v.side].root.position.set(Math.sin(time * 90) * amp, 0, Math.cos(time * 73) * amp);
+        cuts.shift(v.side, vehicles[v.side].root.position);
         split.shift(v.side, vehicles[v.side].root.position);
         broken.lurch(v.side, vehicles[v.side].root.position);
         ground.drive(i, v, slow, fx);
       }
+      plating.update(vehicles, slow);
       firing.update(slow);
       falling.update(slow);
       shots.loaded = firing.windingUp;
@@ -543,6 +564,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       cutShort = held.length > 0;
       falling.cancel();
       cuts.cancel();
+      for (const { root } of Object.values(vehicles)) root.position.set(0, 0, 0); // back from a dodge
       if (firing.windingUp) firing.cancel();
       if (!lost) gl.clear(); // behind the title no further frame replaces the scene's last one
     },
