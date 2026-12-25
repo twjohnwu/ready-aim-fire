@@ -1,6 +1,6 @@
 // Meshes for the shots in the air, pooled by kind.
 import * as THREE from 'three';
-import { MAP_D, MAP_W, type ProjectileState, type ShellId, type Terrain } from '../contract';
+import { MAP_D, MAP_W, type ProjectileState, type ShellId, type Side, type Terrain } from '../contract';
 import type { Effects } from './effects';
 import { buildShot, type ShotKind } from './models';
 import { pickQuality } from './quality';
@@ -52,6 +52,8 @@ export function voxelGeometry(data: VoxelMesh): THREE.BufferGeometry {
 
 interface Shot {
   kind: ShotKind;
+  /** The rules' own record; once the shot is out of play it keeps the point where it ended. */
+  state: ProjectileState;
   group: THREE.Group;
   glow: THREE.Mesh;
   shadow: THREE.Mesh;
@@ -87,7 +89,7 @@ export class Projectiles {
     return list;
   }
 
-  private take(kind: ShotKind, shell: ShellId): Shot {
+  private take(kind: ShotKind, p: ProjectileState): Shot {
     let shot = this.free.get(kind)?.pop();
     if (!shot) {
       let body: THREE.Mesh | undefined;
@@ -98,15 +100,16 @@ export class Projectiles {
         group.add(body);
       } else group = buildShot(this.res, kind);
       group.rotation.order = 'YXZ';
-      const glow = this.res.cube(group, this.res.add(GLOW[shell]), 1.3, 1.3, 1.5);
+      const glow = this.res.cube(group, this.res.add(GLOW[p.shell]), 1.3, 1.3, 1.5);
       // Ground marker, so height and position read in the straight-down view.
       const shadow = this.res.cube(this.root, this.res.flat(0x14110f), MARKER, 0.04, MARKER);
       shot = {
-        kind, group, glow, shadow, spark: group.getObjectByName('spark'), body,
+        kind, state: p, group, glow, shadow, spark: group.getObjectByName('spark'), body,
         pellet: false, spin: 0, trail: 0, seen: 0,
       };
       this.root.add(group);
     }
+    shot.state = p;
     shot.group.visible = true;
     shot.shadow.visible = true;
     shot.spin = 0;
@@ -135,7 +138,7 @@ export class Projectiles {
     for (const p of list) {
       let shot = this.live.get(p.id);
       if (!shot) {
-        this.live.set(p.id, (shot = this.take(p.fragment ? 'fragment' : p.shell, p.shell)));
+        this.live.set(p.id, (shot = this.take(p.fragment ? 'fragment' : p.shell, p)));
         // Only a split shot puts several of one kind in the air for one side at once.
         shot.pellet = this.voxels && !p.fragment
           && list.some((o) => o !== p && !o.fragment && o.owner === p.owner && o.shell === p.shell);
@@ -205,6 +208,23 @@ export class Projectiles {
     } else {
       this.fx.haze(x, y, z, Math.max(0.15, 3 * px), 0xbdb8b0, 0.55, 0.55, 0.3);
     }
+  }
+
+  /**
+   * The rooster of `owner` that has gone out of play since the last update(), as the rules left
+   * it; the one closest to (x, z) if there are several. `list` is what is still in play.
+   */
+  stoppedRooster(list: ProjectileState[], owner: Side, x: number, z: number): ProjectileState | null {
+    let best = Infinity;
+    let found: ProjectileState | null = null;
+    this.live.forEach(({ kind, state }) => {
+      if (kind !== 'rooster' || state.owner !== owner || list.includes(state)) return;
+      const d = Math.hypot(state.pos.x - x, state.pos.z - z);
+      if (d >= best) return;
+      best = d;
+      found = state;
+    });
+    return found;
   }
 
   /** Position of the live shot closest to `from`, within `range`. */

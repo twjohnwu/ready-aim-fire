@@ -1,6 +1,6 @@
 // Small blocky models: one per shell kind, the rooster, and the shield soldier. All point along +z.
 import * as THREE from 'three';
-import type { ShellId } from '../contract';
+import type { ShellId, VehicleId } from '../contract';
 import type { Res } from './res';
 
 export type ShotKind = ShellId | 'fragment';
@@ -60,6 +60,11 @@ export function buildShot(res: Res, kind: ShotKind): THREE.Group {
       break;
   }
   return g;
+}
+
+/** What a vehicle's shield soldiers wear: leather, rattan or iron. */
+export function armorColor(vehicle: VehicleId): number {
+  return vehicle === 'ballista' ? 0x8a5530 : vehicle === 'mangonel' ? 0xb7a04a : 0xb9c2cc;
 }
 
 export interface Soldier {

@@ -6,7 +6,7 @@ import type { Vec3, VehicleId } from '../contract';
 import { FadeMesh } from './fade';
 import { Glow } from './glow';
 import type { GroundMarks } from './ground';
-import { buildRooster, buildSoldier, type Soldier } from './models';
+import { armorColor, buildRooster, buildSoldier, type Soldier } from './models';
 import { voxelGeometry } from './projectiles';
 import { pickQuality } from './quality';
 import type { Res } from './res';
@@ -511,9 +511,7 @@ export class Effects {
   /** Shield soldier standing at (x, y, z), facing `facing` (yaw). */
   guard(slot: number, vehicle: VehicleId, x: number, y: number, z: number, facing: number): void {
     const g = this.guards[slot];
-    // Leather, rattan, iron.
-    const color = vehicle === 'ballista' ? 0x8a5530 : vehicle === 'mangonel' ? 0xb7a04a : 0xb9c2cc;
-    for (const mesh of g.soldier.armor) mesh.material = this.res.solid(color);
+    for (const mesh of g.soldier.armor) mesh.material = this.res.solid(armorColor(vehicle));
     g.baseY = y;
     g.age = 0;
     g.life = 1.1;
