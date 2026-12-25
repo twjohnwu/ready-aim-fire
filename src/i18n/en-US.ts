@@ -90,7 +90,7 @@ export const enUS: Messages = {
   'menu.record': '{mode}\u2003Wins {wins}\u2003Losses {losses}',
   'result.won': 'Victory',
   'result.lost': 'Defeat',
-  'result.again': 'Play again',
+  'result.next': 'Next battle',
 
   'pvp.menu': 'Two players',
   'pvp.host': 'Host a match',

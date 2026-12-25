@@ -12,7 +12,7 @@ import { button, el, localized, shownOf, tap, textOf, translated } from './dom';
 import { fullscreenMode, readDevice, toggleFullscreen } from './fullscreen';
 import { createHud } from './hud';
 import { createHomeHint, createInstaller, isIOS, isIOSSafari } from './install';
-import { createMenus, type PairingHandlers, type VersusMenus } from './menus';
+import { createMenus, type Loadout, type PairingHandlers, type VersusMenus } from './menus';
 import { createPictures, type Picture } from './pictures';
 import './ui.css';
 import { lockZoom } from './zoom';
@@ -44,8 +44,8 @@ export interface OverlayUi extends Ui {
   showMap(map: MapId): void;
   /** The notice of an earned award; null takes it away. The game decides when and how long. */
   awardNotice(item: Earned | null): void;
-  /** earned: the awards of the match, listed on the result screen. */
-  showResult(winner: Side, earned?: readonly Earned[]): void;
+  /** earned: the awards of the match, listed on the result screen. loadout: what its next battle starts with. */
+  showResult(winner: Side, earned?: readonly Earned[], loadout?: Loadout): void;
 }
 
 /** Without `pairing` the title does not offer the two-player mode. */
@@ -241,14 +241,14 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     showMap: (map) => toast(t(`map.${map}.name`), MAP_NAME_MS),
     hitBanner: banners.show,
     awardNotice,
-    showResult(winner, earned) {
+    showResult(winner, earned, loadout) {
       if (resultShown) return; // one result, one count in the record
       resultShown = true;
       setInMatch(false);
       hud.freeze();
       banners.clear();
       awardNotice(null);
-      menus.showResult(winner, earned);
+      menus.showResult(winner, earned, loadout);
     },
     stick: () => hud.stick(),
     // No shot may land behind a dialog. The query itself is asked too: on a page that was turned while

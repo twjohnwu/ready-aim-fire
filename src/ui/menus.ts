@@ -29,6 +29,12 @@ export interface PickHandlers {
   onBack(): void;
 }
 
+/** What a match against the computer was begun with. */
+export interface Loadout {
+  vehicle: VehicleId;
+  shell: ShellId;
+}
+
 export interface VersusResult {
   won: boolean;
   record: MatchRecord;
@@ -61,8 +67,8 @@ export interface Menus extends VersusMenus {
   showVersus(notice?: readonly MessageKey[]): void;
   /** invitation: the code of the link the page was opened with. */
   showPairing(role: Role, invitation?: string): void;
-  /** earned: the awards of the match that ended. */
-  showResult(winner: Side, earned?: readonly Earned[]): void;
+  /** earned: the awards of the match that ended. loadout: what the next battle starts with at once. */
+  showResult(winner: Side, earned?: readonly Earned[], loadout?: Loadout): void;
   close(): void;
   /** Draws the open screen again, keeping the scroll position. */
   redraw(): void;
@@ -235,19 +241,32 @@ export function createMenus(
     }
   }
 
-  function showResult(winner: Side, earned: readonly Earned[] = []): void {
+  function showResult(winner: Side, earned: readonly Earned[] = [], loadout?: Loadout): void {
     const won = winner === 'player';
     const mode = getDifficulty(); // the menus, where it can change, are closed during a match
     const record = addResult(mode, won); // once: a redraw must not count it again
-    show(() => renderResult(won, mode, record, earned));
+    const result = () => show(() => renderResult(won, mode, record, earned, loadout, result));
+    result();
   }
 
-  function renderResult(won: boolean, mode: Difficulty, record: MatchRecord, earned: readonly Earned[]): void {
+  /** back: shows this result again, from the vehicle screen. */
+  function renderResult(
+    won: boolean, mode: Difficulty, record: MatchRecord, earned: readonly Earned[], loadout: Loadout | undefined,
+    back: () => void,
+  ): void {
     const root = open(`raf-result ${won ? 'raf-won' : 'raf-lost'}`);
     el('h1', '', t(won ? 'result.won' : 'result.lost'), root);
     el('p', 'raf-record', recordLine(mode, record), root);
     listEarned(earned, root);
-    button('raf-primary', t('result.again'), root).addEventListener('click', () => {
+    const row = el('div', 'raf-result-row', '', root);
+    if (loadout) {
+      button('raf-primary', t('result.next'), row).addEventListener('click', () => {
+        close();
+        onStart(loadout.vehicle, loadout.shell);
+      });
+    }
+    button('raf-change', t('pvp.change'), row).addEventListener('click', () => showVehicles({ onPick: onStart, onBack: back }));
+    button('raf-leave', t('pvp.toTitle'), row).addEventListener('click', () => {
       close();
       onRestart();
     });

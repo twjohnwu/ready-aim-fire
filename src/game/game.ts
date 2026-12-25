@@ -18,6 +18,7 @@ import { createUi } from '../ui';
 import { createAwake } from '../ui/awake';
 import { BANNER_MS } from '../ui/banner';
 import { forceDifficulty, getDifficulty } from '../ui/difficulty';
+import type { Loadout } from '../ui/menus';
 import { addResult, loadRecord } from '../ui/record';
 import { SceneHold } from './hold';
 import { createMusic } from './music';
@@ -53,6 +54,8 @@ interface Match {
   announcer: Announcer;
   /** Counts the rules' events for the awards, as they come from the rules, shown or not. */
   tally: Tally;
+  /** The vehicle and shell it began with, before any change of shell. */
+  loadout: Loadout;
   /** Awards reached in this match. */
   earned: Earned[];
   /** Those still to be announced. */
@@ -342,7 +345,11 @@ export function startGame(
     onScreen('title');
   }
 
+  /** A match against the computer. Map and enemy are drawn by the rules from the seed, unless the URL names them. */
   function start(vehicle: VehicleId, shell: ShellId): void {
+    // Nothing of a match before is left in the picture: the next battle starts from its result screen.
+    renderer.endScene();
+    renderer.clearFalling();
     open(createSim({
       playerVehicle: vehicle,
       playerShell: shell,
@@ -370,6 +377,7 @@ export function startGame(
         },
       ),
       tally,
+      loadout: { vehicle, shell: sim.state.playerShell },
       earned: [],
       notices: [],
       notice: null,
@@ -653,7 +661,7 @@ export function startGame(
       music.result(state.winner === 'player', current.pvp !== null);
       wake();
       if (current.pvp && versus) return finishVersus(current, current.pvp.total, versus); // the screen stays 'match'
-      ui.showResult(state.winner, current.earned); // which lists what was not announced yet
+      ui.showResult(state.winner, current.earned, current.loadout); // which lists what was not announced yet
       sound.outcome?.(state.winner === 'player' ? 'won' : 'lost', current.earned.length);
       onScreen('result');
     }

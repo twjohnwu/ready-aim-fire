@@ -50,7 +50,7 @@ export const zhTW = {
   'menu.record': '{mode}　勝 {wins}　敗 {losses}',
   'result.won': '勝利',
   'result.lost': '戰敗',
-  'result.again': '再玩一次',
+  'result.next': '下一場',
 
   'pvp.menu': '雙人對戰',
   'pvp.host': '建立對戰',

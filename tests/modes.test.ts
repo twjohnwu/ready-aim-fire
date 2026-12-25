@@ -189,13 +189,13 @@ describe('the record', () => {
     click(buttons()[2]);
     finish(play(), 'computer');
     expect(root.all('raf-record')[0].textContent).toBe(line('Hell', 0, 1));
-    click(root.all('raf-primary')[0]);
+    click(root.all('raf-leave')[0]);
     click(buttons()[1]);
     finish(play(), 'player');
-    click(root.all('raf-primary')[0]);
+    click(root.all('raf-leave')[0]);
     click(buttons()[0]);
     finish(play(), 'player');
-    click(root.all('raf-primary')[0]);
+    click(root.all('raf-leave')[0]);
     expect(records()).toEqual([line('Easy', 5, 2)]);
     click(buttons()[1]);
     expect(records()).toEqual([line('Hard', 1, 0)]);
