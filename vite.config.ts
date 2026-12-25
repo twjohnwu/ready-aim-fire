@@ -38,6 +38,15 @@ export default defineConfig({
   preview: { allowedHosts: (process.env.RAF_ALLOWED_HOSTS ?? '').split(',').filter(Boolean) },
   plugins: [
     licenceFiles(),
+    {
+      // version.json: the published version, for the badge in the README.
+      name: 'raf-version-file',
+      apply: 'build',
+      generateBundle() {
+        const source = JSON.stringify({ version: commits ? `v0.${commits}` : 'dev' });
+        this.emitFile({ type: 'asset', fileName: 'version.json', source });
+      },
+    },
     VitePWA({
       // src/pwa registers the worker, so the plugin injects no script of its own. Leave
       // injectRegister unset: `false` would also drop skipWaiting and clientsClaim.
@@ -67,5 +76,6 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts'],
+    testTimeout: 30_000, // for the two slow cores of a CI runner
   },
 });

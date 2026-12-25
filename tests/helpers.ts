@@ -9,6 +9,9 @@ export const IDLE = { x: 0, z: 0 };
 /** High enough to miss every percentage roll. */
 export const NEVER = 0.999;
 
+/** Limit for a measured time: ten times as much on a CI runner, which is slow and shares its processor. */
+export const msLimit = (ms: number): number => (import.meta.env.CI ? 10 * ms : ms);
+
 export interface Rig {
   sim: Sim;
   /** Rolls returned next, in order; after that every roll is NEVER. */

@@ -9,7 +9,7 @@ import { mulberry32 } from '../src/sim/rng';
 import { cellAt, digCrater, generateMap, MAP_IDS, pathExists, startsConnected } from '../src/sim/terrain';
 import type { Building, GeneratedMap, World3 } from '../src/sim/terrain';
 import { createVehicle, distanceToCell, drive, refreshVehicle } from '../src/sim/vehicle';
-import { IDLE, ofType, runUntil } from './helpers';
+import { IDLE, msLimit, ofType, runUntil } from './helpers';
 
 /** Set to make every generated map one on which nothing can collapse. */
 const solid = vi.hoisted(() => ({ on: false }));
@@ -364,6 +364,6 @@ describe('matches full of 1910 shells', () => {
     times.sort((a, b) => a - b);
     console.log(`collapse on city: median ${times[times.length >> 1].toFixed(2)} ms, longest ${times.at(-1)!.toFixed(2)} ms`);
     expect(times.length).toBeGreaterThan(20);
-    expect(times[times.length >> 1]).toBeLessThan(15); // far above what it takes, for a busy machine
+    expect(times[times.length >> 1]).toBeLessThan(msLimit(15)); // far above what it takes, for a busy machine
   });
 });

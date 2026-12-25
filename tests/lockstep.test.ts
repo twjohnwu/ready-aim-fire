@@ -85,7 +85,7 @@ describe('determinism', () => {
       }
       expect([...ticks]).toEqual([...first.ticks[0]]);
     }
-  }, 120_000);
+  }, 240_000);
 
   it('does not hang on the last digit of the engine\'s own functions', () => {
     // A device whose Math differs from the other's in the last digits, as browsers may.
@@ -672,7 +672,7 @@ describe('what the other device sends', () => {
       check(matches[0]);
     }
     expect(copies).toBeGreaterThan(1000);
-  }, 60_000);
+  }, 240_000);
 
   it('tells another protocol from rubbish', () => {
     expect(readMessage({ v: PROTOCOL + 1, t: 'whatever' })).toBe('version');

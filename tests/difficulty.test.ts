@@ -8,8 +8,8 @@ import { mulberry32 } from '../src/sim/rng';
 import { Tactician } from '../src/sim/tactics';
 import { MAP_IDS } from '../src/sim/terrain';
 import { drive, refreshVehicle, steerFor } from '../src/sim/vehicle';
-import { IDLE, ofType, rig, runUntil } from './helpers';
-import { digest, playScript, SELECTABLE } from './script';
+import { IDLE, msLimit, ofType, rig, runUntil } from './helpers';
+import { digest, playScript, portably, SELECTABLE } from './script';
 
 /** Every call of drive(), for the referee to repeat. */
 const drives = vi.hoisted(() => ({ log: null as null | { v: unknown; x: number; z: number; dt: number }[] }));
@@ -34,23 +34,25 @@ describe('the easy computer', () => {
    * 2026-12-25 (Mangonel rooster 10%, Trebuchet boulder 20%); with the old chances all of them matched.
    * Seed 31 was recorded again when both sides began to take all damage of one step: the player's burn tick
    * now follows the lethal one of the computer.
+   * All were recorded again, under unchanged rules, when the matches began to be played portably(): the ones
+   * before held on arm64 only. Seeds 1, 12, 15, 16, 20 and 30 differed on x64 in the last digits of a few numbers.
    */
   const BEFORE: readonly [number, number, string][] = [
-  [1, 255, '7b7a1128'], [2, 9, '13446d0c'], [3, 267, '87193c99'], [4, 290, '3eb4581b'],
-  [5, 315, '7a314430'], [6, 225, 'b5367226'], [7, 269, '50aba44b'], [8, 281, '14300eca'],
-  [9, 93, 'ebdc5790'], [10, 9, '45451571'], [11, 181, 'e55692ad'], [12, 278, '37d167c7'],
-  [13, 232, '568d0019'], [14, 257, '6d824d33'], [15, 214, 'f8f35853'], [16, 317, 'f2059f1f'],
-  [18, 49, 'eb4aed6c'], [19, 177, '21dbde82'], [20, 264, '510f4991'], [21, 248, 'd668c501'],
-  [22, 317, '6576b8a7'], [23, 318, '1cf8004b'], [24, 34, '13b1cf80'], [25, 291, '509d8ef5'],
-  [26, 363, '2780455c'], [27, 171, '2a575a94'], [28, 43, '934103cd'], [29, 21, '981e492c'],
-  [30, 335, 'f03a7971'], [31, 297, '8564b5f2'],
+  [1, 255, '105b5e4f'], [2, 9, '13446d0c'], [3, 267, '75de377d'], [4, 290, 'c78b4acb'],
+  [5, 315, '2d05e17e'], [6, 225, 'eea5e056'], [7, 269, '6083e9bd'], [8, 281, 'd3b83ee2'],
+  [9, 93, '942b1e56'], [10, 9, '45451571'], [11, 181, 'e642b3c3'], [12, 278, '8f57122e'],
+  [13, 232, '7889d000'], [14, 257, 'b7b504c7'], [15, 214, '5778f2b4'], [16, 317, '177f0d51'],
+  [18, 49, '628408b4'], [19, 177, '294b0716'], [20, 264, 'd68d9731'], [21, 248, '8d6099cd'],
+  [22, 317, 'c1dd0693'], [23, 318, 'f9e94692'], [24, 34, '0d0d13e6'], [25, 291, '2fe40e12'],
+  [26, 363, '47d08d90'], [27, 171, 'fbb3e1a7'], [28, 43, 'a5cbf3b4'], [29, 21, '1cb6d808'],
+  [30, 335, '338b3462'], [31, 297, '344d9a6f'],
   ];
 
   it('plays the same matches as before there were modes', () => {
     for (const [seed, count, log] of BEFORE) {
-      const { sim, events } = playScript(
+      const { sim, events } = portably(() => playScript(
         { playerVehicle: SELECTABLE[seed % 9], map: MAP_IDS[(seed * 2 + 1) % 9], seed }, { x: Math.sin(seed), z: Math.cos(seed) },
-      );
+      ));
       expect(sim.state.difficulty).toBe('easy');
       expect([events.length, digest(events)], `seed ${seed}`).toEqual([count, log]);
     }
@@ -162,7 +164,7 @@ describe('matches against the scripted player', () => {
       }
       book.stop();
     }
-  }, 240_000);
+  }, 480_000);
   afterAll(() => vi.restoreAllMocks());
 
   // That every match ends, without a stuck turn, a pass or a forbidden beam, is checked while they are played.
@@ -175,7 +177,7 @@ describe('matches against the scripted player', () => {
   it.each(SMART)('%s decides a turn in less than 20 ms', (mode) => {
     const times = [...recorded[mode].times].sort((a, b) => a - b);
     // Not the slowest one: that is the machine being busy as often as not.
-    expect(times[Math.floor(times.length * 0.95)]).toBeLessThan(20);
+    expect(times[Math.floor(times.length * 0.95)]).toBeLessThan(msLimit(20));
   });
 
   it.each(SMART)('a referee lets the player do everything that %s did', (mode) => {
@@ -284,7 +286,7 @@ describe('aim on open ground', () => {
     expect(first).toBeGreaterThan(0.9);
     expect(moved).toBeGreaterThan(0.9);
     expect(barrels).toBeGreaterThan(0.3);
-  }, 30_000);
+  }, 60_000);
 
   it('hell leads a player who always dodges the same way; changing ways stays a defence', () => {
     let same = 0;

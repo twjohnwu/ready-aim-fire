@@ -2,6 +2,7 @@ import type { DriveInput, MatchConfig, ShellId, Sim, SimEvent, VehicleId } from 
 import { createSim, VEHICLES } from '../src/sim';
 import { computerAim } from '../src/sim/computer';
 import { mulberry32 } from '../src/sim/rng';
+import * as trig from '../src/sim/trig';
 import { IDLE } from './helpers';
 
 export const SELECTABLE = Object.values(VEHICLES).filter((v) => v.selectable).map((v) => v.id);
@@ -35,6 +36,21 @@ export function playScript(
     step(IDLE);
   }
   return { sim, events };
+}
+
+/**
+ * Runs `work` with sines and the like that have the same digits everywhere, for digests that are compared
+ * with recorded ones. A match against the computer uses the engine's own, and V8's differ in the last digit
+ * between arm64, whose compiler joins a product and a sum into one rounding, and x64.
+ */
+export function portably<T>(work: () => T): T {
+  const { sin, cos, atan, atan2, hypot } = Math;
+  Object.assign(Math, { sin: trig.sin, cos: trig.cos, atan: trig.atan, atan2: trig.atan2, hypot: trig.hypot });
+  try {
+    return trig.exactly(work);
+  } finally {
+    Object.assign(Math, { sin, cos, atan, atan2, hypot });
+  }
 }
 
 /** FNV-1a over the event log. */
