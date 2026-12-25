@@ -36,7 +36,7 @@ export function perPixel(camera: THREE.Camera, at: THREE.Vector3, viewHeight: nu
 }
 
 /** Geometry of a meshed voxel model; its colours are sRGB, above 1 for what glows. */
-function voxelGeometry(data: VoxelMesh): THREE.BufferGeometry {
+export function voxelGeometry(data: VoxelMesh): THREE.BufferGeometry {
   const colors = new Float32Array(data.colors.length);
   const c = new THREE.Color();
   for (let i = 0; i < colors.length; i += 3) {
@@ -147,6 +147,8 @@ export class Projectiles {
       const px = perPixel(camera, shot.group.position, viewHeight);
       const size = Math.max(shot.pellet ? scale * PELLET : scale, (MIN_SHOT_PX * px) / WIDTH[shot.kind]);
       shot.group.scale.setScalar(size);
+      // A rolling bomb's position is on the ground: draw it resting there, not half sunk.
+      if (p.rolling) shot.group.position.y += (WIDTH[shot.kind] / 2) * size;
       const yaw = Math.atan2(p.vel.x, p.vel.z);
       let pitch = -Math.atan2(p.vel.y, flat);
       if (p.rolling || shot.kind === 'boulder' || shot.kind === 'molotov' || shot.kind === 'fragment') {

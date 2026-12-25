@@ -7,7 +7,10 @@ import { FadeMesh } from './fade';
 import { Glow } from './glow';
 import type { GroundMarks } from './ground';
 import { buildRooster, buildSoldier, type Soldier } from './models';
+import { voxelGeometry } from './projectiles';
+import { pickQuality } from './quality';
 import type { Res } from './res';
+import { ammoFrames } from './voxmodels/ammo';
 
 const MAX_PARTICLES = 900;
 const FIRE = [0xfff2a0, 0xffc23c, 0xff7a1e, 0xe0401a];
@@ -49,7 +52,11 @@ interface DamageNumber extends Timed {
   dx: number; dy: number;
 }
 interface Beam extends Timed { core: THREE.MeshBasicMaterial; halo: THREE.MeshBasicMaterial }
-interface Bird extends Timed { angle: number; reach: number; delay: number; base: THREE.Vector3 }
+interface Bird extends Timed {
+  angle: number; reach: number; delay: number; base: THREE.Vector3;
+  /** The voxel rooster's mesh, when there is one; its geometry is swapped to flap the wings. */
+  body: THREE.Mesh | undefined;
+}
 interface Guard extends Timed { soldier: Soldier; baseY: number }
 interface Burst { delay: number; x: number; y: number; z: number; radius: number; debris: readonly number[] }
 interface Puff {
@@ -90,6 +97,7 @@ export class Effects {
   private beams: Beam[] = [];
   private pillar: Timed & { mat: THREE.MeshBasicMaterial };
   private birds: Bird[] = [];
+  private birdFrames: THREE.BufferGeometry[] = [];
   private guards: Guard[] = [];
   private tracers: Timed[] = [];
   private bursts: Burst[] = [];
@@ -169,9 +177,11 @@ export class Effects {
     res.cube(pillar, pillarMat, 2, 24, 2, 0, 12, 0);
     this.pillar = { obj: pillar, mat: pillarMat, age: 0, life: 0 };
 
+    if (pickQuality() === 'high') this.birdFrames = ammoFrames('rooster').map((m) => res.own(voxelGeometry(m)));
     for (let i = 0; i < 12; i++) {
-      const obj = hidden(buildRooster(res));
-      this.birds.push({ obj, age: 0, life: 0, angle: 0, reach: 0, delay: 0, base: new THREE.Vector3() });
+      const body = this.birdFrames.length > 0 ? new THREE.Mesh(this.birdFrames[0], res.voxel()) : undefined;
+      const obj = hidden(body ? new THREE.Group().add(body) : buildRooster(res));
+      this.birds.push({ obj, body, age: 0, life: 0, angle: 0, reach: 0, delay: 0, base: new THREE.Vector3() });
     }
 
     for (let i = 0; i < 2; i++) {
@@ -612,6 +622,7 @@ export class Effects {
       );
       b.obj.rotation.set(Math.sin(b.age * 25) * 0.2, a + Math.PI / 2, 0);
       b.obj.scale.setScalar(1.3 * Math.min(1, (1 - k) * 5));
+      if (b.body) b.body.geometry = this.birdFrames[Math.floor(b.age * 10) % this.birdFrames.length];
     }
 
     for (const g of this.guards) {

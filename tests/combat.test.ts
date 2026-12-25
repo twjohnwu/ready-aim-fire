@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MAP_W, PITCH_MAX } from '../src/contract';
 import type { ShellId, SimEvent, VehicleId } from '../src/contract';
+import { launchPoint } from '../src/sim/ballistics';
 import { applyDamage, dealDirect, igniteVehicle, isStopped, killChance } from '../src/sim/damage';
 import type { Arena } from '../src/sim/damage';
 import type { PartHit } from '../src/sim/hit';
@@ -223,6 +224,30 @@ describe('Mangonel', () => {
     bomb.endMove();
     bomb.fire();
     expect(bomb.state.projectiles).toHaveLength(1);
+  });
+});
+
+describe('Mangonel hit boxes', () => {
+  const at = (pitch: number) => {
+    const { sim } = rig('abrams', 'mangonel');
+    const { computer: v, player, terrain } = sim.state;
+    Object.assign(v, { heading: 0, yaw: 0, pitch });
+    const hit = (y: number, z: number) => hitPart(v, { x: v.x, y: v.y + y, z: v.z + z })?.role;
+    return { v, player, terrain, hit };
+  };
+
+  it.each([0, PITCH_MAX])('has the bucket at the rear, where it is drawn, at pitch %d', (pitch) => {
+    const { hit } = at(pitch);
+    expect(hit(1.21, -1.72)).toBe('barrel');
+    expect(hit(1.35, 2)).toBeUndefined();
+  });
+
+  it('still throws from the muzzle in front', () => {
+    const { v, player, terrain } = at(0.5);
+    const muzzle = launchPoint(v, player, terrain);
+    expect(muzzle.x).toBeCloseTo(v.x, 6);
+    expect(muzzle.y).toBeCloseTo(v.y + 1.3 + 2.3 * Math.sin(0.5), 6);
+    expect(muzzle.z).toBeCloseTo(v.z + 2.3 * Math.cos(0.5), 6);
   });
 });
 

@@ -141,16 +141,11 @@ export const mangonel: Model = ({ hull, turret, barrel, wheel }) => {
     turret.rivets([-0.4, 1.21, -2.01], [0.4, 1.21, -2.01], 0.25, NAIL);
     stones(turret, -0.3, 0.3, 1.14, 1.44, -1.9, -1.52);
   };
-  // The rules keep the barrel boxes in front of the pivot: a thin sighting rod shows the elevation
-  // there. Kept within the hit boxes (FULL_REACH false), the arm stays forward along the barrel.
-  reach(turret, () => {
-    arm();
+  reach(turret, arm, arm);
+  // A thin sighting rod shows the elevation. The barrel group has no hit box to be trimmed to.
+  barrel.free(() => {
     barrel.box(-0.02, 0.02, 1.28, 1.32, 0.45, 2.2, DARK_IRON);
     barrel.box(-0.02, 0.02, 1.28, 1.32, 2.2, 2.3, RED);
-  }, () => {
-    barrel.box(-0.16, 0.16, 1.16, 1.44, -0.1, 1.85, timber('z', OAK));
-    barrel.box(-0.44, 0.44, 1.16, 1.36, 1.7, 2.3, timber('z', DARK_OAK));
-    stones(barrel, -0.3, 0.3, 1.38, 1.68, 1.82, 2.2);
   });
 
   for (const side of [-1, 1]) {

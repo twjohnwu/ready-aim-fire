@@ -180,14 +180,15 @@ export const VEHICLES: Record<VehicleId, VehicleDef> = {
       box('turret', 'turret', [0, 1.15, 0], [0.9, 0.45, 0.6], ROPE),
       ...pair('turret', [0.52, 1.15, 0], [0.14, 0.62, 0.74], 0xc2a96a),
       ...pair('turret', [0.62, 1.15, 0], [0.08, 0.3, 0.3], IRON),
-      // Throwing arm and bucket.
-      box('barrel', 'barrel', [0, 1.3, 0.9], [0.3, 0.3, 2.2], OAK),
-      deco('barrel', [0, 1.3, 0.55], [0.36, 0.36, 0.1], IRON),
-      deco('barrel', [0, 1.3, 1.4], [0.36, 0.36, 0.1], IRON),
-      box('barrel', 'barrel', [0, 1.35, 2.0], [0.8, 0.4, 0.6], DARK_OAK),
-      ...pair('barrel', [0.44, 1.55, 2.0], [0.1, 0.22, 0.66], DARK_OAK),
-      deco('barrel', [0, 1.55, 2.34], [0.8, 0.22, 0.08], IRON),
-      deco('barrel', [0, 1.65, 2.0], [0.5, 0.35, 0.4], 0x8b8b8b),
+      // Throwing arm and bucket, loaded: pulled back to the rear. They turn with the aim but do not
+      // pitch, so they never swing into the ground.
+      box('barrel', 'turret', [0, 1.18, -0.9], [0.3, 0.3, 2.2], OAK),
+      deco('turret', [0, 1.18, -0.5], [0.36, 0.36, 0.1], IRON),
+      deco('turret', [0, 1.18, -0.95], [0.36, 0.36, 0.1], IRON),
+      box('barrel', 'turret', [0, 1.21, -1.72], [0.8, 0.4, 0.6], DARK_OAK),
+      ...pair('turret', [0.44, 1.41, -1.72], [0.1, 0.22, 0.66], DARK_OAK),
+      deco('turret', [0, 1.41, -2.06], [0.8, 0.22, 0.08], IRON),
+      deco('turret', [0, 1.51, -1.72], [0.5, 0.35, 0.4], 0x8b8b8b),
     ],
   },
   trebuchet: {

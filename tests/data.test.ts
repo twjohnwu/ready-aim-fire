@@ -25,7 +25,9 @@ describe('vehicle data', () => {
       for (const role of ['body', 'turret', 'barrel']) {
         expect(def.parts.some((p) => p.role === role)).toBe(true);
       }
-      for (const p of def.parts.filter((part) => part.role === 'barrel')) expect(p.attach).toBe('barrel');
+      // The Mangonel's loaded arm is at the rear and turns without pitching.
+      const attach = def.id === 'mangonel' ? 'turret' : 'barrel';
+      for (const p of def.parts.filter((part) => part.role === 'barrel')) expect(p.attach).toBe(attach);
     });
   }
 
