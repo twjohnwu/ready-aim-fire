@@ -1,6 +1,6 @@
 // A vehicle built from VehicleDef.parts: hull, turret and barrel groups, ring marker and flames.
 import * as THREE from 'three';
-import type { Side, VehicleId, VehicleState } from '../contract';
+import type { PartBox, Side, VehicleId, VehicleState } from '../contract';
 import { VEHICLES } from '../sim/data';
 import type { Res } from './res';
 
@@ -9,7 +9,21 @@ const WRECKED_WHEEL = 0x1c1a19;
 const FLAME_COLORS = [0xffd23c, 0xff8a1e, 0xff4a12];
 const FLAMES = 12; // 4 per burn stack
 
-interface Wheel { mesh: THREE.Mesh; index: number; y: number; mat: THREE.Material; size: number }
+/** One wheel or track: its hit box and the deco on it move and darken together. */
+interface Wheel {
+  group: THREE.Group;
+  index: number;
+  y: number;
+  size: number;
+  meshes: { mesh: THREE.Mesh; mat: THREE.Material | THREE.Material[] }[];
+}
+
+/** How far outside a wheel box the centre of a deco box may be and still belong to that wheel. */
+const ON_WHEEL = [0.25, 0.15, 0.15];
+
+function onWheel(deco: PartBox, wheel: PartBox): boolean {
+  return deco.center.every((c, axis) => Math.abs(c - wheel.center[axis]) <= wheel.size[axis] / 2 + ON_WHEEL[axis]);
+}
 
 export class VehicleView {
   readonly root = new THREE.Group();
@@ -34,24 +48,63 @@ export class VehicleView {
   build(id: VehicleId): void {
     this.id = id;
     this.snap = true;
-    this.hull.clear();
-    this.turret.clear();
-    this.barrel.clear();
+    for (const group of [this.hull, this.turret, this.barrel]) {
+      group.traverse((o) => { if (o instanceof THREE.InstancedMesh) o.dispose(); });
+      group.clear();
+    }
     this.wheels.length = 0;
     const def = VEHICLES[id];
     const [px, py, pz] = def.pivot;
+
+    const zones: { part: PartBox; group: THREE.Group }[] = [];
+    for (const p of def.parts) {
+      if (p.role !== 'wheel' || p.wheel === undefined) continue;
+      const group = new THREE.Group();
+      group.position.set(...p.center);
+      this.hull.add(group);
+      zones.push({ part: p, group });
+    }
+
+    // Deco is visual only, so boxes of one colour in one group are drawn as a single instanced mesh.
+    const batches = new Map<THREE.Group, Map<number, THREE.Matrix4[]>>();
+    const at = new THREE.Vector3();
+    const size = new THREE.Vector3();
+    const straight = new THREE.Quaternion();
     for (const p of def.parts) {
       const onHull = p.attach === 'hull';
-      const parent = onHull ? this.hull : p.attach === 'turret' ? this.turret : this.barrel;
+      let parent = onHull ? this.hull : p.attach === 'turret' ? this.turret : this.barrel;
       const [cx, cy, cz] = p.center;
-      const mat = this.res.solid(p.color);
-      const mesh = this.res.cube(
-        parent, mat, p.size[0], p.size[1], p.size[2],
-        onHull ? cx : cx - px, onHull ? cy : cy - py, onHull ? cz : cz - pz,
-      );
-      if (p.role === 'wheel' && p.wheel !== undefined) {
-        this.wheels.push({ mesh, index: p.wheel, y: mesh.position.y, mat, size: p.size[1] });
+      at.set(onHull ? cx : cx - px, onHull ? cy : cy - py, onHull ? cz : cz - pz);
+      if (p.role === 'wheel') continue;
+      if (p.role !== 'deco') {
+        this.res.cube(parent, this.res.solid(p.color), ...p.size, at.x, at.y, at.z);
+        continue;
       }
+      const zone = onHull ? zones.find((z) => onWheel(p, z.part)) : undefined;
+      if (zone) {
+        parent = zone.group;
+        at.sub(zone.group.position);
+      }
+      let colors = batches.get(parent);
+      if (!colors) batches.set(parent, (colors = new Map()));
+      let boxes = colors.get(p.color);
+      if (!boxes) colors.set(p.color, (boxes = []));
+      boxes.push(new THREE.Matrix4().compose(at, straight, size.set(...p.size)));
+    }
+    for (const [parent, colors] of batches) {
+      for (const [color, boxes] of colors) {
+        const mesh = new THREE.InstancedMesh(this.res.box, this.res.solid(color), boxes.length);
+        boxes.forEach((m, i) => mesh.setMatrixAt(i, m));
+        parent.add(mesh);
+      }
+    }
+
+    for (const { part, group } of zones) {
+      this.res.cube(group, this.res.solid(part.color), ...part.size);
+      this.wheels.push({
+        group, index: part.wheel!, y: group.position.y, size: part.size[1],
+        meshes: (group.children as THREE.Mesh[]).map((mesh) => ({ mesh, mat: mesh.material })),
+      });
     }
     const r = def.radius + 0.35;
     this.ring.scale.set(r, r, 1);
@@ -77,9 +130,9 @@ export class VehicleView {
 
     for (const w of this.wheels) {
       const hit = s.wheelsHit[w.index] === true;
-      w.mesh.material = hit ? this.res.solid(WRECKED_WHEEL) : w.mat;
-      w.mesh.position.y = hit ? w.y - w.size * 0.18 : w.y;
-      w.mesh.rotation.z = hit ? 0.25 : 0;
+      for (const m of w.meshes) m.mesh.material = hit ? this.res.solid(WRECKED_WHEEL) : m.mat;
+      w.group.position.y = hit ? w.y - w.size * 0.18 : w.y;
+      w.group.rotation.z = hit ? 0.25 : 0;
     }
 
     this.flames.visible = s.burnStacks > 0;

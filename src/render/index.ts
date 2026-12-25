@@ -1,12 +1,13 @@
 // Three.js scene of one match. The game calls frame() every tick; rendering happens there.
 import * as THREE from 'three';
 import type {
-  CreateRenderer, MapId, MatchState, Renderer, Side, SimEvent, VehicleState,
+  CreateRenderer, MapId, MatchState, Renderer, Side, SimEvent, VehicleId, VehicleState,
 } from '../contract';
 import { VEHICLES } from '../sim/data';
 import { AimLine } from './aimline';
 import { CameraRig } from './camera';
 import { Effects } from './effects';
+import { GroundMarks } from './ground';
 import { Markers } from './markers';
 import { Projectiles } from './projectiles';
 import { Res } from './res';
@@ -28,6 +29,15 @@ const MOODS: Record<MapId, [number, number, number, number]> = {
 
 const other = (side: Side): Side => (side === 'player' ? 'computer' : 'player');
 
+/** How long, and how far in blocks, a struck vehicle's model shakes. */
+const HIT_SECONDS = 0.3;
+const HIT_SHAKE = 0.12;
+
+/** Debris colours of each vehicle: its hull and turret boxes. */
+const VEHICLE_DEBRIS = new Map((Object.keys(VEHICLES) as VehicleId[]).map((id) => [
+  id, VEHICLES[id].parts.filter((p) => p.role === 'body' || p.role === 'turret').map((p) => p.color),
+]));
+
 export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Renderer => {
   const gl = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   const res = new Res();
@@ -41,7 +51,8 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
   sun.position.set(-0.5, 1, 0.35);
 
   const terrain = new TerrainView(res);
-  const fx = new Effects(res);
+  const ground = new GroundMarks(res, terrain);
+  const fx = new Effects(res, ground);
   const shots = new Projectiles(res, fx);
   const aim = new AimLine(res);
   const marks = new Markers(res);
@@ -53,12 +64,17 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
   };
   scene.add(
     hemi, sun, terrain.group, vehicles.player.root, vehicles.computer.root, shots.root, fx.root, aim.root,
-    marks.root,
+    marks.root, ground.mesh,
   );
 
   let loaded = false;
   let time = 0;
   let smokeIn = 0;
+  let aiming = false;
+  /** Seconds of shaking left on each vehicle. */
+  const shaking: Record<Side, number> = { player: 0, computer: 0 };
+  /** Vehicles that already got a blast in the events being handled. */
+  const struck: Record<Side, boolean> = { player: false, computer: false };
   const from = new THREE.Vector3();
   const at = new THREE.Vector3();
   const eye = new THREE.Vector3();
@@ -83,6 +99,12 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
     return { x: v.x, y: v.y + VEHICLES[v.id].pivot[1] + lift, z: v.z };
   }
 
+  /** The vehicle nearest to a point. */
+  function sideAt(state: MatchState, x: number, z: number): Side {
+    const { player, computer } = state;
+    return Math.hypot(player.x - x, player.z - z) <= Math.hypot(computer.x - x, computer.z - z) ? 'player' : 'computer';
+  }
+
   function handleOne(e: SimEvent, state: MatchState): void {
     switch (e.type) {
       case 'fired':
@@ -91,7 +113,13 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
       case 'impact':
         // Molotov fireballs (the only molotov impacts with a radius) scatter after the landing.
         if (state.turn === 'player' && !(e.shell === 'molotov' && e.radius > 0)) marks.landed(e.pos);
-        fx.explode(e.pos, e.radius);
+        if (e.on === 'vehicle') {
+          const side = sideAt(state, e.pos.x, e.pos.z);
+          struck[side] = true;
+          fx.explode(e.pos, e.radius, VEHICLE_DEBRIS.get(state[side].id));
+        } else {
+          fx.explode(e.pos, e.radius, terrain.debrisAt(state.terrain, e.pos.x, e.pos.y, e.pos.z));
+        }
         if (e.shell === 'molotov') fx.spray(e.pos, 30, 5, 0.3, [0xff8a1e, 0xffc23c], 0.9, 9);
         if (e.on === 'vehicle') fx.spray(e.pos, 20, 8, 0.14, [0xffffff, 0xffe08a], 0.4, 10);
         break;
@@ -99,12 +127,19 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
         const v = state[e.side];
         const pos = centre(v, 0.4);
         fx.spray(pos, e.crit ? 60 : 34, e.crit ? 8 : 6, 0.3, [0xffc23c, 0xff5a1e, 0x4a4440, 0xd8d0c4], 0.8, 9);
-        fx.shake = Math.min(1.2, fx.shake + (e.crit ? 0.45 : 0.2));
+        fx.jolt(e.crit ? 0.105 : 0.07);
+        if (e.cause !== 'burn') {
+          // A splash, beam or reflected hit has no blast of its own on the vehicle.
+          if (!struck[e.side]) fx.explode(pos, 1, VEHICLE_DEBRIS.get(v.id));
+          struck[e.side] = true;
+          shaking[e.side] = HIT_SECONDS;
+        }
         fx.number(centre(v, 1.2), e.amount, e.crit);
         break;
       }
       case 'beam':
         fx.beam(e.from, e.to);
+        if (e.result === 'terrain') fx.explode(e.to, 1, terrain.debrisAt(state.terrain, e.to.x, e.to.y, e.to.z));
         // The beam has no impact event; its end is where the shot landed.
         if (e.side === 'player' && e.result !== 'none') marks.landed(e.to);
         break;
@@ -148,9 +183,11 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
       case 'over': {
         const v = state[other(e.winner)];
         const c = centre(v);
-        fx.explode(c, 5);
+        const debris = VEHICLE_DEBRIS.get(v.id);
+        fx.explode(c, 5, debris);
+        fx.later(0.5, c.x, c.y + 0.5, c.z, 6, debris);
         for (let i = 0; i < 7; i++) {
-          fx.later(0.15 + i * 0.14, c.x + Math.sin(i * 2.4) * 1.4, c.y + (i % 3) * 0.6, c.z + Math.cos(i * 2.4) * 1.4, 2.5);
+          fx.later(0.15 + i * 0.14, c.x + Math.sin(i * 2.4) * 1.4, c.y + (i % 3) * 0.6, c.z + Math.cos(i * 2.4) * 1.4, 2.5, debris);
         }
         break;
       }
@@ -174,10 +211,13 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
       sun.intensity = strength;
       hemi.groundColor.setHex(bounce);
       terrain.load(state.terrain);
+      ground.load(state.terrain);
+      shaking.player = shaking.computer = 0;
       vehicles.player.build(state.player.id);
       vehicles.computer.build(state.computer.id);
       shots.clear();
       fx.clear();
+      aiming = false;
       aim.set(null);
       marks.clear();
       rig.blend = rig.mode === 'barrel' ? 1 : 0;
@@ -195,12 +235,20 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
       for (let i = 0; i < 2; i++) {
         const v = i === 0 ? state.player : state.computer;
         vehicles[v.side].update(v, dt, time);
+        // Shaken from outside: the root is otherwise at the origin.
+        shaking[v.side] = Math.max(0, shaking[v.side] - dt);
+        const amp = (HIT_SHAKE * shaking[v.side]) / HIT_SECONDS;
+        vehicles[v.side].root.position.set(Math.sin(time * 90) * amp, 0, Math.cos(time * 73) * amp);
+        ground.drive(i, v, dt, fx);
         if (smoke && v.brokenDown) fx.smoke(v.x, v.y + VEHICLES[v.id].pivot[1], v.z);
       }
-      const camera = rig.update(state, dt, fx.shake);
+      // The top view holds still while an aim line is up.
+      const camera = rig.update(state, dt, aiming && rig.mode === 'top' ? 0 : fx.shake);
       rig.fog(fog);
       const barrel = rig.sight(state, eye, look);
       terrain.clearView(state.terrain, barrel ? eye : null, look, state.player, state.computer);
+      terrain.sway(dt);
+      ground.update(dt);
       // Shots are drawn larger from high above.
       shots.update(
         state.projectiles, state.terrain, terrain, dt, time, 1.8 - rig.blend * 0.8, camera, viewHeight,
@@ -212,6 +260,7 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
     },
 
     handle(events, state) {
+      struck.player = struck.computer = false;
       for (const e of events) handleOne(e, state);
     },
 
@@ -220,6 +269,7 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
     },
 
     setAimLine(preview) {
+      aiming = preview !== null;
       aim.set(preview);
     },
 

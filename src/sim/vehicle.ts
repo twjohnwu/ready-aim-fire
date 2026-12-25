@@ -7,6 +7,43 @@ export const START_ENERGY = 100;
 const TURN_RATE = 8; // radians per second
 const DRIVE_STEP = 0.1; // blocks per collision check
 const START_PITCH = (15 * Math.PI) / 180;
+// Effects of damaged wheel or track zones, by where the zone sits on the hull.
+const DRIFT_PER_ZONE = (12 * Math.PI) / 180;
+const MAX_DRIFT = (24 * Math.PI) / 180;
+const FRONT_TURN_FACTOR = 0.6; // per damaged front zone
+const REAR_COST_FACTOR = 1.25; // per damaged rear zone
+const END_SPREAD = 0.5; // zones closer together than this in z have no front or rear
+
+export interface WheelZone {
+  side: 'left' | 'right' | null;
+  end: 'front' | 'rear' | null;
+}
+
+/** Forward is +z and the driver's right is -x (yaw 0 looks along +z, y up), so left is +x. */
+export function wheelZone(id: VehicleId, index: number): WheelZone {
+  const zones = VEHICLES[id].parts.filter((part) => part.role === 'wheel');
+  const zs = zones.map((part) => part.center[2]);
+  const part = zones.find((zone) => zone.wheel === index);
+  if (!part) return { side: null, end: null };
+  const [x, , z] = part.center;
+  const hasEnds = Math.max(...zs) - Math.min(...zs) > END_SPREAD;
+  return {
+    side: x > 0 ? 'left' : x < 0 ? 'right' : null,
+    end: !hasEnds ? null : z > 0 ? 'front' : z < 0 ? 'rear' : null,
+  };
+}
+
+/** drift is added to the travel yaw (positive is to the left). */
+function wheelEffects(v: VehicleState): { drift: number; turnRate: number; energyPerBlock: number } {
+  const lost = v.wheelsHit.flatMap((hit, index) => (hit ? [wheelZone(v.id, index)] : []));
+  const count = (test: (zone: WheelZone) => boolean) => lost.filter(test).length;
+  const pull = count((zone) => zone.side === 'left') - count((zone) => zone.side === 'right');
+  return {
+    drift: Math.max(-MAX_DRIFT, Math.min(MAX_DRIFT, pull * DRIFT_PER_ZONE)),
+    turnRate: TURN_RATE * FRONT_TURN_FACTOR ** count((zone) => zone.end === 'front'),
+    energyPerBlock: REAR_COST_FACTOR ** count((zone) => zone.end === 'rear'),
+  };
+}
 
 export function createVehicle(side: Side, id: VehicleId, terrain: Terrain): VehicleState {
   const def = VEHICLES[id];
@@ -74,14 +111,16 @@ export function drive(
   const length = Math.hypot(dx, dz);
   if (!Number.isFinite(length) || length < 1e-3 || v.brokenDown || v.energy <= 0) return 0;
 
-  const ux = dx / length;
-  const uz = dz / length;
-  v.heading = turnTowards(v.heading, Math.atan2(ux, uz), TURN_RATE * dt);
+  // A damaged side pulls the travel direction that way, and the hull follows it.
+  const { drift, turnRate, energyPerBlock } = wheelEffects(v);
+  const ux = (dx * Math.cos(drift) + dz * Math.sin(drift)) / length;
+  const uz = (dz * Math.cos(drift) - dx * Math.sin(drift)) / length;
+  v.heading = turnTowards(v.heading, Math.atan2(ux, uz), turnRate * dt);
 
   let timeLeft = dt * Math.min(1, length);
   let covered = 0;
   while (timeLeft > 1e-9 && v.energy > 0) {
-    const step = Math.min(DRIVE_STEP, v.speed * timeLeft, v.energy);
+    const step = Math.min(DRIVE_STEP, v.speed * timeLeft, v.energy / energyPerBlock);
     timeLeft -= step / v.speed;
     const target = [[ux, uz], [ux, 0], [0, uz]]
       .map(([sx, sz]) => [v.x + sx * step, v.z + sz * step])
@@ -89,7 +128,8 @@ export function drive(
     if (!target) break;
     const moved = Math.hypot(target[0] - v.x, target[1] - v.z);
     [v.x, v.z] = target;
-    v.energy = v.energy - moved < 1e-9 ? 0 : v.energy - moved;
+    const spent = moved * energyPerBlock;
+    v.energy = v.energy - spent < 1e-9 ? 0 : v.energy - spent;
     covered += moved;
     refreshVehicle(v, terrain);
   }

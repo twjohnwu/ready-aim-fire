@@ -1,4 +1,5 @@
-// Terrain: one instanced column per cell, plus instanced trunks, leaf cubes and water.
+// Terrain: one instanced column per cell, plus instanced trunks, leaf cubes (swaying in the wind)
+// and water.
 // Each mesh keeps its shown instances packed at the front, so nothing hidden is submitted.
 import * as THREE from 'three';
 import { Block, MAP_D, MAP_W, type Terrain, type VehicleState } from '../contract';
@@ -32,6 +33,23 @@ const COLORS: Record<Block, number> = {
   [Block.Scorched]: 0x332a25,
 };
 
+/** Colours of the debris thrown out of a column, by the kind at its top. */
+const DEBRIS_OF: number[][] = Object.values(COLORS).map((color, kind) => {
+  if (kind === Block.Grass) return [color, COLORS[Block.Dirt], COLORS[Block.Dirt]];
+  if (kind === Block.Leaf) return [color, color, COLORS[Block.Wood]];
+  if (kind === Block.Water) return [0x4a9be0, 0x9fd0f5, 0xffffff];
+  return [color, new THREE.Color(color).multiplyScalar(0.7).getHex()];
+});
+
+/** Leaf blocks are moved this often. */
+const SWAY_STEP = 1 / 30;
+/** The way the wind blows, as a unit vector in x and z. */
+const WIND_X = 0.8;
+const WIND_Z = 0.6;
+/** Largest shift and tilt of a leaf block; together its top moves about 0.1 blocks. */
+const SWAY_SHIFT = 0.055;
+const SWAY_TILT = 0.03;
+
 /** Fixed per-cell noise in [0, 1), so a rebuilt cell keeps its shade. */
 function noise(i: number): number {
   return ((Math.imul(i + 1, 2654435761) >>> 8) % 1000) / 1000;
@@ -60,6 +78,15 @@ export class TerrainView {
   private cut = new Uint8Array(CELLS);
   private want = new Uint8Array(CELLS);
   private cutLevel = 0;
+  /** Kind each cell is drawn as; still the old one while the events of a crater are handled. */
+  private kinds = new Uint8Array(CELLS);
+  /** Height of each leaf block, and of its bottom where it sways. */
+  private leafH = new Float32Array(CELLS);
+  private leafBase = new Float32Array(CELLS);
+  private windTime = 0;
+  private windWait = 0;
+  private axis = new THREE.Vector3(WIND_Z, 0, -WIND_X);
+  private scale = new THREE.Vector3();
 
   constructor(res: Res) {
     const make = (mat: THREE.Material): Layer => {
@@ -102,6 +129,62 @@ export class TerrainView {
     for (const i of cells) if (i >= 0 && i < CELLS) this.setCell(t, i);
     this.flush();
     if (cells.some((i) => this.cut[i] === 1)) this.drawGhosts(t);
+  }
+
+  /**
+   * Sways the leaf blocks about the top of their trunks, with a gust that now and then travels
+   * across the map. Drawing only; works on whatever leaves are shown, at most 30 times a second.
+   */
+  sway(dt: number): void {
+    this.windTime += dt;
+    this.windWait += dt;
+    if (this.windWait < SWAY_STEP) return;
+    this.windWait %= SWAY_STEP;
+    const { mesh, cell } = this.leaves;
+    if (mesh.count === 0) return;
+    const t = this.windTime;
+    for (let k = 0; k < mesh.count; k++) {
+      const i = cell[k];
+      const x = (i % MAP_W) + 0.5;
+      const z = Math.floor(i / MAP_W) + 0.5;
+      const gust = Math.max(0, Math.sin((x * WIND_X + z * WIND_Z) * 0.11 - t * 1.1)) ** 8;
+      // Within -0.5 .. 1, so the reach of the block is bounded.
+      const lean = Math.sin(t * 1.7 + x * 0.9 + z * 1.4 + noise(i) * 6) * 0.5 + gust * 0.5;
+      const h = this.leafH[i];
+      this.m.makeRotationAxis(this.axis, -lean * SWAY_TILT).scale(this.scale.set(1, h, 1));
+      // Column 1 is the block's own up axis times its height: half of it leads to the centre.
+      const e = this.m.elements;
+      this.m.setPosition(
+        x + lean * SWAY_SHIFT * WIND_X + e[4] / 2,
+        this.leafBase[i] + e[5] / 2,
+        z + lean * SWAY_SHIFT * WIND_Z + e[6] / 2,
+      );
+      mesh.setMatrixAt(k, this.m);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /** True where the ground is water. */
+  wet(x: number, z: number): boolean {
+    return this.kinds[this.cellAt(x, z)] === Block.Water;
+  }
+
+  /** Debris colours for a blast at a point: of the column there, or of the wall it struck. */
+  debrisAt(t: Terrain, x: number, y: number, z: number): readonly number[] {
+    let i = this.cellAt(x, z);
+    if (t.height[i] < y - 0.6) {
+      for (let n = 0; n < 4; n++) {
+        const side = this.cellAt(x + (n === 0 ? 0.7 : n === 1 ? -0.7 : 0), z + (n === 2 ? 0.7 : n === 3 ? -0.7 : 0));
+        if (t.height[side] > y) i = side;
+      }
+    }
+    return DEBRIS_OF[this.kinds[i]] ?? DEBRIS_OF[Block.Stone];
+  }
+
+  private cellAt(x: number, z: number): number {
+    const cx = Math.max(0, Math.min(MAP_W - 1, Math.floor(x)));
+    const cz = Math.max(0, Math.min(MAP_D - 1, Math.floor(z)));
+    return cz * MAP_W + cx;
   }
 
   /** Height the column at a point is drawn at right now. */
@@ -254,6 +337,7 @@ export class TerrainView {
     const cut = this.cut[i] === 1;
     const h = cut ? Math.min(t.height[i], this.cutLevel) : t.height[i];
     const kind = t.kind[i] as Block;
+    this.kinds[i] = kind;
     const crater = t.crater[i] === 1;
     const n = noise(i);
     // Higher columns are lighter so height reads in the straight-down view.
@@ -278,6 +362,8 @@ export class TerrainView {
       if (trunkH > 0) {
         this.place(this.trunks, i, 1, trunkH, x, top + trunkH / 2, z, COLORS[Block.Wood], 0.8);
       }
+      this.leafH[i] = leafH;
+      this.leafBase[i] = h - leafH;
       this.place(this.leaves, i, 1, leafH, x, h - leafH / 2, z, COLORS[Block.Leaf], 0.85 + n * 0.3);
     } else if (kind === Block.Water && !crater) {
       top = Math.max(h - 0.6, 0.1);

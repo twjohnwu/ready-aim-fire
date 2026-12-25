@@ -1,17 +1,36 @@
 // Turns sim events into the short Traditional Chinese messages in the middle of the screen.
-import type { Side, SimEvent } from '../contract';
-import { SHELLS, VEHICLES } from '../sim';
+import type { Side, SimEvent, VehicleId } from '../contract';
+import { SHELLS, VEHICLES, wheelZone } from '../sim';
 
 /** The same text is not repeated within this time (pellets report one by one). */
 const REPEAT_MS = 1200;
 
 const WHO: Record<Side, string> = { player: '我方', computer: '敵方' };
 
+const TRACKED: ReadonlySet<VehicleId> = new Set<VehicleId>(['tiger2', 'abrams', 'quarryback']);
+
+/** Names the damaged zone and what it now does to driving. */
+function wheelText(id: VehicleId, index: number): string {
+  const { side, end } = wheelZone(id, index);
+  const sideZh = side === 'left' ? '左' : side === 'right' ? '右' : '';
+  const endZh = end === 'front' ? '前' : end === 'rear' ? '後' : '';
+  const part = TRACKED.has(id) ? '履帶' : end ? '輪' : '輪子';
+  const effects = [
+    side && `行進會向${sideZh}偏`,
+    end === 'front' && '轉向變慢',
+    end === 'rear' && '移動更耗能量',
+  ].filter(Boolean).join('、');
+  return `${sideZh}${endZh || (side ? '側' : '')}${part}受損：${effects}`;
+}
+
 export interface Announcer {
   announce(events: SimEvent[]): void;
 }
 
-export function createAnnouncer(toast: (textZh: string) => void): Announcer {
+/** vehicleOf tells which vehicle a side drives now: a wheel event does not say. */
+export function createAnnouncer(
+  toast: (textZh: string) => void, vehicleOf?: (side: Side) => VehicleId,
+): Announcer {
   const shownAt = new Map<string, number>();
   const burn: Record<Side, number> = { player: 0, computer: 0 };
 
@@ -28,7 +47,9 @@ export function createAnnouncer(toast: (textZh: string) => void): Announcer {
         if (!e.crit) return null;
         return `${WHO[e.side]}${e.part === 'barrel' ? '砲管' : ''}中彈，特效傷害！`;
       case 'wheelHit':
-        return `${WHO[e.side]}輪子被擊毀，速度 -1`;
+        return vehicleOf
+          ? `${WHO[e.side]}${wheelText(vehicleOf(e.side), e.wheel)}`
+          : `${WHO[e.side]}輪子被擊毀，速度 -1`;
       case 'burn': {
         if (e.stacks === burn[e.side]) return null;
         burn[e.side] = e.stacks;

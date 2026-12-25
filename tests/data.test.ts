@@ -19,7 +19,7 @@ describe('vehicle data', () => {
       expect(def.selectable).toBe(def.id !== 'runnerBike');
       expect([def.pivot[0], def.pivot[2]]).toEqual([0, 0]);
       expect(def.parts.length).toBeGreaterThanOrEqual(6);
-      expect(def.parts.length).toBeLessThanOrEqual(14);
+      expect(def.parts.length).toBeLessThanOrEqual(45);
       const wheels = def.parts.filter((p) => p.role === 'wheel').map((p) => p.wheel);
       expect(wheels).toEqual(Array.from({ length: def.wheels }, (_, i) => i));
       for (const role of ['body', 'turret', 'barrel']) {

@@ -115,7 +115,7 @@ export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
     });
     match = {
       sim,
-      announcer: createAnnouncer((text) => ui.toast(text)),
+      announcer: createAnnouncer((text) => ui.toast(text), (side) => sim.state[side].id),
       aimKey: null,
       resultIn: RESULT_DELAY,
       resultShown: false,
