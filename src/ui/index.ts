@@ -248,6 +248,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
       hud.freeze();
       banners.clear();
       awardNotice(null);
+      toasts.textContent = ''; // a message still up would cover the buttons of the result
       menus.showResult(winner, earned, loadout);
     },
     stick: () => hud.stick(),

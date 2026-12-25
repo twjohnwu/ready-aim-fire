@@ -149,6 +149,17 @@ describe('the result screen against the computer', () => {
     ]);
   });
 
+  it('clears the messages of the match, which would cover its buttons', async () => {
+    await load();
+    click(inScreen('raf-primary'));
+    card(VEHICLES.howitzer.nameEn);
+    card(SHELLS.lance.nameEn);
+    frames(2);
+    expect(root.all('raf-toast').length).toBeGreaterThan(0); // the name of the map
+    finish('player');
+    expect(root.all('raf-toast')).toEqual([]);
+  });
+
   it('starts the next battle with the same vehicle and the shell it began with, on a new draw', async () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1);
     await load();
