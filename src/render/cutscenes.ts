@@ -1,5 +1,6 @@
 // The two slow-motion scenes: a shield squad throws the beam back, and a machine gun shoots the
-// rooster down. They only show what the rules have already decided. Everything is built once and
+// rooster down. They only show what the rules have already decided; the game holds the rules until
+// a scene is over, so nothing it shows can move meanwhile. Everything is built once and
 // belongs to Res; a scene's objects are in the scene graph only while it plays.
 import * as THREE from 'three';
 import { GRAVITY, type ProjectileState, type SimEvent, type Vec3, type VehicleId, type VehicleState } from '../contract';
@@ -17,7 +18,7 @@ import {
   COARSE, FINE, GUN_FOOT, GUN_LENGTH, gunModel, gunPostModel, SHOULDER, shieldModel, soldierModel,
 } from './voxmodels/squad';
 
-/** Real seconds from the event until time runs normally again; the next shot is at least 2.5 s away. */
+/** Real seconds from the event until time runs normally again; the feathers fall for a moment longer. */
 export const SLOW_SECONDS = 2.4;
 
 /** The effects the scenes borrow. */
@@ -33,7 +34,7 @@ interface Scene {
   /** Slowed seconds the scene lasts. */
   readonly length: number;
   /** Draws the scene `t` slowed seconds after its start. */
-  draw(t: number, defender: VehicleState): void;
+  draw(t: number): void;
 }
 
 const view = (): StageView => ({ at: new THREE.Vector3(), yaw: 0, back: 0, lift: 0 });
@@ -311,7 +312,6 @@ class InterceptScene implements Scene {
   private vel = new THREE.Vector3();
   private flown = 0;
   private restYaw = 0;
-  private height = 0;
   private ground = 0;
   private burst = false;
   private swivel = new THREE.Vector3();
@@ -366,7 +366,8 @@ class InterceptScene implements Scene {
     this.stop.set(shot.pos.x, shot.pos.y, shot.pos.z);
     this.vel.set(shot.vel.x, shot.vel.y, shot.vel.z);
     this.restYaw = defender.yaw;
-    this.height = roof(defender.id) + GUN_FOOT * GUN_SCALE;
+    this.swivel.set(defender.x, defender.y + roof(defender.id) + GUN_FOOT * GUN_SCALE, defender.z);
+    this.mount.position.copy(this.swivel);
     this.burst = false;
     for (const t of this.tracers) t.miss.randomDirection().multiplyScalar(0.25 + Math.random() * 0.3);
     this.tracers[this.tracers.length - 1].miss.set(0, 0, 0);
@@ -382,12 +383,11 @@ class InterceptScene implements Scene {
     this.pathAt(-SHORT_OF, this.at);
     this.ground = groundBy(defender, floor, this.at.x, this.at.z);
     const facing = Math.atan2(shooter.x - defender.x, shooter.z - defender.z);
-    const swivelY = defender.y + this.height;
     // A shot from high above needs a wider picture.
     const steep = Math.abs(shot.vel.y) / Math.max(1, Math.hypot(speed, shot.vel.y));
     this.views.forEach((v, i) => {
       v.at.set(
-        defender.x + Math.sin(facing) * 2.6, swivelY + (this.at.y - swivelY) * 0.6,
+        defender.x + Math.sin(facing) * 2.6, this.swivel.y + (this.at.y - this.swivel.y) * 0.6,
         defender.z + Math.cos(facing) * 2.6,
       );
       // From beside and a little behind the defender: it stands on one side, the rooster comes in on the other.
@@ -405,7 +405,7 @@ class InterceptScene implements Scene {
     return out;
   }
 
-  draw(t: number, defender: VehicleState): void {
+  draw(t: number): void {
     const s = t - BURST_AT - SHORT_OF;
     const flying = t < BURST_AT;
     this.rooster.visible = flying && s >= -this.flown;
@@ -415,14 +415,12 @@ class InterceptScene implements Scene {
       this.rooster.rotation.set(-Math.atan2(y - GRAVITY * s, Math.hypot(x, z)), Math.atan2(x, z), Math.sin(t * 60) * 0.12);
       if (this.body) this.body.geometry = this.frames[Math.floor(t * 28) % this.frames.length];
     }
-    this.drawGun(t, defender);
+    this.drawGun(t);
     if (!flying && !this.burst) this.pop();
     this.drawFeathers(t - BURST_AT);
   }
 
-  private drawGun(t: number, defender: VehicleState): void {
-    this.swivel.set(defender.x, defender.y + this.height, defender.z);
-    this.mount.position.copy(this.swivel);
+  private drawGun(t: number): void {
     this.mount.scale.setScalar(GUN_SCALE * Math.max(0.01, 1 - between(t, this.length - 0.15, this.length)));
 
     // Turns from where the turret points onto the rooster, then follows it to the end.
@@ -508,13 +506,9 @@ export class Cutscenes {
     this.interception = new InterceptScene(res, fx, quality);
   }
 
+  /** The rules wait and the camera stays on the scene for as long as this is true. */
   get playing(): boolean {
     return this.scene !== null;
-  }
-
-  /** True while time is slowed; the camera stays on the scene for as long. */
-  get slowed(): boolean {
-    return this.slow.active;
   }
 
   get scale(): number {
@@ -537,8 +531,6 @@ export class Cutscenes {
 
   /** The defender's machine gun stops the rooster `shot`. False if the scene cannot be shown. */
   intercept(shot: ProjectileState, defender: VehicleState, shooter: VehicleState, floor: Floor): boolean {
-    // One volley, one scene: the other pellets it stops get the plain effect.
-    if (this.scene === this.interception) return false;
     return this.interception.set(shot, defender, shooter, floor) && this.play(this.interception);
   }
 
@@ -549,11 +541,6 @@ export class Cutscenes {
     this.root.add(scene.group);
     this.slow.start(SLOW_SECONDS);
     return true;
-  }
-
-  /** Gives time back early; the rest of the scene then plays out quickly. */
-  release(): void {
-    this.slow.release();
   }
 
   /** Ends the scene at once: its objects go and time runs normally. */
@@ -569,10 +556,10 @@ export class Cutscenes {
   }
 
   /** `dt` in slowed seconds. */
-  update(dt: number, defender: VehicleState): void {
+  update(dt: number): void {
     if (!this.scene) return;
     this.t += dt;
-    if (this.t < this.scene.length) this.scene.draw(this.t, defender);
+    if (this.t < this.scene.length) this.scene.draw(this.t);
     else this.cancel();
   }
 }

@@ -38,6 +38,14 @@ const SKY_OF: Record<Weather, SkyKind> = {
   clear: 'clear', leaves: 'clear', snow: 'overcast', rain: 'overcast', dust: 'haze',
 };
 
+/** What the scene offers on top of the contract's Renderer. */
+export interface SceneRenderer extends Renderer {
+  /** True while a slow-motion scene plays; the rules have to wait for it. */
+  inScene(): boolean;
+  /** Ends a playing scene at once and blanks the picture until the next frame(). */
+  endScene(): void;
+}
+
 /** A point farther than this from a struck vehicle was not where it was struck. */
 const HIT_REACH = 4;
 
@@ -52,7 +60,7 @@ const VEHICLE_DEBRIS = new Map((Object.keys(VEHICLES) as VehicleId[]).map((id) =
   id, VEHICLES[id].parts.filter((p) => p.role === 'body' || p.role === 'turret').map((p) => p.color),
 ]));
 
-export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Renderer => {
+export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRenderer => {
   const gl = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   const res = new Res();
   const scene = new THREE.Scene();
@@ -102,8 +110,8 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
   const burnAt = new THREE.Vector3();
   /** The shooter's own damage from a thrown-back beam, shown once the beam is back. */
   const held: SimEvent[] = [];
-  /** The side whose shield squad or machine gun the slow-motion scene is about. */
-  let defender: Side = 'computer';
+  /** One shot, one scene: the other pellets of a volley that are stopped get the plain effect. */
+  let filmed = false;
 
   /** Canvas height in CSS pixels, for sizes that are set in screen pixels. */
   let viewHeight = 400;
@@ -131,8 +139,8 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
   }
 
   /** Films the scene that has just begun. */
-  function film(side: Side, state: MatchState): void {
-    defender = side;
+  function film(state: MatchState): void {
+    filmed = true;
     if (cuts.views) rig.stage(cuts.views, state);
   }
 
@@ -143,17 +151,18 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
     // A match that ends here shows the final explosion instead.
     if (e.result !== 'reflected' || state.phase === 'over') return false;
     if (!cuts.reflect(e, state[side], state[e.side], floor)) return false;
-    film(side, state);
+    film(state);
     return true;
   }
 
   /** Shows a rooster being shot down as a slow-motion scene; false if it has to be the plain effect. */
   function filmInterception(side: Side, state: MatchState): boolean {
+    if (filmed) return false;
     const v = state[side];
     const floor = (x: number, z: number) => terrain.shownTop(state.terrain, x, z);
     const shot = shots.stoppedRooster(state.projectiles, other(side), v.x, v.z);
     if (!shot || state.phase === 'over' || !cuts.intercept(shot, v, state[other(side)], floor)) return false;
-    film(side, state);
+    film(state);
     return true;
   }
 
@@ -162,6 +171,7 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
       case 'fired':
         if (e.side === 'player') marks.newShot();
         rig.newShot();
+        filmed = false;
         break;
       case 'impact':
         strike.set(e.pos.x, e.pos.y, e.pos.z);
@@ -287,6 +297,7 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
       fx.clear();
       cuts.cancel();
       held.length = 0;
+      filmed = false;
       after.clear();
       aiming = false;
       aim.set(null);
@@ -299,44 +310,43 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
 
     frame(state, dt) {
       if (!loaded) return;
-      // Vehicles follow the rules at full speed; everything else slows down with a scene.
       const slow = cuts.advance(dt);
-      if (!cuts.slowed) rig.unstage();
+      if (!cuts.playing) rig.unstage();
       time += slow;
       smokeIn -= slow;
       const smoke = smokeIn <= 0;
       if (smoke) smokeIn = 0.12;
       for (let i = 0; i < 2; i++) {
         const v = i === 0 ? state.player : state.computer;
-        vehicles[v.side].update(v, dt, time);
+        vehicles[v.side].update(v, slow, time);
         // Shaken from outside: the root is otherwise at the origin.
         shaking[v.side] = Math.max(0, shaking[v.side] - slow);
         const amp = (HIT_SHAKE * shaking[v.side]) / HIT_SECONDS;
         vehicles[v.side].root.position.set(Math.sin(time * 90) * amp, 0, Math.cos(time * 73) * amp);
-        ground.drive(i, v, dt, fx);
+        ground.drive(i, v, slow, fx);
         if (smoke && v.brokenDown) fx.smoke(v.x, v.y + VEHICLES[v.id].pivot[1], v.z);
       }
       // The top view holds still while an aim line is up.
       const camera = rig.update(state, slow, aiming && rig.mode === 'top' ? 0 : fx.shake);
-      // The player took over, or the next shot was fired.
-      if (cuts.slowed && !rig.staged) cuts.release();
       rig.fog(fog);
       const barrel = rig.sight(state, eye, look);
       terrain.clearView(state.terrain, barrel ? eye : null, look, state.player, state.computer);
-      terrain.animate(state.terrain, dt);
+      terrain.animate(state.terrain, dt); // real time: it also paces the chunk rebuilds
       sky.update(slow);
       ground.update(slow);
       weather.update(camera, time);
       fx.glow.begin(camera);
+      // The rest of a volley hangs still while the rules wait, so a scene leaves it out.
+      shots.root.visible = !rig.staged;
       // Shots are drawn larger from high above.
       shots.update(
-        state.projectiles, state.terrain, terrain, slow, time, 1.8 - rig.blend * 0.8, camera, viewHeight,
+        state.projectiles, state.terrain, terrain, rig.staged ? 0 : slow, time, 1.8 - rig.blend * 0.8, camera, viewHeight,
       );
       aim.update(time);
       marks.root.visible = !rig.staged; // the flag would stand in the middle of a scene
       marks.update(state, camera, viewHeight, time, rig.mode === 'barrel' && !rig.hitting);
       after.update(state.player, state.computer, slow, time);
-      cuts.update(slow, state[defender]);
+      cuts.update(slow);
       if (held.length > 0 && !cuts.bouncing) {
         struck.player = struck.computer = haveStrike = false;
         for (const e of held.splice(0)) handleOne(e, state);
@@ -369,6 +379,14 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
     },
 
     cameraYaw: () => rig.yaw(),
+    inScene: () => cuts.playing,
+
+    endScene() {
+      if (!cuts.playing) return;
+      cuts.cancel();
+      gl.clear(); // behind the title no further frame replaces the scene's last one
+    },
+
     resize,
 
     dispose() {

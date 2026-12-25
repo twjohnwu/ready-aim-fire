@@ -1,4 +1,4 @@
-// The renderer's time scale. The rules never see it: only effects, shots, camera and scenery slow down.
+// The renderer's time scale during a scene. The rules never see it: the game stops them meanwhile.
 
 /** Slowest speed, as a share of normal. */
 export const SLOW_SCALE = 0.25;
@@ -12,10 +12,9 @@ export class SlowMotion {
   /** 1 is normal speed. */
   scale = 1;
   private running = false;
-  /** Real seconds since the start, when the way back begins, and the scale it begins from. */
+  /** Real seconds since the start, and when the way back begins. */
   private age = 0;
   private outAt = 0;
-  private outFrom = SLOW_SCALE;
 
   get active(): boolean {
     return this.running;
@@ -26,15 +25,7 @@ export class SlowMotion {
     this.running = true;
     this.age = 0;
     this.outAt = Math.max(EASE_IN, seconds - EASE_OUT);
-    this.outFrom = SLOW_SCALE;
     this.scale = 1;
-  }
-
-  /** Begins the way back to normal speed now, unless it has begun. */
-  release(): void {
-    if (!this.running || this.age >= this.outAt) return;
-    this.outAt = this.age;
-    this.outFrom = this.scale;
   }
 
   /** Normal speed at once. */
@@ -51,7 +42,7 @@ export class SlowMotion {
     const out = (this.age - this.outAt) / EASE_OUT;
     // Frame times add up to a hair less than the whole.
     if (out >= 1 - 1e-9) this.cancel();
-    else if (out >= 0) this.scale = this.outFrom + (1 - this.outFrom) * smooth(out);
+    else if (out >= 0) this.scale = SLOW_SCALE + (1 - SLOW_SCALE) * smooth(out);
     else this.scale = 1 + (SLOW_SCALE - 1) * smooth(Math.min(1, this.age / EASE_IN));
     return (dt * (before + this.scale)) / 2;
   }

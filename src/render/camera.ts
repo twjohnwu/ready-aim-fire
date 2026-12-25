@@ -138,7 +138,10 @@ export class CameraRig {
     return this.onStage;
   }
 
-  /** Cuts to a slow-motion scene, from whichever of its two sides is less built up. */
+  /**
+   * Cuts to a slow-motion scene, from whichever of its two sides is less built up. A climb from the
+   * top view is skipped: in slow motion it would outlast the start of the scene.
+   */
   stage(views: readonly [StageView, StageView], state: MatchState): void {
     const obstacle = ({ at, yaw, back }: StageView) => (
       this.topAt(state, at.x - Math.sin(yaw) * back, at.z - Math.cos(yaw) * back)
@@ -146,7 +149,7 @@ export class CameraRig {
     this.stageView = obstacle(views[0]) <= obstacle(views[1]) ? views[0] : views[1];
     this.onStage = true;
     this.hitLeft = this.hold = 0;
-    this.standing = false;
+    this.blend = 1;
   }
 
   unstage(): void {
@@ -156,7 +159,6 @@ export class CameraRig {
   /** A shot was fired: any close look ends, and this shot may earn one. */
   newShot(): void {
     this.hitLeft = 0;
-    this.onStage = false;
     this.hitUsed = false;
   }
 
@@ -169,13 +171,11 @@ export class CameraRig {
     this.standing = false;
   }
 
-  /** Runs the close look down. It and a scene give way at once to the player's aiming, and to driving. */
+  /** Runs the close look down. It gives way at once to the player's aiming, and to driving. */
   private tickHit(state: MatchState, dt: number): void {
-    if (this.hitLeft === 0 && !this.onStage) return;
+    if (this.hitLeft === 0) return;
     this.hitLeft = Math.max(0, this.hitLeft - dt);
-    if (!this.takenOver(state)) return;
-    this.hitLeft = 0;
-    this.onStage = false;
+    if (this.takenOver(state)) this.hitLeft = 0;
   }
 
   private takenOver({ turn, phase, player }: MatchState): boolean {
@@ -221,6 +221,7 @@ export class CameraRig {
     this.fresh = true;
     this.framing = 'aim';
     this.hold = 0;
+    this.onStage = false;
     this.newShot();
     this.mix = 1;
     this.drawnYaw = TOP_YAW;
@@ -244,8 +245,8 @@ export class CameraRig {
     if (this.blend === 0) this.fresh = true;
     this.tickHit(state, dt);
     const step = dt / BLEND_SECONDS;
-    // The close look and a scene outlast the turn's end by a moment before the view rises.
-    this.blend = this.mode === 'barrel' || this.hitting || this.onStage ? Math.min(1, this.blend + step) : Math.max(0, this.blend - step);
+    // The close look outlasts the turn's end by a moment before the view rises.
+    this.blend = this.mode === 'barrel' || this.hitting ? Math.min(1, this.blend + step) : Math.max(0, this.blend - step);
     this.frameBarrel(state, dt);
     const sx = Math.sin(this.time * 61) * shake;
     const sz = Math.cos(this.time * 47) * shake;

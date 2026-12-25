@@ -5,9 +5,10 @@ import {
   type ShellId, type Sim, type Ui, type VehicleId, type ViewMode,
 } from '../contract';
 import { onLangChange, t } from '../i18n';
-import { createRenderer } from '../render';
+import { createRenderer, type SceneRenderer } from '../render';
 import { createSim } from '../sim';
 import { createUi } from '../ui';
+import { SceneHold } from './hold';
 import { readParams } from './params';
 import { createSound } from './sound';
 import { createAnnouncer, type Announcer } from './toasts';
@@ -26,6 +27,8 @@ const RESULT_FRAME = 0.1; // s between redraws behind the result screen
 interface Match {
   sim: Sim;
   announcer: Announcer;
+  /** Stops the rules while the renderer plays a scene. */
+  hold: SceneHold;
   /** What the aim line was last drawn for; null when there is none. */
   aimKey: string | null;
   /** Seconds left until the result screen, once the match is over. */
@@ -64,22 +67,26 @@ function hudView(state: MatchState): HudView {
 
 export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
   const params = readParams(window.location.search);
-  let renderer: Renderer;
+  let renderer: SceneRenderer;
   const sound = createSound();
   let match: Match | null = null;
   let last: number | null = null;
 
+  /** The rules for the player's controls to act on; none while they wait for a scene. */
+  const live = (): Sim | null => (match && !match.hold.on ? match.sim : null);
+
   const ui = createUi(root, {
     onStart: start,
-    onEndMove: () => void match?.sim.endMove(),
+    onEndMove: () => void live()?.endMove(),
     onAimDelta(dYaw, dPitch) {
-      if (!match) return;
-      const { yaw, pitch } = match.sim.state.player;
-      match.sim.setAim(yaw + dYaw, pitch + dPitch);
+      const sim = live();
+      if (!sim) return;
+      const { yaw, pitch } = sim.state.player;
+      sim.setAim(yaw + dYaw, pitch + dPitch);
     },
-    onFire: () => void match?.sim.fire(),
+    onFire: () => void live()?.fire(),
     onChangeShell(id) {
-      if (match && !match.sim.changeShell(id)) ui.toast(t('toast.noShellChange'));
+      if (live()?.changeShell(id) === false) ui.toast(t('toast.noShellChange'));
     },
     onRestart: backToTitle,
     // No result screen, so nothing is recorded. Ignored once the match is decided,
@@ -104,6 +111,7 @@ export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
   /** Drops the current match, finished or not. */
   function backToTitle(): void {
     match = null;
+    renderer.endScene();
     renderer.setAimLine(null);
     ui.showTitle();
   }
@@ -123,6 +131,7 @@ export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
         (side) => sim.state[side].id,
         (banner) => ui.hitBanner(banner),
       ),
+      hold: new SceneHold(() => renderer.inScene()),
       aimKey: null,
       resultIn: RESULT_DELAY,
       resultShown: false,
@@ -155,7 +164,8 @@ export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
     renderer.setAimLine(key === null ? null : current.sim.preview());
   }
 
-  function tick(current: Match, dt: number): void {
+  /** `dt` is the frame's share of the match; `real` is how long the frame really took. */
+  function tick(current: Match, dt: number, real: number): void {
     const { sim } = current;
     if (current.resultShown) {
       // The match is over and covered: no rules, no HUD, only an occasional redraw.
@@ -165,6 +175,11 @@ export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
       current.sinceFrame = 0;
       return;
     }
+    if (current.hold.pass(real)) {
+      renderer.frame(sim.state, dt);
+      return;
+    }
+    renderer.endScene(); // only one that has reached the limit is still playing
     const events = sim.step(dt, drive());
     const { state } = sim;
     current.announcer.announce(events);
@@ -196,9 +211,9 @@ export function startGame(canvas: HTMLCanvasElement, root: HTMLElement): void {
       last = null; // the pause does not count
       return;
     }
-    const dt = last === null ? 0 : Math.min((time - last) / 1000, MAX_DT);
+    const real = last === null ? 0 : (time - last) / 1000;
     last = time;
-    if (match) tick(match, dt);
+    if (match) tick(match, Math.min(real, MAX_DT), real);
   }
 
   // Time spent hidden does not count.

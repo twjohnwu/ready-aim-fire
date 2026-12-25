@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MatchState, Renderer, ShellId, SimEvent, VehicleId } from '../src/contract';
-import { createRenderer } from '../src/render';
+import type { MatchState, ShellId, SimEvent, VehicleId } from '../src/contract';
+import { createRenderer, type SceneRenderer } from '../src/render';
 import { Cutscenes, FEATHER_COUNT, SLOW_SECONDS, type SceneFx } from '../src/render/cutscenes';
 import type { Quality } from '../src/render/quality';
 import { Res } from '../src/render/res';
@@ -17,6 +17,7 @@ vi.mock('three', async (original) => ({
     setPixelRatio(): void {}
     setSize(): void {}
     dispose(): void {}
+    clear(): void {}
     render(scene: unknown): void {
       drawn.scene = scene;
       drawn.frames++;
@@ -56,18 +57,6 @@ describe('SlowMotion', () => {
     expect(slow.scale).toBe(SLOW_SCALE);
     slow.cancel();
     expect([slow.scale, slow.active, slow.advance(0.1)]).toEqual([1, false, 0.1]);
-  });
-
-  it('comes back early when released, and only once', () => {
-    const slow = new SlowMotion();
-    slow.start(2);
-    slow.advance(0.5);
-    slow.release();
-    slow.advance(EASE_OUT / 2);
-    slow.release();
-    expect(slow.scale).toBeGreaterThan(SLOW_SCALE);
-    slow.advance(EASE_OUT / 2);
-    expect([slow.scale, slow.active]).toEqual([1, false]);
   });
 
   it('survives one very long frame', () => {
@@ -125,13 +114,13 @@ describe('Cutscenes', () => {
     it.each(Object.keys(start))('%s leaves nothing behind when it ends, within 3 s', (name) => {
       const { cuts, world } = stage(quality);
       const before = objects(world);
-      const { played, state } = start[name](cuts);
+      const { played } = start[name](cuts);
       expect(played).toBe(true);
       expect(objects(world)).toBeGreaterThan(before + 5);
       let real = 0;
       let slowest = 1;
-      while (cuts.playing || cuts.slowed) {
-        cuts.update(cuts.advance(FRAME), state.computer);
+      while (cuts.playing) {
+        cuts.update(cuts.advance(FRAME));
         slowest = Math.min(slowest, cuts.scale);
         real += FRAME;
         expect(real).toBeLessThan(3.05);
@@ -144,20 +133,20 @@ describe('Cutscenes', () => {
     it.each(Object.keys(start))('%s leaves nothing behind when it is cancelled', (name) => {
       const { cuts, world } = stage(quality);
       const before = objects(world);
-      const { state } = start[name](cuts);
-      for (let i = 0; i < 60; i++) cuts.update(cuts.advance(FRAME), state.computer);
+      start[name](cuts);
+      for (let i = 0; i < 60; i++) cuts.update(cuts.advance(FRAME));
       expect(cuts.scale).toBe(SLOW_SCALE);
       cuts.cancel();
-      expect([objects(world), cuts.scale, cuts.playing, cuts.slowed]).toEqual([before, 1, false, false]);
+      expect([objects(world), cuts.scale, cuts.playing]).toEqual([before, 1, false]);
     });
 
     it('fires the gun, then bursts the rooster once', () => {
       const { cuts, fx } = stage(quality);
-      const { state } = start.intercept(cuts);
-      for (let i = 0; i < 40; i++) cuts.update(cuts.advance(FRAME), state.computer);
+      start.intercept(cuts);
+      for (let i = 0; i < 40; i++) cuts.update(cuts.advance(FRAME));
       expect(fx.glow.sprite).toHaveBeenCalled();
       expect(fx.glow.bloom).not.toHaveBeenCalled();
-      while (cuts.playing) cuts.update(cuts.advance(FRAME), state.computer);
+      while (cuts.playing) cuts.update(cuts.advance(FRAME));
       expect(fx.glow.bloom).toHaveBeenCalledTimes(1);
     });
   });
@@ -180,7 +169,7 @@ describe('Cutscenes', () => {
 });
 
 describe.each(QUALITIES)('the renderer with a real match, %s quality', (quality) => {
-  let renderer: Renderer;
+  let renderer: SceneRenderer;
 
   beforeEach(() => {
     vi.stubGlobal('location', { search: `?q=${quality}` });
@@ -199,6 +188,10 @@ describe.each(QUALITIES)('the renderer with a real match, %s quality', (quality)
 
   /** One frame of the game loop. */
   function tick({ sim }: Rig): SimEvent[] {
+    if (renderer.inScene()) {
+      renderer.frame(sim.state, FRAME);
+      return [];
+    }
     const events = sim.step(FRAME, IDLE);
     const { turn, phase } = sim.state;
     renderer.setView(turn === 'player' && phase === 'move' ? 'top' : 'barrel');
@@ -226,14 +219,17 @@ describe.each(QUALITIES)('the renderer with a real match, %s quality', (quality)
 
   it.each([
     ['beam', 'howitzer', 'ballista', []], ['blocked', 'howitzer', 'abrams', [0.5, 0]],
-  ] as const)('%s adds a scene, the turn goes on, and the scene is gone after 3 s', (type, shooter, target, rolls) => {
+  ] as const)('%s adds a scene, the turn waits for it, and it is gone after 3 s', (type, shooter, target, rolls) => {
     const { match, before } = play(shooter, target, type === 'beam' ? 'beam' : 'rooster', type, ...rolls);
     const added = [...inScene()].filter((o) => !before.has(o));
     expect(added.length).toBeGreaterThan(5);
     const { state } = match.sim;
-    for (let i = 0; i < 70; i++) tick(match);
-    expect([state.turn, state.phase]).toEqual(['computer', 'aim']); // the rules did not wait
-    for (let i = 0; i < 115; i++) tick(match);
+    let frames = 0;
+    while (renderer.inScene()) {
+      tick(match);
+      expect(++frames * FRAME).toBeLessThan(3.05);
+    }
+    expect([state.turn, state.phase]).toEqual(['player', 'flight']);
     const now = inScene();
     expect(added.filter((o) => now.has(o)).length).toBe(0);
     runUntil(match.sim, () => state.turn === 'player' && state.phase === 'move');
@@ -262,27 +258,39 @@ describe.each(QUALITIES)('the renderer with a real match, %s quality', (quality)
     expect(inScene().size).toBe(before);
   });
 
-  it('gives the camera back as soon as the player drives', () => {
-    // The computer's rooster is stopped by the player's gun; the player then drives off.
-    const match = rig('abrams', 'howitzer');
-    const { state } = match.sim;
+  it('films one rooster of a volley, and leaves the others out of the picture', () => {
+    const { state } = rig('abrams', 'howitzer').sim;
     renderer.loadMatch(state);
-    tick(match);
-    const shot = {
-      id: 1, owner: 'computer' as const, shell: 'rooster' as const, pos: { x: state.player.x + 1, y: 5, z: state.player.z },
+    const rooster = (id: number) => ({
+      id, owner: 'computer' as const, shell: 'rooster' as const, pos: { x: state.player.x + 1, y: 5, z: state.player.z },
       vel: { x: -18, y: -5, z: 0 }, proc: false, fuse: 0, rolling: false, fragment: false,
+    });
+    const flight = (...ids: number[]) => ({
+      ...state, turn: 'computer' as const, phase: 'flight' as const, projectiles: ids.map((id) => shots[id]),
+    });
+    const shots = [0, 1, 2].map(rooster);
+    const shown = (id: number) => [...inScene()].some((o) => {
+      if (o.position.y !== shots[id].pos.y || o.position.x !== shots[id].pos.x) return false;
+      for (let up: THREE.Object3D | null = o; up; up = up.parent) if (!up.visible) return false;
+      return true;
+    });
+    const stop = (left: MatchState) => {
+      renderer.handle([{ type: 'blocked', side: 'player' }], left);
+      return renderer.inScene();
     };
-    renderer.frame({ ...state, turn: 'computer', phase: 'flight', projectiles: [shot] }, FRAME);
-    const before = inScene();
-    renderer.handle([{ type: 'blocked', side: 'player' }], state);
-    const frames = (n: number) => { for (let i = 0; i < n; i++) renderer.frame(state, FRAME); };
-    frames(10);
-    const added = [...inScene()].filter((o) => !before.has(o));
-    expect(added.length).toBeGreaterThan(5);
-    state.player.x += 0.2;
-    frames(100); // 1.7 s; undisturbed the scene would run for almost 3
-    const now = inScene();
-    expect(added.filter((o) => now.has(o)).length).toBe(0);
-    expect(renderer.cameraYaw()).toBeCloseTo(Math.PI, 5);
+    renderer.setView('barrel');
+    renderer.frame(flight(0, 1), FRAME);
+    expect(shown(1)).toBe(true);
+    expect(stop(flight(1))).toBe(true);
+    renderer.frame(flight(1), FRAME);
+    expect(shown(1)).toBe(false);
+    while (renderer.inScene()) renderer.frame(flight(1), FRAME);
+    renderer.frame(flight(1), FRAME);
+    expect(shown(1)).toBe(true);
+    expect(stop(flight())).toBe(false);
+
+    renderer.handle([{ type: 'fired', side: 'computer', shell: 'rooster', proc: false }], flight(2));
+    renderer.frame(flight(2), FRAME);
+    expect(stop(flight())).toBe(true);
   });
 });
