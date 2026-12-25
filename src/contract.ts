@@ -230,6 +230,8 @@ export interface Renderer {
   setAimLine(preview: AimPreview | null): void;
   /** Current camera yaw, so the game can turn screen-space stick input into world space. */
   cameraYaw(): number;
+  /** True from the loss of the graphics context until it is restored: nothing is drawn meanwhile. */
+  contextLost(): boolean;
   resize(): void;
   dispose(): void;
 }

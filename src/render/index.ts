@@ -149,6 +149,21 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   }
   resize();
 
+  // Three.js stops drawing while the context is lost, and on its return sets itself up again and
+  // uploads geometries, textures and programs from what is kept here: only the size is set anew.
+  let lost = false;
+  const onContextLost = (event: Event) => {
+    event.preventDefault(); // without it the browser does not restore the context
+    lost = true;
+  };
+  const onContextRestored = () => {
+    lost = false;
+    resize();
+  };
+  // Optional: the tests stand a bare object in for the canvas.
+  canvas.addEventListener?.('webglcontextlost', onContextLost);
+  canvas.addEventListener?.('webglcontextrestored', onContextRestored);
+
   /** Middle of a vehicle, at turret height. */
   function centre(v: VehicleState, lift = 0): { x: number; y: number; z: number } {
     return { x: v.x, y: v.y + VEHICLES[v.id].pivot[1] + lift, z: v.z };
@@ -504,6 +519,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     },
 
     cameraYaw: () => rig.yaw(),
+    contextLost: () => lost,
     inScene: () => cuts.playing || split.playing,
     windingUp: () => firing.windingUp,
     collapsing: () => falling.collapsing,
@@ -533,6 +549,8 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
 
     dispose() {
       loaded = false;
+      canvas.removeEventListener?.('webglcontextlost', onContextLost);
+      canvas.removeEventListener?.('webglcontextrestored', onContextRestored);
       cuts.cancel();
       firing.cancel();
       split.cancel();

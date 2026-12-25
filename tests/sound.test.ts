@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSound } from '../src/game/sound';
 
-const param = () => ({ value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {} });
+const param = () => ({ value: 0, setValueAtTime() {}, setTargetAtTime() {}, exponentialRampToValueAtTime() {} });
 const node = () => ({
   gain: param(), frequency: param(), buffer: null, type: '',
   connect() {}, start() {}, stop() {},

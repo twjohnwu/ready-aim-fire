@@ -850,6 +850,73 @@ describe('driving in the game', () => {
   });
 });
 
+// ---------- what is let go ----------
+
+describe('the buses of the effects', () => {
+  async function watch() {
+    const game = await alone();
+    const out = game.audio.nodes[0];
+    /** The buses: gains into the master that are no envelope of a source. */
+    const held = () => game.made().filter((n) => n.to === out && n.gain.steps.length === 0 && !n.off);
+    return { ...game, out, held };
+  }
+
+  it('are let go once their last source has ended', async () => {
+    const { sound, made, held } = await watch();
+    for (let i = 0; i < 20; i++) {
+      sound.play([], 'windUp', 'trebuchet');
+      sound.play([], 'lanceRise');
+      sound.medal(4);
+      sound.outcome('won', 3);
+      sound.effect('splitStart');
+      sound.effect('splitBurst');
+      sound.play([landing('boulder', 40)], undefined, undefined, dry);
+    }
+    expect(held().length).toBeGreaterThan(0);
+    left(made());
+    expect(held()).toHaveLength(0);
+  });
+
+  it('are kept while a source of theirs has yet to end', async () => {
+    const { sound, made, held } = await watch();
+    sound.medal(1);
+    const [first, ...rest] = made().filter((n) => 'kind' in n);
+    for (const source of rest) source.onended?.();
+    expect(held()).toHaveLength(1);
+    first.onended?.();
+    expect(held()).toHaveLength(0);
+  });
+
+  it.each([
+    ['scene', (s: Sound) => s.play([], 'lanceRise')],
+    ['shot', (s: Sound) => s.play([], 'windUp', 'mortar')],
+    ['wreck', (s: Sound) => s.effect('splitStart')],
+  ])('of a %s: the old one is cut off when a new one replaces it', async (_name, make) => {
+    const { sound, held } = await watch();
+    make(sound);
+    const [first] = held();
+    make(sound);
+    expect(first.off).toBe(true);
+    expect(held()).toHaveLength(1);
+  });
+
+  it('leave what is already scheduled silent while muted', async () => {
+    const { sound, out, audio } = await watch();
+    const level = out.gain.value;
+    expect(level).toBeGreaterThan(0);
+    sound.play([], 'lanceStrike');
+    audio.currentTime = 0.5;
+    sound.setMuted(true);
+    expect(out.gain.steps.at(-1)).toEqual({ ramp: false, value: 0, at: 0.5 });
+    sound.setVolume(50);
+    expect(out.gain.steps.at(-1)!.value).toBe(0);
+    sound.setMuted(false);
+    expect(out.gain.steps.at(-1)!.value).toBeCloseTo(level / 4);
+    sound.setVolume(100);
+    expect(out.gain.steps.at(-1)!.value).toBeCloseTo(level);
+  });
+});
+
 // ---------- buttons ----------
 
 describe('a press on a button', () => {

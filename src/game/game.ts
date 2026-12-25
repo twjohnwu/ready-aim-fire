@@ -6,9 +6,9 @@ import {
 } from '../contract';
 import { addCounts, forPvp, loadCounts, type Earned } from '../awards/store';
 import { AWARDS, metalOf } from '../awards/table';
-import { addTo, createTally, type Delta, type Tally } from '../awards/tally';
+import { addTo, createLedger, createTally, type Delta, type Ledger, type MatchFacts, type Tally } from '../awards/tally';
 import { onLangChange, t, type MessageKey } from '../i18n';
-import type { Lockstep } from '../net/lockstep';
+import { REPAIR_WINDOW, type Lockstep } from '../net/lockstep';
 import type { Screen } from '../pwa/update';
 import { takeInvitation } from '../net/signal';
 import { createRenderer, heldUntil, type FireCue, type SceneCue, type SceneRenderer } from '../render';
@@ -47,7 +47,7 @@ const SIDES = ['player', 'computer'] as const;
 interface Match {
   sim: Sim;
   /** Against another human. What it counts for the awards waits here for the result. */
-  pvp: { counted: Delta } | null;
+  pvp: Ledger | null;
   announcer: Announcer;
   /** Counts the rules' events for the awards, as they come from the rules, shown or not. */
   tally: Tally;
@@ -167,6 +167,8 @@ export function startGame(
   /** The session with another human, from the open link until it ends. */
   let versus: Versus | null = null;
   let last: number | null = null;
+  /** The graphics context was lost at the last frame. */
+  let blind = false;
   const awake = createAwake();
   /** Awards whose notice has chimed: one cut off by a wind-up is shown again in silence. */
   const chimed = new WeakSet<Earned>();
@@ -180,8 +182,8 @@ export function startGame(
     else awake.release();
   }
 
-  /** The rules for the player's controls to act on; none while they wait for a scene. */
-  const live = (): Sim | null => (match && !match.hold.on ? match.sim : null);
+  /** The rules for the player's controls to act on; none while they wait for a scene or for the picture. */
+  const live = (): Sim | null => (match && !match.hold.on && (versus || !renderer.contextLost()) ? match.sim : null);
 
   const ui = createUi(root, {
     onStart: start,
@@ -226,6 +228,7 @@ export function startGame(
         onScreen('match');
         versus = runSession(ui, stage, link, role, { pickMatch });
         versus.begin();
+        if (document.hidden) versus.away(true); // still in the app that passed the code on
         wake();
       },
     },
@@ -328,12 +331,13 @@ export function startGame(
   }
 
   /** Puts a match on the screen, in place of the one before. */
-  function open(sim: Sim): void {
+  function open(sim: Sim): Match {
     const { id: vehicle } = sim.state.player;
     const pvp = sim.state.pvp === true;
+    const tally = createTally({ vehicle, computerVehicle: sim.state.computer.id, mode: pvp ? 'pvp' : sim.state.difficulty });
     const created: Match = {
       sim,
-      pvp: pvp ? { counted: { add: {}, min: {} } } : null,
+      pvp: pvp ? createLedger(tally, REPAIR_WINDOW) : null,
       announcer: createAnnouncer(
         (text) => ui.toast(text),
         (side) => sim.state[side].id,
@@ -342,7 +346,7 @@ export function startGame(
           ui.hitBanner(banner);
         },
       ),
-      tally: createTally({ vehicle, computerVehicle: sim.state.computer.id, mode: pvp ? 'pvp' : sim.state.difficulty }),
+      tally,
       earned: [],
       notices: [],
       notice: null,
@@ -368,6 +372,7 @@ export function startGame(
     music.battle(sim.state.map);
     wake();
     window.__raf = { sim, renderer, ui };
+    return created;
   }
 
   /** The host's choice for a match between two humans. */
@@ -383,7 +388,9 @@ export function startGame(
       renderer.endScene();
       renderer.clearFalling();
       if (versus?.recorded) addCounts(forPvp({ add: { started: 1 }, min: {} }));
-      open(sim);
+      const opened = open(sim);
+      sim.onEvents = (tick, events) => count(opened, events, tick);
+      sim.onRewind = (tick) => opened.pvp?.rewind(tick);
     },
     repaired() {
       if (!match) return;
@@ -426,7 +433,7 @@ export function startGame(
   function finishVersus(current: Match, counted: Delta, session: Versus): void {
     const winner = current.sim.state.winner ?? 'computer';
     const won = winner === 'player';
-    addTo(counted, tallied(current, [{ type: 'over', winner }]));
+    addTo(counted, current.tally.count([{ type: 'over', winner }], factsOf(current)));
     if (session.recorded) current.earned = addCounts(forPvp(counted));
     session.showResult(won, session.recorded ? addResult('pvp', won) : loadRecord('pvp'), current.earned);
     sound.outcome?.(won ? 'won' : 'lost', current.earned.length);
@@ -460,8 +467,7 @@ export function startGame(
     if (current.pvp) { // it keeps its own time, and stops at a shot too
       events.push(...sim.step(dt, drive()));
       current.phase = sim.state.phase;
-      count(current, events);
-      return events;
+      return events; // counted tick by tick, also those of a repair
     }
     // A shot fired with the button since the last step waits to be told.
     const { turn, phase } = sim.state;
@@ -478,19 +484,18 @@ export function startGame(
     return events;
   }
 
-  function tallied(current: Match, events: SimEvent[]): Delta {
-    const { turnNumber, player } = current.sim.state;
-    return current.tally.count(events, { turnNumber, hp: player.hp, maxHp: player.maxHp });
+  function factsOf({ sim: { state: { turnNumber, player } } }: Match): MatchFacts {
+    return { turnNumber, hp: player.hp, maxHp: player.maxHp };
   }
 
-  /** Adds these events, straight from the rules, to the counts behind the awards. */
-  function count(current: Match, events: SimEvent[]): void {
+  /** Adds these events, straight from the rules, to the counts behind the awards. `tick`: between two humans. */
+  function count(current: Match, events: SimEvent[], tick = 0): void {
     if (current.pvp) {
       // Nothing counts before the result, which the other device has to confirm.
-      addTo(current.pvp.counted, tallied(current, events.filter((e) => e.type !== 'over')));
+      current.pvp.count(tick, events.filter((e) => e.type !== 'over'), factsOf(current));
       return;
     }
-    const earned = addCounts(tallied(current, events));
+    const earned = addCounts(current.tally.count(events, factsOf(current)));
     for (const item of earned) {
       // Only the highest level of an award is told.
       for (const list of [current.earned, current.notices]) {
@@ -620,7 +625,7 @@ export function startGame(
       // Between two humans the choice of the next vehicle follows without a new screen of the game.
       music.result(state.winner === 'player', current.pvp !== null);
       wake();
-      if (current.pvp && versus) return finishVersus(current, current.pvp.counted, versus); // the screen stays 'match'
+      if (current.pvp && versus) return finishVersus(current, current.pvp.total, versus); // the screen stays 'match'
       ui.showResult(state.winner, current.earned); // which lists what was not announced yet
       sound.outcome?.(state.winner === 'player' ? 'won' : 'lost', current.earned.length);
       onScreen('result');
@@ -630,21 +635,35 @@ export function startGame(
   function loop(time: number): void {
     requestAnimationFrame(loop);
     if (document.hidden) return;
-    if (ui.paused()) {
+    const lost = renderer.contextLost();
+    if (lost !== blind) {
+      blind = lost;
+      versus?.away(lost); // to the other device, a lost picture is like a hidden page
+      if (!lost) ui.peerNotice(null);
+    }
+    // Between two humans the match goes on: held up on one side only, the two would come apart.
+    if (lost && !versus) {
       stopDriving();
-      last = null; // the pause does not count
+      last = null; // the wait does not count
+      if (match) ui.peerNotice('error.graphicsLost');
       return;
     }
     const real = last === null ? 0 : (time - last) / 1000;
     last = time;
+    if (ui.paused()) {
+      stopDriving();
+      versus?.frame(real, true); // the pause does not count, but the other device still hears of this one
+      return;
+    }
     if (match) tick(match, Math.min(real, MAX_DT), real);
     versus?.frame(real, match?.hold.on === true);
+    if (lost && match) ui.peerNotice('error.graphicsLost'); // after the session's own notice
   }
 
   // Time spent hidden does not count.
   document.addEventListener('visibilitychange', () => {
     last = null;
-    versus?.away(document.hidden);
+    versus?.away(document.hidden || renderer.contextLost());
   });
   window.addEventListener('resize', () => renderer.resize());
   window.addEventListener('orientationchange', () => renderer.resize());

@@ -142,11 +142,16 @@ export function createSound(
   let volume = loadVolume(VOLUME_KEY, 100);
   /** Nothing is to be heard, by the switch or by the slider. */
   const silent = () => muted || volume === 0;
+  /** What the effects' master gain stands at. */
+  const master = () => (muted ? 0 : VOLUME * gainOf(volume));
   let ctx: AudioContext | null = null;
   let out: GainNode | null = null;
   let noise: AudioBuffer | null = null;
   // Everything that goes on for a while sounds through a bus of its own, so that it can be cut off.
-  const buses = new Set<GainNode>();
+  /** Each bus still wired up, with the number of its sources that have yet to end. */
+  const buses = new Map<GainNode, number>();
+  /** The bus behind each node that stands between a source and it. */
+  const busOf = new WeakMap<AudioNode, GainNode>();
   let sceneBus: GainNode | null = null;
   let wreckBus: GainNode | null = null;
   let shotBus: GainNode | null = null;
@@ -169,7 +174,7 @@ export function createSound(
     if (!ctx) {
       ctx = new AudioContext();
       out = ctx.createGain();
-      out.gain.value = VOLUME * gainOf(volume);
+      out.gain.value = master();
       const limiter = ctx.createDynamicsCompressor();
       out.connect(limiter);
       limiter.connect(ctx.destination);
@@ -292,6 +297,7 @@ export function createSound(
     if (via) osc.frequency.exponentialRampToValueAtTime(via[0], start + seconds * via[1]);
     osc.frequency.exponentialRampToValueAtTime(to, start + seconds);
     osc.connect(envelope(audio, level, seconds, shape));
+    count(osc, shape.into);
     osc.start(start);
     osc.stop(start + seconds);
   }
@@ -307,6 +313,7 @@ export function createSound(
     filter.frequency.value = cutoff;
     source.connect(filter);
     filter.connect(envelope(audio, level, seconds, shape));
+    count(source, shape.into);
     source.start(start);
     source.stop(start + seconds);
   }
@@ -314,8 +321,31 @@ export function createSound(
   function bus(audio: AudioContext): GainNode {
     const gain = audio.createGain();
     gain.connect(out!);
-    buses.add(gain);
+    buses.set(gain, 0);
+    busOf.set(gain, gain);
     return gain;
+  }
+
+  /** Takes a bus apart; what has yet to sound through it is not heard. */
+  function retire(gain: GainNode | null): void {
+    if (!gain || !buses.delete(gain)) return;
+    gain.disconnect();
+    if (sceneBus === gain) sceneBus = null;
+    if (wreckBus === gain) wreckBus = null;
+    if (shotBus === gain) shotBus = null;
+  }
+
+  /** A source that sounds through a bus: the bus is retired when the last of them has ended. */
+  function count(source: AudioScheduledSourceNode, into?: AudioNode): void {
+    const gain = into && busOf.get(into);
+    if (!gain) return;
+    buses.set(gain, (buses.get(gain) ?? 0) + 1);
+    source.onended = () => {
+      const left = buses.get(gain);
+      if (left === undefined) return; // retired already
+      if (left > 1) buses.set(gain, left - 1);
+      else retire(gain);
+    };
   }
 
   /** A sharp spit of electricity. */
@@ -633,6 +663,7 @@ export function createSound(
     const level = audio.createGain();
     level.gain.value = 1 - 0.45 * far;
     level.connect(muffle);
+    busOf.set(level, into);
     return level;
   }
 
@@ -818,13 +849,15 @@ export function createSound(
       }
       if (launch && wanted.delete('fire')) LAUNCHES[launch](audio);
       if (scene === 'windUp') {
+        retire(shotBus);
         shotBus = bus(audio);
         if (shooter) WIND_UPS[shooter]?.(audio, shotBus);
       } else if (scene) {
         if (scene.endsWith('Strike')) {
           wanted.delete('hit');
         }
-        if (scene.endsWith('Rise') || !sceneBus) sceneBus = bus(audio);
+        if (scene.endsWith('Rise')) retire(sceneBus);
+        sceneBus ??= bus(audio);
         SCENES[scene](audio, sceneBus);
       }
       for (const voice of wanted) VOICES[voice](audio);
@@ -836,9 +869,7 @@ export function createSound(
     effect(name) {
       if (name === 'hush') {
         for (const side of [...voices.keys()]) park(side);
-        for (const node of buses) node.disconnect();
-        buses.clear();
-        sceneBus = wreckBus = shotBus = null;
+        for (const node of [...buses.keys()]) retire(node);
         burningUntil = nextPop = nextTick = 0;
         return;
       }
@@ -863,6 +894,7 @@ export function createSound(
           sceneBus?.gain.setValueAtTime(1, audio.currentTime);
           sceneBus?.gain.exponentialRampToValueAtTime(DUCKED, audio.currentTime + 0.2);
           sceneBus = null;
+          retire(wreckBus);
           wreckBus = bus(audio);
           return rattle(audio, wreckBus);
         case 'splitBurst':
@@ -873,6 +905,8 @@ export function createSound(
     setMuted(value) {
       muted = value;
       if (value) for (const side of [...voices.keys()]) park(side);
+      // What is already scheduled goes quiet with it, over some 30 ms so as not to click.
+      if (ctx) out!.gain.setTargetAtTime(master(), ctx.currentTime, 0.01);
       setAudible('effects', !silent());
       store(MUTE_KEY, value ? '1' : '0');
     },
@@ -880,7 +914,7 @@ export function createSound(
     setVolume(value) {
       volume = value;
       if (value === 0) for (const side of [...voices.keys()]) park(side);
-      if (ctx) out!.gain.setTargetAtTime(VOLUME * gainOf(value), ctx.currentTime, 0.02);
+      if (ctx) out!.gain.setTargetAtTime(master(), ctx.currentTime, 0.02);
       setAudible('effects', !silent());
       store(VOLUME_KEY, String(value));
     },
