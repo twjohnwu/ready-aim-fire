@@ -39,7 +39,7 @@ export interface Versus {
   /** The session is over: the other device left or the link was lost. */
   ended(): boolean;
   showResult(won: boolean, record: MatchRecord, earned: readonly Earned[]): void;
-  /** The page was hidden or is back. */
+  /** The player cannot play for now, the page being hidden, paused or without a picture; or is back. */
   away(on: boolean): void;
   /** Disconnects and goes back to the title. */
   leave(): void;

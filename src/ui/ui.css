@@ -148,6 +148,22 @@
   gap: 8px;
 }
 
+.raf-steps {
+  max-width: 560px;
+  margin: 0;
+  padding-left: 24px;
+  text-align: left;
+}
+
+.raf-details {
+  max-width: 560px;
+  padding: 6px 14px;
+  border: 3px solid #000;
+  background: #23273a;
+  font-size: 13px;
+  text-align: left;
+}
+
 /* The code takes the left side at full height; the rest scrolls beside it, below the tools. */
 .raf-pairing:has(> .raf-qr) {
   --qr: min(100dvh - var(--safe-t) - var(--safe-b) - 16px, 50vw - var(--safe-l), 640px);
@@ -217,6 +233,11 @@
   background: rgba(30, 30, 40, 0.88);
   font-size: 20px;
   font-weight: bold;
+}
+
+.raf-reload {
+  display: block;
+  margin: 8px auto 0;
 }
 
 .raf-modes {

@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Sim } from '../src/contract';
-import { startGame } from '../src/game/game';
+import type { Sim, UiHandlers } from '../src/contract';
+import { RELOAD_AFTER, startGame } from '../src/game/game';
 import { Session } from '../src/net/session';
 import type { SceneRenderer } from '../src/render';
 
 /** The game on stand-ins for the GPU and the overlay, with a canvas that can lose its context. */
-const seen = vi.hoisted(() => ({ notice: null as string | null, onPick: null as ((pick: unknown) => void) | null }));
+const seen = vi.hoisted(() => ({
+  notice: null as string | null, onPick: null as ((pick: unknown) => void) | null,
+  reload: false, drawn: 0, stick: { x: 0, y: 0 }, handlers: null as unknown,
+}));
 
 vi.mock('../src/game/sound', () => ({
   createSound: () => ({ play: () => {}, effect: () => {}, muted: () => false, setMuted: () => {} }),
@@ -18,18 +21,21 @@ vi.mock('three', async (original) => ({
     setSize(): void {}
     dispose(): void {}
     clear(): void {}
-    render(): void {}
+    render(): void {
+      seen.drawn++;
+    }
   },
 }));
 
 vi.mock('../src/ui', () => ({
-  createUi: () => {
+  createUi: (_root: unknown, handlers: unknown) => {
+    seen.handlers = handlers;
     const nothing = () => {};
     return {
       showTitle: nothing, showHud: nothing, showError: nothing, setMuted: nothing, showMap: nothing,
       updateHud: nothing, toast: nothing, hitBanner: nothing, awardNotice: nothing, showResult: nothing,
       offerSwitch: nothing, peerNotice: (key: string | null) => void (seen.notice = key),
-      stick: () => ({ x: 0, y: 0 }), paused: () => false,
+      offerReload: (on: boolean) => void (seen.reload = on), stick: () => seen.stick, paused: () => false,
       versus: {
         setPeer: nothing, showConnecting: nothing, showWait: nothing, showVersusResult: nothing,
         showPicks: ({ onPick }: { onPick: (pick: string, shell: string) => void }) => {
@@ -51,6 +57,8 @@ function begin(query: string) {
   now = 0;
   seen.notice = null;
   seen.onPick = null;
+  seen.reload = false;
+  seen.stick = { x: 0, y: 0 };
   const page = Object.assign(new EventTarget(), { setTimeout, clearTimeout, location: { search: `?${query}&map=battlefield&seed=1&q=low` } });
   vi.stubGlobal('window', page);
   vi.stubGlobal('location', page.location);
@@ -64,6 +72,18 @@ function begin(query: string) {
   const restore = () => void canvas.dispatchEvent(new Event('webglcontextrestored'));
   const raf = () => (page as unknown as { __raf?: { sim: Sim; renderer: SceneRenderer } }).__raf;
   return { lose, restore, raf };
+}
+
+/** A match with both sides in this page, on the screen. */
+async function beginVersus() {
+  const game = begin('pvp=loopback');
+  for (let i = 0; i < 200 && !game.raf(); i++) {
+    seen.onPick?.(null);
+    seen.onPick = null;
+    await vi.advanceTimersByTimeAsync(20);
+    frames(1);
+  }
+  return { ...game, ...game.raf()! };
 }
 
 beforeEach(() => {
@@ -102,14 +122,7 @@ describe('a lost graphics context', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); // the frames are run by hand
     try {
       const away = vi.spyOn(Session.prototype, 'away');
-      const { lose, restore, raf } = begin('pvp=loopback');
-      for (let i = 0; i < 200 && !raf(); i++) {
-        seen.onPick?.(null);
-        seen.onPick = null;
-        await vi.advanceTimersByTimeAsync(20);
-        frames(1);
-      }
-      const { sim } = raf()!;
+      const { lose, restore, sim } = await beginVersus();
       const step = vi.spyOn(sim, 'step');
 
       lose();
@@ -122,6 +135,64 @@ describe('a lost graphics context', () => {
       frames(3);
       expect(away.mock.calls.slice(2)).toEqual([[false], [false]]);
       expect(seen.notice).not.toBe('error.graphicsLost');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('takes no word from the player between two, and draws nothing, while the match goes on', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { lose, restore, sim, renderer } = await beginVersus();
+      const ui = seen.handlers as UiHandlers;
+      const acts = (['setAim', 'endMove', 'changeShell', 'passTurn', 'fire'] as const).map((name) => vi.spyOn(sim, name));
+      const step = vi.spyOn(sim, 'step');
+      const load = vi.spyOn(renderer, 'loadMatch');
+      const useAll = () => {
+        ui.onAimDelta(0.1, 0.1);
+        ui.onEndMove();
+        ui.onChangeShell('lance');
+        ui.onPass();
+        ui.onFire();
+      };
+      seen.stick = { x: 0, y: 1 };
+
+      lose();
+      const { drawn } = seen;
+      useAll();
+      frames(5);
+      expect(acts.map((act) => act.mock.calls.length)).toEqual([0, 0, 0, 0, 0]);
+      expect(step.mock.calls.map(([, drive]) => drive)).toEqual(new Array(5).fill({ x: 0, z: 0 }));
+      expect(seen.drawn).toBe(drawn);
+
+      restore();
+      step.mockClear();
+      frames(1);
+      expect(load).toHaveBeenCalledOnce(); // the scene has missed what happened
+      expect(seen.drawn).toBe(drawn + 1);
+      expect(Math.hypot(step.mock.calls[0][1].x, step.mock.calls[0][1].z)).toBeCloseTo(1);
+      useAll();
+      expect(acts.map((act) => act.mock.calls.length)).toEqual([1, 1, 1, 1, 1]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['computer', 'human'])('offers to load the page again after 8 s, against a %s', async (other) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { lose, restore } = other === 'human' ? await beginVersus() : begin('vehicle=tiger2&enemy=tiger2&shell=shell');
+      frames(3);
+      for (let i = 0; i < 2; i++) { // the second loss is timed anew
+        lose();
+        frames((RELOAD_AFTER - 0.5) * 60);
+        expect(seen.reload).toBe(false);
+        frames(60);
+        expect([seen.reload, seen.notice]).toEqual([true, 'error.graphicsLost']);
+        restore();
+        frames(1);
+        expect(seen.reload).toBe(false);
+      }
     } finally {
       vi.useRealTimers();
     }

@@ -263,6 +263,8 @@ export interface HudView {
   difficulty: Difficulty;
   /** The opponent is a human, so it has no difficulty. */
   pvp?: boolean;
+  /** The other device has yet to confirm the end of the match, so it can still be left without a result. */
+  unconfirmed?: boolean;
 }
 
 export interface UiHandlers {

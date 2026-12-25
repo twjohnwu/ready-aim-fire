@@ -38,6 +38,8 @@ const FINEST = 1 / 60; // s, the longest step in which the rules cannot move a s
 const RESULT_DELAY = 2.5; // s, so the final explosion shows
 const RESULT_FRAME = 0.1; // s between redraws behind the result screen
 const NOTICE_TIME = 2; // s each award's notice stays
+/** Seconds without a picture until the player is offered to load the page again. */
+export const RELOAD_AFTER = 8;
 // The music is tense while the HUD counts down to sudden death, or with less than this share of HP on a side.
 const LAST_TURNS = 10;
 const LOW_HP = 0.3;
@@ -169,6 +171,10 @@ export function startGame(
   let last: number | null = null;
   /** The graphics context was lost at the last frame. */
   let blind = false;
+  /** Seconds that context has been gone, on a page that is shown. */
+  let blindFor = 0;
+  /** What the other device was last told: whether this one's player cannot play for now. */
+  let away = false;
   const awake = createAwake();
   /** Awards whose notice has chimed: one cut off by a wind-up is shown again in silence. */
   const chimed = new WeakSet<Earned>();
@@ -183,7 +189,22 @@ export function startGame(
   }
 
   /** The rules for the player's controls to act on; none while they wait for a scene or for the picture. */
-  const live = (): Sim | null => (match && !match.hold.on && (versus || !renderer.contextLost()) ? match.sim : null);
+  const live = (): Sim | null => (match && !match.hold.on && !renderer.contextLost() ? match.sim : null);
+
+  /** Between two humans: the other device has yet to come to the end this one has come to, if any. */
+  const unconfirmed = (): boolean => versus !== null && !versus.confirmed();
+
+  /**
+   * Tells the other device when this one's player goes and is back, once for all reasons together. A pause
+   * is one only until the end of a match is confirmed: between two matches it keeps nobody waiting.
+   */
+  function tellAway(): void {
+    const paused = match !== null && unconfirmed() && ui.paused();
+    const now = document.hidden || paused || renderer.contextLost();
+    if (now === away) return;
+    away = now;
+    versus?.away(now);
+  }
 
   const ui = createUi(root, {
     onStart: start,
@@ -200,10 +221,10 @@ export function startGame(
       if (live()?.changeShell(id) === false) ui.toast(t('toast.noShellChange'));
     },
     onRestart: backToTitle,
-    // No result screen, so nothing is recorded. Ignored once the match is decided,
-    // so a quit cannot discard a result that is about to be shown; it only cuts a scene short.
+    // No result screen, so nothing is recorded. Ignored once the match is decided, between two humans
+    // on both devices, so a quit cannot discard a result that is about to be shown; it only cuts a scene short.
     onQuit: () => {
-      if (!match?.sim.state.winner) {
+      if (!match?.sim.state.winner || unconfirmed()) {
         if (versus) versus.leave();
         else backToTitle();
       }
@@ -228,7 +249,8 @@ export function startGame(
         onScreen('match');
         versus = runSession(ui, stage, link, role, { pickMatch });
         versus.begin();
-        if (document.hidden) versus.away(true); // still in the app that passed the code on
+        away = false; // nothing was told yet; the page may still be behind the app that passed the code on
+        tellAway();
         wake();
       },
     },
@@ -248,6 +270,7 @@ export function startGame(
   /** Puts the match on the HUD; a side with a result still held keeps what was last shown. */
   function updateHud(current: Match): void {
     const view = hudView(current.sim.state);
+    view.unconfirmed = unconfirmed();
     const unseen = [...current.held, ...current.later];
     // The match goes on until its last shot has left, or its last scene has shown the kill.
     if (unseen.some((e) => e.type === 'over')) view.phase = 'flight';
@@ -351,7 +374,10 @@ export function startGame(
       notices: [],
       notice: null,
       bannerLeft: 0,
-      hold: new SceneHold(() => renderer.inScene() || renderer.windingUp() || renderer.collapsing()),
+      // Without a picture no scene gets on, so none is waited for.
+      hold: new SceneHold(() => (
+        !renderer.contextLost() && (renderer.inScene() || renderer.windingUp() || renderer.collapsing())
+      )),
       held: [],
       later: [],
       phase: sim.state.phase,
@@ -439,8 +465,9 @@ export function startGame(
     sound.outcome?.(won ? 'won' : 'lost', current.earned.length);
   }
 
-  /** Screen-space stick to world space, relative to where the camera looks. */
+  /** Screen-space stick to world space, relative to where the camera looks. Nobody drives without a picture. */
   function drive(): DriveInput {
+    if (renderer.contextLost()) return { x: 0, z: 0 };
     const stick = ui.stick();
     const yaw = renderer.cameraYaw();
     const sin = Math.sin(yaw);
@@ -632,27 +659,42 @@ export function startGame(
     }
   }
 
+  /** Follows the graphics context from frame to frame; the way out is offered when it does not come back. */
+  function watchPicture(lost: boolean, real: number): void {
+    if (lost && blindFor < RELOAD_AFTER) {
+      blindFor += real;
+      if (blindFor >= RELOAD_AFTER) ui.offerReload(true);
+    }
+    if (lost === blind) return;
+    blind = lost;
+    if (lost) return;
+    blindFor = 0;
+    ui.offerReload(false);
+    ui.peerNotice(null);
+    if (!versus || !match) return;
+    // The match went on, and the scene has seen nothing of it.
+    renderer.loadMatch(match.sim.state);
+    match.aimKey = null;
+  }
+
   function loop(time: number): void {
     requestAnimationFrame(loop);
     if (document.hidden) return;
+    const real = last === null ? 0 : (time - last) / 1000;
+    last = time;
     const lost = renderer.contextLost();
-    if (lost !== blind) {
-      blind = lost;
-      versus?.away(lost); // to the other device, a lost picture is like a hidden page
-      if (!lost) ui.peerNotice(null);
-    }
+    watchPicture(lost, real);
+    tellAway();
     // Between two humans the match goes on: held up on one side only, the two would come apart.
     if (lost && !versus) {
       stopDriving();
-      last = null; // the wait does not count
       if (match) ui.peerNotice('error.graphicsLost');
       return;
     }
-    const real = last === null ? 0 : (time - last) / 1000;
-    last = time;
     if (ui.paused()) {
       stopDriving();
-      versus?.frame(real, true); // the pause does not count, but the other device still hears of this one
+      // Without this device's ticks the match stands still on both; the other one has been told why.
+      versus?.frame(real, true);
       return;
     }
     if (match) tick(match, Math.min(real, MAX_DT), real);
@@ -663,7 +705,7 @@ export function startGame(
   // Time spent hidden does not count.
   document.addEventListener('visibilitychange', () => {
     last = null;
-    versus?.away(document.hidden || renderer.contextLost());
+    tellAway();
   });
   window.addEventListener('resize', () => renderer.resize());
   window.addEventListener('orientationchange', () => renderer.resize());

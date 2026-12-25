@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Renderer, Side, Ui } from '../src/contract';
+import { RELOAD_AFTER } from '../src/game/game';
 import type { Link, Role } from '../src/net/link';
 import { INPUT_DELAY, Lockstep } from '../src/net/lockstep';
 import { createLoopback, type Loopback, type LoopbackOptions } from '../src/net/loopback';
@@ -84,6 +85,8 @@ class Phone {
   readonly store = new Map<string, string>();
   readonly wake = fakeWakeLock();
   readonly page: Page;
+  readonly canvas = Object.assign(new EventTarget(), { clientWidth: 800, clientHeight: 400 });
+  readonly reload = vi.fn();
   readonly document = Object.assign(new EventTarget(), {
     hidden: false, createElement: () => new Node(), documentElement: new Node(),
   });
@@ -99,7 +102,7 @@ class Phone {
   address: string | null = null;
 
   constructor(query: string, hash = '') {
-    const location = { search: `?q=low&map=battlefield${query}`, hash, pathname: '/raf/', href: 'https://game.example/raf/' };
+    const location = { search: `?q=low&map=battlefield${query}`, hash, pathname: '/raf/', href: 'https://game.example/raf/', reload: this.reload };
     const replaceState = (_state: unknown, _title: string, url: string) => {
       this.address = url;
       location.hash = '';
@@ -135,7 +138,7 @@ class Phone {
       },
     }));
     const { startGame } = await this.on(() => import('../src/game/game'));
-    this.on(() => startGame({ clientWidth: 800, clientHeight: 400 } as HTMLCanvasElement, this.root as unknown as HTMLElement));
+    this.on(() => startGame(this.canvas as unknown as HTMLCanvasElement, this.root as unknown as HTMLElement));
   }
 
   /** What this device is told arrives with its own globals in place. */
@@ -195,6 +198,31 @@ class Phone {
   hide(on: boolean): void {
     this.document.hidden = on;
     this.on(() => this.document.dispatchEvent(new Event('visibilitychange')));
+  }
+
+  /** As the overlay itself shows it when the phone is held upright: the game is paused. */
+  turn(upright: boolean): void {
+    this.one('raf-rotate')!.hidden = !upright;
+  }
+
+  /** The graphics context is lost, or comes back. */
+  blind(on: boolean): void {
+    this.on(() => this.canvas.dispatchEvent(new Event(on ? 'webglcontextlost' : 'webglcontextrestored')));
+  }
+
+  /** What is said about the other device over the match. */
+  get peer(): string {
+    const line = this.one('raf-peer')!;
+    return line.hidden ? '' : line.textContent;
+  }
+
+  get quit(): Node {
+    return this.root.all('raf-tool').find((n) => n.textContent === 'Disconnect')!;
+  }
+
+  /** Answers the open dialog. */
+  answer(name: 'raf-yes' | 'raf-no'): void {
+    this.touch(this.root.all('raf-confirm').find((n) => !n.hidden)!.all(name)[0]);
   }
 
   /** The stored counters of the awards, those of two players or all others. */
@@ -469,20 +497,55 @@ describe('the end of a session', () => {
     expect(records.map((r) => [r.wins, r.losses]).sort()).toEqual([[0, 1], [1, 0]]);
   }, 30_000);
 
-  it('gives the way out back to a guest whose end of the match is taken back', async () => {
+  it('leaves the way out to a guest whose end of the match is not confirmed, but taken back', async () => {
     await connect({ delay: () => 40 });
     const sims = start();
     for (const p of phones) p.script = () => ({ x: 0, z: 0 });
     wait(1);
-    const quit = phones[1].root.all('raf-tool').find((n) => n.textContent === 'Disconnect')!;
+    const { quit } = phones[1];
     expect(quit.hidden).toBe(false);
     Object.assign(sims[1].rules.state, { phase: 'over', winner: 'player' });
-    run(() => quit.hidden, 1);
-    run(() => sims[1].repairs === 1, 5);
+    run(() => {
+      expect(quit.hidden).toBe(false);
+      return sims[1].repairs === 1;
+    }, 5);
     wait(0.1);
     expect(sims[1].state.phase).toBe('move');
     expect(quit.hidden).toBe(false);
   });
+
+  it('by choice at an end that the other one has yet to confirm: no result', async () => {
+    await connect({ delay: () => 100 });
+    const sims = start(1000);
+    run(() => sims.some((s) => s.state.winner !== null));
+    link.pause(true);
+    const at = sims.findIndex((s) => s.state.winner !== null);
+    const phone = phones[at];
+    wait(5);
+    expect([sims[at].settled, phone.screen, phone.quit.hidden]).toEqual([false, '', false]);
+    phone.touch(phone.quit);
+    phone.answer('raf-yes');
+    expect(phone.screen).toContain('Start game');
+    wait(5);
+    expect(phone.counts(true)).toEqual({ 'pvp.started': 1 });
+    expect(phone.store.has('raf-record-pvp')).toBe(false);
+  }, 30_000);
+
+  it('no longer by choice once both have confirmed it, not even from a dialog that was open', async () => {
+    await connect({ delay: () => 100 });
+    const sims = start(1000);
+    run(() => sims.some((s) => s.state.winner !== null));
+    const at = sims.findIndex((s) => s.state.winner !== null);
+    const phone = phones[at];
+    phone.touch(phone.quit);
+    run(() => sims.every((s) => s.settled), 5);
+    phone.answer('raf-yes');
+    wait(0.1);
+    expect(phone.quit.hidden).toBe(true);
+    run(finished, 60);
+    expectOneEnd(sims);
+    expect(phone.store.has('raf-record-pvp')).toBe(true);
+  }, 30_000);
 
   it('in the lobby: both are back at the title', async () => {
     await connect();
@@ -537,6 +600,145 @@ describe('a hidden page', () => {
     expect(host.one('raf-peer')!.hidden).toBe(true);
     run(finished);
     expectOneEnd(sims);
+  }, 30_000);
+});
+
+describe('a pause of a page that is shown', () => {
+  it('makes the other one wait, and the match goes on after it', async () => {
+    await connect();
+    const sims = start(2500);
+    wait(2);
+    const [host, guest] = phones;
+    guest.touch(guest.quit); // the question whether to disconnect pauses its device
+    wait(5);
+    expect(host.peer).toBe('Opponent away');
+    wait(25);
+    expect(phones.map((p) => p.screen)).toEqual(['', '']);
+    expect(host.peer).toBe('Opponent away');
+    guest.answer('raf-no');
+    wait(1);
+    expect(host.peer).toBe('');
+    run(finished);
+    expectOneEnd(sims);
+    expect(sims.map((s) => s.mismatches)).toEqual([0, 0]);
+  }, 30_000);
+
+  /** What happens to the guest after so many seconds, both reasons to be away among it. */
+  it.each<[string, [number, (guest: Phone) => void][]]>([
+    ['a pause alone', [[0, (p) => p.turn(true)]]],
+    ['a page hidden during the pause', [[0, (p) => p.turn(true)], [50, (p) => p.hide(true)], [80, (p) => p.hide(false)]]],
+    ['a pause begun behind a hidden page', [[0, (p) => p.hide(true)], [50, (p) => p.turn(true)], [80, (p) => p.hide(false)]]],
+    ['a pause ended behind a hidden page', [[0, (p) => p.turn(true)], [50, (p) => p.hide(true)], [80, (p) => p.turn(false)]]],
+  ])('ends the match after 120 s: %s', async (_name, steps) => {
+    await connect();
+    start();
+    wait(2);
+    const [host, guest] = phones;
+    let passed = 0;
+    for (const [at, step] of steps) {
+      wait(at - passed);
+      passed = at;
+      step(guest);
+    }
+    wait(AWAY_LIMIT - 3 - passed);
+    expect([host.screen, host.peer]).toEqual(['', 'Opponent away']);
+    wait(5);
+    expect(host.one('raf-notice')!.textContent).toContain('was lost. The match ended without a result.');
+    expect(host.counts(true)).toEqual({ 'pvp.started': 1 });
+  }, 30_000);
+
+  it('is known to the other one when the match begins during it', async () => {
+    await connect();
+    const [host, guest] = phones;
+    guest.pick('Tiger', 'Lance');
+    guest.turn(true);
+    wait(1);
+    host.pick();
+    wait(WAIT_LIMIT + 5);
+    expect([host.screen, host.peer]).toEqual(['', 'Opponent away']);
+    guest.turn(false);
+    wait(1);
+    expect(host.peer).toBe('');
+  }, 30_000);
+
+  it('is not limited in the lobby, and a match can start after it', async () => {
+    await connect();
+    const [host, guest] = phones;
+    host.pick();
+    guest.turn(true);
+    wait(150);
+    expect(host.screen).toContain('Waiting for your opponent to get ready');
+    expect(host.screen).not.toContain('Opponent away');
+    guest.turn(false);
+    guest.pick('Tiger', 'Lance');
+    run(() => phones.every((p) => p.page.__raf), 5);
+    expect(phones.map((p) => p.screen)).toEqual(['', '']);
+  }, 30_000);
+
+  it('is not limited on the result screen, and a rematch can start after it', async () => {
+    await connect();
+    start(1000);
+    run(finished);
+    const [host, guest] = phones;
+    guest.turn(true);
+    wait(150);
+    expect(finished()).toBe(true);
+    for (const p of phones) expect(p.screen).toContain('Rematch');
+    expect(host.screen).not.toContain('Opponent away');
+    guest.turn(false);
+    start();
+    expect(phones.map((p) => p.screen)).toEqual(['', '']);
+  }, 30_000);
+
+  it('is no reason to be away when the link opens, but a lost picture is', async () => {
+    clock = new Clock();
+    link = createLoopback({ schedule: clock.after });
+    phones = [new Phone(''), new Phone('')];
+    for (const [i, phone] of phones.entries()) {
+      await phone.load();
+      phone.click('raf-to-versus');
+      phone.click('raf-primary', i);
+      if (i === 1) {
+        phone.turn(true);
+        phone.blind(true);
+        phone.run(0);
+      }
+      phone.on(() => phone.onLink(phone.end(i === 0 ? link.host : link.guest)));
+    }
+    wait(0.5);
+    phones[0].pick(); // the screens of the vehicles say nothing about the other one
+    wait(1);
+    expect(phones[0].one('raf-notice')!.textContent).toBe('Opponent away');
+    phones[1].blind(false);
+    wait(1);
+    expect(phones[0].screen).not.toContain('Opponent away');
+  });
+});
+
+describe('a lost picture', () => {
+  it('leaves the match going on, and offers to load the page again until it is back', async () => {
+    await connect();
+    const sims = start(2500);
+    wait(2);
+    const [host, guest] = phones;
+    const reload = guest.one('raf-reload')!;
+    guest.blind(true);
+    wait(RELOAD_AFTER - 0.5);
+    expect([guest.peer, reload.hidden]).toEqual(['Graphics paused. Restoring…', true]);
+    wait(1);
+    expect([guest.peer, reload.hidden]).toEqual(['Graphics paused. Restoring…Reload', false]);
+    guest.touch(reload);
+    expect(guest.reload).toHaveBeenCalledOnce();
+    const { turnNumber } = sims[0].state;
+    run(() => sims[0].state.turnNumber > turnNumber + 1, 60); // shots are fired and fly meanwhile
+    expect(host.screen).toBe('');
+    guest.blind(false);
+    wait(0.1);
+    expect(reload.hidden).toBe(true);
+    expect(guest.peer).not.toContain('Graphics');
+    run(finished);
+    expectOneEnd(sims);
+    expect(sims.map((s) => s.mismatches)).toEqual([0, 0]);
   }, 30_000);
 });
 

@@ -35,6 +35,8 @@ export interface OverlayUi extends Ui {
   versus: VersusMenus;
   /** What keeps the match waiting for the other device; null for nothing. */
   peerNotice(key: MessageKey | null): void;
+  /** Adds a button to that notice which loads the page again, or takes it away. */
+  offerReload(on: boolean): void;
   /** Offers a button that hands this screen the other side, or takes it away; for trying the mode in one page. */
   offerSwitch(onSwitch: (() => void) | null): void;
   hitBanner(banner: HitBanner): void;
@@ -157,12 +159,20 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
   const peerLine = el('div', 'raf-peer', '', wrap);
   peerLine.setAttribute('role', 'status');
   const showPeerLine = shownOf(peerLine);
-  const setPeerLine = textOf(peerLine);
+  const setPeerLine = textOf(el('span', '', '', peerLine));
   function peerNotice(key: MessageKey | null): void {
     showPeerLine(key !== null);
     if (key) setPeerLine(t(key));
   }
   peerNotice(null);
+  const reloadButton = button('raf-reload', '', peerLine);
+  function offerReload(on: boolean): void {
+    reloadButton.hidden = !on;
+    reloadButton.textContent = on ? t('pair.reload') : '';
+  }
+  offerReload(false);
+  onLangChange(() => offerReload(!reloadButton.hidden));
+  tap(reloadButton, () => window.location.reload());
 
   lockZoom(document);
 
@@ -206,9 +216,9 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     },
     updateHud(view) {
       hud.update(view);
-      // A decided match can no longer be abandoned: its result still has to be recorded. A repair
-      // between two devices may take the decision back.
-      setInMatch(view.phase !== 'over');
+      // A decided match can no longer be abandoned: its result still has to be recorded. Between two
+      // devices it is decided once both have come to its end.
+      setInMatch(view.phase !== 'over' || view.unconfirmed === true);
     },
     versus: {
       ...menus,
@@ -221,6 +231,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
       },
     },
     peerNotice,
+    offerReload,
     offerSwitch(handler) {
       onSwitch = handler;
       switchButton.hidden = handler === null;
@@ -239,7 +250,9 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
       menus.showResult(winner, earned);
     },
     stick: () => hud.stick(),
-    paused: () => !rotate.hidden || confirming || hinting, // no shot may land behind a dialog
+    // No shot may land behind a dialog. The query itself is asked too: on a page that was turned while
+    // hidden, the prompt appears a moment after the page.
+    paused: () => !rotate.hidden || portrait.matches || confirming || hinting,
     showError(text) {
       if (!errorNode) {
         errorNode = el('p', '', '', el('div', 'raf-error', '', wrap));

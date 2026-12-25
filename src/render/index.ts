@@ -151,6 +151,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
 
   // Three.js stops drawing while the context is lost, and on its return sets itself up again and
   // uploads geometries, textures and programs from what is kept here: only the size is set anew.
+  // Meanwhile the scene stands still and is told nothing: a match that goes on is to be loaded again.
   let lost = false;
   const onContextLost = (event: Event) => {
     event.preventDefault(); // without it the browser does not restore the context
@@ -414,7 +415,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     },
 
     frame(state, dt) {
-      if (!loaded) return;
+      if (!loaded || lost) return;
       const slow = cuts.advance(dt);
       // After a kill that ended the match the camera stays for the last explosions.
       if (rig.staged ? !cuts.playing && state.phase !== 'over' : !firing.onShow && !split.onShow) rig.unstage();
@@ -490,6 +491,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     },
 
     handle(events, state) {
+      if (lost) return;
       struck.player = struck.computer = false;
       haveStrike = false;
       const at = killAt(events);
@@ -542,7 +544,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       falling.cancel();
       cuts.cancel();
       if (firing.windingUp) firing.cancel();
-      gl.clear(); // behind the title no further frame replaces the scene's last one
+      if (!lost) gl.clear(); // behind the title no further frame replaces the scene's last one
     },
 
     resize,
