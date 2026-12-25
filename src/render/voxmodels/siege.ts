@@ -103,19 +103,20 @@ export const mangonel: Model = ({ hull, turret, barrel, wheel }) => {
     hull.box(x - 0.18, x + 0.18, 1.88, 2.0, -0.3, 0.3, IRON);
     hull.rivets([side * 0.9, 1.22, -0.12], [side * 0.9, 1.22, 0.12], 0.24, NAIL);
   }
-  // Braces, and the padded crossbar that stops the arm: between the uprights a shot passes through.
+  // Braces in front, and the crossbar that stops the arm, padded on the side the arm comes from:
+  // between the uprights a shot passes through.
   if (FULL_REACH) {
     hull.free(() => {
       for (const side of [-1, 1]) hull.beam([side * 0.7, 1.0, 1.05], [side * 0.7, 1.75, 0.22], 0.2, timber('y', DARK_OAK));
-      hull.box(-0.86, 0.86, 1.88, 2.14, -0.14, 0.14, cross);
-      hull.box(-0.36, 0.36, 1.86, 2.16, 0.1, 0.26, twist());
+      hull.box(-0.86, 0.86, 1.88, 2.14, 0.1, 0.36, cross);
+      hull.box(-0.36, 0.36, 1.86, 2.16, -0.02, 0.1, twist());
     });
   }
-  // Winch at the back.
-  ropeDrum(hull, -0.5, 0.5, 0.98, -1.35, 0.13);
+  // Winch at the back, low enough for the loaded spoon to sit over it.
+  ropeDrum(hull, -0.5, 0.5, 0.82, -1.2, 0.13);
   for (const side of [-1, 1]) {
-    hull.box(side * 0.6, side * 0.76, 0.95, 1.06, -1.46, -1.24, IRON);
-    hull.box(side * 0.86, side * 0.92, 0.66, 1.06, -1.38, -1.32, DARK_IRON);
+    hull.box(side * 0.6, side * 0.76, 0.79, 0.9, -1.31, -1.09, IRON);
+    hull.box(side * 0.86, side * 0.92, 0.66, 1.06, -1.23, -1.17, DARK_IRON);
   }
 
   // The twisted skein that drives the arm, with its ratchet washers.
@@ -127,16 +128,30 @@ export const mangonel: Model = ({ hull, turret, barrel, wheel }) => {
     turret.rivets([side * 0.56, 1.45, 0], [side * 0.56, 0.95, 0], 0.25, NAIL);
   }
 
-  // Throwing arm and the spoon at its end, loaded with stones.
-  barrel.box(-0.16, 0.16, 1.16, 1.44, -0.1, 1.85, timber('z', OAK));
-  for (const z of [0.5, 0.95, 1.4]) band(barrel, -0.21, 0.21, 1.12, 1.48, z);
-  barrel.rope([0, 1.48, 0.1], [0, 1.48, 0.45]);
-  barrel.box(-0.44, 0.44, 1.16, 1.36, 1.7, 2.3, timber('z', DARK_OAK));
-  for (const side of [-1, 1]) barrel.box(side * 0.36, side * 0.48, 1.36, 1.6, 1.7, 2.3, timber('z', DARK_OAK));
-  barrel.box(-0.44, 0.44, 1.36, 1.6, 1.7, 1.8, timber('x', DARK_OAK));
-  barrel.box(-0.48, 0.48, 1.3, 1.6, 2.24, 2.3, IRON);
-  barrel.rivets([-0.4, 1.45, 2.27], [0.4, 1.45, 2.27], 0.25, NAIL);
-  stones(barrel, -0.3, 0.3, 1.38, 1.68, 1.82, 2.2);
+  // The loaded throwing arm: pulled back and down to the winch, spoon of stones at the rear. It is
+  // drawn with the turret, which turns with the aim but does not tip: a tipping rear arm would dig in.
+  const arm = () => {
+    turret.beam([0, 1.24, 0], [0, 1.12, -1.45], 0.28, timber('z', OAK));
+    for (const z of [-0.5, -0.95]) band(turret, -0.21, 0.21, 1.0, 1.36, z);
+    turret.rope([0, 0.95, -1.2], [0, 1.05, -1.2]);
+    turret.box(-0.44, 0.44, 0.98, 1.12, -2.0, -1.4, timber('z', DARK_OAK));
+    for (const side of [-1, 1]) turret.box(side * 0.36, side * 0.48, 1.12, 1.36, -2.0, -1.4, timber('z', DARK_OAK));
+    turret.box(-0.44, 0.44, 1.12, 1.36, -1.5, -1.4, timber('x', DARK_OAK));
+    turret.box(-0.48, 0.48, 1.06, 1.36, -2.04, -1.98, IRON);
+    turret.rivets([-0.4, 1.21, -2.01], [0.4, 1.21, -2.01], 0.25, NAIL);
+    stones(turret, -0.3, 0.3, 1.14, 1.44, -1.9, -1.52);
+  };
+  // The rules keep the barrel boxes in front of the pivot: a thin sighting rod shows the elevation
+  // there. Kept within the hit boxes (FULL_REACH false), the arm stays forward along the barrel.
+  reach(turret, () => {
+    arm();
+    barrel.box(-0.02, 0.02, 1.28, 1.32, 0.45, 2.2, DARK_IRON);
+    barrel.box(-0.02, 0.02, 1.28, 1.32, 2.2, 2.3, RED);
+  }, () => {
+    barrel.box(-0.16, 0.16, 1.16, 1.44, -0.1, 1.85, timber('z', OAK));
+    barrel.box(-0.44, 0.44, 1.16, 1.36, 1.7, 2.3, timber('z', DARK_OAK));
+    stones(barrel, -0.3, 0.3, 1.38, 1.68, 1.82, 2.2);
+  });
 
   for (const side of [-1, 1]) {
     const w = wheel(side < 0 ? 0 : 1);

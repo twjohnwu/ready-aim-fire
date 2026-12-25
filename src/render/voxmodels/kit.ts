@@ -53,7 +53,8 @@ export class Grid {
   readonly cells = new Map<number, { i: number; j: number; k: number; color: number }>();
   private unbounded = false;
 
-  constructor(readonly anchor: V3, private bounds: PartBox[]) {}
+  /** `voxel` is the edge of one cell; only the ammunition uses a finer one than the vehicles. */
+  constructor(readonly anchor: V3, private bounds: PartBox[], readonly voxel = VOXEL) {}
 
   /** Shapes drawn inside are not trimmed to the hit boxes. */
   free(draw: () => void): void {
@@ -63,13 +64,13 @@ export class Grid {
   }
 
   private centre(i: number, axis: number): number {
-    return this.anchor[axis] + (i + 0.5) * VOXEL;
+    return this.anchor[axis] + (i + 0.5) * this.voxel;
   }
 
   /** First and last cell whose centre is inside [a, b]; a thinner slab gets the one cell at its middle. */
   private range(a: number, b: number, axis: number): [number, number] {
-    const lo = (Math.min(a, b) - this.anchor[axis]) / VOXEL - 0.5;
-    const hi = (Math.max(a, b) - this.anchor[axis]) / VOXEL - 0.5;
+    const lo = (Math.min(a, b) - this.anchor[axis]) / this.voxel - 0.5;
+    const hi = (Math.max(a, b) - this.anchor[axis]) / this.voxel - 0.5;
     const first = Math.ceil(lo - 1e-6);
     const last = Math.floor(hi + 1e-6);
     if (last >= first) return [first, last];
@@ -80,9 +81,9 @@ export class Grid {
   private allowed(i: number, j: number, k: number): boolean {
     for (let c = 0; c < 8; c++) {
       const p: V3 = [
-        this.anchor[0] + (i + (c & 1)) * VOXEL,
-        this.anchor[1] + (j + ((c >> 1) & 1)) * VOXEL,
-        this.anchor[2] + (k + ((c >> 2) & 1)) * VOXEL,
+        this.anchor[0] + (i + (c & 1)) * this.voxel,
+        this.anchor[1] + (j + ((c >> 1) & 1)) * this.voxel,
+        this.anchor[2] + (k + ((c >> 2) & 1)) * this.voxel,
       ];
       if (!this.bounds.some((b) => outside(p, b) <= SLACK)) return false;
     }
@@ -144,7 +145,7 @@ export class Grid {
   /** A straight member of square section `t` from one point to another. */
   beam(from: V3, to: V3, t: number, paint: Paint): void {
     const length = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
-    const n = Math.max(1, Math.ceil(length / (VOXEL * 0.6)));
+    const n = Math.max(1, Math.ceil(length / (this.voxel * 0.6)));
     const h = t / 2;
     for (let s = 0; s <= n; s++) {
       const [x, y, z] = [0, 1, 2].map((a) => from[a] + ((to[a] - from[a]) * s) / n);
@@ -251,7 +252,7 @@ export function mesh(grid: Grid, key: GroupKey, origin: V3, boxes: PartBox[]): V
   const full = (i: number, j: number, k: number) => grid.cells.has(cellKey(i, j, k));
   for (const { i, j, k, color } of grid.cells.values()) {
     const cell = [i, j, k];
-    const middle = cell.map((c, a) => grid.anchor[a] + (c + 0.5) * VOXEL) as V3;
+    const middle = cell.map((c, a) => grid.anchor[a] + (c + 0.5) * grid.voxel) as V3;
     let box = 0;
     for (let b = 1; b < boxes.length; b++) if (outside(middle, boxes[b]) < outside(middle, boxes[box])) box = b;
     const shade = 0.965 + 0.07 * hash(i + 31, j + 57, k + 11);
@@ -271,7 +272,7 @@ export function mesh(grid: Grid, key: GroupKey, origin: V3, boxes: PartBox[]): V
         const lit = OCCLUSION[s1 && s2 ? 3 : Number(s1) + Number(s2) + Number(diagonal)] * shade;
         light.push(lit);
         for (let a = 0; a < 3; a++) {
-          positions.push(grid.anchor[a] + (cell[a] + Math.max(0, n[a]) + cu * u[a] + cv * v[a]) * VOXEL - origin[a] + nudge);
+          positions.push(grid.anchor[a] + (cell[a] + Math.max(0, n[a]) + cu * u[a] + cv * v[a]) * grid.voxel - origin[a] + nudge);
         }
         normals.push(...n);
         for (const shift of [16, 8, 0]) colors.push(Math.min(1, (((color >> shift) & 255) / 255) * lit));
