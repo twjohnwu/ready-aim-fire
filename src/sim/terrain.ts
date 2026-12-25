@@ -1,5 +1,6 @@
 import { Block, MAP_D, MAP_W } from '../contract';
 import type { MapId, Terrain } from '../contract';
+import { VEHICLES } from './data';
 import { randInt } from './rng';
 import type { Rng } from './rng';
 
@@ -75,28 +76,105 @@ class Builder {
   }
 }
 
+// New York: both city maps keep open ground at the two ends, where the vehicles start.
+const CITY_X0 = 16;
+const CITY_X1 = 47;
+/** First row of each 3-wide avenue; avenues run along x, narrow cross streets along z. */
+const AVENUES = [9, 28];
+const BLOCK_WIDTH = 4;
+const BLOCK_XS = [18, 24, 30, 36, 42];
+const BLOCK_ROWS: readonly [number, number][] = [[0, 7], [13, 26], [32, 39]];
+
 function city(rng: Rng): Builder {
   const b = new Builder(Block.Road);
-  b.land(0, 15, 0, MAP_D - 1, OPEN_GROUND, Block.Grass);
-  b.land(48, MAP_W - 1, 0, MAP_D - 1, OPEN_GROUND, Block.Grass);
-  // Three blocks along the map with 5-wide streets between them.
-  for (const [z0, z1] of [[4, 10], [16, 23], [29, 35]]) {
-    for (let x = 20; x < 44; x += 6) {
-      const kind = rng() < 0.5 ? Block.Brick : Block.Concrete;
-      b.fill(x, x + 5, z0, z1, randInt(rng, 7, 12), kind);
+  b.land(0, CITY_X0 - 1, 0, MAP_D - 1, OPEN_GROUND, Block.Grass);
+  b.land(CITY_X1 + 1, MAP_W - 1, 0, MAP_D - 1, OPEN_GROUND, Block.Grass);
+  const park = randInt(rng, 0, BLOCK_XS.length * BLOCK_ROWS.length - 1);
+  const lots: { x0: number; z0: number; z1: number }[] = [];
+  BLOCK_XS.forEach((x0, column) => {
+    const x1 = x0 + BLOCK_WIDTH - 1;
+    // A sidewalk on both sides of each avenue: 5 open cells, enough for the widest vehicle.
+    for (const z of AVENUES) {
+      for (const side of [z - 1, z + 3]) b.land(x0, x1, side, side, OPEN_GROUND, Block.Concrete);
     }
+    BLOCK_ROWS.forEach(([z0, z1], row) => {
+      if (column * BLOCK_ROWS.length + row === park) {
+        b.land(x0, x1, z0, z1, OPEN_GROUND, Block.Grass);
+        for (let z = z0 + 1; z < z1; z += 3) {
+          const x = x0 + randInt(rng, 1, 2);
+          b.fill(x, x, z, z, randInt(rng, 6, 7), Block.Leaf);
+        }
+        return;
+      }
+      b.land(x0, x1, z0, z1, OPEN_GROUND, Block.Concrete);
+      // A row of narrow buildings along the block, with a lane through here and there.
+      for (let z = z0; z <= z1;) {
+        let end = z + randInt(rng, 2, 4) - 1;
+        if (end >= z1 - 1) end = z1;
+        b.fill(x0, x1, z, end, OPEN_GROUND + randInt(rng, 4, 6), Block.Brick);
+        lots.push({ x0, z0: z, z1: end });
+        z = end + (rng() < 0.35 ? 3 : 1);
+      }
+    });
+  });
+  for (let i = randInt(rng, 3, 5); i > 0; i--) {
+    const [lot] = lots.splice(randInt(rng, 0, lots.length - 1), 1);
+    b.fill(lot.x0, lot.x0 + BLOCK_WIDTH - 1, lot.z0, lot.z1, OPEN_GROUND + randInt(rng, 7, 9), Block.Concrete);
   }
   return b;
 }
 
+const TOWER_WIDTH = 8;
+const TOWER_XS = [17, 28, 39];
+const TOWER_ROWS: readonly [number, number][] = [[1, 10], [14, 25], [29, 38]];
+
 function downtown(rng: Rng): Builder {
   const b = new Builder(Block.Road);
-  b.land(0, 15, 0, MAP_D - 1, OPEN_GROUND, Block.Grass);
-  b.land(48, MAP_W - 1, 0, MAP_D - 1, OPEN_GROUND, Block.Grass);
-  b.fill(28, 35, 16, 23, 20, Block.Concrete);
-  b.fill(30, 33, 18, 21, 24, Block.Metal);
-  for (const [x, z] of [[20, 5], [30, 4], [40, 5], [19, 17], [41, 17], [20, 30], [30, 31], [40, 30]]) {
-    b.fill(x, x + 3, z, z + 4, randInt(rng, 6, 7), Block.Brick);
+  b.land(0, CITY_X0 - 1, 0, MAP_D - 1, OPEN_GROUND, Block.Grass);
+  b.land(CITY_X1 + 1, MAP_W - 1, 0, MAP_D - 1, OPEN_GROUND, Block.Grass);
+  // The diagonal avenue runs corner to corner through the grid, one way or the other.
+  const mirrored = rng() < 0.5;
+  const slope = 34 / (CITY_X1 + 1 - CITY_X0);
+  const fromAvenue = (x: number, z: number) => {
+    const across = mirrored ? MAP_D - z - 0.5 : z + 0.5;
+    return Math.abs(across - 3 - slope * (x + 0.5 - CITY_X0)) / Math.hypot(1, slope);
+  };
+  // The plaza takes one of the blocks the avenue does not cross.
+  const free: number[] = [];
+  TOWER_XS.forEach((_, column) => TOWER_ROWS.forEach((__, row) => {
+    if (row !== (mirrored ? TOWER_ROWS.length - 1 - column : column)) free.push(column * TOWER_ROWS.length + row);
+  }));
+  const plaza = free[randInt(rng, 0, free.length - 1)];
+  const glass = randInt(rng, 0, 1);
+
+  TOWER_XS.forEach((x0, column) => {
+    TOWER_ROWS.forEach(([z0, z1], row) => {
+      const inside = (x: number, z: number) =>
+        x >= x0 && x < x0 + TOWER_WIDTH && z >= z0 && z <= z1 && fromAvenue(x, z) > 3;
+      const open = column * TOWER_ROWS.length + row === plaza;
+      const metal = (column + row) % 2 === glass;
+      const core = OPEN_GROUND + randInt(rng, 10, 14);
+      // Concrete towers step back near the top: the outer ring of the footprint is lower.
+      const ring = metal ? core : core - randInt(rng, 2, 3);
+      for (let z = z0; z <= z1; z++) {
+        for (let x = x0; x < x0 + TOWER_WIDTH; x++) {
+          if (!inside(x, z)) continue;
+          if (open) {
+            b.land(x, x, z, z, OPEN_GROUND, Block.Stone);
+            continue;
+          }
+          const edge = !inside(x - 1, z) || !inside(x + 1, z) || !inside(x, z - 1) || !inside(x, z + 1);
+          b.fill(x, x, z, z, edge ? ring : core, metal ? Block.Metal : Block.Concrete);
+        }
+      }
+    });
+  });
+  // Sidewalks along the diagonal, so it reads apart from the streets it cuts.
+  for (let z = 0; z < MAP_D; z++) {
+    for (let x = CITY_X0; x <= CITY_X1; x++) {
+      const distance = fromAvenue(x, z);
+      if (distance > 2 && distance <= 3) b.land(x, x, z, z, OPEN_GROUND, Block.Concrete);
+    }
   }
   return b;
 }
@@ -206,7 +284,131 @@ function nearSpawn(x: number, z: number, radius: number): boolean {
   return [PLAYER_SPAWN_X, COMPUTER_SPAWN_X].some((sx) => Math.hypot(x - sx, z - SPAWN_Z) <= radius);
 }
 
-export function generateMap(map: MapId, rng: Rng): World3 {
+export interface CoverObject {
+  shape: 'barrier' | 'crates' | 'container';
+  cells: number[];
+}
+
+/** A generated map and the small cover objects scattered on it. */
+export interface GeneratedMap extends World3 {
+  cover: CoverObject[];
+}
+
+const COVER_MIN = 6;
+const COVER_MAX = 12;
+const COVER_SPAWN_DISTANCE = SPAWN_CLEAR_RADIUS + 3;
+const CONTAINER_MAPS: readonly MapId[] = ['warehouse', 'railway', 'highway'];
+const WIDEST_RADIUS = Math.max(...Object.values(VEHICLES).map((v) => v.radius));
+
+/**
+ * Whether the widest vehicle can drive from one start to the other, cell centre to cell
+ * centre, under the same height rules as canStand() in vehicle.ts.
+ */
+function startsConnected({ terrain }: World3): boolean {
+  const r = WIDEST_RADIUS;
+  const reach = Math.ceil(r);
+  // Cells under the hull, as offsets from its own, with the rise each may have.
+  const hull: [number, number, number][] = [];
+  for (let dz = -reach; dz <= reach; dz++) {
+    for (let dx = -reach; dx <= reach; dx++) {
+      const distance = Math.hypot(Math.max(Math.abs(dx) - 0.5, 0), Math.max(Math.abs(dz) - 0.5, 0));
+      if (distance < r) hull.push([dx, dz, 1 + Math.floor(distance)]);
+    }
+  }
+  const fits = (x: number, z: number) => {
+    if (x + 0.5 < r || x + 0.5 > MAP_W - r || z + 0.5 < r || z + 0.5 > MAP_D - r) return false;
+    const level = terrain.height[z * MAP_W + x];
+    return hull.every(([dx, dz, rise]) => {
+      if (!inMap(x + dx, z + dz)) return true;
+      const cell = (z + dz) * MAP_W + x + dx;
+      return terrain.kind[cell] !== Block.Water && terrain.height[cell] <= level + rise;
+    });
+  };
+
+  const goal = SPAWN_Z * MAP_W + COMPUTER_SPAWN_X;
+  const start = SPAWN_Z * MAP_W + PLAYER_SPAWN_X;
+  const seen = new Set([start]);
+  const queue = [start];
+  for (let head = 0; head < queue.length; head++) {
+    const cell = queue[head];
+    if (cell === goal) return true;
+    const x = cell % MAP_W;
+    const z = Math.floor(cell / MAP_W);
+    for (const [nx, nz] of [[x + 1, z], [x - 1, z], [x, z + 1], [x, z - 1]]) {
+      const next = nz * MAP_W + nx;
+      if (!inMap(nx, nz) || seen.has(next)) continue;
+      if (terrain.height[next] > terrain.height[cell] + 1 || !fits(nx, nz)) continue;
+      seen.add(next);
+      queue.push(next);
+    }
+  }
+  return false;
+}
+
+/**
+ * Stands one object on free, level ground away from the starts, one clear cell from any
+ * other structure. Null when this random spot does not allow it.
+ */
+function tryCover(world: World3, rng: Rng, containers: boolean): CoverObject | null {
+  const { terrain, ground } = world;
+  const roll = randInt(rng, 0, containers ? 2 : 1);
+  const shape = (['barrier', 'crates', 'container'] as const)[roll];
+  let w: number;
+  let d: number;
+  let rise: number;
+  let kind: Block;
+  if (shape === 'crates') {
+    [w, d, rise, kind] = [randInt(rng, 1, 2), randInt(rng, 1, 2), randInt(rng, 1, 2), Block.Wood];
+  } else {
+    const [long, wide] = shape === 'barrier' ? [randInt(rng, 2, 3), 1] : [4, 2];
+    [w, d] = rng() < 0.5 ? [long, wide] : [wide, long];
+    [rise, kind] = shape === 'barrier' ? [1, Block.Concrete] : [2, Block.Metal];
+  }
+  const x0 = randInt(rng, 12, MAP_W - 12 - w);
+  const z0 = randInt(rng, 2, MAP_D - 2 - d);
+  const level = ground[z0 * MAP_W + x0];
+
+  for (let z = z0 - 1; z <= z0 + d; z++) {
+    for (let x = x0 - 1; x <= x0 + w; x++) {
+      const cell = z * MAP_W + x;
+      if (terrain.height[cell] > ground[cell]) return null;
+      if (x < x0 || x >= x0 + w || z < z0 || z >= z0 + d) continue;
+      // Not on water, a bridge deck, a crater or a change of level.
+      if (terrain.kind[cell] === Block.Water || terrain.kind[cell] === Block.Wood) return null;
+      if (ground[cell] !== level || terrain.height[cell] !== level || terrain.crater[cell]) return null;
+      if (nearSpawn(x + 0.5, z + 0.5, COVER_SPAWN_DISTANCE)) return null;
+    }
+  }
+
+  const cells: number[] = [];
+  for (let z = z0; z < z0 + d; z++) {
+    for (let x = x0; x < x0 + w; x++) cells.push(z * MAP_W + x);
+  }
+  const under = cells.map((cell) => terrain.kind[cell]);
+  for (const cell of cells) {
+    terrain.height[cell] = level + rise;
+    terrain.kind[cell] = kind;
+  }
+  if (startsConnected(world)) return { shape, cells };
+  cells.forEach((cell, i) => {
+    terrain.height[cell] = level;
+    terrain.kind[cell] = under[i];
+  });
+  return null;
+}
+
+function scatterCover(world: World3, map: MapId, rng: Rng): CoverObject[] {
+  const containers = CONTAINER_MAPS.includes(map);
+  const wanted = randInt(rng, COVER_MIN, COVER_MAX);
+  const cover: CoverObject[] = [];
+  for (let tries = 0; cover.length < wanted && tries < 2000; tries++) {
+    const object = tryCover(world, rng, containers);
+    if (object) cover.push(object);
+  }
+  return cover;
+}
+
+export function generateMap(map: MapId, rng: Rng): GeneratedMap {
   const { world } = GENERATORS[map](rng);
   const { terrain, ground } = world;
   for (let i = 0; i < terrain.height.length; i++) {
@@ -216,7 +418,7 @@ export function generateMap(map: MapId, rng: Rng): World3 {
     terrain.height[i] = ground[i] = OPEN_GROUND;
     terrain.crater[i] = 0;
   }
-  return world;
+  return Object.assign(world, { cover: scatterCover(world, map, rng) });
 }
 
 /**

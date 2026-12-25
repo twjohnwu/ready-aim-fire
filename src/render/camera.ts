@@ -115,8 +115,8 @@ export class CameraRig {
   /** Distance beyond which the barrel view fades; pushed out of sight in the top view. */
   fog(fog: THREE.Fog): void {
     const t = this.ease();
-    fog.near = THREE.MathUtils.lerp(this.topDistance + 100, 30, t);
-    fog.far = THREE.MathUtils.lerp(this.topDistance + 400, 130, t);
+    fog.near = THREE.MathUtils.lerp(this.topDistance + 100, 28, t);
+    fog.far = THREE.MathUtils.lerp(this.topDistance + 400, 110, t);
   }
 
   private ease(): number {

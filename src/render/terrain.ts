@@ -1,19 +1,26 @@
-// Terrain: one instanced column per cell, plus instanced trunks, leaf cubes (swaying in the wind)
-// and water.
+// Terrain: one instanced column per cell, plus instanced trunks, tiered tree crowns (swaying in
+// the wind), water and the boxes that dress the buildings. All carry textures (textures.ts).
 // Each mesh keeps its shown instances packed at the front, so nothing hidden is submitted.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Block, MAP_D, MAP_W, type Terrain, type VehicleState } from '../contract';
 import { VEHICLES } from '../sim/data';
 import { OPEN_GROUND } from '../sim/terrain';
+import { Buildings, Style, type AddBox } from './buildings';
 import { terrainTop } from './projectiles';
 import type { Res } from './res';
+import { paintTiles, Tile, tiledMaterial } from './textures';
 
 const CELLS = MAP_W * MAP_D;
 /** Columns this close to the barrel camera, or to its line of sight, are in the way (blocks). */
 const NEAR_CAMERA = 3;
 const SIGHT_HALF_WIDTH = 2;
-/** Height of the leaf block at the top of a tree; the trunk fills the rest of the column. */
-const LEAF_HEIGHT = 1.6;
+/** Height of the crown at the top of a tree; the trunk fills the rest of the column. */
+const LEAF_HEIGHT = 2.4;
+/** The tiers of a crown: bottom and top as shares of its height, and width in blocks. */
+const TIERS = [[0, 0.42, 1.5], [0.38, 0.74, 1.1], [0.7, 1, 0.7]];
+/** Room for building decorations; boxes past it are not drawn. */
+const MAX_DECOR = 4096;
 /** Opacity of the outline left where a column is drawn cut down. */
 const GHOST_OPACITY = 0.18;
 
@@ -41,14 +48,33 @@ const DEBRIS_OF: number[][] = Object.values(COLORS).map((color, kind) => {
   return [color, new THREE.Color(color).multiplyScalar(0.7).getHex()];
 });
 
-/** Leaf blocks are moved this often. */
+/** Face tiles of a column by kind: top, side in the topmost block, side below. */
+const TILES: Record<Block, [Tile, Tile, Tile]> = {
+  [Block.Grass]: [Tile.GrassTop, Tile.GrassSide, Tile.Dirt],
+  [Block.Dirt]: [Tile.Dirt, Tile.Dirt, Tile.Dirt],
+  [Block.Sand]: [Tile.Sand, Tile.Sand, Tile.Sand],
+  [Block.Stone]: [Tile.Stone, Tile.Stone, Tile.Stone],
+  [Block.Road]: [Tile.Road, Tile.RoadSide, Tile.Stone],
+  [Block.Rail]: [Tile.RailTop, Tile.Gravel, Tile.Gravel],
+  [Block.Wood]: [Tile.Planks, Tile.Planks, Tile.Planks],
+  [Block.Leaf]: [Tile.Leaf, Tile.Leaf, Tile.Leaf],
+  [Block.Brick]: [Tile.Brick, Tile.Brick, Tile.Brick],
+  [Block.Concrete]: [Tile.Concrete, Tile.Concrete, Tile.Concrete],
+  [Block.Metal]: [Tile.Metal, Tile.Metal, Tile.Metal],
+  [Block.Water]: [Tile.Sand, Tile.Sand, Tile.Sand],
+  [Block.Scorched]: [Tile.Scorched, Tile.Scorched, Tile.Scorched],
+};
+
+/** Window tile of each building style, and the share of its windows that are lit. */
+const FACADES: [Tile, number][] = [[Tile.Brick, 0], [Tile.Brownstone, 0.22], [Tile.Deco, 0.3], [Tile.Glass, 0.18]];
+
+/** Crowns are moved this often. */
 const SWAY_STEP = 1 / 30;
 /** The way the wind blows, as a unit vector in x and z. */
 const WIND_X = 0.8;
 const WIND_Z = 0.6;
-/** Largest shift and tilt of a leaf block; together its top moves about 0.1 blocks. */
-const SWAY_SHIFT = 0.055;
-const SWAY_TILT = 0.03;
+/** Largest movement of the top of a crown; lower tiers move in proportion to their height. */
+const SWAY_REACH = 0.11;
 
 /** Fixed per-cell noise in [0, 1), so a rebuilt cell keeps its shade. */
 function noise(i: number): number {
@@ -62,6 +88,8 @@ interface Layer {
   slot: Int16Array;
   /** Cell of each slot below mesh.count. */
   cell: Int16Array;
+  /** Face tiles of each slot: top, topmost side, lower side, share of lit windows. */
+  tile: THREE.InstancedBufferAttribute;
 }
 
 export class TerrainView {
@@ -72,6 +100,12 @@ export class TerrainView {
   private water: Layer;
   /** The removed upper part of each cut column: it still blocks shots and driving. */
   private ghosts: THREE.InstancedMesh;
+  readonly buildings = new Buildings();
+  /** Setbacks, cornices, fire escapes and rooftop props, rebuilt when the terrain changes. */
+  private decor: THREE.InstancedMesh;
+  private decorTile: THREE.InstancedBufferAttribute;
+  /** 1 on a road cell that carries a lane dash: 1 along x, 2 along z. */
+  private lane = new Uint8Array(CELLS);
   private m = new THREE.Matrix4();
   private color = new THREE.Color();
   /** 1 where the column is drawn cut down to `cutLevel`; `want` is this frame's answer. */
@@ -85,24 +119,35 @@ export class TerrainView {
   private leafBase = new Float32Array(CELLS);
   private windTime = 0;
   private windWait = 0;
-  private axis = new THREE.Vector3(WIND_Z, 0, -WIND_X);
-  private scale = new THREE.Vector3();
 
   constructor(res: Res) {
-    const make = (mat: THREE.Material): Layer => {
-      const mesh = res.own(new THREE.InstancedMesh(res.box, mat, CELLS));
+    /** A mesh of textured boxes; the shape is copied because it gains a per-instance attribute. */
+    const instanced = (shape: THREE.BufferGeometry, mat: THREE.Material, max: number) => {
+      const tile = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4);
+      shape.setAttribute('aTile', tile);
+      const mesh = res.own(new THREE.InstancedMesh(res.own(shape), mat, max));
       mesh.frustumCulled = false; // instances change after the bounds are cached
+      mesh.setColorAt(0, this.color); // allocates the colours now rather than in play
       mesh.count = 0;
       this.group.add(mesh);
-      return { mesh, slot: new Int16Array(CELLS).fill(-1), cell: new Int16Array(CELLS) };
+      return { mesh, tile };
     };
-    const lit = res.own(new THREE.MeshLambertMaterial({ color: 0xffffff }));
+    const make = (mat: THREE.Material, shape: THREE.BufferGeometry = res.box.clone()): Layer => (
+      { ...instanced(shape, mat, CELLS), slot: new Int16Array(CELLS).fill(-1), cell: new Int16Array(CELLS) }
+    );
+    const tiles = res.own(paintTiles());
+    const lit = tiledMaterial(res, tiles);
+    // A crown is its tiers as one shape, standing on y = 0 and one unit high.
+    const tiers = TIERS.map(([y0, y1, w]) => new THREE.BoxGeometry(w, y1 - y0, w).translate(0, (y0 + y1) / 2, 0));
+    const crown = mergeGeometries(tiers);
+    for (const tier of tiers) tier.dispose();
     this.ground = make(lit);
     this.trunks = make(lit);
-    this.leaves = make(lit);
-    this.water = make(res.own(new THREE.MeshLambertMaterial({
-      color: 0x4a9be0, transparent: true, opacity: 0.6, depthWrite: false,
-    })));
+    this.leaves = make(lit, crown);
+    this.water = make(tiledMaterial(res, tiles, { transparent: true, opacity: 0.6, depthWrite: false }));
+    const decor = instanced(res.box.clone(), lit, MAX_DECOR);
+    this.decor = decor.mesh;
+    this.decorTile = decor.tile;
     this.ghosts = res.own(new THREE.InstancedMesh(res.box, res.own(new THREE.MeshLambertMaterial({
       color: 0xffffff, transparent: true, opacity: GHOST_OPACITY, depthWrite: false,
     })), CELLS));
@@ -115,6 +160,8 @@ export class TerrainView {
   }
 
   load(t: Terrain): void {
+    this.buildings.load(t);
+    this.markLanes(t);
     this.cut.fill(0);
     this.ghosts.count = 0;
     for (const layer of this.layers()) {
@@ -123,17 +170,19 @@ export class TerrainView {
     }
     for (let i = 0; i < CELLS; i++) this.setCell(t, i);
     this.flush();
+    this.dress(t);
   }
 
   update(t: Terrain, cells: number[]): void {
     for (const i of cells) if (i >= 0 && i < CELLS) this.setCell(t, i);
     this.flush();
+    this.dress(t);
     if (cells.some((i) => this.cut[i] === 1)) this.drawGhosts(t);
   }
 
   /**
-   * Sways the leaf blocks about the top of their trunks, with a gust that now and then travels
-   * across the map. Drawing only; works on whatever leaves are shown, at most 30 times a second.
+   * Leans the crowns from the top of their trunks, with a gust that now and then travels
+   * across the map. Drawing only; works on whatever crowns are shown, at most 30 times a second.
    */
   sway(dt: number): void {
     this.windTime += dt;
@@ -148,16 +197,15 @@ export class TerrainView {
       const x = (i % MAP_W) + 0.5;
       const z = Math.floor(i / MAP_W) + 0.5;
       const gust = Math.max(0, Math.sin((x * WIND_X + z * WIND_Z) * 0.11 - t * 1.1)) ** 8;
-      // Within -0.5 .. 1, so the reach of the block is bounded.
+      // Within -0.5 .. 1, so the reach of the crown is bounded.
       const lean = Math.sin(t * 1.7 + x * 0.9 + z * 1.4 + noise(i) * 6) * 0.5 + gust * 0.5;
-      const h = this.leafH[i];
-      this.m.makeRotationAxis(this.axis, -lean * SWAY_TILT).scale(this.scale.set(1, h, 1));
-      // Column 1 is the block's own up axis times its height: half of it leads to the centre.
-      const e = this.m.elements;
-      this.m.setPosition(
-        x + lean * SWAY_SHIFT * WIND_X + e[4] / 2,
-        this.leafBase[i] + e[5] / 2,
-        z + lean * SWAY_SHIFT * WIND_Z + e[6] / 2,
+      const reach = lean * SWAY_REACH;
+      // A shear: the foot of the crown stays put and the top moves the most.
+      this.m.set(
+        1, reach * WIND_X, 0, x,
+        0, this.leafH[i], 0, this.leafBase[i],
+        0, reach * WIND_Z, 1, z,
+        0, 0, 0, 1,
       );
       mesh.setMatrixAt(k, this.m);
     }
@@ -251,7 +299,54 @@ export class TerrainView {
     }
     if (!changed) return;
     this.flush();
+    this.dress(t);
     this.drawGhosts(t);
+  }
+
+  /** Repacks the decorations of every building column that stands whole and is not cut. */
+  private dress(t: Terrain): void {
+    this.decor.count = 0;
+    for (let i = 0; i < CELLS; i++) {
+      if (this.cut[i] === 0 && this.buildings.intact(t, i)) this.buildings.decorate(t, i, this.addBox);
+    }
+    this.decor.instanceMatrix.needsUpdate = true;
+    this.decor.instanceColor!.needsUpdate = true;
+    this.decorTile.needsUpdate = true;
+  }
+
+  private addBox: AddBox = (x, y, z, w, h, d, color, top, side, below, lit) => {
+    const k = this.decor.count;
+    if (k === MAX_DECOR) return;
+    this.decor.count = k + 1;
+    this.m.makeScale(w, h, d).setPosition(x, y, z);
+    this.decor.setMatrixAt(k, this.m);
+    this.decor.setColorAt(k, this.color.setHex(color));
+    this.decorTile.setXYZW(k, top, side, below, lit);
+  };
+
+  /** Lane dashes go down the middle of a street 3 to 9 cells wide, along its long way. */
+  private markLanes(t: Terrain): void {
+    const road = (x: number, z: number) => x >= 0 && z >= 0 && x < MAP_W && z < MAP_D
+      && t.kind[z * MAP_W + x] === Block.Road;
+    for (let i = 0; i < CELLS; i++) {
+      const x = i % MAP_W;
+      const z = Math.floor(i / MAP_W);
+      this.lane[i] = 0;
+      if (!road(x, z)) continue;
+      let w = 0;
+      let e = 0;
+      let n = 0;
+      let s = 0;
+      while (road(x - w - 1, z)) w++;
+      while (road(x + e + 1, z)) e++;
+      while (road(x, z - n - 1)) n++;
+      while (road(x, z + s + 1)) s++;
+      const acrossZ = n + s + 1;
+      const acrossX = w + e + 1;
+      if (acrossZ < acrossX) {
+        if (acrossZ >= 3 && acrossZ <= 9 && n === (acrossZ - 1) >> 1) this.lane[i] = 1;
+      } else if (acrossX >= 3 && acrossX <= 9 && acrossX < acrossZ && w === (acrossX - 1) >> 1) this.lane[i] = 2;
+    }
   }
 
   /** One see-through box per cut column, from the drawn top up to the real one. */
@@ -294,8 +389,8 @@ export class TerrainView {
   }
 
   /** Writes the cell's instance, taking the next free slot if it has none. */
-  private put(layer: Layer, i: number): void {
-    const { mesh, slot, cell } = layer;
+  private put(layer: Layer, i: number, top: number, side: number, below: number, lit = 0): void {
+    const { mesh, slot, cell, tile } = layer;
     let k = slot[i];
     if (k < 0) {
       k = mesh.count++;
@@ -304,15 +399,7 @@ export class TerrainView {
     }
     mesh.setMatrixAt(k, this.m);
     mesh.setColorAt(k, this.color);
-  }
-
-  private place(
-    layer: Layer, i: number,
-    w: number, h: number, x: number, y: number, z: number, color: number, shade: number,
-  ): void {
-    this.m.makeScale(w, h, w).setPosition(x, y, z);
-    this.color.setHex(color).multiplyScalar(shade);
-    this.put(layer, i);
+    tile.setXYZW(k, top, side, below, lit);
   }
 
   /** Removes the cell's instance; the last one moves into the gap. */
@@ -327,6 +414,8 @@ export class TerrainView {
     mesh.setMatrixAt(k, this.m);
     mesh.getColorAt(last, this.color);
     mesh.setColorAt(k, this.color);
+    const { tile } = layer;
+    tile.setXYZW(k, tile.getX(last), tile.getY(last), tile.getZ(last), tile.getW(last));
     cell[k] = cell[last];
     slot[cell[k]] = k;
   }
@@ -335,53 +424,73 @@ export class TerrainView {
     const x = (i % MAP_W) + 0.5;
     const z = Math.floor(i / MAP_W) + 0.5;
     const cut = this.cut[i] === 1;
-    const h = cut ? Math.min(t.height[i], this.cutLevel) : t.height[i];
+    let h = cut ? Math.min(t.height[i], this.cutLevel) : t.height[i];
     const kind = t.kind[i] as Block;
     this.kinds[i] = kind;
     const crater = t.crater[i] === 1;
     const n = noise(i);
-    // Higher columns are lighter so height reads in the straight-down view.
-    const shade = (0.9 + n * 0.16) * (1 + Math.max(-3, Math.min(h - 3, 8)) * 0.07);
+    const style = this.buildings.style[i];
+    const building = style !== Style.None && !crater && kind !== Block.Scorched;
+    // Higher columns are lighter so height reads in the straight-down view; facades less so.
+    const shade = (building ? this.buildings.tone[i] : 0.9 + n * 0.16)
+      * (1 + Math.max(-3, Math.min(h - 3, 8)) * (building ? 0.025 : 0.07));
+    // The top two levels of an Art Deco tower are decorations, set back from the edge.
+    if (!cut && style === Style.Deco && this.buildings.intact(t, i)) h -= 2;
 
     this.hide(this.trunks, i);
     this.hide(this.leaves, i);
     this.hide(this.water, i);
 
     let top = h;
-    let color = COLORS[kind] ?? COLORS[Block.Stone];
-    if (crater) color = n > 0.5 ? COLORS[Block.Scorched] : 0x4a3a2c;
+    let face = TILES[kind] ?? TILES[Block.Stone];
+    let lit = 0;
+    if (building) {
+      const [window, share] = FACADES[style];
+      face = [Tile.Roof, window, window];
+      lit = share;
+    } else if (kind === Block.Road && this.lane[i]) {
+      face = [this.lane[i] === 1 ? Tile.RoadDashX : Tile.RoadDashZ, face[1], face[2]];
+    }
+    if (crater) face = TILES[Block.Scorched];
 
     if (kind === Block.Leaf && cut) {
-      color = COLORS[Block.Grass];
+      face = TILES[Block.Grass];
     } else if (kind === Block.Leaf && !crater) {
       top = Math.min(3, Math.max(h - 1, 0));
-      color = COLORS[Block.Grass];
-      // A shot is stopped by the whole column, so trunk and leaves fill the cell's width.
+      face = TILES[Block.Grass];
+      // A shot is stopped by the whole column, so the trunk fills the cell's width.
       const leafH = Math.min(LEAF_HEIGHT, h - top);
       const trunkH = h - top - leafH;
       if (trunkH > 0) {
-        this.place(this.trunks, i, 1, trunkH, x, top + trunkH / 2, z, COLORS[Block.Wood], 0.8);
+        this.m.makeScale(1, trunkH, 1).setPosition(x, top + trunkH / 2, z);
+        this.color.setScalar(0.85);
+        this.put(this.trunks, i, Tile.Planks, Tile.Bark, Tile.Bark);
       }
       this.leafH[i] = leafH;
       this.leafBase[i] = h - leafH;
-      this.place(this.leaves, i, 1, leafH, x, h - leafH / 2, z, COLORS[Block.Leaf], 0.85 + n * 0.3);
+      this.m.makeScale(1, leafH, 1).setPosition(x, h - leafH, z);
+      this.color.setScalar(0.85 + n * 0.3);
+      this.put(this.leaves, i, Tile.Leaf, Tile.Leaf, Tile.Leaf);
     } else if (kind === Block.Water && !crater) {
       top = Math.max(h - 0.6, 0.1);
-      color = COLORS[Block.Sand];
+      face = TILES[Block.Sand];
       this.m.makeScale(1, 0.1, 1).setPosition(x, Math.max(h - 0.15, 0.25), z);
       this.color.setScalar(0.9 + n * 0.2);
-      this.put(this.water, i);
+      this.put(this.water, i, Tile.Water, Tile.Water, Tile.Water);
     }
 
     if (top <= 0) this.hide(this.ground, i);
     else {
       const bed = kind === Block.Water && !crater ? 0.6 : shade;
-      this.place(this.ground, i, 1, top, x, top / 2, z, color, bed);
+      this.m.makeScale(1, top, 1).setPosition(x, top / 2, z);
+      this.color.setScalar(bed);
+      this.put(this.ground, i, face[0], face[1], face[2], lit);
     }
   }
 
   private flush(): void {
-    for (const { mesh } of this.layers()) {
+    for (const { mesh, tile } of this.layers()) {
+      tile.needsUpdate = true;
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }

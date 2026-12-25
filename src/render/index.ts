@@ -11,6 +11,7 @@ import { GroundMarks } from './ground';
 import { Markers } from './markers';
 import { Projectiles } from './projectiles';
 import { Res } from './res';
+import { Sky } from './sky';
 import { TerrainView } from './terrain';
 import { VehicleView } from './vehicle';
 
@@ -42,14 +43,13 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
   const gl = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   const res = new Res();
   const scene = new THREE.Scene();
-  const sky = new THREE.Color(MOODS.city[0]);
-  const fog = new THREE.Fog(sky.getHex(), 500, 900);
-  scene.background = sky;
+  const fog = new THREE.Fog(MOODS.city[0], 500, 900);
   scene.fog = fog;
   const hemi = new THREE.HemisphereLight(0xffffff, 0x666666, 1.6);
   const sun = new THREE.DirectionalLight(0xffffff, 2);
   sun.position.set(-0.5, 1, 0.35);
 
+  const sky = new Sky(res);
   const terrain = new TerrainView(res);
   const ground = new GroundMarks(res, terrain);
   const fx = new Effects(res, ground);
@@ -63,7 +63,7 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
     computer: new VehicleView(res, 'computer', ringGeo),
   };
   scene.add(
-    hemi, sun, terrain.group, vehicles.player.root, vehicles.computer.root, shots.root, fx.root, aim.root,
+    hemi, sun, sky.mesh, terrain.group, vehicles.player.root, vehicles.computer.root, shots.root, fx.root, aim.root,
     marks.root, ground.mesh,
   );
 
@@ -205,7 +205,7 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
   return {
     loadMatch(state) {
       const [skyColor, sunColor, strength, bounce] = MOODS[state.map];
-      sky.setHex(skyColor);
+      sky.set(skyColor);
       fog.color.setHex(skyColor);
       sun.color.setHex(sunColor);
       sun.intensity = strength;
@@ -248,6 +248,7 @@ export const createRenderer: CreateRenderer = (canvas: HTMLCanvasElement): Rende
       const barrel = rig.sight(state, eye, look);
       terrain.clearView(state.terrain, barrel ? eye : null, look, state.player, state.computer);
       terrain.sway(dt);
+      sky.update(dt);
       ground.update(dt);
       // Shots are drawn larger from high above.
       shots.update(

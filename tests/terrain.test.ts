@@ -8,6 +8,8 @@ import {
 import type { World3 } from '../src/sim/terrain';
 import { createVehicle, drive } from '../src/sim/vehicle';
 
+const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8];
+
 /** Cells the widest vehicle can reach from (x, z), driving cell centre to cell centre. */
 function reachable(world: World3, x: number, z: number): Set<number> {
   const v = createVehicle('player', 'quarryback', world.terrain);
@@ -41,7 +43,7 @@ function reachable(world: World3, x: number, z: number): Set<number> {
 describe('maps', () => {
   for (const map of MAP_IDS) {
     it(`${map}: both spawns are flat, clear and connected`, () => {
-      for (const seed of [1, 2, 3]) {
+      for (const seed of SEEDS) {
         const world = generateMap(map, mulberry32(seed));
         for (const sx of [PLAYER_SPAWN_X, COMPUTER_SPAWN_X]) {
           for (let z = SPAWN_Z - 3; z < SPAWN_Z + 3; z++) {
@@ -62,6 +64,82 @@ describe('maps', () => {
     });
   }
 
+  for (const map of MAP_IDS) {
+    it(`${map}: 6 to 12 cover objects, away from the starts`, () => {
+      for (const seed of SEEDS) {
+        const { terrain, ground, cover } = generateMap(map, mulberry32(seed));
+        expect(cover.length).toBeGreaterThanOrEqual(6);
+        expect(cover.length).toBeLessThanOrEqual(12);
+        for (const { shape, cells } of cover) {
+          const [kind, sizes, rises] = {
+            barrier: [Block.Concrete, [2, 3], [1]],
+            crates: [Block.Wood, [1, 2, 4], [1, 2]],
+            container: [Block.Metal, [8], [2]],
+          }[shape] as [Block, number[], number[]];
+          expect(sizes).toContain(cells.length);
+          for (const cell of cells) {
+            expect(terrain.kind[cell]).toBe(kind);
+            expect(rises).toContain(terrain.height[cell] - ground[cell]);
+            const x = (cell % MAP_W) + 0.5;
+            const z = Math.floor(cell / MAP_W) + 0.5;
+            for (const sx of [PLAYER_SPAWN_X, COMPUTER_SPAWN_X]) {
+              expect(Math.hypot(x - sx, z - SPAWN_Z)).toBeGreaterThan(8);
+            }
+          }
+        }
+        if (!['warehouse', 'railway', 'highway'].includes(map)) {
+          expect(cover.map((c) => c.shape)).not.toContain('container');
+        }
+        // 24 is the tallest column any map has had; shots and cameras are tuned around it.
+        expect(Math.max(...terrain.height)).toBeLessThanOrEqual(24);
+      }
+    });
+  }
+
+  it('puts shipping containers on the warehouse, railway and highway maps', () => {
+    for (const map of ['warehouse', 'railway', 'highway'] as const) {
+      const shapes = SEEDS.flatMap((seed) => generateMap(map, mulberry32(seed)).cover.map((c) => c.shape));
+      expect(shapes).toContain('container');
+    }
+  });
+
+  it('city: two 3-wide Road avenues with room for the widest vehicle, low blocks and mid-rises', () => {
+    for (const seed of SEEDS) {
+      const { terrain, cover } = generateMap('city', mulberry32(seed));
+      const covered = new Set(cover.flatMap((c) => c.cells));
+      for (const z0 of [9, 28]) {
+        for (let z = z0; z < z0 + 3; z++) {
+          for (let x = 16; x < 48; x++) {
+            const cell = z * MAP_W + x;
+            if (covered.has(cell)) continue;
+            expect([terrain.kind[cell], terrain.height[cell]]).toEqual([Block.Road, 3]);
+          }
+        }
+      }
+      const tops = (kind: Block) => [...terrain.height.keys()]
+        .filter((i) => terrain.kind[i] === kind && terrain.height[i] > 4 && !covered.has(i))
+        .map((i) => terrain.height[i] - 3);
+      expect(Math.min(...tops(Block.Brick))).toBeGreaterThanOrEqual(4);
+      expect(Math.max(...tops(Block.Brick))).toBeLessThanOrEqual(6);
+      expect(Math.min(...tops(Block.Concrete))).toBeGreaterThanOrEqual(7);
+      expect(Math.max(...tops(Block.Concrete))).toBeLessThanOrEqual(9);
+      expect(tops(Block.Leaf).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('downtown: stepped Concrete and glass towers 10 or more high, and a plaza', () => {
+    for (const seed of SEEDS) {
+      const { terrain } = generateMap('downtown', mulberry32(seed));
+      const tallest = (kind: Block) =>
+        Math.max(...terrain.height.filter((_, i) => terrain.kind[i] === kind)) - 3;
+      for (const kind of [Block.Metal, Block.Concrete]) {
+        expect(tallest(kind)).toBeGreaterThanOrEqual(10);
+        expect(tallest(kind)).toBeLessThanOrEqual(14);
+      }
+      expect(terrain.kind.filter((k) => k === Block.Stone).length).toBeGreaterThanOrEqual(64);
+    }
+  });
+
   it('starts the vehicles 44 blocks apart', () => {
     const { player, computer } = createSim({ playerVehicle: 'abrams', playerShell: 'shell', seed: 1 }).state;
     expect(computer.x - player.x).toBe(44);
@@ -76,8 +154,12 @@ describe('maps', () => {
   });
 
   it('grows about 40 trees, a river with bridges, and a sea', () => {
-    const count = (map: 'forest' | 'river' | 'beach', kind: Block) =>
-      generateMap(map, mulberry32(3)).terrain.kind.filter((k) => k === kind).length;
+    // Crates are Wood too, so cover is left out of the count.
+    const count = (map: 'forest' | 'river' | 'beach', kind: Block) => {
+      const { terrain, cover } = generateMap(map, mulberry32(3));
+      const covered = new Set(cover.flatMap((c) => c.cells));
+      return terrain.kind.filter((k, i) => k === kind && !covered.has(i)).length;
+    };
     expect(count('forest', Block.Leaf)).toBe(40);
     expect(count('river', Block.Wood)).toBe(2 * 5 * 6);
     expect(count('river', Block.Water)).toBeGreaterThan(100);
@@ -86,8 +168,21 @@ describe('maps', () => {
 });
 
 describe('craters', () => {
+  /** Flat ground with one 8 by 8 tower, 20 high, at x 28..35 and z 16..23. */
+  function towerWorld(): World3 {
+    const size = MAP_W * MAP_D;
+    const world = {
+      terrain: {
+        height: new Uint8Array(size).fill(3), kind: new Uint8Array(size).fill(Block.Road), crater: new Uint8Array(size),
+      },
+      ground: new Uint8Array(size).fill(3),
+    };
+    for (let z = 16; z < 24; z++) world.terrain.height.fill(20, z * MAP_W + 28, z * MAP_W + 36);
+    return world;
+  }
+
   it('small: radius 2, one block down, structures left standing', () => {
-    const world = generateMap('downtown', mulberry32(1));
+    const world = towerWorld();
     const cells = digCrater(world, 27, 20, false);
     expect(cells.length).toBeGreaterThan(0);
     for (const cell of cells) expect(world.terrain.height[cell]).toBe(2);
@@ -95,7 +190,7 @@ describe('craters', () => {
   });
 
   it('large: radius 5, two blocks down with a one-block rim, structures removed', () => {
-    const world = generateMap('downtown', mulberry32(1));
+    const world = towerWorld();
     digCrater(world, 28, 20, true);
     expect(world.terrain.height[20 * MAP_W + 28]).toBe(1);
     expect(world.terrain.height[20 * MAP_W + 32]).toBe(2);
