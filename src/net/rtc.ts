@@ -1,6 +1,8 @@
 // A link straight from one device to the other (WebRTC). The two are joined by hand: each side's
 // description travels as a short code (signal.ts), not over a server.
-import { reachOf, type Report } from './diagnose';
+import {
+  addSample, errorText, reachOf, sampleOf, statsOf, Timeline, word, type Measured, type Report, type Sample, type StatsFault,
+} from './diagnose';
 import type { Link, Role } from './link';
 import { decodeSignal, encodeSignal, readDescription, writeDescription, type Signal, type SignalFault } from './signal';
 
@@ -17,6 +19,11 @@ export const GATHER_LIMIT = 3000; // ms
 export const BROKEN_LIMIT = 8000; // ms
 /** How long the last messages may take to leave after close(). */
 const CLOSE_LIMIT = 3000; // ms
+/** How long the browser may take to tell what went over the wire. */
+export const STATS_LIMIT = 1000; // ms
+/** While the two look for each other, the browser is asked this often, and at most so many times. */
+const SAMPLE_EVERY = 1000; // ms
+const SAMPLES = 300;
 
 /** mismatch: a reply to another invitation. connect: no way to the other device. unsupported: not in this browser. */
 export type DialFault = SignalFault | 'mismatch' | 'connect' | 'unsupported';
@@ -54,6 +61,20 @@ export class Dial {
   private here: Signal | null = null;
   private there: Signal | null = null;
   private open = false;
+  private readonly timeline = new Timeline();
+  private readonly samples: Sample[] = [];
+  private readonly followed = new Set<EventTarget>();
+  private sampler: ReturnType<typeof setTimeout> | undefined;
+  /** Neither linked nor given up. */
+  private trying = true;
+  private hidden = false;
+  private accepts = 0;
+  /** Takes the listener off the page. */
+  private unwatchPage = () => {};
+  /** When the own description was set, the own code was made and the reply was used. */
+  private begunAt: number | null = null;
+  private madeAt: number | null = null;
+  private usedAt: number | null = null;
 
   constructor(private readonly role: Role, private readonly hooks: DialHooks) {
     if (!canDial()) throw new DialError('unsupported');
@@ -61,8 +82,10 @@ export class Dial {
     // Agreed on beforehand, so that both sides have it before anything can arrive.
     const channel = this.pc.createDataChannel('match', { negotiated: true, id: 0, ordered: true });
     this.end = new RtcLink(this.pc, channel);
+    this.record(channel); // first, so that a failure is written down before it is told
     channel.addEventListener('open', () => {
       this.open = true;
+      this.stopRecording();
       hooks.onLink(this.end);
     });
     channel.addEventListener('close', () => {
@@ -95,7 +118,10 @@ export class Dial {
     if (signal.id !== this.id) throw new DialError('mismatch');
     this.there = signal;
     try {
+      this.accepts++;
       await this.pc.setRemoteDescription(writeDescription(signal));
+      this.usedAt = Date.now();
+      this.followTransports();
     } catch {
       throw new DialError('connect');
     }
@@ -104,18 +130,126 @@ export class Dial {
   /** How the try stands, for the players to read out. Ask before close(), which ends the states too. */
   report(): Report {
     const { iceConnectionState: ice, connectionState: connection } = this.pc;
-    return { here: reachOf(this.here?.candidates ?? []), there: this.there && reachOf(this.there.candidates), ice, connection };
+    const until = this.role === 'host' ? this.usedAt : Date.now();
+    return {
+      here: reachOf(this.here?.candidates ?? []),
+      there: this.there && reachOf(this.there.candidates),
+      ice,
+      connection,
+      role: this.role,
+      waited: this.madeAt === null || until === null ? null : until - this.madeAt,
+      accepts: this.accepts,
+      hidden: this.hidden,
+      changes: [...this.timeline.changes],
+      missed: this.timeline.missed,
+      samples: [...this.samples],
+      stats: [],
+    };
+  }
+
+  /** What went over the wire so far, as far as the browser says. Never fails. Ask, and wait for it, before close(). */
+  async stats(): Promise<Measured> {
+    const at = this.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const slow = new Promise<StatsFault>((resolve) => (timer = setTimeout(() => resolve('slow'), STATS_LIMIT)));
+    const ask = async () => (this.hasStats() ? statsOf(await this.entries()) : 'missing');
+    const stats = await Promise.race([ask().catch((): StatsFault => 'failed'), slow]);
+    clearTimeout(timer);
+    return { at, stats };
   }
 
   /** Gives up. Not once there is a link: that has its own close(). */
   close(): void {
+    this.stopRecording();
     this.pc.close();
+  }
+
+  // ---------- what is written down for report() ----------
+
+  /** Since the own description was set. */
+  private now(): number {
+    return this.begunAt === null ? 0 : Date.now() - this.begunAt;
+  }
+
+  private note(part: string, state: string): void {
+    if (this.trying) this.timeline.add(this.now(), part, state);
+  }
+
+  private record(channel: RTCDataChannel): void {
+    const { pc } = this;
+    pc.addEventListener('icegatheringstatechange', () => this.note('gathering', word(pc.iceGatheringState)));
+    pc.addEventListener('iceconnectionstatechange', () => {
+      this.note('ice', word(pc.iceConnectionState));
+      this.followTransports();
+    });
+    pc.addEventListener('connectionstatechange', () => {
+      this.note('connection', word(pc.connectionState));
+      this.followTransports();
+    });
+    for (const type of ['open', 'closing', 'close']) channel.addEventListener(type, () => this.note('channel', word(channel.readyState)));
+    channel.addEventListener('error', (event) => this.note('channel error', errorText(event.error)));
+    if (typeof document === 'undefined') return;
+    const page = document;
+    const look = () => {
+      this.hidden ||= page.hidden;
+      this.note('page', page.hidden ? 'hidden' : 'visible');
+    };
+    if (page.hidden) look();
+    page.addEventListener('visibilitychange', look);
+    this.unwatchPage = () => page.removeEventListener('visibilitychange', look);
+  }
+
+  /** These come into being on the way, at a time that depends on the browser. */
+  private followTransports(): void {
+    const { sctp } = this.pc;
+    this.follow('sctp', sctp);
+    this.follow('dtls', sctp?.transport);
+  }
+
+  private follow(part: string, target: (EventTarget & { state: string }) | null | undefined): void {
+    if (!target || this.followed.has(target)) return;
+    this.followed.add(target);
+    const look = () => this.note(part, word(target.state));
+    look();
+    target.addEventListener('statechange', look);
+    target.addEventListener('error', (event) => this.note(`${part} error`, errorText((event as RTCErrorEvent).error)));
+  }
+
+  private hasStats(): boolean {
+    return typeof this.pc.getStats === 'function';
+  }
+
+  private async entries(): Promise<unknown[]> {
+    const all: unknown[] = [];
+    (await this.pc.getStats()).forEach((entry) => all.push(entry));
+    return all;
+  }
+
+  /** One at a time: a browser that does not answer is not asked again. */
+  private sample(left: number): void {
+    if (!this.trying || left === 0 || !this.hasStats()) return;
+    this.sampler = setTimeout(async () => {
+      const at = this.now();
+      const entries = await this.entries().catch(() => null);
+      if (entries && this.trying) addSample(this.samples, sampleOf(entries, at));
+      this.sample(left - 1);
+    }, SAMPLE_EVERY);
+  }
+
+  private stopRecording(): void {
+    this.trying = false;
+    clearTimeout(this.sampler);
+    this.unwatchPage();
   }
 
   private async describe(create: () => Promise<RTCSessionDescriptionInit>): Promise<string> {
     let signal: Signal | null = null;
     try {
-      await this.pc.setLocalDescription(await create());
+      const description = await create();
+      this.begunAt = Date.now();
+      await this.pc.setLocalDescription(description);
+      this.followTransports();
+      this.sample(SAMPLES);
       await gathered(this.pc);
       signal = readDescription(this.pc.localDescription?.sdp ?? '', this.role, this.id);
     } catch {
@@ -123,6 +257,7 @@ export class Dial {
     }
     if (!signal) throw new DialError('connect');
     this.here = signal;
+    this.madeAt = Date.now();
     return encodeSignal(signal);
   }
 }

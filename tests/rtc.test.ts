@@ -3,7 +3,7 @@ import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
 import wasmData from 'zxing-wasm/reader/zxing_reader.wasm?url&inline';
 import type { Link } from '../src/net/link';
 import { createLoopback } from '../src/net/loopback';
-import { BROKEN_LIMIT, Dial, GATHER_LIMIT, readCode, STUN_SERVER } from '../src/net/rtc';
+import { BROKEN_LIMIT, Dial, GATHER_LIMIT, readCode, STATS_LIMIT, STUN_SERVER } from '../src/net/rtc';
 import {
   codeIn, decodeSignal, encodeSignal, invitationLink, readDescription, takeInvitation, writeDescription, type Signal,
 } from '../src/net/signal';
@@ -330,6 +330,82 @@ describe('the connection between two devices', () => {
     await pass(10);
     net.peers[0].channel.end();
     expect(onFail).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes down every change with its time, and how long the reply took', async () => {
+    const page = Object.assign(new EventTarget(), { hidden: false });
+    vi.stubGlobal('document', page);
+    const dial = (role: 'host' | 'guest') => new Dial(role, { onLink: () => {}, onFail: () => {} });
+    const [host, guest] = [dial('host'), dial('guest')];
+    expect(host.report()).toMatchObject({ role: 'host', waited: null, accepts: 0, hidden: false, changes: [], stats: [] });
+    const offer = host.invite();
+    await pass(10);
+    const reply = guest.reply(readCode(await offer, 'host'));
+    await pass(1000);
+    net.reachable = false;
+    net.peers[1].secure('connecting');
+    await pass(25_000);
+    net.peers[1].secure('failed', { errorDetail: 'dtls-failure', receivedAlert: 40 });
+    await host.accept(await reply);
+    await pass(10);
+    const at = (d: Dial) => d.report().changes.map((c) => `${(c.at / 1000).toFixed(1)} ${c.part} ${c.state}`);
+    expect(at(guest)).toEqual([
+      '0.0 sctp connecting', '0.0 dtls new', '0.0 gathering complete', '1.0 dtls connecting', '26.0 dtls failed',
+      '26.0 dtls error dtls-failure receivedAlert 40', '26.0 ice failed', '26.0 connection failed',
+    ]);
+    expect(at(host).slice(-2)).toEqual(['26.0 ice failed', '26.0 connection failed']);
+    expect(host.report()).toMatchObject({ waited: 26_005, accepts: 1, hidden: false });
+    page.hidden = true;
+    page.dispatchEvent(new Event('visibilitychange'));
+    await pass(1000);
+    expect(host.report()).toMatchObject({ waited: 26_005, hidden: true });
+    expect(at(host).at(-1)).toBe('26.0 page hidden');
+    expect(guest.report().waited).toBe(27_005);
+    await expect(host.accept(await reply)).rejects.toThrow('connect');
+    expect(host.report().accepts).toBe(2);
+    guest.close();
+    page.hidden = false;
+    page.dispatchEvent(new Event('visibilitychange'));
+    expect(at(guest).at(-1)).toBe('26.0 page hidden');
+    host.close();
+  });
+
+  it('asks the browser every second while it tries, up to a limit, and no longer once it is over', async () => {
+    let asked = 0;
+    net.stats = async () => [{ type: 'candidate-pair', requestsSent: ++asked }];
+    const dial = new Dial('host', { onLink: () => {}, onFail: () => {} });
+    void dial.invite();
+    await pass(3500);
+    expect(asked).toBe(3);
+    expect(dial.report().samples.map((s) => [s.at, s.checks[0]])).toEqual([[1000, 1], [2000, 2], [3000, 3]]);
+    await pass(400_000);
+    expect(asked).toBe(300);
+    dial.close();
+
+    asked = 0;
+    const given = new Dial('host', { onLink: () => {}, onFail: () => {} });
+    void given.invite();
+    await pass(1500);
+    given.close();
+    await join();
+    await pass(10_000);
+    expect(asked).toBe(1);
+  });
+
+  it('tells what the browser knows of the wire, or why it does not, within a time', async () => {
+    const dial = new Dial('host', { onLink: () => {}, onFail: () => {} });
+    void dial.invite();
+    await pass(10);
+    net.stats = async () => [{ type: 'candidate-pair', state: 'failed' }];
+    expect(await dial.stats()).toMatchObject({ at: 10, stats: { total: 1, pairs: [{ state: 'failed' }] } });
+    net.stats = async () => Promise.reject(new Error());
+    expect((await dial.stats()).stats).toBe('failed');
+    net.stats = () => new Promise(() => {});
+    const slow = dial.stats();
+    await pass(STATS_LIMIT);
+    expect((await slow).stats).toBe('slow');
+    Object.assign(net.peers[0], { getStats: undefined });
+    expect((await dial.stats()).stats).toBe('missing');
   });
 
   it('is lost after 8 s of interruption, not before', async () => {

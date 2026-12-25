@@ -118,6 +118,9 @@ export const zhTW = {
   'pair.detail.vpn': 'VPN 網段位址：{count} 個',
   'pair.detail.noCode': '沒有收到條碼',
   'pair.detail.state': 'ICE：{ice}；連線：{connection}；相機權限：{camera}',
+  'pair.detail.trace': '連線紀錄',
+  'pair.detail.copy': '複製詳細資訊',
+  'pair.detail.copied': '已複製詳細資訊。',
   'pair.detail.yes': '有',
   'pair.detail.no': '沒有',
 

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLang, t, TABLES, type MessageKey } from '../src/i18n';
 import type { Link, Role } from '../src/net/link';
+import { STATS_LIMIT } from '../src/net/rtc';
 import { encodeSignal, decodeSignal, type Signal } from '../src/net/signal';
 import { createPairing, JOIN_LIMIT, OFFER_LIFE, type Pairing } from '../src/ui/pairing';
 import { ASK_LIMIT } from '../src/ui/scanner';
@@ -575,8 +576,9 @@ describe('what a failed connection says', () => {
     const before = guest.text;
     await pass(20_000);
     net.peers.at(-1)!.change('failed');
-    guest.draw();
-    expect(guest.text).toBe(before);
+    await pass(0);
+    expect(guest.text.startsWith(before)).toBe(true); // the details come below
+    expect(guest.text).toContain('stats at 20.0 s:');
     return [host, guest];
   }
 
@@ -608,10 +610,47 @@ describe('what a failed connection says', () => {
     await pass(1000);
     expect(guest.has('pair.fail.replyStale')).toBe(true);
     expect(guest.text).toContain('ICE: failed; connection: failed');
+    for (const at of ['20.0', '300.0']) expect(guest.text).toContain(`stats at ${at} s:`);
     for (const step of STEPS) expect(guest.has(step), step).toBe(true);
     await guest.click('pair.again');
     expect(guest.has('pair.enter')).toBe(true);
     expect(guest.root.all((n) => n.className === 'raf-details')).toEqual([]);
+  });
+
+  it('asks the browser before it closes the connection, and says the rest when that does not work', async () => {
+    const asked: string[] = [];
+    net.reachable = false;
+    for (const stats of [
+      async () => (asked.push(net.peers.at(-2)!.connectionState), []),
+      () => new Promise<object[]>(() => {}),
+      async () => Promise.reject(new Error()),
+    ]) {
+      net.stats = stats;
+      const host = await open('host');
+      const guest = await open('guest', (await host.code('pair.shareLink')).split('#join=')[1]);
+      await guest.join();
+      await host.paste(await guest.code('pair.shareReply'), 'pair.useReply');
+      expect(host.has('pair.fail.connect')).toBe(true);
+      expect(host.text).toContain('This phone: local addresses 2 real');
+      await pass(STATS_LIMIT);
+      expect(host.text).toContain('stats at 0.');
+      expect(net.peers.at(-2)!.connectionState).toBe('closed');
+    }
+    expect(asked[0]).toBe('failed');
+  });
+
+  it('can be copied as it is shown, or by hand', async () => {
+    navigate({ userAgent: 'Mozilla/5.0 (Linux; Android 16; Pixel 9) Chrome/143.0.0.0 Mobile Safari/537.36' });
+    const [, guest] = await waiting();
+    const shown = () => guest.root.all((n) => n.className === 'raf-details')[0].textContent;
+    expect(shown()).toContain('Chrome/143.0 Safari/537.36 Android 16');
+    expect(shown()).toMatch(/build .+, rules [0-9a-f]{8}\n/);
+    expect(await guest.code('pair.detail.copy')).toBe(shown());
+    expect(guest.has('pair.detail.copied')).toBe(true);
+    navigate({ clipboard: undefined });
+    await guest.click('pair.detail.copy');
+    expect(guest.has('pair.copyByHand')).toBe(true);
+    expect(guest.has('pair.showReply')).toBe(true);
   });
 
   it('nothing of the other phone when its code never came, and no advice for other faults', async () => {

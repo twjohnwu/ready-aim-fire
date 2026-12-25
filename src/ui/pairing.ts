@@ -1,10 +1,10 @@
 // Where two devices find each other: the host shows an invitation, the guest answers with a reply,
 // and the host takes the reply back in. Both are codes to scan, share or paste.
 import { t, type MessageKey } from '../i18n';
-import type { Reach, Report } from '../net/diagnose';
+import { browserOf, traceLines, type Reach, type Report } from '../net/diagnose';
 import type { Link, Role } from '../net/link';
 import { canDial, Dial, DialError, readCode, type DialFault } from '../net/rtc';
-import { codeIn, invitationLink, takeInvitation, type Signal } from '../net/signal';
+import { codeIn, invitationLink, rulesKey, takeInvitation, type Signal } from '../net/signal';
 import { button, el } from './dom';
 import { qrPicture } from './qr';
 import { holdCamera, preload, startScanner, type Scanner } from './scanner';
@@ -57,6 +57,10 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
   let allowed = false;
   /** How the try to connect stood when it failed. The guest's reply stays on the screen all the same. */
   let report: Report | null = null;
+  /** What became of copying the details. */
+  let detailsNote: MessageKey | null = null;
+  /** The text beside the code, which scrolls by itself. */
+  let side: HTMLElement | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let madeAt = 0;
   /** Goes up with every new start; what belongs to an earlier one no longer counts. */
@@ -64,7 +68,10 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
   let drawn = false;
 
   function draw(): void {
-    if (drawn) redraw();
+    if (!drawn) return;
+    const top = side?.scrollTop ?? 0;
+    redraw();
+    if (side) side.scrollTop = top;
   }
 
   function tell(key: MessageKey | null): void {
@@ -86,7 +93,7 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     clearTimeout(timer);
     closeCamera();
     step = next;
-    message = report = null;
+    message = report = detailsNote = null;
     text = draft = '';
     byHand = false;
   }
@@ -95,10 +102,24 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
   const unreached = (key: MessageKey | null) => key === 'pair.fail.connect' || key === 'pair.fail.replyStale';
 
   function fail(key: MessageKey): void {
-    const last = unreached(key) ? report ?? dial?.report() ?? null : null;
+    const ended = unreached(key) ? dial : null;
+    const last = ended && lastReport(ended);
+    if (ended) dial = null; // closed below: a closed connection has nothing to tell
     reset('failed');
     report = last;
     tell(key);
+    if (ended && last) void measure(ended, last).then(() => ended.close());
+  }
+
+  /** The states are those of the failure, if there was one before; the rest is as of now. */
+  function lastReport(from: Dial): Report {
+    const now = from.report();
+    return report ? { ...now, ice: report.ice, connection: report.connection, stats: report.stats } : now;
+  }
+
+  async function measure(from: Dial, into: Report): Promise<void> {
+    into.stats.push(await from.stats());
+    if (report === into) draw();
   }
 
   const FAULTS: Record<DialFault, MessageKey> = {
@@ -132,7 +153,11 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
         onFail() {
           if (mine !== turn) return;
           if (host) return fail('pair.fail.connect');
-          report = next.report(); // told when the reply expires: the host may have yet to scan it
+          // No more than the details below the reply: the host may have yet to scan it.
+          const first = !report;
+          report = { ...next.report(), stats: report?.stats ?? [] };
+          if (first) void measure(next, report);
+          draw();
         },
       });
       dial = next;
@@ -215,15 +240,29 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     }
   }
 
+  /** Whether it is on the clipboard now. */
+  async function toClipboard(what: string): Promise<boolean> {
+    try {
+      await navigator.clipboard.writeText(what);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function copyDetails(what: string): Promise<void> {
+    const mine = turn;
+    const done = await toClipboard(what);
+    if (mine !== turn) return;
+    detailsNote = done ? 'pair.detail.copied' : 'pair.copyByHand';
+    draw();
+  }
+
   async function copy(): Promise<void> {
     const mine = turn;
-    byHand = false;
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      byHand = true;
-    }
+    const done = await toClipboard(text);
     if (mine !== turn) return;
+    byHand = !done;
     message = byHand ? 'pair.copyByHand' : 'pair.copied';
     draw();
   }
@@ -285,19 +324,27 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     real, hidden, public: yesNo(seen), v4: yesNo(v4), v6: yesNo(v6),
   });
 
-  /** For the player to read out to whoever looks for the cause. */
-  function details({ here, there, ice, connection }: Report, root: Element): void {
-    const block = el('div', 'raf-details', '', root);
-    el('p', '', t('pair.detail.title'), block);
-    for (const [key, reach] of [['pair.detail.here', here], ['pair.detail.there', there]] as const) {
-      el('p', '', t(key, { addresses: reach ? reachText(reach) : t('pair.detail.noCode') }), block);
-      if (reach) el('p', '', t('pair.detail.vpn', { count: reach.vpn }), block);
+  /** For the player to read out, photograph or send to whoever looks for the cause. */
+  function details(of: Report, root: Element): void {
+    const lines = [t('pair.detail.title')];
+    for (const [key, reach] of [['pair.detail.here', of.here], ['pair.detail.there', of.there]] as const) {
+      lines.push(t(key, { addresses: reach ? reachText(reach) : t('pair.detail.noCode') }));
+      if (reach) lines.push(t('pair.detail.vpn', { count: reach.vpn }));
     }
-    el('p', '', t('pair.detail.state', { ice, connection, camera: yesNo(allowed) }), block);
+    lines.push(t('pair.detail.state', { ice: of.ice, connection: of.connection, camera: yesNo(allowed) }), t('pair.detail.trace'));
+    const trace = traceLines(of, [browserOf(navigator.userAgent ?? ''), buildLine()]).join('\n');
+
+    const block = el('div', 'raf-details', '', root);
+    block.addEventListener('contextmenu', (e) => e.stopPropagation()); // it has "Copy" in it, as for the text box
+    for (const line of lines) el('p', '', line, block);
+    el('pre', 'raf-trace', trace, block);
+    act('pair.detail.copy', root, () => void copyDetails([...lines, trace].join('\n')), 'raf-copy-details');
+    if (detailsNote) el('p', '', t(detailsNote), root).setAttribute('role', 'status');
   }
 
-  function renderCode(root: Element): void {
-    qrPicture(text, root);
+  function renderCode(screen: Element): void {
+    qrPicture(text, screen);
+    const root = (side = el('div', 'raf-pair-side', '', screen));
     el('p', '', t(host ? 'pair.showInvitation' : 'pair.showReply', { minutes: OFFER_LIFE }), root);
     if (host) privacyLine(root);
     messageLine(root);
@@ -309,6 +356,7 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
       act('pair.scanReply', row, scan, 'raf-scan');
       pasteRow(root, 'pair.pasteReply', 'pair.useReply');
     } else act('pair.newReply', row, () => void connect(), 'raf-new-reply');
+    if (report) details(report, root);
   }
 
   function again(): void {
@@ -320,6 +368,7 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
 
   function render(root: HTMLElement): void {
     drawn = true;
+    side = null;
     if (scanner) {
       scanner.show(root);
       messageLine(root);
@@ -365,5 +414,11 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     },
   };
 };
+
+/** Tells two pictures of the details apart, or that they belong together. */
+function buildLine(): string {
+  const build = typeof __BUILD_VERSION__ === 'undefined' ? 'dev' : `${__BUILD_VERSION__}, ${__BUILD_TIME__.slice(0, 16)}Z`;
+  return `build ${build}, rules ${rulesKey()}`;
+}
 
 const canShare = () => typeof navigator.share === 'function';

@@ -158,6 +158,9 @@ export const enUS: Messages = {
   'pair.detail.vpn': 'VPN-range addresses: {count}',
   'pair.detail.noCode': 'no code received',
   'pair.detail.state': 'ICE: {ice}; connection: {connection}; camera allowed: {camera}',
+  'pair.detail.trace': 'Connection log',
+  'pair.detail.copy': 'Copy details',
+  'pair.detail.copied': 'Details copied.',
   'pair.detail.yes': 'yes',
   'pair.detail.no': 'no',
 

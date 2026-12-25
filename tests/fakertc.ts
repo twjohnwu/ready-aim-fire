@@ -23,6 +23,8 @@ export class FakeNet {
   candidates = HOME;
   /** What the peers were asked to do, in order; tests add what else has its place in it. */
   log: string[] = [];
+  /** What getStats() tells. */
+  stats: () => Promise<object[]> = async () => [];
   /** Runs what a peer made now will report; two pages in one process have globals of their own. */
   owner: (work: () => void) => void = (work) => work();
 
@@ -53,6 +55,8 @@ export class FakePeer extends EventTarget {
   remote = '';
   channel!: FakeChannel;
   other: FakePeer | null = null;
+  readonly dtls = Object.assign(new EventTarget(), { state: 'new' });
+  readonly sctp = Object.assign(new EventTarget(), { state: 'connecting', transport: this.dtls });
   readonly owner: (work: () => void) => void;
   private readonly ufrag = random(4);
   private readonly pwd = random(24);
@@ -69,6 +73,8 @@ export class FakePeer extends EventTarget {
   createDataChannel(label: string, init: RTCDataChannelInit): FakeChannel {
     return (this.channel = new FakeChannel(this, label, init));
   }
+
+  getStats = async () => new Map((await this.net.stats()).map((entry, i) => [i, entry]));
 
   createOffer = async () => ({ type: 'offer' as const, sdp: this.sdp('actpass', []) });
 
@@ -114,7 +120,14 @@ export class FakePeer extends EventTarget {
   change(state: RTCPeerConnectionState): void {
     this.connectionState = state;
     this.iceConnectionState = state === 'connecting' ? 'checking' : state;
-    this.owner(() => this.dispatchEvent(new Event('connectionstatechange')));
+    for (const type of ['iceconnectionstatechange', 'connectionstatechange']) this.owner(() => this.dispatchEvent(new Event(type)));
+  }
+
+  /** The encryption goes into another state, perhaps with an error. */
+  secure(state: string, error?: object): void {
+    this.dtls.state = state;
+    this.owner(() => this.dtls.dispatchEvent(new Event('statechange')));
+    if (error) this.owner(() => this.dtls.dispatchEvent(Object.assign(new Event('error'), { error })));
   }
 
   private knows(peer: FakePeer): boolean {
