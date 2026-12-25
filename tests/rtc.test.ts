@@ -122,6 +122,19 @@ describe('descriptions', () => {
     expect(readDescription(extra, 'guest', 0xdeadbeef)!.candidates).toHaveLength(5);
     expect(readDescription(sdp!.replace(/^a=candidate.*\r\n/gm, ''), 'guest', 1)).toBeNull();
   });
+
+  it('keep the real addresses, IPv4 before all, when there are more than fit', () => {
+    const name = (n: number) => `3f2504e0-4f89-41d3-9a0c-0305e82c330${n}.local`;
+    const line = (address: string, type = 'typ host') => `a=candidate:1 1 udp 1 ${address} 5000 ${type}`;
+    const lines = [
+      ...[1, 2, 3, 4].map((n) => line(name(n))), line('2001:db8::1'), line('192.168.1.23'),
+      ...[1, 2, 3].map((n) => line(`203.0.113.${n}`, 'typ srflx raddr 0.0.0.0 rport 0')),
+    ];
+    const sdp = writeDescription(signal('host')).sdp!.replace(/(^a=candidate.*\r\n)+/m, `${lines.join('\r\n')}\r\n`);
+    expect(readDescription(sdp, 'host', 1)!.candidates.map((c) => c.address)).toEqual([
+      '192.168.1.23', '2001:db8::1', name(1), name(2), '203.0.113.1', '203.0.113.2',
+    ]);
+  });
 });
 
 describe('the QR codes', () => {

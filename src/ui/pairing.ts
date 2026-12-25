@@ -1,12 +1,13 @@
 // Where two devices find each other: the host shows an invitation, the guest answers with a reply,
 // and the host takes the reply back in. Both are codes to scan, share or paste.
 import { t, type MessageKey } from '../i18n';
+import type { Reach, Report } from '../net/diagnose';
 import type { Link, Role } from '../net/link';
-import { Dial, DialError, readCode, type DialFault } from '../net/rtc';
+import { canDial, Dial, DialError, readCode, type DialFault } from '../net/rtc';
 import { codeIn, invitationLink, takeInvitation, type Signal } from '../net/signal';
 import { button, el } from './dom';
 import { qrPicture } from './qr';
-import { preload, startScanner, type Scanner } from './scanner';
+import { holdCamera, preload, startScanner, type Scanner } from './scanner';
 
 /** What is under the heading of the "Host a match" or "Join a match" screen while it is open. */
 export interface Pairing {
@@ -50,6 +51,12 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
   let invitation: Signal | null = null;
   let dial: Dial | null = null;
   let scanner: Scanner | null = null;
+  /** Turns the camera off that is on for the sake of the connection. */
+  let release: (() => void) | null = null;
+  /** Whether the camera was allowed when the own code was made. */
+  let allowed = false;
+  /** How the try to connect stood when it failed. As a guest the reply is still on the screen then. */
+  let report: Report | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let madeAt = 0;
   /** Goes up with every new start; what belongs to an earlier one no longer counts. */
@@ -66,9 +73,10 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     draw();
   }
 
-  function closeScanner(): void {
+  function closeCamera(): void {
     scanner?.stop();
-    scanner = null;
+    release?.();
+    scanner = release = null;
   }
 
   function reset(next: Step): void {
@@ -76,15 +84,17 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     dial?.close();
     dial = null;
     clearTimeout(timer);
-    closeScanner();
+    closeCamera();
     step = next;
-    message = null;
+    message = report = null;
     text = draft = '';
     byHand = false;
   }
 
   function fail(key: MessageKey): void {
+    const last = key === 'pair.fail.connect' && dial ? dial.report() : null;
     reset('failed');
+    report = last;
     tell(key);
   }
 
@@ -103,23 +113,31 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     const mine = turn;
     draw();
     try {
+      // Before there is a connection: it is made with the addresses the page may know of by then.
+      const off = canDial() ? await holdCamera() : null;
+      if (mine !== turn) return off?.();
+      release = off;
+      allowed = off !== null;
       const next = new Dial(role, {
         onLink(link) {
           if (mine !== turn) return link.close();
           turn++;
           clearTimeout(timer);
-          closeScanner();
+          closeCamera();
           onLink(link);
         },
         onFail() {
           if (mine !== turn) return;
-          if (host) fail('pair.fail.connect');
-          else tell('pair.late'); // the host may have yet to scan the reply
+          if (host) return fail('pair.fail.connect');
+          report = next.report(); // the host may have yet to scan the reply
+          message = null;
+          draw();
         },
       });
       dial = next;
       const code = await (invitation ? next.reply(invitation) : next.invite());
       if (mine !== turn) return;
+      closeCamera();
       text = host ? invitationLink(window.location.href, code) : code;
       step = 'code';
       madeAt = Date.now();
@@ -167,7 +185,7 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     if (mine !== turn) return;
     clearTimeout(timer);
     timer = setTimeout(() => fail('pair.fail.connect'), JOIN_LIMIT * 1000);
-    closeScanner();
+    closeCamera();
     message = null;
     draw();
   }
@@ -204,7 +222,7 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     } catch {
       byHand = true;
     }
-    if (mine !== turn) return;
+    if (mine !== turn || report) return; // too late to hand it over
     message = byHand ? 'pair.copyByHand' : 'pair.copied';
     draw();
   }
@@ -248,7 +266,46 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     el('p', 'raf-privacy', t('pair.privacy'), root);
   }
 
+  /** Why the browser asks for the camera now, or will next. */
+  function cameraLine(root: Element): void {
+    el('p', '', t('pair.whyCamera'), root);
+  }
+
+  /** What to try after a failed connection. */
+  function steps(root: Element): void {
+    const list = el('ol', 'raf-steps', '', root);
+    for (const key of ['pair.step.camera', 'pair.step.vpn', 'pair.step.wifi', 'pair.step.open'] as const) {
+      el('li', '', t(key), list);
+    }
+  }
+
+  const yesNo = (yes: boolean) => t(yes ? 'pair.detail.yes' : 'pair.detail.no');
+  const reachText = ({ real, hidden, public: seen, v4, v6 }: Reach) => t('pair.detail.addresses', {
+    real, hidden, public: yesNo(seen), v4: yesNo(v4), v6: yesNo(v6),
+  });
+
+  /** For the player to read out to whoever looks for the cause. */
+  function details({ here, there, ice, connection }: Report, root: Element): void {
+    const block = el('div', 'raf-details', '', root);
+    el('p', '', t('pair.detail.title'), block);
+    el('p', '', t('pair.detail.here', { addresses: reachText(here) }), block);
+    el('p', '', t('pair.detail.there', { addresses: there ? reachText(there) : t('pair.detail.noCode') }), block);
+    el('p', '', t('pair.detail.state', { ice, connection, camera: yesNo(allowed) }), block);
+  }
+
+  /** The guest's own try is over, but the connection stays open: a host that scans the reply now may still get through. */
+  function renderLate(root: Element, last: Report): void {
+    qrPicture(text, root);
+    el('p', 'raf-notice', t('pair.late'), root).setAttribute('role', 'alert');
+    const row = el('div', 'raf-pair-row', '', root);
+    act('pair.newReply', row, () => void connect(), 'raf-new-reply');
+    act('pair.again', row, again, 'raf-again');
+    steps(root);
+    details(last, root);
+  }
+
   function renderCode(root: Element): void {
+    if (report) return renderLate(root, report);
     qrPicture(text, root);
     el('p', '', t(host ? 'pair.showInvitation' : 'pair.showReply', { minutes: OFFER_LIFE }), root);
     if (host) privacyLine(root);
@@ -260,9 +317,6 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     if (host) {
       act('pair.scanReply', row, scan, 'raf-scan');
       pasteRow(root, 'pair.pasteReply', 'pair.useReply');
-    } else if (message === 'pair.late') {
-      act('pair.newReply', row, () => void connect(), 'raf-new-reply');
-      act('pair.again', row, again, 'raf-again');
     }
   }
 
@@ -279,13 +333,14 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
       scanner.show(root);
       messageLine(root);
       act('pair.closeCamera', root, () => {
-        closeScanner();
+        closeCamera();
         message = null;
         draw();
       }, 'raf-close-camera');
     } else if (step === 'code') renderCode(root);
     else if (step === 'confirm') {
       el('p', '', t('pair.confirm'), root);
+      cameraLine(root);
       privacyLine(root);
       const row = el('div', 'raf-pair-row', '', root);
       act('pair.useInvitation', row, () => void connect(), 'raf-join');
@@ -298,9 +353,12 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
       pasteRow(root, 'pair.pasteInvitation', 'pair.useInvitation');
     } else if (step === 'failed') {
       messageLine(root);
+      if (message === 'pair.fail.connect') steps(root);
       act('pair.again', root, again, 'raf-again');
+      if (report) details(report, root);
     } else {
       el('p', '', t(step === 'making' ? 'pair.making' : 'pair.joining'), root);
+      if (step === 'making') cameraLine(root);
       if (host && step === 'making') privacyLine(root);
     }
   }

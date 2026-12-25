@@ -21,6 +21,8 @@ export class FakeNet {
   /** Whether the search for addresses ever says that it is over. */
   completes = true;
   candidates = HOME;
+  /** What the peers were asked to do, in order; tests add what else has its place in it. */
+  log: string[] = [];
   /** Runs what a peer made now will report; two pages in one process have globals of their own. */
   owner: (work: () => void) => void = (work) => work();
 
@@ -44,6 +46,7 @@ export class FakeNet {
 
 export class FakePeer extends EventTarget {
   connectionState: RTCPeerConnectionState = 'new';
+  iceConnectionState: RTCIceConnectionState = 'new';
   iceGatheringState: RTCIceGatheringState = 'new';
   signalingState: RTCSignalingState = 'stable';
   localDescription: RTCSessionDescriptionInit | null = null;
@@ -60,6 +63,7 @@ export class FakePeer extends EventTarget {
     super();
     this.owner = net.owner;
     net.peers.push(this);
+    net.log.push('peer');
   }
 
   createDataChannel(label: string, init: RTCDataChannelInit): FakeChannel {
@@ -78,11 +82,13 @@ export class FakePeer extends EventTarget {
     this.localDescription = description;
     this.signalingState = description.type === 'offer' ? 'have-local-offer' : 'stable';
     this.iceGatheringState = 'gathering';
+    this.net.log.push(description.type);
     this.net.schedule(() => {
       const sdp = this.sdp(description.type === 'offer' ? 'actpass' : 'active', this.net.candidates);
       this.localDescription = { type: description.type, sdp };
       if (!this.net.completes) return;
       this.iceGatheringState = 'complete';
+      this.net.log.push('gathered');
       this.owner(() => this.dispatchEvent(new Event('icegatheringstatechange')));
     }, DELAY);
   }
@@ -99,7 +105,7 @@ export class FakePeer extends EventTarget {
 
   close(): void {
     if (this.connectionState === 'closed') return;
-    this.connectionState = 'closed'; // without an event, as in a browser
+    this.connectionState = this.iceConnectionState = 'closed'; // without an event, as in a browser
     this.channel.readyState = 'closed';
     const { other } = this;
     if (other) this.net.schedule(() => other.channel.end(), DELAY);
@@ -107,6 +113,7 @@ export class FakePeer extends EventTarget {
 
   change(state: RTCPeerConnectionState): void {
     this.connectionState = state;
+    this.iceConnectionState = state === 'connecting' ? 'checking' : state;
     this.owner(() => this.dispatchEvent(new Event('connectionstatechange')));
   }
 

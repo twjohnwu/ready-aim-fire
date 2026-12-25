@@ -3,6 +3,7 @@ import { setLang, t, TABLES, type MessageKey } from '../src/i18n';
 import type { Link, Role } from '../src/net/link';
 import { encodeSignal, decodeSignal, type Signal } from '../src/net/signal';
 import { createPairing, JOIN_LIMIT, OFFER_LIFE, type Pairing } from '../src/ui/pairing';
+import { ASK_LIMIT } from '../src/ui/scanner';
 import { FakeNet } from './fakertc';
 
 /** The reader for browsers without their own; here it only tells that it was loaded. */
@@ -126,7 +127,8 @@ beforeEach(() => {
   screens = [];
   Object.assign(decoder, { loaded: 0, fails: false });
   camera = vi.fn(async () => {
-    const track = { stop: vi.fn(), addEventListener: () => {} };
+    net.log.push('camera');
+    const track = { stop: vi.fn(() => void net.log.push('off')), addEventListener: () => {} };
     tracks.push(track);
     return { getTracks: () => [track] };
   });
@@ -167,10 +169,10 @@ describe('two devices find each other', () => {
     expect(got).toHaveBeenCalledExactlyOnceWith({ hello: 1 });
   });
 
-  it('by camera on both sides, asked for only on a tap, and turned off after the scan', async () => {
+  it('by camera on both sides, turned off after the scan', async () => {
     const host = await open('host');
     const guest = await open('guest');
-    expect(camera).not.toHaveBeenCalled();
+    expect(camera).toHaveBeenCalledOnce(); // the host's, for its invitation
     seen = [await host.code('pair.shareLink')];
     await guest.click('pair.scanInvitation');
     expect(camera).toHaveBeenLastCalledWith({ audio: false, video: { facingMode: { ideal: 'environment' } } });
@@ -181,7 +183,7 @@ describe('two devices find each other', () => {
     await host.click('pair.scanReply');
     await pass(400);
     expect(off()).toBe(true);
-    expect(tracks).toHaveLength(2);
+    expect(tracks).toHaveLength(4); // on each side one for the code and one for the scan
     expect([host, guest].map((s) => s.links.length)).toEqual([1, 1]);
   });
 
@@ -326,6 +328,7 @@ describe('what goes wrong', () => {
     expect(host.has('pair.fail.connect')).toBe(true);
     expect(guest.has('pair.late')).toBe(true);
     expect(guest.qr).toBe(true);
+    expect(guest.has('pair.showReply')).toBe(false);
     await guest.click('pair.newReply');
     expect(guest.has('pair.late')).toBe(false);
     expect(await guest.code('pair.shareReply')).not.toBe(reply);
@@ -455,6 +458,138 @@ describe('the camera', () => {
     expect(decoder.loaded).toBe(1); // ahead of any scan, when the screen is made
     await guest.click('pair.scanInvitation');
     expect(decoder.loaded).toBe(2);
+  });
+});
+
+describe('the camera for the sake of the connection', () => {
+  const invitation = async () => (await (await open('host')).code('pair.shareLink')).split('#join=')[1];
+
+  it('is on before there is a connection and until all addresses are found, once for each code', async () => {
+    const host = new Screen('host');
+    screens.push(host);
+    expect(host.has('pair.whyCamera')).toBe(true);
+    await pass(20);
+    expect(net.log).toEqual(['camera', 'peer', 'offer', 'gathered', 'off']);
+    expect(camera).toHaveBeenLastCalledWith(expect.objectContaining({ audio: false }));
+    const guest = await open('guest', (await host.code('pair.shareLink')).split('#join=')[1]);
+    net.log = [];
+    await guest.join();
+    const once = ['camera', 'peer', 'answer', 'gathered', 'off'];
+    expect(net.log).toEqual(once);
+    net.all('failed');
+    net.log = [];
+    await guest.click('pair.newReply');
+    expect(net.log).toEqual(once);
+  });
+
+  it('is not touched, nor is any connection made, before Join, which says why it will be', async () => {
+    const code = await invitation();
+    net.log = [];
+    const guest = await open('guest', code);
+    await pass(60_000);
+    expect(guest.has('pair.whyCamera')).toBe(true);
+    expect(net.log).toEqual([]);
+  });
+
+  it('refused, missing or never answered: there is a code all the same', async () => {
+    camera.mockImplementation(async () => Promise.reject(new DOMException('', 'NotAllowedError')));
+    const guest = await open('guest', await invitation());
+    await guest.join();
+    expect(guest.has('pair.showReply')).toBe(true);
+    expect(camera).toHaveBeenCalledTimes(2);
+    navigate({ mediaDevices: undefined });
+    expect((await open('host')).qr).toBe(true);
+
+    let allow = (_: unknown) => {};
+    camera.mockImplementation(() => new Promise((resolve) => (allow = resolve)));
+    navigate();
+    const host = await open('host');
+    await pass(ASK_LIMIT - 100);
+    expect(host.has('pair.making')).toBe(true);
+    await pass(200);
+    expect(host.qr).toBe(true);
+    const track = { stop: vi.fn() };
+    allow({ getTracks: () => [track] });
+    await pass(10);
+    expect(track.stop).toHaveBeenCalledOnce();
+  });
+
+  it('is off at once when the player leaves, and a late yes makes no connection', async () => {
+    net.completes = false;
+    const host = await open('host');
+    expect(off()).toBe(false);
+    host.pairing.stop();
+    expect(off()).toBe(true);
+
+    let allow = (_: unknown) => {};
+    camera.mockImplementationOnce(() => new Promise((resolve) => (allow = resolve)));
+    const next = await open('host');
+    const made = net.peers.length;
+    next.pairing.stop();
+    const track = { stop: vi.fn() };
+    allow({ getTracks: () => [track] });
+    await pass(10);
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(net.peers).toHaveLength(made);
+  });
+
+  it('is not asked for by a browser that cannot connect at all', async () => {
+    vi.stubGlobal('RTCPeerConnection', undefined);
+    expect((await open('host')).has('pair.fail.unsupported')).toBe(true);
+    expect(camera).not.toHaveBeenCalled();
+  });
+});
+
+describe('what a failed connection says', () => {
+  const STEPS = ['pair.step.camera', 'pair.step.vpn', 'pair.step.wifi', 'pair.step.open'] as const;
+  const HIDDEN = ['a=candidate:1 1 udp 2113937151 3f2504e0-4f89-41d3-9a0c-0305e82c3301.local 54321 typ host generation 0'];
+
+  it('the kinds of addresses on both sides, the states and the camera, but no address', async () => {
+    net.reachable = false;
+    const host = await open('host');
+    const link = await host.code('pair.shareLink');
+    net.candidates = HIDDEN;
+    camera.mockImplementationOnce(async () => Promise.reject(new DOMException('', 'NotAllowedError')));
+    const guest = await open('guest', link.split('#join=')[1]);
+    await guest.join();
+    await host.paste(await guest.code('pair.shareReply'), 'pair.useReply');
+    const all = 'local addresses 2 real, 0 hidden; public address: yes; IPv4: yes; IPv6: yes';
+    const few = 'local addresses 0 real, 1 hidden; public address: no; IPv4: no; IPv6: no';
+    for (const [screen, here, there, allowed] of [[host, all, few, 'yes'], [guest, few, all, 'no']] as const) {
+      const details = screen.root.all((n) => n.className === 'raf-details')[0].textContent;
+      expect(details).toContain(`This phone: ${here}`);
+      expect(details).toContain(`Other phone: ${there}`);
+      expect(details).toContain(`ICE: failed; connection: failed; camera allowed: ${allowed}`);
+      expect(screen.text).not.toMatch(/\d+\.\d+\.\d+|[0-9a-f]+:[0-9a-f:]+:|\.local/i);
+      for (const step of STEPS) expect(screen.has(step), step).toBe(true);
+    }
+    await host.click('pair.again');
+    expect(host.root.all((n) => n.className === 'raf-details')).toEqual([]);
+  });
+
+  it('that a reply is stale once the guest has given up by itself, with the ways on', async () => {
+    const guest = await open('guest', (await (await open('host')).code('pair.shareLink')).split('#join=')[1]);
+    await guest.join();
+    net.peers.at(-1)!.change('failed');
+    guest.draw();
+    expect(guest.has('pair.late')).toBe(true);
+    expect(guest.has('pair.showReply')).toBe(false);
+    expect(guest.find('pair.shareReply')).toBeUndefined();
+    expect(guest.find('pair.newReply')).toBeDefined();
+    await guest.click('pair.again');
+    expect(guest.has('pair.enter')).toBe(true);
+  });
+
+  it('nothing of the other phone when its code never came, and no advice for other faults', async () => {
+    net.candidates = [];
+    const host = await open('host');
+    expect(host.has('pair.fail.connect')).toBe(true);
+    expect(host.text).toContain('Other phone: no code received');
+    net.candidates = HIDDEN;
+    await host.click('pair.again');
+    await pass(OFFER_LIFE * 60_000);
+    expect(host.has('pair.fail.stale')).toBe(true);
+    for (const step of STEPS) expect(host.has(step), step).toBe(false);
   });
 });
 

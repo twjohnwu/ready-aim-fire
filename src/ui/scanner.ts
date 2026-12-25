@@ -23,6 +23,38 @@ export interface Scanner {
 }
 
 const SCAN_EVERY = 150; // ms between two looks
+/** How long the player may take to answer the browser's question before holdCamera() goes on without. */
+export const ASK_LIMIT = 60_000; // ms
+
+const CAMERA: MediaStreamConstraints = { audio: false, video: { facingMode: { ideal: 'environment' } } };
+
+function turnOff(stream: MediaStream | null): void {
+  for (const track of stream?.getTracks() ?? []) track.stop();
+}
+
+/**
+ * Turns the camera on without looking at the picture: only a page that may use it is told this device's real
+ * address in the Wi-Fi, which the other device needs. Resolves with what turns it off, or null when it was
+ * refused, is missing or nobody answered. Never fails.
+ */
+export function holdCamera(): Promise<(() => void) | null> {
+  return new Promise((resolve) => {
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      resolve(null);
+    }, ASK_LIMIT);
+    const ask = async () => navigator.mediaDevices.getUserMedia(CAMERA);
+    ask().then((stream) => {
+      clearTimeout(timer);
+      if (late) turnOff(stream);
+      else resolve(() => turnOff(stream));
+    }, () => {
+      clearTimeout(timer);
+      resolve(null);
+    });
+  });
+}
 
 /** Chromium has a reader of its own, which TypeScript's DOM types lack. */
 type NativeDetector = { new (options: { formats: string[] }): Detector; getSupportedFormats(): Promise<string[]> };
@@ -60,7 +92,7 @@ export function startScanner(hooks: ScannerHooks): Scanner {
     stopped = true;
     clearTimeout(timer);
     document.removeEventListener('visibilitychange', look);
-    turnOff();
+    release();
   }
 
   /** Autoplay does it in most cases; a refusal leaves the picture still, and says so by itself. */
@@ -68,8 +100,8 @@ export function startScanner(hooks: ScannerHooks): Scanner {
     void view.play().catch(() => {});
   }
 
-  function turnOff(): void {
-    for (const track of stream?.getTracks() ?? []) track.stop();
+  function release(): void {
+    turnOff(stream);
     view.srcObject = null;
   }
 
@@ -86,8 +118,8 @@ export function startScanner(hooks: ScannerHooks): Scanner {
   async function run(): Promise<void> {
     const loading = createDetector();
     loading.catch(() => (noReader = true)); // told below, unless the camera fails first
-    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' } } });
-    if (stopped) return turnOff(); // the answer came after the player had left
+    stream = await navigator.mediaDevices.getUserMedia(CAMERA);
+    if (stopped) return release(); // the answer came after the player had left
     for (const track of stream.getTracks()) track.addEventListener('ended', () => end('camera'));
     view.srcObject = stream;
     play();

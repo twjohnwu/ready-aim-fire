@@ -1,5 +1,6 @@
 // A link straight from one device to the other (WebRTC). The two are joined by hand: each side's
 // description travels as a short code (signal.ts), not over a server.
+import { reachOf, type Report } from './diagnose';
 import type { Link, Role } from './link';
 import { decodeSignal, encodeSignal, readDescription, writeDescription, type Signal, type SignalFault } from './signal';
 
@@ -41,15 +42,21 @@ export interface DialHooks {
   onFail(): void;
 }
 
+/** Whether this browser can connect two devices at all. */
+export const canDial = (): boolean => typeof RTCPeerConnection !== 'undefined';
+
 /** One try to connect, from either side. */
 export class Dial {
   private readonly pc: RTCPeerConnection;
   private readonly end: RtcLink;
   private id = 0;
+  /** What the two codes said, as far as there are any. */
+  private here: Signal | null = null;
+  private there: Signal | null = null;
   private open = false;
 
   constructor(private readonly role: Role, private readonly hooks: DialHooks) {
-    if (typeof RTCPeerConnection === 'undefined') throw new DialError('unsupported');
+    if (!canDial()) throw new DialError('unsupported');
     this.pc = new RTCPeerConnection({ iceServers: [{ urls: STUN_SERVER }] });
     // Agreed on beforehand, so that both sides have it before anything can arrive.
     const channel = this.pc.createDataChannel('match', { negotiated: true, id: 0, ordered: true });
@@ -75,6 +82,7 @@ export class Dial {
   /** The guest's only step: the code of the reply. */
   async reply(invitation: Signal): Promise<string> {
     this.id = invitation.id;
+    this.there = invitation;
     return this.describe(async () => {
       await this.pc.setRemoteDescription(writeDescription(invitation));
       return this.pc.createAnswer();
@@ -85,11 +93,18 @@ export class Dial {
   async accept(code: string): Promise<void> {
     const signal = readCode(code, 'guest');
     if (signal.id !== this.id) throw new DialError('mismatch');
+    this.there = signal;
     try {
       await this.pc.setRemoteDescription(writeDescription(signal));
     } catch {
       throw new DialError('connect');
     }
+  }
+
+  /** How the try stands, for the players to read out. Ask before close(), which ends the states too. */
+  report(): Report {
+    const { iceConnectionState: ice, connectionState: connection } = this.pc;
+    return { here: reachOf(this.here?.candidates ?? []), there: this.there && reachOf(this.there.candidates), ice, connection };
   }
 
   /** Gives up. Not once there is a link: that has its own close(). */
@@ -107,6 +122,7 @@ export class Dial {
       // told below, like a description without an address
     }
     if (!signal) throw new DialError('connect');
+    this.here = signal;
     return encodeSignal(signal);
   }
 }
