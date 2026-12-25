@@ -2,6 +2,7 @@ import { execSync } from 'node:child_process';
 import { VitePWA } from 'vite-plugin-pwa';
 import { defineConfig } from 'vitest/config';
 import { licenceFiles } from './scripts/notices.mjs';
+import { projectRulesKey } from './scripts/rules-key.mjs';
 
 // Version shown on the title screen: commit count and short hash of the build,
 // plus the time it was built. Outside a git checkout it falls back to "dev".
@@ -29,6 +30,7 @@ export default defineConfig({
     __BUILD_TIME__: JSON.stringify(new Date().toISOString()),
     __BUILD_COMMIT__: JSON.stringify(git('rev-parse HEAD')),
     __REPOSITORY_URL__: JSON.stringify(repository),
+    __RULES_KEY__: JSON.stringify(projectRulesKey()),
   },
   // Relative base: the game must work under any URL path.
   base: './',

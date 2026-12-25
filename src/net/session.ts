@@ -5,13 +5,14 @@ import { otherSide } from '../sim/damage';
 import type { Link, Role } from './link';
 import { INPUT_DELAY, Lockstep } from './lockstep';
 import {
-  buildVersion, PROTOCOL, readMessage, type EndWord, type MatchSetup, type Message, type Pick, type SyncMessage,
+  PROTOCOL, readMessage, type EndWord, type MatchSetup, type Message, type Pick, type SyncMessage,
 } from './protocol';
+import { rulesKey } from './signal';
 
 /** Seconds without a tick from the other device until the player is told, and until it counts as lost. */
 export const WAIT_NOTICE = 2;
 export const WAIT_LIMIT = 20;
-/** The same limit for a device that has said its page is hidden, from then on: its player may well come back. */
+/** The same limit for a device that has said it is away, from then on: its player may well come back. */
 export const AWAY_LIMIT = 120;
 /** Seconds without any progress of the match until it is given up, however often the other page comes and goes. */
 export const STALL_LIMIT = AWAY_LIMIT + WAIT_LIMIT;
@@ -36,7 +37,7 @@ export type EndReason = EndWord;
 export interface Peer {
   /** Has picked and waits for the next match. */
   ready: boolean;
-  /** The page of the other device is hidden. */
+  /** The other player cannot play for now: the page is hidden, paused or without a picture. */
   away: boolean;
 }
 
@@ -73,7 +74,7 @@ export class Session {
   /** A match was under way at the last frame. */
   private wasPlaying = false;
   private sinceBeat = 0;
-  /** This page is hidden, as the other device was told. */
+  /** This player is away, as the other device was told. */
   private hidden = false;
   /** Ticks of the match at the last frame. */
   private ticks = 0;
@@ -86,7 +87,7 @@ export class Session {
   constructor(
     private readonly link: Link, readonly role: Role, private readonly hooks: SessionHooks, options: SessionOptions = {},
   ) {
-    this.build = options.build ?? buildVersion();
+    this.build = options.build ?? rulesKey();
     this.pickMatch = options.pickMatch ?? (() => ({ seed: Math.floor(Math.random() * 2 ** 32) }));
   }
 
@@ -111,7 +112,7 @@ export class Session {
     return this.mine !== null;
   }
 
-  /** The page was hidden or is back. */
+  /** The local player cannot play for now, or is back. To be told once for each. */
   away(on: boolean): void {
     this.hidden = on;
     this.send({ t: 'away', on });

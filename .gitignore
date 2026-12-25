@@ -6,3 +6,4 @@ dev-dist
 .serena
 specs/
 scripts/play.sh
+scripts/heavy.sh

@@ -18,6 +18,11 @@ const sha256 = async (text: string): Promise<string> =>
 /** The entries of the notices, as the rules between them cut them. */
 const entries = (text: string): string[] => text.split(`\n\n${'#'.repeat(78)}\n\n`);
 
+const manifest = import.meta.glob<string>('../package.json', { query: '?raw', import: 'default', eager: true });
+
+/** Where each package keeps its licence; Vite's is LICENSE.md, with those of what Vite itself bundles after its own. */
+const licencePath = (folder: string): string => `node_modules/${folder}/${folder === 'vite' ? 'LICENSE.md' : 'LICENSE'}`;
+
 /** The upstream copies that the generator reads. */
 const NEEDED = [
   'apache-2.0.txt',
@@ -27,6 +32,8 @@ const NEEDED = [
   'emscripten-LICENSE.txt',
   'musl-COPYRIGHT.txt',
   'libcxx-LICENSE.txt',
+  'libcxxabi-LICENSE.txt',
+  'compiler-rt-LICENSE.txt',
 ];
 
 /** Packages as npm installs them, each with a licence of its own; the upstream copies are the real ones. */
@@ -34,10 +41,32 @@ const installed = (path: string): string => {
   if (path.startsWith('third-party-licences/')) return project(path);
   const folder = path.split('/')[1];
   if (path.endsWith('package.json')) return JSON.stringify({ name: folder, version: '1.2.3' });
-  return `Some License\n\nCopyright (c) 2020 ${folder} people\n\nTerms of ${folder}.\n`;
+  const own = `Some License\n\nCopyright (c) 2020 ${folder} people\n\nTerms of ${folder}.\n`;
+  if (folder !== 'vite') return own;
+  return `# Vite core license\n\nMIT License\n\nCopyright (c) 2020 vite people\n\nTerms of vite.\n\n# Licenses of bundled dependencies\n\nCopyright (c) 2020 someone else\n`;
 };
 
 describe('third-party notices', () => {
+  it('list every dependency of package.json', () => {
+    const { dependencies } = JSON.parse(manifest['../package.json']) as { dependencies: Record<string, string> };
+    expect(Object.keys(dependencies).length).toBeGreaterThan(0);
+    for (const name of Object.keys(dependencies)) expect(folders, name).toContain(name);
+  });
+
+  it('hold the own licence of Vite, without those of what Vite bundles', () => {
+    for (const read of [installed, undefined]) {
+      const part = entries(thirdPartyNotices(read)).find((p) => p.startsWith('vite '));
+      expect(part).toBeDefined();
+      expect(part).not.toContain('bundled dependencies');
+      expect(part).not.toContain('someone else');
+    }
+    const real = entries(thirdPartyNotices()).find((p) => p.startsWith('vite '))!;
+    expect(real).toContain('MIT License\n\nCopyright (c) 2019-present, VoidZero Inc. and Vite contributors\n');
+    expect(real.trimEnd().endsWith('SOFTWARE.')).toBe(true);
+    const unexpected = (asked: string) => (asked === licencePath('vite') ? 'MIT License\n\nCopyright (c) 2020 x\n' : installed(asked));
+    expect(() => thirdPartyNotices(unexpected)).toThrow(licencePath('vite'));
+  });
+
   it('name every shipped package with its version, copyright and licence', () => {
     for (const name of ['three', 'lean-qr', 'barcode-detector', 'zxing-wasm', 'workbox-core']) expect(folders).toContain(name);
     const text: string = thirdPartyNotices(installed);
@@ -65,7 +94,7 @@ describe('third-party notices', () => {
 
   it('fail on a licence file that is missing or empty, and name it', () => {
     for (const folder of folders) {
-      const path = `node_modules/${folder}/LICENSE`;
+      const path = licencePath(folder);
       const missing = (asked: string) => {
         if (asked === path) throw new Error('ENOENT');
         return installed(asked);
@@ -95,6 +124,7 @@ describe('third-party notices', () => {
     const cpp = entry('zxing-cpp\n');
     expect(cpp).toContain('Copyright the zxing-cpp authors (including ZXing authors, Nu-book Inc., Axel Waggershauser');
     expect(cpp).toContain('Apache-2.0');
+    expect(cpp).toContain('Source file headers include:\nCopyright 2016 Nu-book Inc.\nCopyright 2016 ZXing authors\nCopyright 2020 Axel Waggershauser\n');
 
     const decoder = entry('UTF-8 decoder by Bjoern Hoehrmann');
     expect(decoder).toContain('Copyright (c) 2008-2009 Bjoern Hoehrmann <bjoern@hoehrmann.de>');
@@ -109,7 +139,9 @@ describe('third-party notices', () => {
     expect(entry('stb_image, MIT or public domain (Unlicense)')).toContain(copy('stb-LICENSE.txt').trim());
     expect(entry('Emscripten runtime, MIT or NCSA')).toContain(copy('emscripten-LICENSE.txt').trim());
     expect(entry('musl libc, MIT')).toContain(copy('musl-COPYRIGHT.txt').trim());
-    expect(entry('libc++, libc++abi and compiler-rt, Apache-2.0 WITH LLVM-exception')).toContain(copy('libcxx-LICENSE.txt').trim());
+    for (const [name, file] of [['libc++', 'libcxx'], ['libc++abi', 'libcxxabi'], ['compiler-rt', 'compiler-rt']]) {
+      expect(entry(`${name}, Apache-2.0 WITH LLVM-exception\n`)).toContain(copy(`${file}-LICENSE.txt`).trim());
+    }
     expect(entry('dlmalloc: public domain, written by Doug Lea.')).not.toContain('\n');
     expect(text).not.toMatch(/\/private\//);
   });

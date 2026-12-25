@@ -1,7 +1,6 @@
 // The codes two players hand each other to connect: all a browser has to know about the other one,
 // in a few bytes. A code comes from outside, so nothing of it reaches the browser unchecked.
 import type { Role } from './link';
-import { buildVersion } from './protocol';
 
 export type AddressKind = 'v4' | 'v6' | 'mdns';
 
@@ -36,6 +35,9 @@ const PAYLOAD_SUM = 2; // bytes; in every format the last ones
 const KINDS: AddressKind[] = ['v4', 'v6', 'mdns'];
 const MARK = '#join=';
 
+/** What both devices must have alike, as both reckon the match; see scripts/rules-key.mjs. */
+export const rulesKey = (): string => (typeof __RULES_KEY__ === 'undefined' ? 'dev' : __RULES_KEY__);
+
 const UFRAG = /^[A-Za-z0-9+/]{4,32}$/;
 const PWD = /^[A-Za-z0-9+/]{22,64}$/;
 const UUID = /^([0-9a-f]{8})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{12})\.local$/i;
@@ -53,7 +55,7 @@ const ascii = (text: string) => [...text].map((c) => c.charCodeAt(0));
 const word = (n: number) => [(n >>> 8) & 255, n & 255];
 const buildSum = (build: string) => sum(new TextEncoder().encode(build));
 
-export function encodeSignal(signal: Signal, build = buildVersion()): string {
+export function encodeSignal(signal: Signal, build = rulesKey()): string {
   const { role, id, ufrag, pwd, fingerprint, candidates } = signal;
   const bytes = [
     (FORMAT << 1) | (role === 'guest' ? 1 : 0),
@@ -71,7 +73,7 @@ export function encodeSignal(signal: Signal, build = buildVersion()): string {
   return btoa(String.fromCharCode(...all)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-export function decodeSignal(text: string, build = buildVersion()): Signal | SignalFault {
+export function decodeSignal(text: string, build = rulesKey()): Signal | SignalFault {
   if (text.length > TEXT_MAX || text.length % 4 === 1 || !/^[A-Za-z0-9_-]+$/.test(text)) return 'invalid';
   const bytes = Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
   const end = bytes.length - PAYLOAD_SUM;
@@ -148,7 +150,10 @@ export function readDescription(sdp: string, role: Role, id: number): Signal | n
   return { role, id, ufrag, pwd, fingerprint, candidates };
 }
 
-/** The UDP addresses, those of the own network first. Too many would make the code hard to scan. */
+/**
+ * The UDP addresses, those of the own network first. Too many would make the code hard to scan, so what
+ * is most likely to work comes first: IPv4, then IPv6, then the names that hide an address.
+ */
 function readCandidates(sdp: string): Candidate[] {
   const found = new Map<string, Candidate>();
   for (const [, address, port, type] of sdp.matchAll(/^a=candidate:\S+ 1 udp \d+ (\S+) (\d+) typ (host|srflx)\b/gim)) {
@@ -157,7 +162,8 @@ function readCandidates(sdp: string): Candidate[] {
     found.set(`${address} ${port}`, { type: type.toLowerCase() as Candidate['type'], kind, address, port: Number(port) });
   }
   const of = (type: Candidate['type']) => [...found.values()].filter((c) => c.type === type);
-  return [...of('host').slice(0, HOSTS_MAX), ...of('srflx')].slice(0, CANDIDATES_MAX);
+  const hosts = of('host').sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind));
+  return [...hosts.slice(0, HOSTS_MAX), ...of('srflx')].slice(0, CANDIDATES_MAX);
 }
 
 /** The other device's description, put together anew: only checked values go into fixed lines. */

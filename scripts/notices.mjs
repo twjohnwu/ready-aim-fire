@@ -11,6 +11,14 @@ export const PACKAGES = [
   { folder: 'workbox-core', note: 'Workbox. Also covers workbox-precaching, workbox-routing and workbox-strategies.' },
   { folder: 'workbox-window' },
   { folder: 'vite-plugin-pwa', note: 'The code that registers the service worker.' },
+  {
+    folder: 'vite',
+    note: 'The small runtime code that the build adds, such as the module preload helper.',
+    file: 'LICENSE.md',
+    // Its own licence only: the rest of the file is of what the Vite tool itself bundles.
+    from: 'MIT License',
+    to: '# Licenses of bundled dependencies',
+  },
 ];
 
 /** Also at the top of the coefficients in src/sim/trig.ts. */
@@ -73,6 +81,10 @@ function wasmNotices(read) {
     entry(
       'zxing-cpp',
       'Copyright the zxing-cpp authors (including ZXing authors, Nu-book Inc., Axel Waggershauser and others; see the source file headers)',
+      'Source file headers include:',
+      'Copyright 2016 Nu-book Inc.',
+      'Copyright 2016 ZXing authors',
+      'Copyright 2020 Axel Waggershauser',
       'Licensed under Apache-2.0; the text is printed below, under "Apache License, Version 2.0".',
     ),
     entry(
@@ -85,22 +97,28 @@ function wasmNotices(read) {
     entry('stb_image, MIT or public domain (Unlicense)', '', text('stb-LICENSE.txt', 'stb_image')),
     entry('Emscripten runtime, MIT or NCSA', '', text('emscripten-LICENSE.txt', 'the Emscripten runtime')),
     entry('musl libc, MIT', '', text('musl-COPYRIGHT.txt', 'musl libc')),
-    entry(
-      'libc++, libc++abi and compiler-rt, Apache-2.0 WITH LLVM-exception',
-      'The text below is that of libc++; libc++abi and compiler-rt carry the same licence.',
-      '',
-      text('libcxx-LICENSE.txt', 'libc++, libc++abi and compiler-rt'),
-    ),
+    // One entry each: the three files differ in their legacy copyright lines.
+    ...[['libc++', 'libcxx'], ['libc++abi', 'libcxxabi'], ['compiler-rt', 'compiler-rt']].map(([name, file]) =>
+      entry(`${name}, Apache-2.0 WITH LLVM-exception`, '', text(`${file}-LICENSE.txt`, name))),
     'dlmalloc: public domain, written by Doug Lea.',
     // Verbatim, not trimmed: the entries above share this one copy.
     `Apache License, Version 2.0\n\n${apache}`,
   ];
 }
 
-function packageNotice({ folder, note }, read) {
+/** The part of a licence file from one mark up to another. */
+function cut(text, from, to, path) {
+  const start = text.indexOf(from);
+  const end = text.indexOf(to, start);
+  if (start < 0 || end < 0) throw new Error(`Third-party notices: ${path} is not the expected text`);
+  return text.slice(start, end).trim();
+}
+
+function packageNotice({ folder, note, file = 'LICENSE', from, to }, read) {
   const { name, version } = JSON.parse(mustRead(read, `node_modules/${folder}/package.json`, folder));
-  const path = `node_modules/${folder}/LICENSE`;
-  const licence = mustRead(read, path, folder).trim();
+  const path = `node_modules/${folder}/${file}`;
+  const whole = mustRead(read, path, folder).trim();
+  const licence = from ? cut(whole, from, to, path) : whole;
   const copyright = licence.match(/^Copyright .+$/m)?.[0];
   if (!copyright) throw new Error(`Third-party notices: no copyright line in ${path}`);
   return [`${name} ${version}`, copyright, ...(note ? [note] : []), '', licence].join('\n');
