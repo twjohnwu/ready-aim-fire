@@ -26,6 +26,8 @@ export type MapId =
   | 'forest' | 'warehouse' | 'river' | 'beach';
 /** move: turn owner drives. aim: turn owner aims. flight: shot in the air, the DEFENDER may drive. */
 export type Phase = 'move' | 'aim' | 'flight' | 'over';
+/** How well the computer plays. It changes the computer's decisions only, never the rules. */
+export type Difficulty = 'easy' | 'hard' | 'hell';
 
 export interface Vec3 { x: number; y: number; z: number }
 
@@ -136,8 +138,7 @@ export interface MatchState {
   quietTurns: number;
   /** Own turns, the current one included, on which a side cannot fire the beam; 0 = ready. */
   beamCooldown: Record<Side, number>;
-  /** What the computer has left to swap a cooling beam for another shell, starts at 5. */
-  computerShellChangesLeft: number;
+  difficulty: Difficulty;
 }
 
 export type DamageCause = 'direct' | 'blast' | 'burn' | 'reflect' | 'kill';
@@ -171,6 +172,7 @@ export interface MatchConfig {
   seed: number;
   map?: MapId; // random when omitted
   computerVehicle?: VehicleId; // random when omitted (20% tiger2, 10% each other)
+  difficulty?: Difficulty; // easy when omitted
 }
 
 /** World-space drive input for the human player; length is clamped to 1. */
@@ -249,6 +251,7 @@ export interface HudView {
   beamCooldown: number;
   /** The player may only pass, not fire: the equipped shell is cooling down. */
   canPass: boolean;
+  difficulty: Difficulty;
 }
 
 export interface UiHandlers {

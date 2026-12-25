@@ -51,6 +51,20 @@ export function distanceToHull(v: VehicleState, p: Vec3): number {
   return Math.hypot(flat, vertical);
 }
 
+/** World position of the centre of a part. */
+export function partCentre(v: VehicleState, part: PartBox): Vec3 {
+  let [x, y, z] = part.center;
+  if (part.attach === 'barrel') {
+    const rise = y - VEHICLES[v.id].pivot[1];
+    y += rise * (Math.cos(v.pitch) - 1) + z * Math.sin(v.pitch);
+    z = z * Math.cos(v.pitch) - rise * Math.sin(v.pitch);
+  }
+  const yaw = part.attach === 'hull' ? v.heading : v.yaw;
+  return {
+    x: v.x + x * Math.cos(yaw) + z * Math.sin(yaw), y: v.y + y, z: v.z - x * Math.sin(yaw) + z * Math.cos(yaw),
+  };
+}
+
 /** Centre of the largest body box: what the computer aims at. */
 export function bodyCentre(v: VehicleState): Vec3 {
   const volume = (part: PartBox) => part.size[0] * part.size[1] * part.size[2];

@@ -103,7 +103,36 @@
 }
 
 .raf-record {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px 28px;
   font-size: 18px;
+}
+
+.raf-modes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.raf-modes .raf-btn {
+  min-width: 84px;
+  opacity: 0.6;
+}
+
+.raf-modes .raf-chosen {
+  outline: 3px solid #ffd84a;
+  opacity: 1;
+  background: #4c8a34;
+  box-shadow: inset 3px 3px 0 #7fbf5f, inset -3px -3px 0 #2d5a1e;
+}
+
+.raf-modes .raf-chosen.raf-hell {
+  background: #a8261e;
+  box-shadow: inset 3px 3px 0 #e2594f, inset -3px -3px 0 #6b120d;
 }
 
 .raf-result h1 {
@@ -215,6 +244,21 @@
 .raf-fighter-title span {
   margin-right: 6px;
   color: #ffd84a;
+}
+
+.raf-mode-tag {
+  margin-right: 6px;
+  padding: 0 4px;
+  background: rgba(0, 0, 0, 0.6);
+  font-size: 11px;
+}
+
+.raf-mode-tag.raf-hard {
+  color: #ffb02e;
+}
+
+.raf-mode-tag.raf-hell {
+  background: #a8261e;
 }
 
 .raf-fighter > small {
@@ -583,6 +627,10 @@
 
 /* short screens (phones in landscape): a smaller, see-through pad covers less of the view */
 @media (max-height: 419px) {
+  .raf-title {
+    gap: 10px;
+  }
+
   .raf-pad {
     grid-template-columns: repeat(3, 44px);
     grid-template-rows: repeat(3, 44px);

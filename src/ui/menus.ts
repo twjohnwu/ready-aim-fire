@@ -1,7 +1,8 @@
 // Full-screen menus: title, vehicle select, shell select and result.
-import type { ShellId, Side, VehicleId } from '../contract';
+import type { Difficulty, ShellId, Side, VehicleId } from '../contract';
 import { onLangChange, t, type MessageKey } from '../i18n';
 import { SHELLS, VEHICLES } from '../sim/data';
+import { DIFFICULTIES, getDifficulty, setDifficulty } from './difficulty';
 import { button, el } from './dom';
 import type { Installer } from './install';
 import { addResult, loadRecord, type MatchRecord } from './record';
@@ -51,7 +52,8 @@ export function createMenus(
     screen.textContent = '';
   }
 
-  const recordLine = (r: MatchRecord) => t('menu.record', { wins: r.wins, losses: r.losses });
+  const recordLine = (id: Difficulty, r: MatchRecord) =>
+    t('menu.record', { mode: t(`difficulty.${id}`), wins: r.wins, losses: r.losses });
 
   /** The English name as a second line, unless the name shown is already it. */
   const secondName = (name: string, english: string) => (name === english ? '' : english);
@@ -72,11 +74,30 @@ export function createMenus(
     const sub = t('title.sub');
     if (sub !== h1.textContent) el('span', 'raf-title-zh', sub, h1);
     button('raf-primary', t('menu.start'), root).addEventListener('click', showVehicles);
-    el('p', 'raf-record', recordLine(loadRecord()), root);
+    renderModes(root);
+    const records = el('div', 'raf-record', '', root);
+    for (const id of DIFFICULTIES) el('p', '', recordLine(id, loadRecord(id)), records);
     if (installer.mode() !== 'none') {
       button('raf-install', t('menu.install'), root).addEventListener('click', installer.install);
     }
     el('p', 'raf-version', versionLine(), root);
+  }
+
+  /** One button for each mode, the chosen one highlighted. */
+  function renderModes(root: HTMLElement): void {
+    const row = el('div', 'raf-modes', '', root);
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', t('menu.difficulty'));
+    el('span', '', t('menu.difficulty'), row);
+    for (const id of DIFFICULTIES) {
+      const chosen = id === getDifficulty();
+      const node = button(`raf-mode raf-${id}${chosen ? ' raf-chosen' : ''}`, t(`difficulty.${id}`), row);
+      node.setAttribute('aria-pressed', String(chosen));
+      node.addEventListener('click', () => {
+        setDifficulty(id);
+        redraw();
+      });
+    }
   }
 
   function renderVehicles(): void {
@@ -115,14 +136,15 @@ export function createMenus(
 
   function showResult(winner: Side): void {
     const won = winner === 'player';
-    const record = addResult(won); // once: a redraw must not count it again
-    show(() => renderResult(won, record));
+    const mode = getDifficulty(); // the menus, where it can change, are closed during a match
+    const record = addResult(mode, won); // once: a redraw must not count it again
+    show(() => renderResult(won, mode, record));
   }
 
-  function renderResult(won: boolean, record: MatchRecord): void {
+  function renderResult(won: boolean, mode: Difficulty, record: MatchRecord): void {
     const root = open(`raf-result ${won ? 'raf-won' : 'raf-lost'}`);
     el('h1', '', t(won ? 'result.won' : 'result.lost'), root);
-    el('p', 'raf-record', recordLine(record), root);
+    el('p', 'raf-record', recordLine(mode, record), root);
     button('raf-primary', t('result.again'), root).addEventListener('click', () => {
       close();
       onRestart();

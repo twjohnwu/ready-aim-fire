@@ -9,6 +9,8 @@ import { endMatch, otherSide, reflectsBeam, tickBurn } from './damage';
 import type { Arena } from './damage';
 import { BOMB_FUSE, predictBomb, Projectiles } from './projectile';
 import type { Rng } from './rng';
+import { Tactician } from './tactics';
+import type { Drive } from './tactics';
 import { generateMap, MAP_IDS } from './terrain';
 import { createVehicle, drive } from './vehicle';
 
@@ -44,7 +46,7 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
     winner: null,
     quietTurns: 0,
     beamCooldown: { player: 0, computer: 0 },
-    computerShellChangesLeft: SHELL_CHANGES,
+    difficulty: config.difficulty ?? 'easy',
   };
 
   let events: SimEvent[] = [];
@@ -52,6 +54,7 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
   // A cooldown that began this turn starts to count with the side's next one.
   let beamFired = false;
   let beamReflected = false;
+  const tactician = state.difficulty === 'easy' ? null : new Tactician(state.difficulty, state, rng);
   const arena: Arena = {
     state, world, rng,
     emit: (event) => {
@@ -60,6 +63,7 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
         state.quietTurns = 0; // at once, so the countdown on the HUD is never stale
       }
       if (event.type === 'shieldDown') beamReflected = true;
+      tactician?.watch(event);
       events.push(event);
     },
   };
@@ -69,8 +73,8 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
   let aimTime = 0;
   let aimFrom: Aim = { yaw: 0, pitch: 0 };
   let aimTo: Aim = { yaw: 0, pitch: 0 };
-  let computerPasses = false;
-  let evade: DriveInput | null = null;
+  let computerDrive: Drive | null = null; // not on easy
+  let evade: Drive | null = null;
 
   function setPhase(phase: Phase): void {
     state.phase = phase;
@@ -91,7 +95,9 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
     const v = state[side];
     v.brokenDown = v.id === 'tiger2' && rng() < BREAKDOWN_CHANCE;
     if (v.brokenDown) arena.emit({ type: 'breakdown', side });
-    if (side === 'computer') beginComputerAim();
+    if (side !== 'computer') return;
+    computerDrive = tactician?.planDrive() ?? null;
+    if (!computerDrive) beginComputerAim();
   }
 
   function isCooling(side: Side, shell: ShellId): boolean {
@@ -108,11 +114,6 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
     if (target.shieldTurns === 0) arena.emit({ type: 'shieldReady', side: target.side });
   }
 
-  function pass(): void {
-    arena.emit({ type: 'passed', side: state.turn });
-    endTurn();
-  }
-
   function endTurn(): void {
     state.quietTurns = hpLost ? 0 : state.quietTurns + 1;
     if (state.quietTurns >= SUDDEN_DEATH_TURNS) {
@@ -123,24 +124,29 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
     }
   }
 
+  /** The easy computer's shell: drawn, and drawn again without the beam while that is cooling. */
+  function drawReadyShell(): ShellId {
+    const shell = drawShell(rng);
+    return isCooling('computer', shell) ? drawShellButBeam(rng) : shell;
+  }
+
   function beginComputerAim(): void {
     const { computer, player } = state;
-    state.computerShell = drawShell(rng);
-    if (isCooling('computer', state.computerShell) && state.computerShellChangesLeft > 0) {
-      state.computerShell = drawShellButBeam(rng);
-      state.computerShellChangesLeft -= 1;
-    }
-    computerPasses = isCooling('computer', state.computerShell);
+    state.computerShell = tactician ? tactician.chooseShell() : drawReadyShell();
     aimTime = 0;
     aimFrom = { yaw: computer.yaw, pitch: computer.pitch };
     // The player cannot move until the shot is fired, so this is also the position at firing.
-    aimTo = computerPasses ? aimFrom : computerAim(rng, computer, player, state.computerShell, state.terrain);
+    aimTo = tactician
+      ? tactician.aim(state.computerShell)
+      : computerAim(rng, computer, player, state.computerShell, state.terrain);
     setPhase('aim');
   }
 
   function fireShot(side: Side, shell: ShellId): void {
     settleLeft = SETTLE_TIME;
-    evade = side === 'player' ? evadeDirection(rng, state.computer, state.player) : null;
+    const usual = side === 'player' ? evadeDirection(rng, state.computer, state.player) : null;
+    evade = usual && { ...usual, distance: Infinity, time: Infinity };
+    if (side === 'player' && tactician) evade = tactician.evasion(usual);
     setPhase('flight');
     if (shell === 'beam') {
       state.beamCooldown[side] = BEAM_COOLDOWN;
@@ -159,9 +165,16 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
     const share = Math.min(1, aimTime / COMPUTER_TURN_TIME);
     computer.yaw = share === 1 ? aimTo.yaw : aimFrom.yaw + wrapAngle(aimTo.yaw - aimFrom.yaw) * share;
     computer.pitch = share === 1 ? aimTo.pitch : aimFrom.pitch + (aimTo.pitch - aimFrom.pitch) * share;
-    if (aimTime < COMPUTER_AIM_TIME) return;
-    if (computerPasses) pass();
-    else fireShot('computer', state.computerShell);
+    if (aimTime >= COMPUTER_AIM_TIME) fireShot('computer', state.computerShell);
+  }
+
+  function tickComputerDrive(plan: Drive, dt: number): void {
+    const { computer, player, terrain } = state;
+    const time = Math.min(dt, plan.distance / computer.speed);
+    const moved = drive(computer, player, terrain, plan.x, plan.z, time);
+    plan.distance -= moved;
+    plan.time -= dt;
+    if (moved === 0 || plan.distance <= 1e-6 || plan.time <= 0) beginComputerAim();
   }
 
   function tickFlight(dt: number, input: DriveInput): void {
@@ -172,9 +185,13 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
       return;
     }
     if (state.turn === 'computer') {
+      tactician?.track(state.projectiles);
       drive(player, computer, terrain, input.x, input.z, dt);
-    } else if (evade && drive(computer, player, terrain, evade.x, evade.z, dt) === 0) {
-      evade = { x: -evade.x, z: -evade.z };
+    } else if (evade) {
+      const moved = drive(computer, player, terrain, evade.x, evade.z, Math.min(dt, evade.distance / computer.speed));
+      evade.distance -= moved;
+      if (evade.distance <= 1e-6 || tactician?.maySpend() === false) evade = null;
+      else if (moved === 0) evade = { ...evade, x: -evade.x, z: -evade.z };
     }
     projectiles.step(dt);
   }
@@ -182,7 +199,9 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
   function tick(dt: number, input: DriveInput): void {
     if (state.phase === 'flight') tickFlight(dt, input);
     else if (state.phase === 'aim' && state.turn === 'computer') tickComputerAim(dt);
-    else if (state.phase === 'move' && state.turn === 'player') {
+    else if (state.phase === 'move' && state.turn === 'computer') {
+      if (computerDrive) tickComputerDrive(computerDrive, dt);
+    } else if (state.phase === 'move') {
       drive(state.player, state.computer, state.terrain, input.x, input.z, dt);
     }
   }
@@ -255,7 +274,8 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
     },
     passTurn() {
       if (!playerIn('aim') || !isCooling('player', state.playerShell)) return false;
-      pass();
+      arena.emit({ type: 'passed', side: 'player' });
+      endTurn();
       return true;
     },
     preview,

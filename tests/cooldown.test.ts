@@ -236,26 +236,14 @@ describe('the computer and the cooldowns', () => {
     return toTurn(sim, 'player').filter((e) => 'side' in e && e.side === 'computer');
   }
 
-  it('swaps a cooling beam for another shell, at the cost of a swap', () => {
+  it('swaps a cooling beam for another shell, as often as it draws one', () => {
     const r = rig('abrams', 'howitzer', 'lance');
     expect(ofType(round(r, BEAM), 'fired')).toMatchObject([{ shell: 'beam' }]);
-    expect(r.sim.state.computerShellChangesLeft).toBe(5); // the draw itself is free
-    expect(ofType(round(r, [BEAM[0], ...SHELL]), 'fired')).toMatchObject([{ shell: 'shell' }]);
-    expect(r.sim.state.computerShellChangesLeft).toBe(4);
-    expect(ofType(round(r, BEAM), 'fired')).toMatchObject([{ shell: 'beam' }]);
-  });
-
-  it('passes when it has no swaps left', () => {
-    const r = rig('abrams', 'howitzer', 'lance');
-    round(r, BEAM);
-    r.sim.state.computerShellChangesLeft = 0;
-    const { yaw, pitch } = r.sim.state.computer;
-    const events = round(r, BEAM);
-    expect(ofType(events, 'passed')).toHaveLength(1);
-    expect(ofType(events, 'fired')).toEqual([]);
-    expect(r.sim.state.computer).toMatchObject({ yaw, pitch });
-    expect(r.sim.state.beamCooldown.computer).toBe(0);
-    expect(ofType(round(r, SHELL), 'fired')).toMatchObject([{ shell: 'shell' }]);
+    for (let i = 0; i < 7; i++) {
+      expect(ofType(round(r, [BEAM[0], ...SHELL]), 'fired')).toMatchObject([{ shell: 'shell' }]);
+      expect(ofType(round(r, BEAM), 'fired')).toMatchObject([{ shell: 'beam' }]);
+      r.sim.state.player.hp = 10000;
+    }
   });
 
   it('still fires the beam at shields that are ready', () => {
@@ -294,7 +282,7 @@ describe('the computer and the cooldowns', () => {
 
   it('always finishes a match with the beam in hand, over 200 seeds', () => {
     always.beam = true;
-    let passes = 0;
+    let cooling = 0;
     try {
       for (let seed = 1; seed <= 200; seed++) {
         const { sim, acts } = play(seed);
@@ -305,17 +293,17 @@ describe('the computer and the cooldowns', () => {
             if (act === 'beam') expect(acts[side][i + 1], `seed ${seed} ${side}`).not.toBe('beam');
           });
         }
-        // Every second turn is a cooling one: first the 5 swaps, then passes.
+        // Every second turn is a cooling one: the computer always has another shell to fire.
         acts.computer.forEach((act, i) => {
           if (i % 2 === 0) expect(act).toBe('beam');
-          else if (i < 10) expect(['beam', 'pass']).not.toContain(act);
-          else expect(act).toBe('pass');
+          else expect(['beam', 'pass']).not.toContain(act);
         });
-        passes += acts.computer.filter((act) => act === 'pass').length;
+        cooling += Math.floor(acts.computer.length / 2);
+        expect(sim.state.shellChangesLeft).toBeGreaterThanOrEqual(0);
       }
     } finally {
       always.beam = false;
     }
-    expect(passes).toBeGreaterThan(0);
+    expect(cooling).toBeGreaterThan(200);
   }, 120_000);
 });

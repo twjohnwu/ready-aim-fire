@@ -62,6 +62,12 @@ export function createVehicle(side: Side, id: VehicleId, terrain: Terrain): Vehi
   };
 }
 
+/** The input that makes the vehicle travel along this yaw although its damaged side pulls. */
+export function steerFor(v: VehicleState, yaw: number): { x: number; z: number } {
+  const { drift } = wheelEffects(v);
+  return { x: Math.sin(yaw - drift), z: Math.cos(yaw - drift) };
+}
+
 /** Brings height and speed in line with the ground, craters and wheel hits. */
 export function refreshVehicle(v: VehicleState, terrain: Terrain): void {
   const cell = cellAt(v.x, v.z);

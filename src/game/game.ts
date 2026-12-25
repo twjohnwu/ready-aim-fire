@@ -9,6 +9,7 @@ import type { Screen } from '../pwa/update';
 import { createRenderer, heldUntil, type SceneRenderer } from '../render';
 import { createSim } from '../sim';
 import { createUi } from '../ui';
+import { forceDifficulty, getDifficulty } from '../ui/difficulty';
 import { SceneHold } from './hold';
 import { readParams } from './params';
 import { createSound } from './sound';
@@ -76,6 +77,7 @@ function hudView(state: MatchState): HudView {
     beamCooldown: state.beamCooldown.player,
     canPass: state.turn === 'player' && state.phase === 'aim'
       && state.playerShell === 'beam' && state.beamCooldown.player > 0,
+    difficulty: state.difficulty,
   };
 }
 
@@ -86,6 +88,7 @@ export function startGame(
   onScreen: (screen: Screen) => void = () => {},
 ): (text: string) => void {
   const params = readParams(window.location.search);
+  if (params.difficulty) forceDifficulty(params.difficulty);
   let renderer: SceneRenderer;
   const sound = createSound();
   let match: Match | null = null;
@@ -185,6 +188,7 @@ export function startGame(
       seed: params.seed ?? Date.now() >>> 0,
       map: params.map,
       computerVehicle: params.enemy,
+      difficulty: getDifficulty(),
     });
     match = {
       sim,

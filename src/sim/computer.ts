@@ -41,6 +41,14 @@ export function drawVehicle(rng: Rng): VehicleId {
 
 export interface Aim { yaw: number; pitch: number }
 
+/** Whether a ballistic shot at these angles meets the target before anything else. */
+export function reaches(
+  v: VehicleState, aim: Aim, target: VehicleState, terrain: Terrain, maxTime?: number,
+): boolean {
+  const from = launchPoint({ ...v, ...aim }, target, terrain);
+  return traceShot(from, scale(direction(aim.yaw, aim.pitch), MUZZLE_SPEED), terrain, target, maxTime).hit === 'vehicle';
+}
+
 /**
  * Angles that hit the target's body: the flat arc, or the high one when something is in the way.
  * When neither hits, the lowest pitch that hits any part; the flat arc again if there is none.
@@ -55,21 +63,18 @@ export function exactAim(v: VehicleState, target: VehicleState, shell: ShellId, 
   }
 
   const maxTime = shell === 'bomb1910' ? BOMB_FUSE : undefined;
-  const reaches = (aim: Aim) => {
-    const from = launchPoint({ ...v, ...aim }, target, terrain);
-    return traceShot(from, scale(direction(aim.yaw, aim.pitch), MUZZLE_SPEED), terrain, target, maxTime).hit === 'vehicle';
-  };
+  const hits = (aim: Aim) => reaches(v, aim, target, terrain, maxTime);
   const flat = clamped(solvePitch(v, goal, false));
-  if (reaches(flat)) return flat;
+  if (hits(flat)) return flat;
   // The 1910 shell would burn its fuse in the air on a high arc.
   if (shell !== 'bomb1910') {
     const high = clamped(solvePitch(v, goal, true));
-    if (reaches(high)) return high;
+    if (hits(high)) return high;
   }
   const steps = Math.floor((PITCH_MAX - PITCH_MIN) / SCAN_STEP + 1e-9);
   for (let i = 0; i <= steps; i++) {
     const aim = clamped(PITCH_MIN + i * SCAN_STEP);
-    if (reaches(aim)) return aim;
+    if (hits(aim)) return aim;
   }
   return flat;
 }

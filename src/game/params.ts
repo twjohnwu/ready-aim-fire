@@ -1,6 +1,7 @@
-// Optional URL parameters for testing: vehicle, shell, map, enemy, seed.
-import type { MapId, ShellId, VehicleId } from '../contract';
+// Optional URL parameters for testing: vehicle, shell, map, enemy, seed, difficulty.
+import type { Difficulty, MapId, ShellId, VehicleId } from '../contract';
 import { SHELLS, VEHICLES } from '../sim';
+import { asDifficulty } from '../ui/difficulty';
 
 export interface TestParams {
   /** When set, the menus are skipped and a match starts at once. */
@@ -9,6 +10,8 @@ export interface TestParams {
   map?: MapId;
   enemy?: VehicleId;
   seed?: number;
+  /** Goes before the stored choice, and is not stored. */
+  difficulty?: Difficulty;
 }
 
 const MAPS: Record<MapId, true> = {
@@ -34,5 +37,6 @@ export function readParams(search: string): TestParams {
     map: pick('map', MAPS),
     enemy: vehicle('enemy'),
     seed: Number.isFinite(seed) ? seed : undefined,
+    difficulty: asDifficulty(query.get('difficulty')),
   };
 }

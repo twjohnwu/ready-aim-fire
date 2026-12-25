@@ -1,5 +1,5 @@
 // In-match overlay: HP bars, status, phase banner, buttons, stick, shell picker and keyboard.
-import { SUDDEN_DEATH_TURNS, type HudView, type ShellId, type UiHandlers, type VehicleId } from '../contract';
+import { SUDDEN_DEATH_TURNS, type Difficulty, type HudView, type ShellId, type UiHandlers, type VehicleId } from '../contract';
 import { onLangChange, t } from '../i18n';
 import { SHELLS, VEHICLES } from '../sim/data';
 import { createAimControls, FINE_STEP, type Turn } from './aim';
@@ -78,6 +78,7 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
     const box = el('div', `raf-fighter raf-${side}`, '', root);
     const title = el('div', 'raf-fighter-title', '', box);
     translated(el('span', '', '', title), side === 'player' ? 'hud.player' : 'hud.computer');
+    const tag = el('small', '', '', title); // the computer's mode; empty for the player
     const main = el('strong', '', '', title);
     const second = el('small', '', '', box);
     const bar = el('div', 'raf-bar raf-hp', '', box);
@@ -94,6 +95,7 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
     const setHp = textOf(hp);
     return {
       box,
+      tag,
       update(state: HudView['player']) {
         const name = t(`vehicle.${state.id}.name`);
         const english = VEHICLES[state.id].nameEn;
@@ -111,6 +113,8 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
 
   const player = fighter('player');
   const computer = fighter('computer');
+  const setMode = textOf(computer.tag);
+  const setModeStyle = onChange<Difficulty>((id) => (computer.tag.className = `raf-mode-tag raf-${id}`));
   const showComputerBroken = shownOf(
     translated(el('span', 'raf-broken', '', computer.box), 'hud.broken'),
   );
@@ -270,6 +274,8 @@ export function createHud(parent: HTMLElement, handlers: UiHandlers): Hud {
     const me = next.player;
     player.update(me);
     computer.update(next.computer);
+    setMode(t(`difficulty.${next.difficulty}`));
+    setModeStyle(next.difficulty);
 
     const energy = Math.max(0, Math.min(100, Math.floor(me.energy)));
     setEnergyWidth(energy);

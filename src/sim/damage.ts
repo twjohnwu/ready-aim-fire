@@ -26,14 +26,15 @@ export const BLAST_SHARE = 0.5;
 const REFLECT_DAMAGE = 2000;
 const SHIELD_COOLDOWN = 2; // turns of the opponent, after the one of the reflection
 const DODGE_COST = 10;
-const CRIT = 1.5;
-const BURN_TURNS = 4;
-const MAX_BURN_STACKS = 3;
+export const CRIT = 1.5;
+export const BURN_TURNS = 4;
+export const MAX_BURN_STACKS = 3;
 
 const DODGE_CHANCE: Partial<Record<VehicleId, number>> = { howitzer: 0.1, mortar: 0.3 };
-const HALVES_DIRECT: ReadonlySet<VehicleId> = new Set<VehicleId>(['tiger2', 'quarryback']);
+export const HALVES_DIRECT: ReadonlySet<VehicleId> = new Set<VehicleId>(['tiger2', 'quarryback']);
 
-function blockChance(id: VehicleId, shell: ShellId): number {
+/** Chance that the machine gun stops this shell. */
+export function blockChance(id: VehicleId, shell: ShellId): number {
   if (id === 'abrams') return shell === 'rooster' ? 0.3 : 0.1;
   if (id === 'runner' || id === 'quarryback') return shell === 'rooster' ? 0.3 : 0;
   return 0;
@@ -171,11 +172,13 @@ export function igniteVehicle(arena: Arena, v: VehicleState): void {
   arena.emit({ type: 'burn', side: v.side, stacks: v.burnStacks });
 }
 
+export const burnDamage = (stacks: number): number => 100 + stacks * 100;
+
 /** One burn tick, run at the start of every turn of either side. */
 export function tickBurn(arena: Arena, v: VehicleState): void {
   if (v.burnStacks === 0 || arena.state.phase === 'over') return;
   const id = v.id;
-  applyDamage(arena, v, 100 + v.burnStacks * 100, 'burn');
+  applyDamage(arena, v, burnDamage(v.burnStacks), 'burn');
   if (v.id !== id || v.hp === 0) return;
   v.burnTurnsLeft -= 1;
   if (v.burnTurnsLeft > 0) return;

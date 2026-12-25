@@ -1,0 +1,385 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { Block, MAP_W } from '../src/contract';
+import type { Difficulty, ShellId, Sim, SimEvent, VehicleId, VehicleState } from '../src/contract';
+import { createSim, wheelZone } from '../src/sim';
+import type { Aim } from '../src/sim/computer';
+import { createMatch } from '../src/sim/match';
+import { mulberry32 } from '../src/sim/rng';
+import { Tactician } from '../src/sim/tactics';
+import { MAP_IDS } from '../src/sim/terrain';
+import { drive, refreshVehicle, steerFor } from '../src/sim/vehicle';
+import { IDLE, ofType, rig, runUntil } from './helpers';
+import { digest, playScript, SELECTABLE } from './script';
+
+/** Every call of drive(), for the referee to repeat. */
+const drives = vi.hoisted(() => ({ log: null as null | { v: unknown; x: number; z: number; dt: number }[] }));
+vi.mock('../src/sim/vehicle', async (original) => {
+  const real = await original<typeof import('../src/sim/vehicle')>();
+  return {
+    ...real,
+    drive: (...args: Parameters<typeof real.drive>) => {
+      drives.log?.push({ v: args[0], x: args[3], z: args[4], dt: args[5] });
+      return real.drive(...args);
+    },
+  };
+});
+
+const SMART = ['hard', 'hell'] as const;
+
+describe('the easy computer', () => {
+  /**
+   * [seed, events, digest of the event log] under the rules before the modes and the unlimited swaps
+   * (commit f4e87d0), in matches in which the computer never held a cooling beam.
+   */
+  const BEFORE: readonly [number, number, string][] = [
+  [1, 255, '688ed3c7'], [2, 34, '0acc4961'], [3, 267, '87193c99'], [4, 290, '3eb4581b'],
+  [5, 315, '7a314430'], [6, 225, 'b5367226'], [7, 269, '50aba44b'], [8, 281, '14300eca'],
+  [9, 93, 'ebdc5790'], [10, 9, '45451571'], [11, 214, 'bfaa9f4b'], [12, 278, '37d167c7'],
+  [13, 232, '568d0019'], [14, 283, '0d5df207'], [15, 214, 'f8f35853'], [16, 317, 'f2059f1f'],
+  [18, 49, 'eb4aed6c'], [19, 177, 'ff81c305'], [20, 286, 'b423f4f1'], [21, 248, 'd668c501'],
+  [22, 317, '6576b8a7'], [23, 318, '1cf8004b'], [24, 34, '13b1cf80'], [25, 291, '509d8ef5'],
+  [26, 363, '2780455c'], [27, 171, '2a575a94'], [28, 10, 'f7d5bcae'], [29, 182, 'd9e51f8f'],
+  [30, 335, 'f03a7971'], [31, 296, '493b3449'],
+  ];
+
+  it('plays the same matches as before there were modes', () => {
+    for (const [seed, count, log] of BEFORE) {
+      const { sim, events } = playScript(
+        { playerVehicle: SELECTABLE[seed % 9], map: MAP_IDS[(seed * 2 + 1) % 9], seed }, { x: Math.sin(seed), z: Math.cos(seed) },
+      );
+      expect(sim.state.difficulty).toBe('easy');
+      expect([events.length, digest(events)], `seed ${seed}`).toEqual([count, log]);
+    }
+  });
+});
+
+interface Decision {
+  before: { state: string };
+  drives: { x: number; z: number; dt: number }[];
+  shell: ShellId;
+  aim: Aim;
+  after: VehicleState;
+}
+
+/** Everything a smart computer decides, and how long it takes over each turn. */
+function record() {
+  const { planDrive, chooseShell, aim } = Tactician.prototype;
+  const decisions: Decision[] = [];
+  const times: number[] = [];
+  const stateOf = (t: Tactician) => (t as unknown as { state: Sim['state'] }).state;
+  function timed<T>(run: () => T): T {
+    const start = performance.now();
+    const result = run();
+    times[times.length - 1] += performance.now() - start;
+    return result;
+  }
+  const freeze = ({ terrain, ...rest }: Sim['state']) => JSON.stringify({
+    ...rest, terrain: { height: [...terrain.height], kind: [...terrain.kind], crater: [...terrain.crater] },
+  });
+  let current: Decision | null = null;
+  let keep = false;
+  const spies = [
+    vi.spyOn(Tactician.prototype, 'planDrive').mockImplementation(function (this: Tactician) {
+      if (keep) current = { before: { state: freeze(stateOf(this)) } } as Decision;
+      times.push(0);
+      const plan = timed(() => planDrive.call(this));
+      if (keep) drives.log = [];
+      return plan;
+    }),
+    vi.spyOn(Tactician.prototype, 'chooseShell').mockImplementation(function (this: Tactician) {
+      const { computer } = stateOf(this);
+      if (current && drives.log) current.drives = drives.log.filter((d) => d.v === computer);
+      drives.log = null;
+      const shell = timed(() => chooseShell.call(this));
+      if (current) Object.assign(current, { shell, after: { ...computer } });
+      return shell;
+    }),
+    vi.spyOn(Tactician.prototype, 'aim').mockImplementation(function (this: Tactician, shell) {
+      const result = timed(() => aim.call(this, shell));
+      if (current) decisions.push(Object.assign(current, { aim: result }));
+      current = null;
+      return result;
+    }),
+  ];
+  return {
+    decisions, times,
+    keep: (on: boolean) => void (keep = on),
+    stop: () => spies.forEach((spy) => spy.mockRestore()),
+  };
+}
+
+interface Tally { wins: number; turns: number }
+
+/** Matches against the scripted player: 30 on each map, the first 200 of which measure the strength. */
+const MATCHES = 270;
+const STRENGTH = 200;
+const LONGEST_TURN = 25; // s
+
+const setup = (seed: number, difficulty: Difficulty) => ({
+  playerVehicle: SELECTABLE[(seed + Math.floor(seed / 9)) % 9], map: MAP_IDS[seed % 9], seed, difficulty,
+});
+
+describe('matches against the scripted player', () => {
+  const tally = {} as Record<Difficulty, Tally>;
+  const recorded = {} as Record<(typeof SMART)[number], ReturnType<typeof record>>;
+
+  beforeAll(() => {
+    for (const mode of ['easy', ...SMART] as const) {
+      tally[mode] = { wins: 0, turns: 0 };
+      const book = record();
+      if (mode !== 'easy') recorded[mode] = book;
+      for (let seed = 0; seed < (mode === 'easy' ? STRENGTH : MATCHES); seed++) {
+        book.keep(Math.floor(seed / 9) % 15 === 0); // two matches on each map
+        let turn = 0;
+        let time = 0;
+        let beamTurn = -2; // counted in the computer's own turns
+        let turns = 0;
+        const { sim } = playScript(setup(seed, mode), IDLE, ({ state }, events) => {
+          time = state.turnNumber === turn ? time + 1 / 30 : 0;
+          turn = state.turnNumber;
+          if (time > LONGEST_TURN) throw new Error(`${mode} ${seed}: turn ${turn} is stuck`);
+          for (const e of events) {
+            if (e.type === 'passed' && e.side === 'computer') throw new Error(`${mode} ${seed}: a pass`);
+            if (e.type === 'fired' && e.side === 'computer') {
+              turns += 1;
+              if (e.shell !== 'beam') continue;
+              if (turns === beamTurn + 1) throw new Error(`${mode} ${seed}: a cooling beam`);
+              beamTurn = turns;
+            }
+            if (mode !== 'easy' && e.type === 'beam' && e.side === 'computer' && e.result === 'reflected') {
+              throw new Error(`${mode} ${seed}: a beam into ready shields`);
+            }
+          }
+        });
+        if (sim.state.phase !== 'over' || !sim.state.winner) throw new Error(`${mode} ${seed}: no winner`);
+        if (seed >= STRENGTH) continue;
+        tally[mode].turns += sim.state.turnNumber / STRENGTH;
+        if (sim.state.winner === 'computer') tally[mode].wins += 1 / STRENGTH;
+      }
+      book.stop();
+    }
+  }, 240_000);
+  afterAll(() => vi.restoreAllMocks());
+
+  // That every match ends, without a stuck turn, a pass or a forbidden beam, is checked while they are played.
+  it('each mode wins clearly more often than the one below, and hard can be beaten', () => {
+    expect(tally.hard.wins - tally.easy.wins).toBeGreaterThan(0.2);
+    expect(tally.hell.wins - tally.hard.wins).toBeGreaterThan(0.2);
+    expect(tally.hard.wins).toBeLessThan(0.85);
+  });
+
+  it.each(SMART)('%s decides a turn in less than 20 ms', (mode) => {
+    const times = [...recorded[mode].times].sort((a, b) => a - b);
+    // Not the slowest one: that is the machine being busy as often as not.
+    expect(times[Math.floor(times.length * 0.95)]).toBeLessThan(20);
+  });
+
+  it.each(SMART)('a referee lets the player do everything that %s did', (mode) => {
+    const { decisions } = recorded[mode];
+    expect(decisions.length).toBeGreaterThan(80);
+    let driven = 0;
+    let swapped = 0;
+    for (const { before, drives: inputs, shell, aim, after } of decisions) {
+      const { terrain, player: foe, computer: me, beamCooldown } = JSON.parse(before.state);
+      const sim = createSim({ playerVehicle: me.id, computerVehicle: foe.id, playerShell: 'shell', seed: 1, map: 'battlefield' });
+      const { state } = sim;
+      for (const layer of ['height', 'kind', 'crater'] as const) state.terrain[layer].set(terrain[layer]);
+      Object.assign(state.player, me, { side: 'player' });
+      Object.assign(state.computer, foe, { side: 'computer' });
+      state.beamCooldown.player = beamCooldown.computer;
+      for (const { x, z, dt } of inputs) sim.step(dt, { x, z });
+      if (inputs.length > 0) driven += 1;
+      for (const key of ['x', 'y', 'z', 'energy', 'heading'] as const) expect(state.player[key]).toBeCloseTo(after[key], 6);
+      expect(sim.endMove()).toBe(true);
+      if (shell !== 'shell') {
+        swapped += 1;
+        expect(sim.changeShell(shell)).toBe(true);
+      }
+      sim.setAim(aim.yaw, aim.pitch);
+      expect([state.player.yaw, state.player.pitch]).toEqual([aim.yaw, aim.pitch]);
+      sim.step(0, IDLE);
+      expect(sim.fire()).toBe(true);
+      for (const e of ofType(sim.step(0, IDLE), 'beam')) expect(e.result).not.toBe('reflected');
+    }
+    expect(driven).toBeGreaterThan(10);
+    expect(swapped).toBeGreaterThan(10);
+  });
+});
+
+it.each(['easy', ...SMART] as const)('%s plays the same match again from the same seed', (mode) => {
+  const logs = [11, 12, 13].map((seed) => digest(playScript(setup(seed, mode)).events));
+  expect([11, 12, 13].map((seed) => digest(playScript(setup(seed, mode)).events))).toEqual(logs);
+  expect(new Set(logs).size).toBe(3);
+});
+
+/** Flat open ground with a seeded random sequence. */
+function field(seed: number, difficulty: Difficulty, computerVehicle: VehicleId, playerVehicle: VehicleId = 'quarryback'): Sim {
+  const sim = createMatch(
+    { playerVehicle, computerVehicle, playerShell: 'shell', seed, map: 'forest', difficulty }, mulberry32(seed),
+  );
+  const { terrain, player, computer } = sim.state;
+  terrain.height.fill(3);
+  terrain.kind.fill(Block.Grass);
+  terrain.crater.fill(0);
+  for (const v of [player, computer]) refreshVehicle(v, terrain);
+  return sim;
+}
+
+/** The player shoots at the sky, driving as told before it and during the computer's flight; whether it was hit. */
+function exchange(sim: Sim, move = 0, dodge = 0): { hit: boolean; part: string | null; events: SimEvent[] } {
+  const { state } = sim;
+  const drivePlayer = (z: number, blocks: number, on: () => boolean) => {
+    const from = state.player.z;
+    const events: SimEvent[] = [];
+    while (on() && Math.abs(state.player.z - from) < blocks) events.push(...sim.step(1 / 60, { x: 0, z }));
+    return events;
+  };
+  drivePlayer(Math.sign(move), Math.abs(move), () => state.phase === 'move');
+  sim.endMove();
+  sim.setAim(-Math.PI / 2, 1.3);
+  sim.fire();
+  const events = runUntil(sim, () => state.turn === 'computer' && state.phase === 'flight');
+  events.push(...drivePlayer(Math.sign(dodge), Math.abs(dodge), () => state.projectiles.length > 0));
+  events.push(...runUntil(sim, () => state.turn === 'player'));
+  const [direct] = ofType(events, 'damage').filter((e) => e.side === 'player' && e.cause === 'direct');
+  state.player.hp = state.player.maxHp;
+  state.player.energy = 100;
+  return { hit: !!direct, part: direct?.part ?? null, events };
+}
+
+describe('aim on open ground', () => {
+  const SHOTS = 100;
+  const guns: VehicleId[] = ['howitzer', 'tiger2', 'abrams', 'runner'];
+
+  function rates(mode: Difficulty) {
+    let first = 0;
+    let within3 = 0;
+    let moved = 0;
+    let barrels = 0;
+    for (let seed = 1; seed <= SHOTS; seed++) {
+      const still = field(seed, mode, guns[seed % 4]);
+      const shots = [0, 1, 2].map(() => exchange(still));
+      if (shots[0].hit) first += 1 / SHOTS;
+      if (shots.some((s) => s.hit)) within3 += 1 / SHOTS;
+      if (shots[0].part === 'barrel') barrels += 1 / SHOTS;
+      const moving = field(seed, mode, guns[seed % 4]);
+      exchange(moving);
+      if (exchange(moving, seed % 2 ? 6 : -6).hit) moved += 1 / SHOTS;
+    }
+    return { first, within3, moved, barrels };
+  }
+
+  it('hard hits a target that stands still within 3 shots, but often not with the first', () => {
+    const { first, within3, moved } = rates('hard');
+    expect(within3).toBeGreaterThanOrEqual(0.8);
+    expect(first).toBeLessThan(0.8);
+  });
+
+  it('hell hits with nearly every shot, also after the target has moved, and goes for the barrel', () => {
+    const { first, moved, barrels } = rates('hell');
+    expect(first).toBeGreaterThan(0.9);
+    expect(moved).toBeGreaterThan(0.9);
+    expect(barrels).toBeGreaterThan(0.3);
+  });
+
+  it('hell leads a player who always dodges the same way; changing ways stays a defence', () => {
+    let same = 0;
+    let varied = 0;
+    for (let seed = 1; seed <= 30; seed++) {
+      for (const vary of [false, true]) {
+        const sim = field(seed, 'hell', guns[seed % 4], 'ballista'); // with shields, so no beam
+        // The dodge is undone in the own turn that follows it.
+        const hits = [5, 5, vary ? -5 : 5].map((way, i) => exchange(sim, i === 0 ? 0 : -5, way).hit);
+        if (hits[2]) vary ? (varied += 1 / 30) : (same += 1 / 30);
+      }
+    }
+    expect(same).toBeGreaterThan(0.6);
+    expect(varied).toBeLessThan(0.3);
+  });
+});
+
+describe('what a smart computer knows', () => {
+  /** Runs to the computer's shot, `change` being made just before it decides. */
+  function shot(mode: Difficulty, seed: number, change: (sim: Sim) => void) {
+    const sim = createSim({ playerVehicle: 'abrams', playerShell: 'shell', seed, map: MAP_IDS[seed % 9], difficulty: mode });
+    sim.endMove();
+    sim.setAim(Math.PI / 2, 0.3);
+    sim.fire();
+    change(sim);
+    runUntil(sim, () => sim.state.turn === 'computer' && sim.state.phase === 'flight');
+    const { yaw, pitch, x, z } = sim.state.computer;
+    return { sim, seen: { yaw, pitch, x, z, shell: sim.state.computerShell } };
+  }
+
+  it.each(SMART)('%s does not use what the player alone knows', (mode) => {
+    for (let seed = 1; seed <= 18; seed++) {
+      const plain = shot(mode, seed, () => {}).seen;
+      const other = shot(mode, seed, ({ state }) => {
+        state.player.energy = 3;
+        state.shellChangesLeft = 0;
+        state.playerShell = 'beam';
+        state.beamCooldown.player = 1;
+      }).seen;
+      expect(other, `seed ${seed}`).toEqual(plain);
+    }
+  });
+
+  it.each(SMART)('%s does not follow a dodge after it has fired', (mode) => {
+    for (let seed = 1; seed <= 18; seed++) {
+      const paths = [IDLE, { x: 0, z: 1 }].map((input) => {
+        const { sim, seen } = shot(mode, seed, () => {});
+        const path = [];
+        for (let i = 0; i < 30; i++) {
+          sim.step(1 / 60, input);
+          path.push(sim.state.projectiles.map((p) => ({ ...p.pos })), sim.state.computer.yaw, sim.state.computer.pitch);
+        }
+        return { seen, path };
+      });
+      expect(paths[1], `seed ${seed}`).toEqual(paths[0]);
+    }
+  });
+});
+
+describe('driving of a smart computer', () => {
+  it.each(SMART)('%s leaves the open for cover after a hit, and can still shoot from there', (mode) => {
+    const sim = field(3, mode, 'abrams', 'ballista');
+    const { state } = sim;
+    for (let z = 26; z < 34; z++) state.terrain.height[z * MAP_W + 47] = 7;
+    const brain = new Tactician(mode, state, mulberry32(1));
+    brain.watch({ type: 'damage', side: 'computer', amount: 1, cause: 'direct', part: 'body', crit: false, halved: false, hpAfter: 1 });
+    const plan = brain.planDrive();
+    expect(plan).not.toBeNull();
+    const covered = drive(state.computer, state.player, state.terrain, plan!.x, plan!.z, plan!.distance / state.computer.speed);
+    expect(covered).toBeCloseTo(plan!.distance, 6);
+    // Behind the wall as the player sees it, 37 blocks away from it.
+    const { x, z } = state.computer;
+    const atWall = 20 + ((z - 20) * (47.5 - 10)) / (x - 10);
+    expect(atWall).toBeGreaterThan(26);
+    expect(atWall).toBeLessThan(34);
+  });
+
+  it('keeps energy for the dodge skill', () => {
+    for (const [id, moves] of [['mortar', false], ['abrams', true]] as const) {
+      const { state } = field(3, 'hell', id);
+      state.computer.energy = 30;
+      expect(new Tactician('hell', state, () => 0).evasion(null) !== null, id).toBe(moves);
+    }
+  });
+
+  it('makes good the pull of a damaged side; the easy computer does not', () => {
+    const { state } = rig('abrams', 'quarryback').sim;
+    const { computer: v, player, terrain } = state;
+    v.wheelsHit = v.wheelsHit.map((_, i) => wheelZone(v.id, i).side === 'left');
+    for (const yaw of [0, 2, -1.8]) {
+      for (const straight of [true, false]) {
+        const [x, z] = [32, 20];
+        Object.assign(v, { x, z, energy: 100 });
+        const input = straight ? steerFor(v, yaw) : { x: Math.sin(yaw), z: Math.cos(yaw) };
+        drive(v, player, terrain, input.x, input.z, 1);
+        const off = Math.atan2(v.x - x, v.z - z) - yaw;
+        if (straight) expect(off).toBeCloseTo(0, 6);
+        else expect(Math.abs(off)).toBeGreaterThan(0.1);
+      }
+    }
+  });
+});
