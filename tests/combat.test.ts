@@ -147,6 +147,16 @@ describe('hit boxes', () => {
     v.heading = Math.PI / 2; // facing +x: the hull's right side now points to -z
     expect(hitPart(v, { x: v.x, y: v.y + 0.5, z: v.z - 1.15 })).toEqual({ role: 'wheel', wheel: 1 });
   });
+
+  it('name each of the Mangonel four wheels at its box centre', () => {
+    const { computer: v } = rig('abrams', 'mangonel').sim.state;
+    v.heading = 0;
+    const boxes = VEHICLES.mangonel.parts.filter((p) => p.role === 'wheel');
+    expect(boxes.map((p) => p.wheel)).toEqual([0, 1, 2, 3]);
+    for (const { center: [x, y, z], wheel } of boxes) {
+      expect(hitPart(v, { x: v.x + x, y: v.y + y, z: v.z + z })).toEqual({ role: 'wheel', wheel });
+    }
+  });
 });
 
 describe('blast', () => {

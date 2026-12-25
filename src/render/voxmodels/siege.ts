@@ -165,9 +165,8 @@ export const mangonel: Model = ({ hull, turret, barrel, wheel }) => {
     barrel.box(-0.02, 0.02, 1.28, 1.32, 2.2, 2.3, RED);
   });
 
-  for (const side of [-1, 1]) {
-    const w = wheel(side < 0 ? 0 : 1);
-    for (const z of [-0.72, 0.72]) spokedWheel(w, side, side * 1.05, 0.5, z, 0.52, PALE_OAK, 6);
+  for (const [index, side, z] of [[0, -1, 0.72], [1, 1, 0.72], [2, -1, -0.72], [3, 1, -0.72]]) {
+    spokedWheel(wheel(index), side, side * 1.05, 0.5, z, 0.52, PALE_OAK, 6);
   }
 };
 

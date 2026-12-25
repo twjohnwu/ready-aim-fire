@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { voxelModel } from '../src/render/voxmodels';
 import { SHELLS, VEHICLES } from '../src/sim';
 
 const WHEELS = {
-  ballista: 2, mangonel: 2, trebuchet: 4, howitzer: 2, mortar: 0,
+  ballista: 2, mangonel: 4, trebuchet: 4, howitzer: 2, mortar: 0,
   tiger2: 2, abrams: 2, runner: 4, runnerBike: 2, quarryback: 4,
 };
 const SPEEDS = {
@@ -30,6 +31,18 @@ describe('vehicle data', () => {
       for (const p of def.parts.filter((part) => part.role === 'barrel')) expect(p.attach).toBe(attach);
     });
   }
+
+  it('gives every vehicle one wheel hit box per wheel', () => {
+    for (const def of Object.values(VEHICLES)) {
+      expect(def.parts.filter((p) => p.role === 'wheel'), def.id).toHaveLength(def.wheels);
+    }
+  });
+
+  it('draws each of the four Mangonel wheels in the voxel model', () => {
+    const wheels = voxelModel('mangonel').filter((m) => typeof m.key === 'number');
+    expect(wheels.map((m) => m.key)).toEqual([0, 1, 2, 3]);
+    for (const m of wheels) expect(m.positions.length).toBeGreaterThan(0);
+  });
 
   it('has seven shells', () => {
     expect(Object.keys(SHELLS)).toHaveLength(7);

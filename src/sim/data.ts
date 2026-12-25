@@ -145,17 +145,19 @@ export const VEHICLES: Record<VehicleId, VehicleDef> = {
     nameEn: 'Mangonel',
     descZh: '一次射出 4 至 6 顆散彈，盾兵可反彈光束。\n公雞必殺率 20%。',
     speed: 7,
-    wheels: 2,
+    wheels: 4,
     maxHp: 10000,
     pivot: [0, 1.3, 0],
     muzzleLen: 2.3,
     radius: 1.4,
     selectable: true,
     parts: [
-      // Low timber frame on four wheels; each hit zone holds the two wheels of one side.
+      // Low timber frame on four wheels.
       box('body', 'hull', [0, 0.7, 0], [1.7, 0.45, 3.2], 0x8a5c30),
-      wheel(0, [-1.05, 0.5, 0], [0.3, 1.0, 2.4], SHADOW_OAK),
-      wheel(1, [1.05, 0.5, 0], [0.3, 1.0, 2.4], SHADOW_OAK),
+      wheel(0, [-1.05, 0.5, 0.72], [0.3, 1.0, 1.0], SHADOW_OAK),
+      wheel(1, [1.05, 0.5, 0.72], [0.3, 1.0, 1.0], SHADOW_OAK),
+      wheel(2, [-1.05, 0.5, -0.72], [0.3, 1.0, 1.0], SHADOW_OAK),
+      wheel(3, [1.05, 0.5, -0.72], [0.3, 1.0, 1.0], SHADOW_OAK),
       ...[-1.23, 1.23].flatMap((x) => [-0.72, 0.72].flatMap((z) => [
         deco('hull', [x, 0.5, z], [0.1, 0.98, 0.6], PALE_OAK),
         deco('hull', [x, 0.5, z], [0.09, 0.6, 0.98], PALE_OAK),
@@ -179,7 +181,6 @@ export const VEHICLES: Record<VehicleId, VehicleDef> = {
       // Twisted rope coils around the foot of the throwing arm.
       box('turret', 'turret', [0, 1.15, 0], [0.9, 0.45, 0.6], ROPE),
       ...pair('turret', [0.52, 1.15, 0], [0.14, 0.62, 0.74], 0xc2a96a),
-      ...pair('turret', [0.62, 1.15, 0], [0.08, 0.3, 0.3], IRON),
       // Throwing arm and bucket, loaded: pulled back to the rear. They turn with the aim but do not
       // pitch, so they never swing into the ground.
       box('barrel', 'turret', [0, 1.18, -0.9], [0.3, 0.3, 2.2], OAK),

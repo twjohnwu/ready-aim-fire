@@ -116,6 +116,10 @@ describe('damaged wheel and track zones', () => {
     ]);
     expect(wheelZone('quarryback', 1)).toEqual({ side: 'left', end: 'front' });
     expect(wheelZone('trebuchet', 2)).toEqual({ side: 'right', end: 'rear' });
+    expect([0, 1, 2, 3].map((i) => wheelZone('mangonel', i))).toEqual([
+      { side: 'right', end: 'front' }, { side: 'left', end: 'front' },
+      { side: 'right', end: 'rear' }, { side: 'left', end: 'rear' },
+    ]);
   });
 
   it('veers 12 degrees to the damaged side, hull and all', () => {
