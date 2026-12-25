@@ -32,9 +32,9 @@ export interface Versus {
   readonly recorded: boolean;
   /** Greets the other device; the session may report to the stage from here on. */
   begin(): void;
-  /** Every frame of a shown and unpaused page. `busy` while the match stands still for a scene. */
+  /** Every frame of a shown page. `busy` while the match stands still for a scene or a dialog. */
   frame(real: number, busy: boolean): void;
-  /** The result of the match on screen may be shown: the other device has the same, or is gone. */
+  /** The result of the match on screen may be shown: the other device has the same. */
   confirmed(): boolean;
   /** The session is over: the other device left or the link was lost. */
   ended(): boolean;
@@ -96,6 +96,8 @@ function run(ui: OverlayUi, stage: Stage, seats: Seat[], options: VersusOptions)
     },
   }, options));
   const mine = () => sessions[shown];
+  /** Only an end that both devices have come to is a result: the other one could have recorded another. */
+  const agreed = () => mine().match?.settled === true;
 
   function play(match: Lockstep): void {
     at = 'match';
@@ -122,7 +124,7 @@ function run(ui: OverlayUi, stage: Stage, seats: Seat[], options: VersusOptions)
     ended = reason;
     stage.ended();
     if (at === 'result') ui.versus.setPeer(mine().peer, reason); // the player reads on
-    else if (at === 'match' && stage.decided()) return; // the result is about to be shown
+    else if (at === 'match' && agreed()) return; // the result is about to be shown
     else {
       const notice: MessageKey[] = at === 'match' ? [`pvp.end.${reason}`, 'pvp.noResult'] : [`pvp.end.${reason}`];
       if (reason === 'lost') stage.reconnect(notice);
@@ -134,6 +136,7 @@ function run(ui: OverlayUi, stage: Stage, seats: Seat[], options: VersusOptions)
   function idle(session: Session, real: number): void {
     const { match } = session;
     match?.step(Math.min(real, MAX_DT), { x: 0, z: 0 });
+    session.frame(real, true); // it never gives up on this one
     if (match?.settled && !session.isReady) session.ready(randomPick());
   }
 
@@ -159,7 +162,7 @@ function run(ui: OverlayUi, stage: Stage, seats: Seat[], options: VersusOptions)
       const notice = busy ? null : mine().notice;
       ui.peerNotice(notice && NOTICE[notice]);
     },
-    confirmed: () => ended !== null || mine().match?.settled === true,
+    confirmed: agreed,
     ended: () => ended !== null,
     showResult(won, record, earned) {
       at = 'result';

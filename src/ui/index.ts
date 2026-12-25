@@ -206,8 +206,9 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     },
     updateHud(view) {
       hud.update(view);
-      // A decided match can no longer be abandoned: its result still has to be recorded.
-      if (view.phase === 'over') setInMatch(false);
+      // A decided match can no longer be abandoned: its result still has to be recorded. A repair
+      // between two devices may take the decision back.
+      setInMatch(view.phase !== 'over');
     },
     versus: {
       ...menus,

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Sim, SimEvent } from '../src/contract';
 import { addCounts, loadCounts, resetAwards } from '../src/awards/store';
 import { AWARDS, awardName, awardNeed, levelOf } from '../src/awards/table';
-import { createTally, type Delta, type MatchFacts } from '../src/awards/tally';
+import { createLedger, createTally, type Delta, type MatchFacts } from '../src/awards/tally';
 import { setLang, TABLES, type Lang } from '../src/i18n';
 import type { SceneRenderer } from '../src/render';
 import { exactAim } from '../src/sim/computer';
@@ -168,6 +168,25 @@ describe('counting', () => {
     expect(add).toMatchObject({ 'vehicle.runner': 1, 'vehicle.runnerBike': 1, 'won.easy.runner': 1 });
     expect(add).not.toHaveProperty(['healthy.easy']);
     expect(add).not.toHaveProperty(['won.easy.runnerBike']);
+  });
+
+  it('takes back what a repair replaces, and counts what it brings', () => {
+    const [ledger, plain] = [createLedger(tally(), 60), createLedger(tally(), 60)];
+    const past = RECORDED.slice(0, 4);
+    const wrong: SimEvent[] = [
+      { type: 'transform', side: 'player', to: 'runnerBike' }, { type: 'fired', side: 'player', shell: 'beam', proc: false },
+      { type: 'dodged', side: 'player' },
+    ];
+    for (const l of [ledger, plain]) past.forEach((e, i) => l.count(i, [e], FACTS));
+    wrong.forEach((e, i) => ledger.count(10 + i, [e], FACTS));
+    expect(ledger.total).not.toEqual(plain.total);
+    ledger.rewind(10);
+    expect(ledger.total).toEqual(plain.total);
+    for (const l of [ledger, plain]) RECORDED.slice(4).forEach((e, i) => l.count(10 + i, [e], FACTS));
+    expect(ledger.total).toEqual(plain.total);
+    expect(ledger.total.add).toEqual(EXPECTED.add);
+    ledger.rewind(1000); // nothing has been counted since
+    expect(ledger.total.add).toEqual(EXPECTED.add);
   });
 
   it('reads a real shot of the rules', () => {

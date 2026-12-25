@@ -32,6 +32,50 @@ export interface TallyConfig {
 export interface Tally {
   /** Every event of the match goes in exactly once. */
   count(events: readonly SimEvent[], facts: MatchFacts): Delta;
+  /** What it has noted of the match so far, and the way back to it. */
+  save(): Notes;
+  load(notes: Notes): void;
+}
+
+/** What the meaning of the next events depends on. */
+export interface Notes {
+  shooter: Side | null;
+  enemyShell: string | null;
+  enemyHp: number;
+  myFire: boolean;
+  driven: readonly VehicleId[];
+}
+
+/** The counts of a match that wait for its result, and can be taken back when a repair replaces some ticks. */
+export interface Ledger {
+  readonly total: Delta;
+  count(tick: number, events: readonly SimEvent[], facts: MatchFacts): void;
+  /** Forgets this tick and all after it. */
+  rewind(tick: number): void;
+}
+
+/** `reach`: how many ticks a rewind may go back. */
+export function createLedger(tally: Tally, reach: number): Ledger {
+  const total: Delta = { add: {}, min: {} };
+  /** How things stood before each tick with events. */
+  const marks: { tick: number; notes: Notes; add: Delta['add'] }[] = [];
+  return {
+    total,
+    count(tick, events, facts) {
+      if (events.length === 0) return;
+      while (marks.length > 0 && marks[0].tick < tick - reach) marks.shift();
+      marks.push({ tick, notes: tally.save(), add: { ...total.add } });
+      addTo(total, tally.count(events, facts));
+    },
+    rewind(tick) {
+      const at = marks.findIndex((mark) => mark.tick >= tick);
+      if (at < 0) return;
+      const { notes, add } = marks[at];
+      tally.load(notes);
+      total.add = add;
+      marks.length = at;
+    },
+  };
 }
 
 export function createTally({ vehicle, computerVehicle, mode }: TallyConfig): Tally {
@@ -117,6 +161,12 @@ export function createTally({ vehicle, computerVehicle, mode }: TallyConfig): Ta
         }
       }
       return delta;
+    },
+    save: () => ({ shooter, enemyShell, enemyHp, myFire, driven: [...driven] }),
+    load(notes) {
+      ({ shooter, enemyShell, enemyHp, myFire } = notes);
+      driven.clear();
+      for (const id of notes.driven) driven.add(id);
     },
   };
 }

@@ -1,10 +1,15 @@
 // The messages two devices exchange, and the check of what the other one sends: it is not trusted.
 import {
-  MAP_D, MAP_W, type MapId, type Phase, type ShellId, type Side, type VehicleId,
+  Block, MAP_D, MAP_W, PITCH_MAX, PITCH_MIN, SUDDEN_DEATH_TURNS,
+  type MapId, type Phase, type ShellId, type Side, type VehicleId, type VehicleState,
 } from '../contract';
 import { SHELLS, VEHICLES, type Snapshot } from '../sim';
+import { BASE_DAMAGE, BURN_TURNS, MAX_BURN_STACKS, SHIELD_COOLDOWN } from '../sim/damage';
+import { BEAM_COOLDOWN, SETTLE_TIME, SHELL_CHANGES } from '../sim/match';
+import { BOMB_FUSE, SHOTS_MAX } from '../sim/projectile';
 import { CELL_MAX, isPacked } from '../sim/snapshot';
 import { MAP_IDS } from '../sim/terrain';
+import { HAS_SHIELD, START_ENERGY } from '../sim/vehicle';
 
 /** Goes up whenever a message changes. Every message carries it as `v`. */
 export const PROTOCOL = 1;
@@ -63,9 +68,20 @@ const BATCH_MAX = 600; // ticks in one message
 const ACTS_MAX = 100; // in one tick
 const LIST_MAX = 1000;
 
+// What the rules can come to; a copy of a match outside of it is not one.
+const FAR = 200; // blocks beyond the map or up; no shot gets that far before it lands or explodes
+const SPEED_MAX = 100; // blocks / s along one axis: a fireball thrown down from the tallest roof stays below
+const TURN_MAX = 1e6; // radians: a hull turning on the spot adds up without end, but not to this
+const FUSE_LAG = 0.02; // s, a little over the one tick a 1910 shell's track may be ahead
+const ROUNDING = 1e-6;
+const MANY = 1e9; // turns or shots of one match
+const BLOCK_MAX = Math.max(...Object.values(Block).filter((b) => typeof b === 'number'));
+
 const num: Check = (v) => typeof v === 'number' && Number.isFinite(v);
 const bool: Check = (v) => typeof v === 'boolean';
 const count: Check = (v) => Number.isSafeInteger(v) && (v as number) >= 0;
+const within = (min: number, max: number): Check => (v) => num(v) && (v as number) >= min && (v as number) <= max;
+const upTo = (max: number): Check => (v) => count(v) && (v as number) <= max;
 const text: Check = (v) => typeof v === 'string' && v.length <= 100;
 const oneOf = (...values: unknown[]): Check => (v) => values.includes(v);
 const keyOf = (table: object): Check => (v) => typeof v === 'string' && Object.hasOwn(table, v);
@@ -84,50 +100,107 @@ const side = oneOf('player', 'computer');
 const shell = keyOf(SHELLS);
 const vehicle = keyOf(VEHICLES);
 const choosable: Check = (v) => vehicle(v) && VEHICLES[v as VehicleId].selectable;
-const vec = shape({ x: num, y: num, z: num });
+const place = shape({ x: within(-FAR, MAP_W + FAR), y: within(-1, FAR), z: within(-FAR, MAP_D + FAR) });
+const speed = within(-SPEED_MAX, SPEED_MAX);
+const velocity = shape({ x: speed, y: speed, z: speed });
+const fuse = within(-ROUNDING, BOMB_FUSE);
 const packed = (max: number): Check => (v) => isPacked(v, MAP_W * MAP_D, max);
 
 const act: Check = (v) => oneOf('endMove', 'fire', 'pass')(v) || shape({ shell })(v) || shape({ aim: pair })(v);
 const tickInput = shape({ drive: maybe(pair), acts: maybe(list(act, ACTS_MAX)) });
 const pick = shape({ vehicle: choosable, shell });
 
-const vehicleState = (of: Side): Check => (v) => shape({
-  side: oneOf(of), id: vehicle, x: num, y: num, z: num, heading: num, yaw: num, pitch: num, hp: num, maxHp: num,
-  energy: num, speed: num, wheelsHit: list(bool), burnStacks: count, burnTurnsLeft: count, brokenDown: bool,
-  shieldTurns: orNull(count),
-})(v) && (v as { wheelsHit: unknown[] }).wheelsHit.length === VEHICLES[(v as { id: VehicleId }).id].wheels;
+const vehicleShape = (of: Side): Check => shape({
+  side: oneOf(of), id: vehicle, x: num, y: within(0, CELL_MAX), z: num, heading: within(-TURN_MAX, TURN_MAX),
+  yaw: within(-Math.PI, Math.PI), pitch: within(PITCH_MIN, PITCH_MAX), hp: num, maxHp: num,
+  energy: within(0, START_ENERGY), speed: num, wheelsHit: list(bool), burnStacks: upTo(MAX_BURN_STACKS),
+  burnTurnsLeft: upTo(BURN_TURNS), brokenDown: bool, shieldTurns: orNull(upTo(SHIELD_COOLDOWN)),
+});
+
+/** What depends on the kind of vehicle: it stands on the map, whole or damaged but never better than new. */
+const vehicleState = (of: Side): Check => (v) => {
+  if (!vehicleShape(of)(v)) return false;
+  const { id, x, z, hp, maxHp, speed: pace, wheelsHit, burnStacks, burnTurnsLeft, shieldTurns } = v as VehicleState;
+  const def = VEHICLES[id];
+  return within(def.radius, MAP_W - def.radius)(x) && within(def.radius, MAP_D - def.radius)(z)
+    && maxHp === def.maxHp && within(0, maxHp)(hp) && within(1, def.speed)(pace) && wheelsHit.length === def.wheels
+    && (burnStacks === 0) === (burnTurnsLeft === 0) && (shieldTurns !== null) === HAS_SHIELD.has(id);
+};
 
 const snapshotShape = shape({
-  terrain: shape({ height: packed(CELL_MAX), kind: packed(CELL_MAX), crater: packed(1) }),
+  terrain: shape({ height: packed(CELL_MAX), kind: packed(BLOCK_MAX), crater: packed(1) }),
   state: shape({
     map: oneOf(...MAP_IDS), player: vehicleState('player'), computer: vehicleState('computer'), turn: side,
-    phase: oneOf(...(['move', 'aim', 'flight', 'over'] satisfies Phase[])), turnNumber: count,
+    phase: oneOf(...(['move', 'aim', 'flight', 'over'] satisfies Phase[])), turnNumber: upTo(MANY),
     projectiles: list(shape({
-      id: count, owner: side, shell, pos: vec, vel: vec, proc: bool, fuse: num, rolling: bool, fragment: bool,
-    })),
-    playerShell: shell, shellChangesLeft: count, computerShell: shell, winner: orNull(side), quietTurns: count,
-    beamCooldown: shape({ player: count, computer: count }), difficulty: oneOf('easy'), pvp: oneOf(true),
-    computerChangesLeft: count,
+      id: upTo(MANY), owner: side, shell, pos: place, vel: velocity, proc: bool, fuse, rolling: bool, fragment: bool,
+    }), SHOTS_MAX),
+    playerShell: shell, shellChangesLeft: upTo(SHELL_CHANGES), computerShell: shell, winner: orNull(side),
+    quietTurns: upTo(SUDDEN_DEATH_TURNS),
+    beamCooldown: shape({ player: upTo(BEAM_COOLDOWN), computer: upTo(BEAM_COOLDOWN) }),
+    difficulty: oneOf('easy'), pvp: oneOf(true), computerChangesLeft: upTo(SHELL_CHANGES),
   }),
-  rng: count, hpLost: bool, beamFired: bool, beamReflected: bool, settleLeft: num,
+  rng: upTo(2 ** 32 - 1), hpLost: bool, beamFired: bool, beamReflected: bool, settleLeft: within(-SETTLE_TIME, SETTLE_TIME),
   shots: shape({
-    nextId: count, throws: list(list(side)),
+    nextId: upTo(MANY), throws: list(list(side, 2), SHOTS_MAX),
     payloads: list(shape({
-      id: count, damage: num, throw: count,
-      track: maybe(shape({ body: shape({ pos: vec, vel: vec, fuse: num, rolling: bool }), from: vec })),
-    })),
+      id: upTo(MANY), damage: num, throw: count,
+      track: maybe(shape({ body: shape({ pos: place, vel: velocity, fuse, rolling: bool }), from: place })),
+    }), SHOTS_MAX),
   }),
   collapsed: list(count),
 });
 
-/** Every shot in the air has what the rules keep about it. */
-const snapshot: Check = (v) => {
-  if (!snapshotShape(v)) return false;
-  const { state, shots } = v as Snapshot;
-  return shots.payloads.every((p) => p.throw < shots.throws.length) && state.projectiles.every((p) => (
-    shots.payloads.some((q) => q.id === p.id && (p.shell !== 'bomb1910' || q.track !== undefined))
-  ));
-};
+/** There is a winner exactly when the match is over, and by the HP it is that one. */
+function isDecidedRight({ player, computer, phase, winner, turn, quietTurns }: Snapshot['state']): boolean {
+  if (phase !== 'over') return winner === null && player.hp > 0 && computer.hp > 0 && quietTurns < SUDDEN_DEATH_TURNS;
+  if (winner === null) return false;
+  const won = winner === 'player' ? player.hp : computer.hp;
+  const lost = winner === 'player' ? computer.hp : player.hp;
+  if (lost === 0) return won > 0 || winner === turn;
+  return quietTurns === SUDDEN_DEATH_TURNS && lost - won < ROUNDING;
+}
+
+/** Every shot in the air is there once, and has what the rules keep about it. */
+function areShotsWhole({ state: { projectiles, phase }, shots: { nextId, throws, payloads } }: Snapshot): boolean {
+  const kept = new Map(payloads.map((p) => [p.id, p]));
+  if (kept.size !== payloads.length || new Set(projectiles.map((p) => p.id)).size !== projectiles.length) return false;
+  if (phase !== 'flight' && projectiles.length > 0) return false;
+  if (!payloads.every((p) => p.id < nextId && p.throw < throws.length)) return false;
+  return projectiles.every((p) => {
+    const payload = kept.get(p.id);
+    if (!payload || !within(0, BASE_DAMAGE[p.shell])(payload.damage)) return false;
+    if (p.fragment && p.shell !== 'molotov') return false;
+    if (p.shell !== 'bomb1910') return p.fuse === 0 && !p.rolling && payload.track === undefined;
+    return payload.track !== undefined && Math.abs(p.fuse - payload.track.body.fuse) <= FUSE_LAG;
+  });
+}
+
+const snapshot: Check = (v) => (
+  snapshotShape(v) && isDecidedRight((v as Snapshot).state) && areShotsWhole(v as Snapshot)
+);
+
+/** The vehicle picked for the match, or what is left of it once it has split. */
+const isVehicleOf = (picked: VehicleId, id: VehicleId): boolean => (
+  id === picked || (picked === 'runner' && id === 'runnerBike')
+);
+
+/** The shell picked for the match, until the swaps used up since then have changed it. */
+function isShellOf(picked: ShellId, id: ShellId, changesLeft: number): boolean {
+  const swaps = SHELL_CHANGES - changesLeft;
+  return swaps > 1 || (id === picked) === (swaps === 0); // a swap is always to another shell
+}
+
+/** Whether a copy can have come from the match that started like this on this map. */
+export function isCopyOf({ state }: Snapshot, setup: MatchSetup, map: MapId): boolean {
+  const { player, computer, playerShell, computerShell, shellChangesLeft, computerChangesLeft = 0, turn } = state;
+  const loaded = turn === 'player' ? playerShell : computerShell;
+  return state.map === map
+    && isVehicleOf(setup.player.vehicle, player.id) && isVehicleOf(setup.computer.vehicle, computer.id)
+    && isShellOf(setup.player.shell, playerShell, shellChangesLeft)
+    && isShellOf(setup.computer.shell, computerShell, computerChangesLeft)
+    && state.projectiles.every((p) => p.owner === turn && p.shell === loaded); // no swap while a shot is in the air
+}
 
 const MESSAGES: Record<Message['t'], Record<string, Check>> = {
   hello: { build: text },
@@ -143,6 +216,20 @@ const MESSAGES: Record<Message['t'], Record<string, Check>> = {
   bye: { why: oneOf('left', 'lost', 'version') },
 };
 
+const FULL_TURN = 2 * Math.PI;
+
+/**
+ * An aim as the controls can make it, the yaw between -PI and PI. Both devices have to reckon with the
+ * same digits, so this uses only what every engine rounds alike, and does nothing the second time.
+ */
+export function boundAim(yaw: number, pitch: number): [yaw: number, pitch: number] {
+  const rest = yaw % FULL_TURN;
+  const turned = rest > Math.PI ? rest - FULL_TURN : rest < -Math.PI ? rest + FULL_TURN : rest;
+  return [turned + 0, Math.min(PITCH_MAX, Math.max(PITCH_MIN, pitch))]; // JSON knows no -0
+}
+
+const boundAct = (a: Act): Act => (typeof a === 'object' && 'aim' in a ? { aim: boundAim(...a.aim) } : a);
+
 /** The message, 'version' when it is from another protocol, or null when it is not a valid one. */
 export function readMessage(data: unknown): Message | 'version' | null {
   if (typeof data !== 'object' || data === null) return null;
@@ -150,5 +237,8 @@ export function readMessage(data: unknown): Message | 'version' | null {
   if (v !== PROTOCOL) return Number.isSafeInteger(v) ? 'version' : null;
   const { t, ...fields } = message;
   if (typeof t !== 'string' || !Object.hasOwn(MESSAGES, t)) return null;
-  return shape(MESSAGES[t as Message['t']])(fields) ? (message as Message) : null;
+  if (!shape(MESSAGES[t as Message['t']])(fields)) return null;
+  const read = message as Message;
+  if (read.t !== 'in') return read;
+  return { ...read, i: read.i.map((input) => (input.acts ? { ...input, acts: input.acts.map(boundAct) } : input)) };
 }

@@ -1,13 +1,11 @@
 // One match reckoned on two devices at once: they exchange only what the players do, and each moves
 // the rules on by the same fixed ticks. A tick waits until the inputs of both sides for it are there.
-import {
-  PITCH_MAX, PITCH_MIN, type AimPreview, type DriveInput, type MatchState, type ShellId, type Side, type Sim, type SimEvent,
-} from '../contract';
+import type { AimPreview, DriveInput, MatchState, ShellId, Side, Sim, SimEvent } from '../contract';
 import { createDuel, type Duel, type Snapshot } from '../sim';
 import { otherSide } from '../sim/damage';
 import { Perspective } from './perspective';
 import type { Role } from './link';
-import type { Act, MatchSetup, Pick, SyncMessage, TickInput } from './protocol';
+import { boundAim, isCopyOf, type Act, type MatchSetup, type Pick, type SyncMessage, type TickInput } from './protocol';
 
 export const TICK_RATE = 60; // per second
 const TICK = 1 / TICK_RATE;
@@ -17,6 +15,19 @@ export const INPUT_DELAY = 6;
 export const HASH_EVERY = TICK_RATE;
 /** Inputs and hashes are kept this long, to repair a match from a little earlier. */
 const KEEP = 10 * TICK_RATE;
+/**
+ * Inputs and hashes are taken for ticks this far behind and ahead of the next one. Each device waits
+ * for the other's inputs, so the two are never more than about twice the input delay apart.
+ */
+const RECEIVE_BEHIND = TICK_RATE;
+const RECEIVE_AHEAD = TICK_RATE;
+/** A repair starts at most this many ticks before or after the guest's next one, for the same reason. */
+export const REPAIR_WINDOW = TICK_RATE;
+/** Seconds the host lets pass between two copies of its match, and how many it sends before it gives the match up. */
+export const REPAIR_PAUSE = 1;
+export const REPAIRS_MAX = 10;
+/** Local inputs made in one go: enough for the largest step of a repair and the input delay after it. */
+const SAMPLE_MAX = 2 * TICK_RATE;
 /** Seconds of the match that a slow frame may leave to the next one. */
 const MAX_OWED = 0.1;
 
@@ -32,6 +43,12 @@ export class Lockstep implements Sim {
   repairs = 0;
   /** The match is decided, and the other device has come to the same end. */
   settled = false;
+  /** The two came to differ more often than can be repaired: the match has no result. */
+  broken = false;
+  /** Told the events of every tick, as this side sees them; a repair may reckon a tick again. */
+  onEvents: ((tick: number, events: SimEvent[]) => void) | null = null;
+  /** What was told of this tick and all after it is void: a repair goes on from there. */
+  onRewind: ((tick: number) => void) | null = null;
   /** Called with every tick's number and hash; for tests. */
   onTick: ((tick: number, hash: number) => void) | null = null;
 
@@ -49,6 +66,10 @@ export class Lockstep implements Sim {
   /** The shot is on its way to the rules: the aim stays until this tick, Infinity while it is not sent. */
   private firedAt = -1;
   private epoch = 0;
+  /** The two were found to differ, and the host's copy is still to be sent, or on the guest to come. */
+  private repairDue = false;
+  /** Host only: seconds since the last copy was sent. */
+  private sinceRepair = Infinity;
   /** Tick and epoch of the last hash sent, so that no answer is answered. */
   private told = '';
   private readonly ours = new Map<number, number>();
@@ -105,6 +126,8 @@ export class Lockstep implements Sim {
   step(dt: number, drive: DriveInput): SimEvent[] {
     const events: SimEvent[] = [];
     this.owed = Math.min(this.owed + dt, MAX_OWED);
+    this.sinceRepair += dt;
+    if (this.repairDue && this.role === 'host') this.repair();
     // An end that no tick came to is wrong; the other device has to hear of it all the same.
     if (this.over && !this.told.startsWith(`${this.tick}/`)) this.record();
     const batch: TickInput[] = [];
@@ -123,7 +146,7 @@ export class Lockstep implements Sim {
     if (this.starved) this.owed = Math.min(this.owed, TICK); // no rush once the other one is back
     if (batch.length > 0) this.send({ t: 'in', m: this.number, n: from, i: batch });
     this.refresh();
-    return events.map((e) => this.view.event(e));
+    return events;
   }
 
   endMove(): boolean {
@@ -132,16 +155,18 @@ export class Lockstep implements Sim {
 
   setAim(yaw: number, pitch: number): void {
     if (!this.mine('move', 'aim') || this.firedAt >= 0 || !Number.isFinite(yaw) || !Number.isFinite(pitch)) return;
-    this.aim = { yaw, pitch: Math.min(PITCH_MAX, Math.max(PITCH_MIN, pitch)) };
+    const aim = boundAim(yaw, pitch); // as the other device will read it
+    this.aim = { yaw: aim[0], pitch: aim[1] };
     const last = this.acts.at(-1);
     if (typeof last === 'object' && 'aim' in last) this.acts.pop(); // only the latest one counts
-    this.acts.push({ aim: [this.aim.yaw, this.aim.pitch] });
+    this.acts.push({ aim });
     this.refresh();
   }
 
   changeShell(id: ShellId): boolean {
     const { playerShell, shellChangesLeft } = this.state;
-    return this.act(this.mine('move', 'aim') && shellChangesLeft > 0 && id !== playerShell, { shell: id });
+    const unsent = this.acts.filter((act) => typeof act === 'object' && 'shell' in act).length;
+    return this.act(this.mine('move', 'aim') && shellChangesLeft > unsent && id !== playerShell, { shell: id });
   }
 
   fire(): boolean {
@@ -166,19 +191,35 @@ export class Lockstep implements Sim {
     }
   }
 
-  /** Takes a message of this match from the other device. */
-  receive(message: SyncMessage): void {
+  /**
+   * Takes a message of this match from the other device. False when the match cannot go on after it:
+   * it is a repair that nothing here asked for or that does not fit, or it asks for one too many.
+   */
+  receive(message: SyncMessage): boolean {
     if (message.t === 'in') {
-      if (message.n > this.tick + KEEP) return; // never sent so early
       const theirs = this.inputs[otherSide(this.local)];
-      message.i.forEach((input, i) => theirs.set(message.n + i, input));
+      message.i.forEach((input, i) => {
+        const tick = message.n + i;
+        if (this.isNear(tick) && !theirs.has(tick)) theirs.set(tick, input); // what was sent once stands
+      });
     } else if (message.t === 'hash') {
       const { n, h, e, end = false } = message;
+      if (!this.isNear(n)) return true;
       this.theirs.set(n, { h, e, end });
       // The other one is done and waits to hear whether this one ended alike.
       if (end && this.told !== `${n}/${this.epoch}`) this.sendHash(n);
       this.compare(n);
-    } else if (this.role === 'guest') this.adopt(message.n, message.e, message.s);
+    } else if (this.role === 'guest') {
+      const { n, e, s } = message;
+      if (!this.repairDue || e <= this.epoch || e > REPAIRS_MAX || Math.abs(n - this.tick) > REPAIR_WINDOW) return false;
+      if (!isCopyOf(s, this.setup, this.duel.state.map)) return false;
+      this.adopt(n, e, s);
+    }
+    return !this.broken;
+  }
+
+  private isNear(tick: number): boolean {
+    return tick >= this.tick - RECEIVE_BEHIND && tick <= this.tick + RECEIVE_AHEAD;
   }
 
   private get cooling(): boolean {
@@ -189,8 +230,9 @@ export class Lockstep implements Sim {
     return this.state.turn === 'player' && phases.includes(this.state.phase);
   }
 
+  /** While the match stands still nothing is sent: the same word again adds nothing to the one that waits. */
   private act(allowed: boolean, act: Act): boolean {
-    if (allowed) this.acts.push(act);
+    if (allowed && !(typeof act === 'string' && this.acts.includes(act))) this.acts.push(act);
     return allowed;
   }
 
@@ -201,7 +243,7 @@ export class Lockstep implements Sim {
 
   /** Gives each tick up to the input delay ahead its local input. */
   private sample({ x, z }: DriveInput, batch: TickInput[]): void {
-    for (; this.sent <= this.tick + this.setup.delay && !this.over; this.sent++) {
+    for (let i = 0; i < SAMPLE_MAX && this.sent <= this.tick + this.setup.delay && !this.over; i++, this.sent++) {
       const input: TickInput = {};
       if (x !== 0 || z !== 0) input.drive = [x + 0, z + 0]; // JSON knows no -0
       if (this.acts.length > 0) input.acts = this.acts.splice(0);
@@ -224,11 +266,17 @@ export class Lockstep implements Sim {
       for (const act of input(side).acts ?? []) this.perform(side, act);
     }
     events.push(...duel.step(0, { player: { x: 0, z: 0 }, computer: { x: 0, z: 0 } }));
+    const seen = events.map((e) => this.view.event(e));
+    this.onEvents?.(tick, seen);
     this.tick++;
     if (tick === this.firedAt) this.firedAt = -1; // flying now, or refused
-    for (const map of [this.inputs.player, this.inputs.computer, this.ours, this.theirs]) map.delete(this.tick - KEEP);
+    for (const map of this.kept) map.delete(this.tick - KEEP);
     this.record();
-    return events;
+    return seen;
+  }
+
+  private get kept(): Map<number, unknown>[] {
+    return [this.inputs.player, this.inputs.computer, this.ours, this.theirs];
   }
 
   private perform(side: Side, act: Act): void {
@@ -261,18 +309,24 @@ export class Lockstep implements Sim {
   private compare(n: number): void {
     const ours = this.ours.get(n);
     const theirs = this.theirs.get(n);
-    if (ours === undefined || !theirs || theirs.e !== this.epoch) return;
+    // Both have confirmed the end: nothing that is said later changes it.
+    if (this.settled || ours === undefined || !theirs || theirs.e !== this.epoch) return;
     if (theirs.h === ours) {
-      if (this.over && n === this.tick) this.settled = true;
+      if (this.over && n === this.tick && !this.repairDue) this.settled = true;
       return;
     }
     this.theirs.delete(n);
     this.mismatches++;
+    this.repairDue = true;
     if (this.role === 'host') this.repair();
   }
 
-  /** Sends the host's match, and goes on from the very same data. */
+  /** Sends the host's match, and goes on from the very same data; not before the last time is long enough ago. */
   private repair(): void {
+    if (this.epoch >= REPAIRS_MAX) this.broken = true;
+    if (this.broken || this.sinceRepair < REPAIR_PAUSE) return;
+    this.repairDue = false;
+    this.sinceRepair = 0;
     const s = JSON.parse(JSON.stringify(this.duel.save())) as Snapshot;
     this.epoch++;
     this.send({ t: 'snap', m: this.number, n: this.tick, e: this.epoch, s });
@@ -284,13 +338,20 @@ export class Lockstep implements Sim {
   private adopt(n: number, epoch: number, s: Snapshot): void {
     const until = this.tick;
     this.duel.load(s);
+    this.onRewind?.(n);
     this.tick = n;
     this.epoch = epoch;
+    this.repairDue = false;
     this.settled = false;
     this.repairs++;
     for (const tick of [...this.ours.keys()]) if (tick >= n) this.ours.delete(tick);
+    // A step ahead passes over ticks whose old entries advance() would have dropped.
+    for (const map of this.kept) for (const tick of [...map.keys()]) if (tick <= n - KEEP) map.delete(tick);
     this.record();
-    while (this.tick < until && !this.over && !this.starved && this.inputOf(this.local, this.tick)) this.advance();
+    for (let i = 0; i < REPAIR_WINDOW && this.tick < until; i++) {
+      if (this.over || this.starved || !this.inputOf(this.local, this.tick)) break;
+      this.advance();
+    }
     if (this.firedAt < this.tick) this.firedAt = -1;
     this.refresh();
     this.onRepair();

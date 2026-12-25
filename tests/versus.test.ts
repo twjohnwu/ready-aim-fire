@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Renderer, Side, Ui } from '../src/contract';
 import type { Link, Role } from '../src/net/link';
-import type { Lockstep } from '../src/net/lockstep';
+import { INPUT_DELAY, Lockstep } from '../src/net/lockstep';
 import { createLoopback, type Loopback, type LoopbackOptions } from '../src/net/loopback';
-import { PROTOCOL } from '../src/net/protocol';
-import { AWAY_LIMIT, Session, WAIT_LIMIT, type SessionHooks } from '../src/net/session';
+import { PROTOCOL, type MatchSetup } from '../src/net/protocol';
+import {
+  AWAY_LIMIT, EARLY_MAX, EARLY_SIZE, LOBBY_LIMIT, Session, STALL_LIMIT, START_LIMIT, WAIT_LIMIT, type SessionHooks,
+} from '../src/net/session';
 import { encodeSignal } from '../src/net/signal';
+import type { Snapshot } from '../src/sim';
 import type { SceneRenderer } from '../src/render';
 import { Clock, createDuelist } from './duelists';
 import { FakeNet } from './fakertc';
@@ -440,16 +443,46 @@ describe('the end of a session', () => {
     expect(guest.screen).toContain('Start game');
   }, 30_000);
 
-  it('does not take a decided match away when the link breaks during its last explosion', async () => {
-    await connect();
+  it('leaves no result on either device when the link breaks before both have confirmed the end', async () => {
+    await connect({ delay: () => 100 });
     const sims = start(1000);
     run(() => sims.some((s) => s.state.winner !== null));
+    expect(sims.map((s) => s.settled)).toEqual([false, false]);
     link.cut();
-    run(() => phones.every((p) => p.screen !== ''), 60);
-    const winners = phones.filter((_, i) => sims[i].state.winner !== null);
-    expect(winners.length).toBeGreaterThan(0);
-    for (const p of winners) expect(p.screen).toMatch(/Victory|Defeat/);
+    wait(10);
+    for (const p of phones) {
+      expect(p.one('raf-notice')!.textContent).toContain('was lost. The match ended without a result.');
+      expect(p.counts(true)).toEqual({ 'pvp.started': 1 });
+      expect(p.store.has('raf-record-pvp')).toBe(false);
+    }
   }, 30_000);
+
+  it('leaves the same result on both when it breaks after that, during the last explosion', async () => {
+    await connect({ delay: () => 100 });
+    const sims = start(1000);
+    run(() => sims.every((s) => s.settled));
+    expect(finished()).toBe(false);
+    link.cut();
+    run(finished, 60);
+    expectOneEnd(sims);
+    const records = phones.map((p) => JSON.parse(p.store.get('raf-record-pvp')!) as { wins: number; losses: number });
+    expect(records.map((r) => [r.wins, r.losses]).sort()).toEqual([[0, 1], [1, 0]]);
+  }, 30_000);
+
+  it('gives the way out back to a guest whose end of the match is taken back', async () => {
+    await connect({ delay: () => 40 });
+    const sims = start();
+    for (const p of phones) p.script = () => ({ x: 0, z: 0 });
+    wait(1);
+    const quit = phones[1].root.all('raf-tool').find((n) => n.textContent === 'Disconnect')!;
+    expect(quit.hidden).toBe(false);
+    Object.assign(sims[1].rules.state, { phase: 'over', winner: 'player' });
+    run(() => quit.hidden, 1);
+    run(() => sims[1].repairs === 1, 5);
+    wait(0.1);
+    expect(sims[1].state.phase).toBe('move');
+    expect(quit.hidden).toBe(false);
+  });
 
   it('in the lobby: both are back at the title', async () => {
     await connect();
@@ -538,6 +571,58 @@ describe('how long the other one waits', () => {
   }, 30_000);
 });
 
+describe('the lobby', () => {
+  it('waits for a player who takes long to pick, and for one who holds the phone upright', async () => {
+    await connect();
+    phones[0].pick();
+    wait(3 * LOBBY_LIMIT);
+    expect(phones[1].screen).toContain('Choose a vehicle');
+    const upright = phones[1].root.all('raf-rotate')[0];
+    upright.hidden = false; // as the overlay itself shows it: the game is paused
+    wait(2 * LOBBY_LIMIT);
+    upright.hidden = true;
+    phones[1].pick();
+    run(() => phones.every((p) => p.page.__raf), 5);
+  }, 30_000);
+
+  it('does not wait for a device that has gone silent, neither before a match nor after one', async () => {
+    await connect();
+    phones[0].pick();
+    link.pause(true);
+    wait(LOBBY_LIMIT - 6);
+    expect(phones[0].screen).toContain('Waiting for your opponent');
+    wait(8);
+    for (const p of phones) expect(p.one('raf-notice')!.textContent).toBe('The connection to your opponent was lost.');
+
+    await connect();
+    start(1000);
+    run(finished);
+    link.pause(true);
+    wait(LOBBY_LIMIT + 2);
+    for (const p of phones) {
+      expect(p.screen).toMatch(/Victory|Defeat/);
+      expect(p.screen).toContain('The connection to your opponent was lost.');
+    }
+  }, 30_000);
+
+  it('waits longer for a page that is hidden, also when the link opened behind it', async () => {
+    clock = new Clock();
+    link = createLoopback({ schedule: clock.after });
+    phones = [new Phone(''), new Phone('')];
+    for (const [i, phone] of phones.entries()) {
+      await phone.load();
+      phone.click('raf-to-versus');
+      phone.click('raf-primary', i);
+      phone.document.hidden = i === 1;
+      phone.on(() => phone.onLink(phone.end(i === 0 ? link.host : link.guest)));
+    }
+    wait(AWAY_LIMIT - 5);
+    expect(phones[0].screen).toContain('Choose a vehicle');
+    wait(10);
+    expect(phones[0].one('raf-notice')!.textContent).toBe('The connection to your opponent was lost.');
+  }, 30_000);
+});
+
 describe('from the connection screens', () => {
   let net: FakeNet;
   let copied: string;
@@ -588,6 +673,7 @@ describe('from the connection screens', () => {
     await guest.load(true);
     expect(guest.screen).toContain('Join a match');
     expect(guest.address).toBe('/raf/?q=low&map=battlefield&seed=5');
+    guest.click('raf-join');
     await settle(() => guest.one('raf-qr') !== undefined);
     host.one('raf-paste')!.value = await copy(guest);
     const connect = host.root.all('raf-btn').find((n) => n.textContent === 'Connect')!;
@@ -722,6 +808,42 @@ describe('awards', () => {
   });
 });
 
+describe('the awards of a match that was repaired', () => {
+  it('count what happened in it, and not what the repair took back', async () => {
+    await connect();
+    const sims = start(4000);
+    const [host, guest] = sims;
+    const shots = new Set<number>(); // the guest's, by the host's match
+    const told = host.onEvents!;
+    host.onEvents = (tick, events) => {
+      told(tick, events);
+      if (events.some((e) => e.type === 'fired' && e.side === 'computer')) shots.add(tick);
+    };
+    const { script } = phones[1];
+    phones[1].script = (sim, dt) => (sim.state.phase === 'aim' && sim.state.turn === 'player' ? { x: 0, z: 0 } : script(sim, dt));
+    run(() => host.state.phase === 'aim' && host.state.turn === 'computer' && guest.state.phase === 'aim'
+      && host.ticks % 60 < 30 && guest.ticks >= host.ticks, 60);
+    const copy = { n: host.ticks, s: JSON.parse(JSON.stringify(host.rules.save())) as Snapshot };
+    // A shot that only the guest's device knows of, until the host's match replaces its own.
+    guest.rules.fire('computer');
+    run(() => guest.ticks > copy.n + 10, 1);
+    expect(guest.state.phase).toBe('flight');
+    phones[1].on(() => {
+      guest.receive({ t: 'hash', m: 1, n: copy.n, h: 1, e: 0 });
+      expect(guest.receive({ t: 'snap', m: 1, e: 1, ...copy })).toBe(true);
+    });
+    (host as unknown as { epoch: number }).epoch = 1;
+    expect(guest.state.phase).toBe('aim');
+    phones[1].script = script;
+    run(finished);
+    expectOneEnd(sims);
+    expect([guest.repairs, guest.mismatches, host.mismatches]).toEqual([1, 1, 0]);
+    const counted = Object.entries(phones[1].counts(true)).filter(([key]) => key.startsWith('pvp.shell.'));
+    expect(shots.size).toBeGreaterThan(0);
+    expect(counted.reduce((sum, [, n]) => sum + n, 0)).toBe(shots.size);
+  }, 30_000);
+});
+
 describe('two builds of the game', () => {
   function meet(builds: [string, string]) {
     const own = new Clock();
@@ -761,6 +883,195 @@ describe('two builds of the game', () => {
     guest.send({ v: PROTOCOL, t: 'in', m: 1, n: -4 });
     own.to(2000);
     expect(told[0]).toEqual(['open', 'lost']);
+  });
+});
+
+describe('a pause of one device in the last ticks', () => {
+  it.each([16, 18, 19])('of %i s costs neither the result nor the rematch', (pause) => {
+    const own = new Clock();
+    const { host, guest } = createLoopback({ schedule: own.after });
+    const told: string[][] = [[], []];
+    const sessions = [host, guest].map((end, i) => new Session(end, i === 0 ? 'host' : 'guest', {
+      onOpen: () => told[i].push('open'),
+      onMatch({ rules }) {
+        told[i].push('match');
+        Object.assign(rules.state, { phase: 'aim', playerShell: 'beam', beamCooldown: { player: 1, computer: 0 }, quietTurns: 29 });
+      },
+      onPeer: () => {}, onRepair: () => told[i].push('repair'), onEnd: (reason) => told[i].push(reason),
+    }, { build: 'v1', pickMatch: () => ({ seed: 5, map: 'battlefield' }) }));
+    const END = 48; // the tick at which both come to the end
+    /** So many seconds of both devices; the match on one that is paused stands still. */
+    const pass = (seconds: number) => {
+      for (let i = 0; i < seconds * 60; i++) {
+        own.to(own.now + 1000 / 60);
+        sessions.forEach((session, at) => {
+          const { match } = session;
+          const waits = at === 1 && !resumed && match?.ticks === END - 3;
+          if (match && !waits) {
+            // Passing the last quiet turn ends the match; it takes effect after the input delay.
+            if (at === 0 && match.ticks === END - INPUT_DELAY - 2) match.passTurn();
+            match.step(1 / 60, { x: 0, z: 0 });
+          }
+          session.frame(1 / 60, waits);
+        });
+      }
+    };
+    let resumed = false;
+    sessions.forEach((s) => s.begin());
+    pass(0.1);
+    sessions.forEach((s) => s.ready({ vehicle: 'abrams', shell: 'shell' }));
+    pass(1);
+    const [a, b] = sessions.map((s) => s.match!);
+    expect([a.ticks, b.ticks, a.state.phase]).toEqual([END, END - 3, 'over']);
+    pass(pause);
+    expect([a.settled, b.settled]).toEqual([false, false]);
+    resumed = true;
+    pass(12);
+    expect([a.settled, b.settled]).toEqual([true, true]);
+    expect([a.state.winner, b.state.winner]).toEqual(['player', 'computer']);
+    expect(told).toEqual([['open', 'match'], ['open', 'match']]);
+    sessions.forEach((s) => s.ready({ vehicle: 'abrams', shell: 'shell' }));
+    pass(0.5);
+    expect(told).toEqual([['open', 'match', 'match'], ['open', 'match', 'match']]);
+    expect(sessions.map((s) => s.match!.ticks > 10)).toEqual([true, true]);
+  });
+});
+
+describe('a host that does not keep to the rules of the session', () => {
+  const HOST = { vehicle: 'abrams', shell: 'shell' } as const;
+  const GUEST = { vehicle: 'tiger2', shell: 'lance' } as const;
+  const setup: MatchSetup = { seed: 5, map: 'battlefield', host: 'player', delay: INPUT_DELAY, player: HOST, computer: GUEST };
+
+  /** A guest that has picked, and the host's end of the link in the hands of the test. */
+  function join() {
+    const own = new Clock();
+    const { host, guest } = createLoopback({ schedule: own.after });
+    const told: string[] = [];
+    const session = new Session(guest, 'guest', {
+      onOpen: () => told.push('open'), onMatch: () => told.push('match'), onPeer: () => {},
+      onRepair: () => told.push('repair'), onEnd: (reason) => told.push(reason),
+    }, { build: 'v1' });
+    session.begin();
+    const say = (message: object) => {
+      host.send({ v: PROTOCOL, ...message });
+      own.to(own.now + 10);
+    };
+    say({ t: 'hello', build: 'v1' });
+    session.ready(GUEST);
+    /** So many seconds of frames, and what the host says in each of them. */
+    const pass = (seconds: number, each: (second: number) => void = () => {}) => {
+      for (let i = 0; i < seconds && !session.ended; i++) {
+        each(i);
+        session.match?.step(0.1, { x: 0, z: 0 });
+        session.frame(1);
+      }
+    };
+    return { told, session, say, pass };
+  }
+
+  it('has 20 s to start the match once both are ready, whatever else it says', () => {
+    const { told, say, pass } = join();
+    pass(3 * LOBBY_LIMIT, () => say({ t: 'away', on: false }));
+    expect(told).toEqual(['open']); // it has yet to pick
+    say({ t: 'ready', ...HOST });
+    pass(START_LIMIT - 1, () => (say({ t: 'away', on: false }), say({ t: 'ready', ...HOST })));
+    expect(told).toEqual(['open']);
+    pass(1);
+    expect(told).toEqual(['open', 'lost']);
+  });
+
+  it('gets no more time for a hidden page by saying so again', () => {
+    const { told, say, pass } = join();
+    say({ t: 'start', m: 1, ...setup });
+    pass(1); // the first ticks need nothing from the host
+    say({ t: 'away', on: true });
+    pass(AWAY_LIMIT - 1, () => say({ t: 'away', on: true }));
+    expect(told).toEqual(['open', 'match']);
+    pass(1);
+    expect(told).toEqual(['open', 'match', 'lost']);
+  });
+
+  it('nor for a match that stands still by saying that its page is there', () => {
+    const { told, say, pass } = join();
+    say({ t: 'start', m: 1, ...setup });
+    pass(1);
+    pass(WAIT_LIMIT - 1, () => say({ t: 'away', on: false }));
+    expect(told).toEqual(['open', 'match']);
+    pass(1, () => say({ t: 'away', on: false }));
+    expect(told).toEqual(['open', 'match', 'lost']);
+  });
+
+  it('nor without end by coming and going', () => {
+    const { told, session, say, pass } = join();
+    say({ t: 'start', m: 1, ...setup });
+    pass(1);
+    let seconds = 0;
+    pass(10 * STALL_LIMIT, (i) => {
+      seconds = i + 1;
+      if (i % 10 === 0) say({ t: 'away', on: !session.peer.away });
+    });
+    expect(told).toEqual(['open', 'match', 'lost']);
+    expect(seconds).toBe(STALL_LIMIT);
+  });
+
+  it.each<[string, () => object, number]>([
+    ['many messages', () => ({ t: 'hash', m: 9, n: 1, h: 1, e: 0 }), EARLY_MAX],
+    ['large ones', () => ({ t: 'in', m: 9, n: 1, i: new Array(200).fill({}) }), Math.floor(EARLY_SIZE / 600)],
+  ])('cannot fill the memory before the start with %s', (_name, message, most) => {
+    const { told, session, say } = join();
+    let n = 0;
+    for (; n < 2000 && !session.ended; n++) say(message());
+    expect(told).toEqual(['open', 'lost']);
+    expect(n).toBeGreaterThan(1);
+    expect(n).toBeLessThanOrEqual(most + 1);
+  });
+
+  it('may say all it has to before the guest starts', () => {
+    const { told, session, say } = join();
+    const own: object[] = [];
+    const host = new Lockstep('host', 1, setup, (m) => own.push(m));
+    host.endMove();
+    for (let i = 0; i < 300; i++) {
+      host.setAim(1.2345678901234567 + i / 1000, 0.123456789012345678);
+      host.step(1 / 60, { x: 0.12345678901234567, z: -0.12345678901234567 });
+    }
+    expect(own.length).toBeGreaterThan(1);
+    own.forEach(say);
+    for (let i = 0; i < 6; i++) say({ t: 'away', on: i % 2 === 0 });
+    say({ t: 'start', m: 1, ...setup });
+    expect(told).toEqual(['open', 'match']);
+    session.match!.step(0.1, { x: 0, z: 0 });
+    expect(session.match!.ticks).toBeGreaterThan(5);
+  });
+
+  it('gets the match both have agreed on, first the one way and then the other', () => {
+    const { told, session, say } = join();
+    say({ t: 'start', m: 1, ...setup });
+    expect(told).toEqual(['open', 'match']);
+    session.ready(GUEST);
+    say({ t: 'start', m: 2, ...setup, host: 'computer', player: GUEST, computer: HOST });
+    expect(told).toEqual(['open', 'match', 'match']);
+  });
+
+  it.each<[string, Partial<MatchSetup>]>([
+    ['another vehicle for the guest', { computer: { ...GUEST, vehicle: 'mortar' } }],
+    ['another shell for the guest', { computer: { ...GUEST, shell: 'beam' } }],
+    ['the first move for the wrong side', { host: 'computer', player: GUEST, computer: HOST }],
+    ['the picks exchanged', { player: GUEST, computer: HOST }],
+    ['another delay', { delay: 60 }],
+  ])('gets no match with %s: the session ends', (_name, change) => {
+    const { told, session, say } = join();
+    say({ t: 'start', m: 1, ...setup, ...change });
+    expect(told).toEqual(['open', 'lost']);
+    expect([session.ended, session.match]).toEqual([true, null]);
+  });
+
+  it('ends the session with a copy of the match that nobody asked for', () => {
+    const { told, session, say } = join();
+    say({ t: 'start', m: 1, ...setup });
+    say({ t: 'snap', m: 1, n: 2 ** 40, e: 1, s: session.match!.rules.save() });
+    expect(told).toEqual(['open', 'match', 'lost']);
+    expect([session.match!.ticks, session.match!.repairs]).toEqual([0, 0]);
   });
 });
 

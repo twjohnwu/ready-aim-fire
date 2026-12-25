@@ -19,6 +19,7 @@ export function hitPart(v: VehicleState, p: Vec3): PartHit | null {
   const dx = p.x - v.x;
   const dy = p.y - v.y;
   const dz = p.z - v.z;
+  if (!Number.isFinite(dx + dy + dz)) return null; // every comparison below is false for NaN
   if (Math.abs(dx) > REACH || Math.abs(dy) > REACH || Math.abs(dz) > REACH) return null;
 
   const def = VEHICLES[v.id];
@@ -39,7 +40,7 @@ export function hitPart(v: VehicleState, p: Vec3): PartHit | null {
   for (const part of def.parts) {
     if (part.role === 'deco') continue;
     const at = local[part.attach];
-    if (at.some((value, axis) => Math.abs(value - part.center[axis]) > part.size[axis] / 2)) continue;
+    if (!at.every((value, axis) => Math.abs(value - part.center[axis]) <= part.size[axis] / 2)) continue;
     if (!best || PRIORITY[part.role] < PRIORITY[best.role]) best = { role: part.role, wheel: part.wheel };
   }
   return best;

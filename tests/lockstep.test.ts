@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { MatchState, SimEvent } from '../src/contract';
+import { PITCH_MAX, PITCH_MIN, type MatchState, type SimEvent } from '../src/contract';
 import { createLoopback, type LoopbackOptions } from '../src/net/loopback';
-import { Lockstep } from '../src/net/lockstep';
-import { PROTOCOL, readMessage, type MatchSetup, type SyncMessage } from '../src/net/protocol';
-import { createDuel, createSim } from '../src/sim';
+import { Lockstep, REPAIR_PAUSE, REPAIRS_MAX } from '../src/net/lockstep';
+import { isCopyOf, PROTOCOL, readMessage, type MatchSetup, type SyncMessage } from '../src/net/protocol';
+import { createDuel, createSim, type Snapshot } from '../src/sim';
+import { otherSide } from '../src/sim/damage';
+import { hitPart } from '../src/sim/hit';
 import * as trig from '../src/sim/trig';
 import { Clock, createDuelist, randomSetup, recordTicks } from './duelists';
 
@@ -176,6 +178,39 @@ describe('two matches that have come to differ', () => {
     expect(guest.state.winner).not.toBe(host.state.winner);
   });
 
+  it('tell what happened in the ticks reckoned again, and that what was told of them before is void', () => {
+    const logs: Map<number, SimEvent[]>[] = [new Map(), new Map()];
+    let from = -1;
+    let wired = false;
+    let done = false;
+    const { matches: [host, guest] } = play(randomSetup(5), [steady(1000 / 60), steady(1000 / 40)], { delay: () => 50 }, (matches) => {
+      if (!wired) matches.forEach((match, i) => {
+        match.onEvents = (tick, events) => {
+          expect(logs[i].has(tick)).toBe(false);
+          logs[i].set(tick, events);
+        };
+        match.onRewind = (tick) => {
+          from = tick;
+          for (const key of [...logs[i].keys()]) if (key >= tick) logs[i].delete(key);
+        };
+      });
+      wired = true;
+      if (done || matches[1].state.turnNumber < 2) return;
+      done = true;
+      matches[1].rules.state.player.hp -= 1;
+    });
+    expect(guest.repairs).toBe(1);
+    expect(from).toBeGreaterThan(0);
+    const after = (log: Map<number, SimEvent[]>) => [...log].filter(([tick]) => tick >= from);
+    const mirrored = after(logs[1]).map(([tick, events]) => [tick, events.map((e) => {
+      if (e.type === 'phase') return { ...e, turn: otherSide(e.turn) };
+      if (e.type === 'over') return { ...e, winner: otherSide(e.winner) };
+      return 'side' in e ? { ...e, side: otherSide(e.side) } : e;
+    })]);
+    expect(mirrored).toEqual(after(logs[0]));
+    expect(host.repairs).toBe(0);
+  });
+
   it('goes on from a copy exactly like the original, with shots of every kind in the air', () => {
     for (const shell of ['rooster', 'bomb1910', 'molotov'] as const) {
       const config = {
@@ -202,6 +237,231 @@ describe('two matches that have come to differ', () => {
         expect(b.hash()).toBe(a.hash());
       }
     }
+  });
+});
+
+describe('a device that does not keep to the protocol', () => {
+  const still = { x: 0, z: 0 };
+  const KEPT_MAX = 750; // entries for each kind, however long the match and whatever is sent
+  type Hands = { inputs: Record<string, Map<number, object>>; ours: Map<number, number>; theirs: Map<number, object> };
+  const handsOf = (match: Lockstep) => match as unknown as Hands;
+
+  /** One device alone, with the match as the other one would send it. */
+  function alone(role: 'host' | 'guest') {
+    const setup: MatchSetup = { ...randomSetup(5), map: 'battlefield' };
+    const sent: SyncMessage[] = [];
+    let reckoned = 0;
+    const match = new Lockstep(role, 1, setup, (m) => void sent.push(m));
+    match.onTick = () => {
+      if (++reckoned > 10_000) throw new Error('ticks without end');
+    };
+    const other = new Lockstep(role === 'host' ? 'guest' : 'host', 1, setup, () => {});
+    const copy = () => JSON.parse(JSON.stringify(other.rules.save())) as Snapshot;
+    const snap = (n: number, e: number) => match.receive({ t: 'snap', m: 1, n, e, s: copy() });
+    /** The other one tells of another match before this tick. */
+    const differ = (n: number, e: number) => match.receive({ t: 'hash', m: 1, n, h: 1, e });
+    /** Plays on with nobody doing anything. */
+    const run = (ticks: number) => {
+      const until = match.ticks + ticks;
+      for (let i = 0; i < ticks && match.ticks < until; i++) {
+        match.receive({ t: 'in', m: 1, n: match.ticks + setup.delay, i: [{}] });
+        match.step(1 / 60, still);
+      }
+      expect(match.ticks).toBe(until);
+    };
+    return { match, sent, copy, snap, differ, run, setup };
+  }
+
+  it('cannot replace a match that was not found to differ, nor with an old copy', () => {
+    const { match, snap, differ } = alone('guest');
+    expect(snap(0, 1)).toBe(false);
+    differ(0, 0);
+    expect(snap(0, 0)).toBe(false);
+    expect(match.repairs).toBe(0);
+    expect(snap(0, 1)).toBe(true);
+    expect(snap(0, 2)).toBe(false); // one repair for one difference
+    differ(0, 1);
+    expect(snap(0, 1)).toBe(false);
+    expect(match.repairs).toBe(1);
+    expect(snap(0, 2)).toBe(true);
+    expect(match.repairs).toBe(2);
+  });
+
+  it.each([2 ** 40, 61])('cannot send the match %i ticks ahead', (n) => {
+    const { match, snap, differ, sent } = alone('guest');
+    differ(0, 0);
+    expect(snap(n, 1)).toBe(false);
+    expect([match.ticks, match.repairs]).toEqual([0, 0]);
+    match.step(1 / 60, still);
+    expect(sent.reduce((all, m) => all + (m.t === 'in' ? m.i.length : 0), 0)).toBeLessThan(20);
+  });
+
+  it('cannot send it far back either, and a repair close by is caught up with', () => {
+    const { match, snap, differ, run, sent } = alone('guest');
+    run(100);
+    differ(60, 0);
+    expect(snap(30, 1)).toBe(false);
+    expect(snap(95, 1)).toBe(true);
+    expect(match.ticks).toBe(100);
+    differ(95, 1);
+    expect(snap(161, 2)).toBe(false);
+    sent.length = 0;
+    expect(snap(150, 2)).toBe(true); // more than ever happens, but within bounds
+    match.step(1 / 60, still);
+    const inputs = sent.flatMap((m) => (m.t === 'in' ? m.i : []));
+    expect(inputs.length).toBeGreaterThan(40);
+    expect(inputs.length).toBeLessThan(130);
+  });
+
+  it('has the ticks up to the present told again after a repair', () => {
+    const { match, snap, differ, run } = alone('guest');
+    const told: string[] = [];
+    match.onEvents = (tick, events) => void (events.some((e) => e.type === 'phase' && e.phase === 'aim') && told.push(`aim ${tick}`));
+    match.onRewind = (tick) => void told.push(`back ${tick}`);
+    match.receive({ t: 'in', m: 1, n: 20, i: [{ acts: ['endMove'] }] }); // the host moves first
+    run(40);
+    expect(told).toEqual(['aim 20']);
+    differ(20, 0);
+    expect(snap(5, 1)).toBe(true);
+    expect(match.ticks).toBe(40);
+    expect(told).toEqual(['aim 20', 'back 5', 'aim 20']);
+  });
+
+  it('gets no more than one copy of the match each second, and only so many', () => {
+    const { match, sent, differ } = alone('host');
+    const copies = () => sent.filter((m) => m.t === 'snap').length;
+    for (let i = 0; i < 200; i++) differ(0, match.mismatches === 0 ? 0 : 1);
+    expect(copies()).toBe(1);
+    expect(match.broken).toBe(false);
+    // The match stands still; what is owed is sent once the pause is over.
+    for (let i = 0; i < 58; i++) match.step(1 / 60, still);
+    expect(copies()).toBe(1);
+    for (let i = 0; i < 3; i++) match.step(1 / 60, still);
+    expect(copies()).toBe(2);
+
+    let goesOn = true;
+    let seconds = 0;
+    for (; goesOn && seconds < 50; seconds++) {
+      match.step(REPAIR_PAUSE, still);
+      goesOn = differ(0, copies());
+    }
+    expect([goesOn, match.broken, copies()]).toEqual([false, true, REPAIRS_MAX]);
+    match.step(REPAIR_PAUSE, still);
+    expect(copies()).toBe(REPAIRS_MAX);
+  });
+
+  it('cannot have the guest take more copies than an honest host would send', () => {
+    const { match, snap, differ } = alone('guest');
+    for (let e = 1; e <= REPAIRS_MAX; e++) {
+      differ(0, e - 1);
+      expect(snap(0, e)).toBe(true);
+    }
+    differ(0, REPAIRS_MAX);
+    expect(snap(0, REPAIRS_MAX + 1)).toBe(false);
+    expect(match.repairs).toBe(REPAIRS_MAX);
+  });
+
+  it('cannot reopen a match whose end both have confirmed', () => {
+    const { match, sent, differ } = alone('host');
+    Object.assign(match.rules.state, { phase: 'over', winner: 'player' });
+    match.step(1 / 60, still);
+    const last = sent.at(-1)!;
+    match.receive({ t: 'hash', m: 1, n: 0, h: last.t === 'hash' ? last.h : -1, e: 0, end: true });
+    expect(match.settled).toBe(true);
+    differ(0, 0);
+    expect([match.settled, match.mismatches, sent.some((m) => m.t === 'snap')]).toEqual([true, 0, false]);
+  });
+
+  it.each<[string, (s: Snapshot, setup: MatchSetup) => void]>([
+    ['another map', ({ state }) => (state.map = 'beach')],
+    ['another vehicle', ({ state }, { player }) => (state.player.id = player.vehicle === 'abrams' ? 'tiger2' : 'abrams')],
+    ['another shell and no swap used', ({ state }, { computer }) => (state.computerShell = computer.shell === 'beam' ? 'lance' : 'beam')],
+  ])('cannot put %s into a repair', (_name, change) => {
+    const { match, differ, copy, setup } = alone('guest');
+    differ(0, 0);
+    const s = copy();
+    change(s, setup);
+    expect(match.receive({ t: 'snap', m: 1, n: 0, e: 1, s })).toBe(false);
+    expect(match.repairs).toBe(0);
+    expect(match.receive({ t: 'snap', m: 1, n: 0, e: 1, s: copy() })).toBe(true);
+  });
+
+  it('cannot fill the memory with inputs and hashes of far ticks', () => {
+    const { match, run } = alone('host');
+    for (let round = 0; round < 20; round++) {
+      for (let k = 0; k < 300; k++) {
+        const n = round * 1000 + k * 37;
+        match.receive({ t: 'in', m: 1, n: n + 200, i: [{}, {}, {}] });
+        match.receive({ t: 'hash', m: 1, n, h: 1, e: 1000 });
+      }
+      run(60);
+    }
+    const { inputs, ours, theirs } = handsOf(match);
+    for (const map of [inputs.player, inputs.computer, ours, theirs]) expect(map.size).toBeLessThan(KEPT_MAX);
+    expect(Math.max(...inputs[match.local === 'player' ? 'computer' : 'player'].keys())).toBeLessThan(match.ticks + 61);
+    expect(Math.max(...theirs.keys())).toBeLessThan(match.ticks + 61);
+  });
+
+  it('gets a message it can take, however often the buttons were pressed while it was away', () => {
+    const { match, sent, setup } = alone('host');
+    const { state } = match.rules;
+    const [first, second] = state.playerShell === 'lance' || state.playerShell === 'boulder' ? ['shell', 'rooster'] as const : ['lance', 'boulder'] as const;
+    /** Presses 300 times while nothing comes, and returns what is sent of it once the other one is back. */
+    const held = (press: (i: number) => void) => {
+      for (let i = 0; i < 20; i++) match.step(1 / 60, still);
+      expect(match.starved).toBe(true);
+      sent.length = 0;
+      for (let i = 0; i < 300; i++) {
+        press(i);
+        match.step(1 / 60, still);
+      }
+      expect(sent).toEqual([]);
+      match.receive({ t: 'in', m: 1, n: match.ticks, i: new Array(setup.delay + 2).fill({}) });
+      for (let i = 0; i < 20; i++) match.step(1 / 60, still);
+      for (const m of sent) expect(readMessage({ v: PROTOCOL, ...m })).not.toBeNull();
+      return sent.flatMap((m) => (m.t === 'in' ? m.i.flatMap((input) => input.acts ?? []) : []));
+    };
+    expect(held((i) => match.changeShell(i % 2 ? first : second))).toHaveLength(5); // as many as there are swaps
+    expect(held(() => match.endMove())).toEqual(['endMove']);
+    expect(state.phase).toBe('aim');
+    Object.assign(state, { playerShell: 'beam', beamCooldown: { player: 1, computer: 0 } });
+    const acts = held((i) => (match.passTurn(), match.setAim(i / 1000, 0.5)));
+    expect(acts).toEqual(['pass', { aim: [0.299, 0.5] }]);
+    expect(state.turn).toBe('computer');
+  });
+
+  it('cannot take back an input', () => {
+    const { match } = alone('host');
+    const theirs = handsOf(match).inputs[match.local === 'player' ? 'computer' : 'player'];
+    match.receive({ t: 'in', m: 1, n: 6, i: [{ drive: [1, 0] }] });
+    match.receive({ t: 'in', m: 1, n: 5, i: [{}, { drive: [-1, 0] }, { drive: [0, 1] }] });
+    expect([theirs.get(6), theirs.get(7)]).toEqual([{ drive: [1, 0] }, { drive: [0, 1] }]);
+  });
+
+  it('gets the same aim on both devices, however often the gun was turned round', () => {
+    let turned = 0;
+    const result = play(randomSetup(7), [steady(1000 / 60), steady(1000 / 40)], { delay: () => 50 }, (matches) => {
+      for (const match of matches) {
+        const { turn, phase, player } = match.state;
+        if (turn !== 'player' || phase !== 'aim' || turned >= 4) continue;
+        match.setAim(player.yaw + 16 * Math.PI, player.pitch);
+        if (!match.fire()) continue;
+        turned++;
+        expect(Math.abs(match.state.player.yaw)).toBeLessThanOrEqual(Math.PI);
+      }
+    });
+    expect(turned).toBe(4);
+    expectAlike(result);
+  });
+
+  it('cannot hit with a shot that is nowhere', () => {
+    const { player } = createSim({ seed: 1, playerVehicle: 'abrams', playerShell: 'shell' }).state;
+    const at = { x: player.x, y: player.y + 0.8, z: player.z };
+    expect(hitPart(player, at)).not.toBeNull();
+    for (const bad of [NaN, Infinity, -Infinity]) {
+      for (const axis of ['x', 'y', 'z'] as const) expect(hitPart(player, { ...at, [axis]: bad })).toBeNull();
+    }
+    expect(hitPart({ ...player, heading: NaN, yaw: NaN, pitch: NaN }, at)).toBeNull();
   });
 });
 
@@ -287,6 +547,132 @@ describe('what the other device sends', () => {
   ])('is refused when it is %s', (_name, message) => {
     expect(readMessage(message)).toBeNull();
   });
+
+  it('is brought to an aim the controls can make', () => {
+    const aims = (...list: [number, number][]) => {
+      const message = read({ t: 'in', m: 1, n: 0, i: [{ acts: list.map((aim) => ({ aim })) }] });
+      if (message === null || message === 'version' || message.t !== 'in') return null;
+      return message.i[0].acts!.map((act) => (typeof act === 'object' && 'aim' in act ? act.aim : null));
+    };
+    expect(aims([1, 0.5], [-Math.PI, PITCH_MIN], [Math.PI, PITCH_MAX])).toEqual([[1, 0.5], [-Math.PI, PITCH_MIN], [Math.PI, PITCH_MAX]]);
+    const [far, back, huge] = aims([1 + 20 * Math.PI, 9], [-4, -9], [1e300, 1e300])!;
+    expect(far![0]).toBeCloseTo(1, 9);
+    expect(back![0]).toBeCloseTo(2 * Math.PI - 4, 9);
+    expect([far![1], back![1], huge![1]]).toEqual([PITCH_MAX, PITCH_MIN, PITCH_MAX]);
+    expect(Math.abs(huge![0])).toBeLessThanOrEqual(Math.PI);
+    expect(aims(huge!)).toEqual([huge]); // the second time changes nothing
+    for (const bad of [NaN, Infinity, null]) expect(aims([bad as number, 0])).toBeNull();
+  });
+
+  /** A match with six pellets or one bomb in the air. */
+  function flying(shell: 'shell' | 'bomb1910'): Snapshot {
+    const duel = createDuel({
+      seed: 12, map: 'battlefield', playerVehicle: 'mangonel', playerShell: shell, computerVehicle: 'runner', pvp: { computerShell: 'shell' },
+    });
+    duel.endMove('player');
+    duel.setAim('player', 1.5, 0.8);
+    duel.fire('player');
+    duel.step(0.5, { player: { x: 0, z: 0 }, computer: { x: 0, z: 0 } });
+    return JSON.parse(JSON.stringify(duel.save())) as Snapshot;
+  }
+  const isTaken = (s: Snapshot) => read({ t: 'snap', m: 1, n: 90, e: 1, s }) !== null;
+
+  it.each<[string, (s: Snapshot) => void]>([
+    ['two shots of one name', ({ state }) => (state.projectiles[1].id = state.projectiles[0].id)],
+    ['what is kept of a shot, twice', ({ shots }) => (shots.payloads[1].id = shots.payloads[0].id)],
+    ['the next shot named like one in the air', ({ shots }) => (shots.nextId = 1)],
+    ['more HP than a vehicle has', ({ state }) => (state.player.hp = 10_001)],
+    ['HP below none', ({ state }) => (state.player.hp = -1)],
+    ['a better vehicle', ({ state }) => (state.player.hp = state.player.maxHp = 20_000)],
+    ['no HP and no winner', ({ state }) => (state.player.hp = 0)],
+    ['a winner of a match that goes on', ({ state }) => (state.winner = 'player')],
+    ['an end without a winner', ({ state }) => Object.assign(state, { phase: 'over', projectiles: [] })],
+    ['a winner without a reason', ({ state }) => Object.assign(state, { phase: 'over', projectiles: [], winner: 'player' })],
+    ['the loser as the winner', ({ state }) => {
+      state.computer.hp = 0;
+      Object.assign(state, { phase: 'over', projectiles: [], winner: 'computer', turn: 'player' });
+    }],
+    ['a vehicle off the map', ({ state }) => (state.computer.x = 64)],
+    ['a vehicle that never gets anywhere', ({ state }) => (state.computer.speed = 0)],
+    ['too much energy', ({ state }) => (state.computer.energy = 101)],
+    ['a gun turned beyond its range', ({ state }) => (state.computer.pitch = 1.5)],
+    ['shields nobody carries', ({ state }) => (state.computer.shieldTurns = 0)],
+    ['a fire that never goes out', ({ state }) => (state.computer.burnStacks = 1)],
+    ['too many swaps', ({ state }) => (state.shellChangesLeft = 6)],
+    ['a shot too fast to follow', ({ state }) => (state.projectiles[0].vel.x = 1e9)],
+    ['a shot out of the world', ({ state }) => (state.projectiles[0].pos.y = 1e6)],
+    ['a shot that does more damage', ({ shots }) => (shots.payloads[0].damage = 5000)],
+    ['too many shots', ({ state, shots }) => {
+      for (let id = 100; id < 130; id++) {
+        state.projectiles.push({ ...state.projectiles[0], id });
+        shots.payloads.push({ ...shots.payloads[0], id });
+      }
+      shots.nextId = 200;
+    }],
+    ['a block that does not exist', ({ terrain }) => (terrain.kind = `~${terrain.kind.slice(1)}`)],
+  ])('is refused as a copy of the match with %s', (_name, change) => {
+    const s = flying('shell');
+    expect(s.state.projectiles.length).toBeGreaterThan(1);
+    expect(isTaken(s)).toBe(true);
+    change(s);
+    expect(isTaken(s)).toBe(false);
+  });
+
+  it.each<[string, (s: Snapshot) => void]>([
+    ['longer than any', ({ state }) => (state.projectiles[0].fuse = 7)],
+    ['of another length than its track', ({ state }) => (state.projectiles[0].fuse -= 1)],
+    ['without a track', ({ shots }) => delete shots.payloads[0].track],
+  ])('is refused as a copy with a fuse %s', (_name, change) => {
+    const s = flying('bomb1910');
+    expect(isTaken(s)).toBe(true);
+    change(s);
+    expect(isTaken(s)).toBe(false);
+  });
+
+  it('is a copy of this match only with what its rules can make of the picks', () => {
+    const setup: MatchSetup = {
+      seed: 3, host: 'player', delay: 6, player: { vehicle: 'runner', shell: 'shell' }, computer: { vehicle: 'abrams', shell: 'lance' },
+    };
+    const duel = createDuel({
+      seed: 3, map: 'river', playerVehicle: 'runner', playerShell: 'shell', computerVehicle: 'abrams', pvp: { computerShell: 'lance' },
+    });
+    const fits = (change: (state: Snapshot['state']) => void) => {
+      const s = JSON.parse(JSON.stringify(duel.save())) as Snapshot;
+      change(s.state);
+      return isCopyOf(s, setup, 'river');
+    };
+    const shot = { id: 1, owner: 'player', shell: 'shell' } as MatchState['projectiles'][number];
+    expect(fits(() => {})).toBe(true);
+    expect(fits((s) => (s.player.id = 'runnerBike'))).toBe(true); // it has split
+    expect(fits((s) => Object.assign(s, { playerShell: 'beam', shellChangesLeft: 4 }))).toBe(true);
+    expect(fits((s) => Object.assign(s, { playerShell: 'shell', shellChangesLeft: 3 }))).toBe(true); // there and back
+    expect(fits((s) => s.projectiles.push(shot))).toBe(true);
+    expect(fits((s) => (s.map = 'beach'))).toBe(false);
+    expect(fits((s) => (s.computer.id = 'runnerBike'))).toBe(false);
+    expect(fits((s) => (s.player.id = 'abrams'))).toBe(false);
+    expect(fits((s) => (s.playerShell = 'beam'))).toBe(false);
+    expect(fits((s) => (s.shellChangesLeft = 4))).toBe(false); // a swap for the same shell
+    expect(fits((s) => (s.computerShell = 'beam'))).toBe(false);
+    expect(fits((s) => s.projectiles.push({ ...shot, shell: 'lance' }))).toBe(false);
+    expect(fits((s) => s.projectiles.push({ ...shot, owner: 'computer' }))).toBe(false);
+  });
+
+  it('is taken as a copy at any moment of an honest match', () => {
+    let copies = 0;
+    for (let seed = 31; seed <= 50; seed++) {
+      let frame = 0;
+      const check = (match: Lockstep) => {
+        copies++;
+        const s = JSON.parse(JSON.stringify(match.rules.save())) as Snapshot;
+        if (!isTaken(s) || !isCopyOf(s, randomSetup(seed), match.state.map)) throw new Error(`refused, seed ${seed}: ${JSON.stringify({ ...s, terrain: null })}`);
+      };
+      const { matches } = play(randomSetup(seed), [steady(1000 / 60), steady(1000 / 60)], {}, ([host]) => {
+        if (frame++ % 9 === 0) check(host);
+      });
+      check(matches[0]);
+    }
+    expect(copies).toBeGreaterThan(1000);
+  }, 60_000);
 
   it('tells another protocol from rubbish', () => {
     expect(readMessage({ v: PROTOCOL + 1, t: 'whatever' })).toBe('version');
