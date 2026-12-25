@@ -1331,3 +1331,12 @@
   width: 3ch;
   text-align: right;
 }
+
+/* Link to the source, under the version line on the title screen. */
+.raf-source {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: #8f97ad;
+  text-decoration: underline;
+}

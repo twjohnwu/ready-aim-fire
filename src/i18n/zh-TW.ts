@@ -35,6 +35,7 @@ export const zhTW = {
   'menu.start': '開始遊戲',
   'menu.install': '安裝遊戲',
   'menu.back': '返回',
+  'menu.source': '原始碼（GPL-3.0-or-later）',
   'menu.pickVehicle': '選擇載具',
   'menu.pickShell': '選擇起始砲彈',
   'menu.stats': '速度 {speed}　輪子 {wheels}',

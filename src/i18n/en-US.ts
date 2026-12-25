@@ -75,6 +75,7 @@ export const enUS: Messages = {
   'menu.start': 'Start game',
   'menu.install': 'Install game',
   'menu.back': 'Back',
+  'menu.source': 'Source code (GPL-3.0-or-later)',
   'menu.pickVehicle': 'Choose a vehicle',
   'menu.pickShell': 'Choose your first shell',
   'menu.stats': 'Speed {speed}\u2003Wheels {wheels}',

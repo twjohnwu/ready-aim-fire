@@ -170,6 +170,10 @@ export function createMenus(
       button('raf-install', t('menu.install'), root).addEventListener('click', installer.install);
     }
     el('p', 'raf-version', versionLine(), root);
+    const source = el('a', 'raf-source', t('menu.source'), root);
+    source.href = SOURCE_URL;
+    source.target = '_blank';
+    source.rel = 'noopener';
   }
 
   /** One button for each mode, the chosen one highlighted. */
@@ -341,6 +345,9 @@ export function createMenus(
 }
 
 /** Build version and the time it was built, in the player's own time zone. */
+/** Where the game's source is kept: the licence (GPL-3.0-or-later) asks that players can get it. */
+const SOURCE_URL = 'https://github.com/twjohnwu/ready-aim-fire';
+
 function versionLine(): string {
   if (typeof __BUILD_VERSION__ === 'undefined') return '';
   const built = new Date(__BUILD_TIME__);
