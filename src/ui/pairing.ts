@@ -3,10 +3,10 @@
 import { t, type MessageKey } from '../i18n';
 import type { Link, Role } from '../net/link';
 import { Dial, DialError, readCode, type DialFault } from '../net/rtc';
-import { codeIn, invitationLink, type Signal } from '../net/signal';
+import { codeIn, invitationLink, takeInvitation, type Signal } from '../net/signal';
 import { button, el } from './dom';
 import { qrPicture } from './qr';
-import { startScanner, type Scanner } from './scanner';
+import { preload, startScanner, type Scanner } from './scanner';
 
 /** What is under the heading of the "Host a match" or "Join a match" screen while it is open. */
 export interface Pairing {
@@ -19,9 +19,10 @@ export interface Pairing {
 /**
  * Calls onLink once, with an open link; the screen closes and the session begins.
  * invitation: the code of the link the guest's page was opened with.
+ * leave: the player turned an invitation down; back to the title.
  */
 export type CreatePairing = (
-  role: Role, onLink: (link: Link) => void, redraw: () => void, invitation?: string,
+  role: Role, onLink: (link: Link) => void, redraw: () => void, invitation?: string, leave?: () => void,
 ) => Pairing;
 
 /** How long an invitation is good for: the way back to the host closes when nobody uses it. */
@@ -29,10 +30,13 @@ export const OFFER_LIFE = 5; // minutes
 /** How long the two may take to reach each other once the host has the reply. */
 export const JOIN_LIMIT = 30; // s
 
-/** enter: the guest has no invitation yet. code: the own code is on the screen. joining: the host has the reply. */
-type Step = 'enter' | 'making' | 'code' | 'joining' | 'failed';
+/**
+ * enter: the guest has no invitation yet. confirm: it has one, and nothing has been contacted for it.
+ * code: the own code is on the screen. joining: the host has the reply.
+ */
+type Step = 'enter' | 'confirm' | 'making' | 'code' | 'joining' | 'failed';
 
-export const createPairing: CreatePairing = (role, onLink, redraw, opened) => {
+export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave) => {
   const host = role === 'host';
   let step: Step = 'enter';
   /** What went wrong, or that something was copied. */
@@ -119,7 +123,8 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened) => {
       text = host ? invitationLink(window.location.href, code) : code;
       step = 'code';
       madeAt = Date.now();
-      if (host) timer = setTimeout(() => fail('pair.fail.stale'), OFFER_LIFE * 60_000);
+      // The guest's reply lasts as long: a host that never uses it must not keep the guest waiting.
+      timer = setTimeout(() => fail(host ? 'pair.fail.stale' : 'pair.fail.replyStale'), OFFER_LIFE * 60_000);
       draw();
     } catch (error) {
       if (mine === turn) fail(faultOf(error));
@@ -132,7 +137,16 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened) => {
     } catch (error) {
       return tell(faultOf(error));
     }
-    void connect();
+    reset('confirm');
+    draw();
+  }
+
+  function decline(): void {
+    takeInvitation(window.location, window.history);
+    invitation = null;
+    reset('enter');
+    if (leave) leave();
+    else draw();
   }
 
   async function useReply(input: string): Promise<void> {
@@ -164,9 +178,9 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened) => {
     message = null;
     scanner = startScanner({
       onText: use,
-      onEnd(why) {
+      onEnd(why, reload) {
         scanner = null;
-        message = why === 'camera' ? 'pair.fail.camera' : null;
+        message = reload ? 'pair.fail.reader' : why === 'camera' ? 'pair.fail.camera' : null;
         draw();
       },
     });
@@ -226,11 +240,18 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened) => {
 
   function messageLine(root: Element): void {
     if (message) el('p', 'raf-notice', t(message), root).setAttribute('role', 'alert');
+    if (message === 'pair.fail.reader') act('pair.reload', root, () => window.location.reload(), 'raf-reload');
+  }
+
+  /** What pairing tells others about this device. */
+  function privacyLine(root: Element): void {
+    el('p', 'raf-privacy', t('pair.privacy'), root);
   }
 
   function renderCode(root: Element): void {
     qrPicture(text, root);
     el('p', '', t(host ? 'pair.showInvitation' : 'pair.showReply', { minutes: OFFER_LIFE }), root);
+    if (host) privacyLine(root);
     messageLine(root);
     const row = el('div', 'raf-pair-row', '', root);
     act(host ? 'pair.shareLink' : 'pair.shareReply', row, () => void share(), 'raf-share');
@@ -263,6 +284,13 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened) => {
         draw();
       }, 'raf-close-camera');
     } else if (step === 'code') renderCode(root);
+    else if (step === 'confirm') {
+      el('p', '', t('pair.confirm'), root);
+      privacyLine(root);
+      const row = el('div', 'raf-pair-row', '', root);
+      act('pair.useInvitation', row, () => void connect(), 'raf-join');
+      act('pair.cancel', row, decline, 'raf-cancel');
+    }
     else if (step === 'enter') {
       el('p', '', t('pair.enter'), root);
       messageLine(root);
@@ -271,9 +299,13 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened) => {
     } else if (step === 'failed') {
       messageLine(root);
       act('pair.again', root, again, 'raf-again');
-    } else el('p', '', t(step === 'making' ? 'pair.making' : 'pair.joining'), root);
+    } else {
+      el('p', '', t(step === 'making' ? 'pair.making' : 'pair.joining'), root);
+      if (host && step === 'making') privacyLine(root);
+    }
   }
 
+  void preload();
   if (host) void connect();
   else if (opened !== undefined) useInvitation(opened);
   return {

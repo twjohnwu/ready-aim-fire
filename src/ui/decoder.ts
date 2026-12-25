@@ -3,10 +3,13 @@ import { BarcodeDetector, prepareZXingModule, purgeZXingModule } from 'barcode-d
 import wasmUrl from 'zxing-wasm/reader/zxing_reader.wasm?url';
 import type { Detector } from './scanner';
 
+// By default the library fetches this file from a CDN; ours is part of the build and works offline.
+// One object for all calls: the library loads the file anew whenever locateFile is another function.
+const overrides = { locateFile: () => wasmUrl };
+
 export async function createDecoder(): Promise<Detector> {
   try {
-    // By default the library fetches this file from a CDN; ours is part of the build and works offline.
-    await prepareZXingModule({ overrides: { locateFile: () => wasmUrl }, fireImmediately: true });
+    await prepareZXingModule({ overrides, fireImmediately: true });
   } catch (error) {
     purgeZXingModule(); // so that the next try loads it anew
     throw error;

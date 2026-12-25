@@ -52,8 +52,8 @@ class Screen {
   readonly root = new Node();
   readonly links: Link[] = [];
   readonly pairing: Pairing;
-  constructor(role: Role, invitation?: string) {
-    this.pairing = createPairing(role, (link) => this.links.push(link), () => this.draw(), invitation);
+  constructor(role: Role, invitation?: string, leave?: () => void) {
+    this.pairing = createPairing(role, (link) => this.links.push(link), () => this.draw(), invitation, leave);
     this.draw();
   }
   draw(): void {
@@ -79,6 +79,11 @@ class Screen {
     this.root.all((n) => n.tag === 'textarea').at(-1)!.value = text;
     await this.click(go);
   }
+  /** Says yes to the invitation the screen asks about. */
+  async join(): Promise<void> {
+    expect(this.has('pair.confirm')).toBe(true);
+    await this.click('pair.useInvitation');
+  }
   /** The link or reply on the screen, by its button. */
   async code(key: MessageKey): Promise<string> {
     copied = '';
@@ -98,8 +103,8 @@ let camera: ReturnType<typeof vi.fn>;
 let screens: Screen[];
 
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
-async function open(role: Role, invitation?: string): Promise<Screen> {
-  const screen = new Screen(role, invitation);
+async function open(role: Role, invitation?: string, leave?: () => void): Promise<Screen> {
+  const screen = new Screen(role, invitation, leave);
   screens.push(screen);
   await pass(20);
   return screen;
@@ -148,6 +153,7 @@ describe('two devices find each other', () => {
     const guest = await open('guest');
     expect(guest.has('pair.enter')).toBe(true);
     await guest.paste(link, 'pair.useInvitation');
+    await guest.join();
     expect(guest.qr).toBe(true);
     const reply = await guest.code('pair.shareReply');
     expect(reply).toMatch(/^[A-Za-z0-9_-]+$/);
@@ -170,6 +176,7 @@ describe('two devices find each other', () => {
     expect(camera).toHaveBeenLastCalledWith({ audio: false, video: { facingMode: { ideal: 'environment' } } });
     await pass(400);
     expect(off()).toBe(true);
+    await guest.join();
     seen = [await guest.code('pair.shareReply')];
     await host.click('pair.scanReply');
     await pass(400);
@@ -178,11 +185,66 @@ describe('two devices find each other', () => {
     expect([host, guest].map((s) => s.links.length)).toEqual([1, 1]);
   });
 
-  it('by an opened link, straight to the reply', async () => {
+  it('by an opened link: the reply only after Join, and nothing is contacted before', async () => {
     const host = await open('host');
     const link = await host.code('pair.shareLink');
+    const made = net.peers.length;
     const guest = await open('guest', link.split('#join=')[1]);
+    await pass(60_000);
+    expect(guest.has('pair.confirm')).toBe(true);
+    expect(net.peers).toHaveLength(made);
+    await guest.join();
+    expect(net.peers).toHaveLength(made + 1);
     expect(guest.has('pair.showReply')).toBe(true);
+  });
+
+  it('a pasted or scanned invitation is asked about too', async () => {
+    const host = await open('host');
+    const link = await host.code('pair.shareLink');
+    const made = net.peers.length;
+    const pasted = await open('guest');
+    await pasted.paste(link, 'pair.useInvitation');
+    const scanned = await open('guest');
+    seen = [link];
+    await scanned.click('pair.scanInvitation');
+    await pass(400);
+    expect(off()).toBe(true);
+    for (const guest of [pasted, scanned]) expect(guest.has('pair.confirm')).toBe(true);
+    expect(net.peers).toHaveLength(made);
+  });
+
+  it('Cancel takes the invitation out of the address and leaves', async () => {
+    const host = await open('host');
+    const code = (await host.code('pair.shareLink')).split('#join=')[1];
+    const made = net.peers.length;
+    const replaceState = vi.fn();
+    vi.stubGlobal('window', {
+      location: { href: `https://game.example/?seed=4#join=${code}`, pathname: '/', search: '?seed=4', hash: `#join=${code}` },
+      history: { state: null, replaceState },
+    });
+    const leave = vi.fn();
+    const guest = await open('guest', code, leave);
+    await guest.click('pair.cancel');
+    expect(replaceState).toHaveBeenCalledExactlyOnceWith(null, '', '/?seed=4');
+    expect(leave).toHaveBeenCalledOnce();
+    expect(net.peers).toHaveLength(made);
+  });
+
+  it('says what pairing gives away, to the host and before joining, in every language', async () => {
+    for (const lang of ['en-US', 'zh-TW'] as const) {
+      setLang(lang);
+      const host = new Screen('host');
+      screens.push(host);
+      expect(host.has('pair.making')).toBe(true);
+      expect(host.has('pair.privacy')).toBe(true);
+      await pass(20);
+      expect(host.qr).toBe(true);
+      expect(host.has('pair.privacy')).toBe(true);
+      const guest = await open('guest', (await host.code('pair.shareLink')).split('#join=')[1]);
+      expect(guest.has('pair.confirm')).toBe(true);
+      expect(guest.has('pair.privacy')).toBe(true);
+      expect(TABLES[lang]['pair.privacy']).toContain('STUN');
+    }
   });
 
   it('shares where the browser can, and copies when that fails but not when the player says no', async () => {
@@ -199,6 +261,7 @@ describe('two devices find each other', () => {
     await host.click('pair.shareLink');
     expect(copied).toContain('#join=');
     const guest = await open('guest', copied);
+    await guest.join();
     await guest.click('pair.shareReply');
     expect(Object.keys(share.mock.lastCall![0])).toEqual(['text']); // no link: it would open a new page
   });
@@ -224,6 +287,7 @@ describe('what goes wrong', () => {
       expect(guest.has(key), key).toBe(true);
     }
     await guest.paste(link, 'pair.useInvitation');
+    await guest.join();
     const reply = await guest.code('pair.shareReply');
     for (const [text, key] of [
       ['nonsense', 'pair.fail.reply'], [link, 'pair.fail.reply'], [other('guest', 'v9'), 'pair.fail.version'],
@@ -246,8 +310,9 @@ describe('what goes wrong', () => {
     expect(off()).toBe(false);
     seen = [other('host')];
     await pass(300);
-    expect(guest.has('pair.showReply')).toBe(true);
     expect(off()).toBe(true);
+    await guest.join();
+    expect(guest.has('pair.showReply')).toBe(true);
   });
 
   it('no way to the other device: the host starts again with a new invitation, the guest with a new reply', async () => {
@@ -255,6 +320,7 @@ describe('what goes wrong', () => {
     const host = await open('host');
     const first = await host.code('pair.shareLink');
     const guest = await open('guest', first.split('#join=')[1]);
+    await guest.join();
     const reply = await guest.code('pair.shareReply');
     await host.paste(reply, 'pair.useReply');
     expect(host.has('pair.fail.connect')).toBe(true);
@@ -286,6 +352,20 @@ describe('what goes wrong', () => {
     expect(host.qr).toBe(true);
   });
 
+  it('a reply the host never uses: given up after the same time, with a way to begin again', async () => {
+    const guest = await open('guest', other('host'));
+    await guest.join();
+    await pass(OFFER_LIFE * 60_000 - 1000);
+    expect(guest.has('pair.showReply')).toBe(true);
+    await pass(1000);
+    expect(guest.has('pair.fail.replyStale')).toBe(true);
+    expect(guest.qr).toBe(false);
+    expect(net.peers.every((p) => p.connectionState === 'closed')).toBe(true);
+    await guest.click('pair.again');
+    expect(guest.find('pair.scanInvitation')).toBeDefined();
+    expect(guest.find('pair.useInvitation')).toBeDefined();
+  });
+
   it('no address, or a browser that cannot connect at all', async () => {
     net.candidates = [];
     const host = await open('host');
@@ -310,15 +390,27 @@ describe('the camera', () => {
     const refuse = async () => Promise.reject(new DOMException('', 'NotAllowedError'));
     for (const broken of [
       () => camera.mockImplementationOnce(refuse), () => navigate({ mediaDevices: undefined }),
-      () => (navigate(), (decoder.fails = true)),
     ]) {
       const guest = await open('guest');
       broken();
       await guest.click('pair.scanInvitation');
       expect(guest.has('pair.fail.camera')).toBe(true);
       expect(guest.find('pair.useInvitation')).toBeDefined();
+      expect(guest.find('pair.reload')).toBeUndefined();
     }
-    expect(off()).toBe(true); // of the last one, which had a picture but no reader
+  });
+
+  it('the reader cannot be loaded: it says so, with a button that loads the page again', async () => {
+    const reload = vi.fn();
+    vi.stubGlobal('window', { location: { href: 'https://game.example/', reload } });
+    decoder.fails = true;
+    const guest = await open('guest');
+    await guest.click('pair.scanInvitation');
+    expect(guest.has('pair.fail.reader')).toBe(true);
+    expect(guest.find('pair.useInvitation')).toBeDefined();
+    expect(off()).toBe(true); // there was a picture but no reader
+    await guest.click('pair.reload');
+    expect(reload).toHaveBeenCalledOnce();
   });
 
   it('is off once closed, left or hidden, and when permission comes too late', async () => {
@@ -359,8 +451,10 @@ describe('the camera', () => {
     await (await open('guest')).click('pair.scanInvitation');
     expect(decoder.loaded).toBe(0);
     native(['ean_13']);
-    await (await open('guest')).click('pair.scanInvitation');
-    expect(decoder.loaded).toBe(1);
+    const guest = await open('guest');
+    expect(decoder.loaded).toBe(1); // ahead of any scan, when the screen is made
+    await guest.click('pair.scanInvitation');
+    expect(decoder.loaded).toBe(2);
   });
 });
 

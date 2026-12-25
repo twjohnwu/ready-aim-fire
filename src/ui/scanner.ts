@@ -8,8 +8,11 @@ export interface Detector {
 export interface ScannerHooks {
   /** Something was read, perhaps the same as before. The scanner goes on until it is stopped. */
   onText(text: string): void;
-  /** hidden: the page went away, and the camera with it. camera: refused, missing or lost. The scanner has stopped. */
-  onEnd(why: 'hidden' | 'camera'): void;
+  /**
+   * hidden: the page went away, and the camera with it. camera: refused, missing or lost. The scanner has stopped.
+   * reload: with 'camera', the QR reader could not be loaded; only loading the page again may bring it back.
+   */
+  onEnd(why: 'hidden' | 'camera', reload?: boolean): void;
 }
 
 export interface Scanner {
@@ -34,6 +37,14 @@ async function createDetector(): Promise<Detector> {
   return (await import('./decoder')).createDecoder();
 }
 
+/**
+ * Loads the QR reader ahead of the first scan: a new version of the game takes the files of this one away.
+ * Never fails; startScanner() tries again and tells.
+ */
+export async function preload(): Promise<void> {
+  await createDetector().catch(() => {});
+}
+
 /** Asks for the camera, so call it from a tap. */
 export function startScanner(hooks: ScannerHooks): Scanner {
   const view = el('video', 'raf-camera');
@@ -42,6 +53,7 @@ export function startScanner(hooks: ScannerHooks): Scanner {
   let stream: MediaStream | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
+  let noReader = false;
 
   function stop(): void {
     if (stopped) return;
@@ -64,7 +76,7 @@ export function startScanner(hooks: ScannerHooks): Scanner {
   function end(why: 'hidden' | 'camera'): void {
     if (stopped) return;
     stop();
-    hooks.onEnd(why);
+    hooks.onEnd(why, why === 'camera' && noReader);
   }
 
   function look(): void {
@@ -73,7 +85,7 @@ export function startScanner(hooks: ScannerHooks): Scanner {
 
   async function run(): Promise<void> {
     const loading = createDetector();
-    loading.catch(() => {}); // told below, unless the camera fails first
+    loading.catch(() => (noReader = true)); // told below, unless the camera fails first
     stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' } } });
     if (stopped) return turnOff(); // the answer came after the player had left
     for (const track of stream.getTracks()) track.addEventListener('ended', () => end('camera'));

@@ -136,6 +136,11 @@
   max-width: 560px;
 }
 
+.raf-pairing p.raf-privacy {
+  font-size: 13px;
+  opacity: 0.85;
+}
+
 .raf-pair-row {
   display: flex;
   flex-wrap: wrap;
