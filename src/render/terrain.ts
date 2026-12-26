@@ -116,6 +116,12 @@ export abstract class TerrainView {
   /** Height of the drawn surface at a point as if nothing were cut; -1 where none can carry a mark. */
   abstract surface(t: Terrain, x: number, z: number): number;
 
+  /**
+   * A model of the tree on a cell, `height` being the top of its column: upright, its foot at the
+   * origin. Whoever takes it frees its geometry, unless that is the shared box.
+   */
+  abstract tree(i: number, height: number): THREE.Object3D;
+
   /** True where the ground is water. */
   wet(x: number, z: number): boolean {
     return this.kinds[this.cellAt(x, z)] === Block.Water;

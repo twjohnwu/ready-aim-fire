@@ -10,7 +10,7 @@ import type { Arena } from './damage';
 import { hitPart } from './hit';
 import type { PartHit } from './hit';
 import { randInt } from './rng';
-import { cellAt, digCrater, heightAt, inMap, isOpenGround, isSolid } from './terrain';
+import { cellAt, digCrater, fellTrees, heightAt, inMap, isOpenGround, isSolid } from './terrain';
 import type { Building } from './terrain';
 import * as trig from './trig';
 import { refreshVehicle } from './vehicle';
@@ -113,6 +113,7 @@ export class Projectiles {
     const reflected = part !== null && reflectsBeam(target);
     emit({ type: 'fired', side: shooter.side, shell: 'beam', proc: false });
     emit({ type: 'beam', side: shooter.side, from, to: end.pos, result: reflected ? 'reflected' : end.hit });
+    if (end.hit === 'terrain') this.fell(end.pos, 0, end.pos);
     if (!part) return;
     if (reflected) reflectBeam(this.arena, shooter, target);
     else dealDirect(this.arena, target, part, { shell: 'beam', damage: BASE_DAMAGE.beam, proc: false, pos: end.pos });
@@ -182,6 +183,7 @@ export class Projectiles {
     const payload = this.remove(p);
     if (isStopped(this.arena, target, p.shell)) return;
     this.arena.emit({ type: 'impact', pos: p.pos, shell: p.shell, on: 'vehicle', radius: BLAST_RADIUS[p.shell] });
+    this.fell(p.pos, BLAST_RADIUS[p.shell]);
     damageBatch(this.arena, () => {
       dealDirect(this.arena, target, part, { shell: p.shell, damage: payload.damage, proc: p.proc, pos: p.pos });
       this.blast(p, payload.damage, target);
@@ -199,6 +201,7 @@ export class Projectiles {
     const victims = blastVictims(state, p.owner, before, BLAST_RADIUS[p.shell], null);
     const digs = p.shell === 'shell' || p.shell === 'boulder';
     if (digs && isOpenGround(world, p.pos.x, p.pos.z)) this.dig(p.pos, false);
+    this.fell(before, BLAST_RADIUS[p.shell], p.pos);
     damageBatch(this.arena, () => {
       for (const v of victims) applyDamage(this.arena, v, payload.damage * BLAST_SHARE, 'blast');
     });
@@ -218,11 +221,21 @@ export class Projectiles {
     const { crater, fallen } = large
       ? blastBuildings(world, this.buildings, pos, [state.player, state.computer], rubbleRng(this.seed, state.turnNumber))
       : { crater: digCrater(world, pos.x, pos.z, false), fallen: [] };
-    if (crater.length === 0) return;
+    this.changed([...crater, ...fallen.flat()]);
+    for (const cells of fallen) emit({ type: 'collapse', cells });
+  }
+
+  /** Brings down the trees in reach of an explosion, and one that the shot ended in at `struck`. */
+  private fell(pos: Vec3, radius: number, struck: Vec3 | null = null): void {
+    this.changed(fellTrees(this.arena.world, pos, radius, struck && cellAt(struck.x, struck.z)));
+  }
+
+  private changed(cells: number[]): void {
+    const { state, emit } = this.arena;
+    if (cells.length === 0) return;
     refreshVehicle(state.player, state.terrain);
     refreshVehicle(state.computer, state.terrain);
-    emit({ type: 'terrainChanged', cells: [...crater, ...fallen.flat()] });
-    for (const cells of fallen) emit({ type: 'collapse', cells });
+    emit({ type: 'terrainChanged', cells });
   }
 
   private ignite(v: VehicleState, payload: Payload): void {
@@ -256,6 +269,7 @@ export class Projectiles {
     const { state, emit } = this.arena;
     const payload = this.remove(p);
     emit({ type: 'impact', pos, shell: 'molotov', on: 'ground', radius: FIREBALL_REACH });
+    this.fell(pos, FIREBALL_REACH, p.pos);
     for (const v of blastVictims(state, p.owner, pos, FIREBALL_REACH, null)) this.ignite(v, payload);
   }
 
@@ -288,6 +302,7 @@ export class Projectiles {
     emit({ type: 'impact', pos: p.pos, shell: p.shell, on: 'ground', radius });
     const victims = blastVictims(state, p.owner, p.pos, radius, null);
     if (p.pos.y - heightAt(state.terrain, p.pos.x, p.pos.z) <= radius) this.dig(p.pos, true);
+    this.fell(p.pos, radius); // off the ground there is no crater to take them
     damageBatch(this.arena, () => {
       for (const v of victims) applyDamage(this.arena, v, BASE_DAMAGE.bomb1910 * BLAST_SHARE, 'blast');
     });

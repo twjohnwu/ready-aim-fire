@@ -10,7 +10,13 @@ export interface LowLook {
   top: readonly [number, number];
 }
 
+/** What the weather leaves lying on the ground, and as snow on roofs and trees. */
+export type Weathering = 'snow' | 'wet';
+
 export interface Look {
+  weathering?: Weathering;
+  /** Colours of the light strings along houses and across streets; the tallest trees are decorated too (CHRISTMAS_TREE). */
+  lights?: readonly number[];
   /** Wall colours by the kind of the column; one is picked per building. */
   walls?: Partial<Record<Block, readonly number[]>>;
   roofs?: readonly number[];
@@ -27,8 +33,13 @@ export interface Look {
   low?: Partial<Record<Block, LowLook>>;
   /** Outer leaves in two shades and the inside of the crown. */
   leaves?: readonly [number, number, number];
+  /** Metal things two cells wide are cars, vans and trucks. */
+  traffic?: boolean;
   /** Trees are palms. */
   palms?: boolean;
 }
+
+/** The bulbs of a Christmas street: red, gold, green and blue. */
+export const CHRISTMAS = [0xff3b30, 0xffc94a, 0x4ae06a, 0x4aa8ff];
 
 export const NEW_YORK: Look = {};

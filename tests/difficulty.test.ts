@@ -36,16 +36,18 @@ describe('the easy computer', () => {
    * now follows the lethal one of the computer.
    * All were recorded again, under unchanged rules, when the matches began to be played portably(): the ones
    * before held on arm64 only. Seeds 1, 12, 15, 16, 20 and 30 differed on x64 in the last digits of a few numbers.
+   * Seeds 6, 15 and 24, the ones on the highway, were recorded again when it got its traffic.
+   * Seeds 11, 20 and 29 (forest) and 31 (city, with its park) were recorded again when shots began to fell trees.
    */
   const BEFORE: readonly [number, number, string][] = [
   [1, 255, '105b5e4f'], [2, 9, '13446d0c'], [3, 267, '75de377d'], [4, 290, 'c78b4acb'],
-  [5, 315, '2d05e17e'], [6, 225, 'eea5e056'], [7, 269, '6083e9bd'], [8, 281, 'd3b83ee2'],
-  [9, 93, '942b1e56'], [10, 9, '45451571'], [11, 181, 'e642b3c3'], [12, 278, '8f57122e'],
-  [13, 232, '7889d000'], [14, 257, 'b7b504c7'], [15, 214, '5778f2b4'], [16, 317, '177f0d51'],
-  [18, 49, '628408b4'], [19, 177, '294b0716'], [20, 264, 'd68d9731'], [21, 248, '8d6099cd'],
-  [22, 317, 'c1dd0693'], [23, 318, 'f9e94692'], [24, 34, '0d0d13e6'], [25, 291, '2fe40e12'],
-  [26, 363, '47d08d90'], [27, 171, 'fbb3e1a7'], [28, 43, 'a5cbf3b4'], [29, 21, '1cb6d808'],
-  [30, 335, '338b3462'], [31, 297, '344d9a6f'],
+  [5, 315, '2d05e17e'], [6, 176, '05bb8eb2'], [7, 269, '6083e9bd'], [8, 281, 'd3b83ee2'],
+  [9, 93, '942b1e56'], [10, 9, '45451571'], [11, 177, 'dd8c69bc'], [12, 278, '8f57122e'],
+  [13, 232, '7889d000'], [14, 257, 'b7b504c7'], [15, 191, 'b051b53d'], [16, 317, '177f0d51'],
+  [18, 49, '628408b4'], [19, 177, '294b0716'], [20, 253, 'bd15b11f'], [21, 248, '8d6099cd'],
+  [22, 317, 'c1dd0693'], [23, 318, 'f9e94692'], [24, 317, '5eba4c8c'], [25, 291, '2fe40e12'],
+  [26, 363, '47d08d90'], [27, 171, 'fbb3e1a7'], [28, 43, 'a5cbf3b4'], [29, 22, 'af054e3f'],
+  [30, 335, '338b3462'], [31, 298, '824f6b76'],
   ];
 
   it('plays the same matches as before there were modes', () => {

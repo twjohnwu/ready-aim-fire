@@ -1,12 +1,13 @@
-// Tells the small cover objects (barriers, crate stacks, containers) from ground and buildings,
+// Tells the small cover objects (barriers, crate stacks, containers) and the traffic of the highway from ground and buildings,
 // and gives each its voxel shape. The shapes fill their cells, as the rules do.
 import { Block, MAP_D, MAP_W, type Terrain } from '../contract';
 import { hash } from './buildings';
-import { material, PER, type Volume } from './volume';
+import { Tile } from './textures';
+import { GLOW, material, PER, type Volume } from './volume';
 
 const CELLS = MAP_W * MAP_D;
 
-const enum Cover { None, Barrier, Crates, Container }
+const enum Cover { None, Barrier, Crates, Container, Car, Van, Truck }
 
 const BARRIER = material(0xb9b6ac, 1);
 const BARRIER_FOOT = material(0x9a978e, 2);
@@ -27,6 +28,19 @@ const DOOR_BAR = material(0xd9dde0, 1);
 const DOOR_SEAM = material(0x24262a, 0);
 const MARKING = material(0xf0eee6, 1);
 
+/** Paint of cars and vans, and of the cabs of trucks. */
+const PAINT = [0xb93a32, 0x2c5a94, 0xd8d8d2, 0x3a3d42, 0xc98a2c, 0x2f6f52, 0x7fa8c4, 0xe0c23a];
+const LOAD = 0xdcdcd4;
+const WINDOWS = 0x39475a;
+const GLASS = material(WINDOWS, 0);
+const TYRE = material(0x1f2226, 0);
+const LOAD_SEAM = material(0xb0b0a8, 0);
+const HEADLIGHT = material(0xfff2c4, 0, Tile.Plain, GLOW);
+const TAIL_LIGHT = material(0xe0342a, 0, Tile.Plain, GLOW);
+/** Voxels of a truck's cab along its length, and how high it is. */
+const CAB = 6;
+const CAB_HIGH = 10;
+
 export class Covers {
   private type = new Uint8Array(CELLS);
   private height = new Uint8Array(CELLS);
@@ -38,24 +52,25 @@ export class Covers {
   private w = new Uint8Array(CELLS);
   private d = new Uint8Array(CELLS);
 
-  load(t: Terrain): void {
+  load(t: Terrain, traffic = false): void {
     this.type.fill(Cover.None);
     this.height.set(t.height);
     const seen = new Uint8Array(CELLS);
     for (let i = 0; i < CELLS; i++) {
       const kind = t.kind[i];
       if (seen[i] || (kind !== Block.Concrete && kind !== Block.Wood && kind !== Block.Metal)) continue;
-      this.classify(t, i, seen);
+      this.classify(t, i, seen, traffic);
     }
   }
 
   /** Looks at the connected cells of one kind and height, and at what surrounds them. */
-  private classify(t: Terrain, first: number, seen: Uint8Array): void {
+  private classify(t: Terrain, first: number, seen: Uint8Array, traffic: boolean): void {
     const kind = t.kind[first];
     const h = t.height[first];
     const cells = [first];
     seen[first] = 1;
     let below = h;
+    let beside = 0;
     let [x0, x1, z0, z1] = [MAP_W, 0, MAP_D, 0];
     for (let n = 0; n < cells.length; n++) {
       const x = cells[n] % MAP_W;
@@ -70,7 +85,10 @@ export class Covers {
         if (t.kind[j] === kind && t.height[j] === h) {
           if (!seen[j]) cells.push(j);
           seen[j] = 1;
-        } else if (t.height[j] < h) below = Math.min(below, t.height[j]);
+        } else if (t.height[j] < h) {
+          below = Math.min(below, t.height[j]);
+          beside = Math.max(beside, t.height[j]);
+        }
       }
     }
     const w = x1 - x0 + 1;
@@ -85,6 +103,13 @@ export class Covers {
     } else if (kind === Block.Metal && cells.length === 8 && Math.min(w, d) === 2) {
       type = Cover.Container;
       rise = 2;
+    }
+    // At the edge of the road one side of a car looks down on the slope, so the higher ground counts.
+    if (traffic && kind === Block.Metal && Math.min(w, d) === 2) {
+      const high = h - beside;
+      const car = cells.length === 6 && high === 2 ? Cover.Car : cells.length === 8 && high === 3 ? Cover.Van
+        : cells.length === 12 && high === 3 ? Cover.Truck : Cover.None;
+      if (car !== Cover.None) [type, rise] = [car, high];
     }
     for (const i of cells) {
       this.type[i] = type;
@@ -102,19 +127,43 @@ export class Covers {
       && t.kind[i] !== Block.Rubble;
   }
 
+  /** For the plain drawing: colour of a car, van or truck in one cell and of the windows around it, else null. */
+  paint(t: Terrain, i: number): { body: number; windows: number | null } | null {
+    const type = this.type[i] as Cover;
+    if (type < Cover.Car || !this.intact(t, i)) return null;
+    const { along } = this.lengthwise(i, (i % MAP_W) * PER, Math.floor(i / MAP_W) * PER);
+    const loaded = type === Cover.Truck && along >= CAB + 2;
+    return { body: loaded ? LOAD : PAINT[this.seed(i) % PAINT.length], windows: loaded ? null : WINDOWS };
+  }
+
+  private seed(i: number): number {
+    return hash(this.z0[i] * MAP_W + this.x0[i]);
+  }
+
+  /** Voxels from the front of a vehicle, and across it; either end may be the front. */
+  private lengthwise(i: number, px: number, pz: number): { along: number; across: number; long: number } {
+    const alongX = this.w[i] > this.d[i];
+    const long = Math.max(this.w[i], this.d[i]) * PER;
+    const [lx, lz] = [px - this.x0[i] * PER, pz - this.z0[i] * PER];
+    const at = alongX ? lx : lz;
+    return { along: (this.seed(i) >>> 5) % 2 === 0 ? at : long - 1 - at, across: alongX ? lz : lx, long };
+  }
+
   /** Draws the part of the object in one cell; cut down to `top` voxels it is a plain stump. */
   sculpt(v: Volume, i: number, top: number, cut: boolean): void {
     const type = this.type[i] as Cover;
     const gx = (i % MAP_W) * PER;
     const gz = Math.floor(i / MAP_W) * PER;
-    const seed = hash(this.z0[i] * MAP_W + this.x0[i]);
-    const plain = type === Cover.Barrier ? BARRIER : type === Cover.Crates ? FRAME[seed % 3] : CONTAINERS[seed % 6][1];
+    const seed = this.seed(i);
+    const plain = type === Cover.Barrier ? BARRIER : type === Cover.Crates ? FRAME[seed % 3] : type === Cover.Container ? CONTAINERS[seed % 6][1]
+      : material(PAINT[seed % PAINT.length], 1);
     for (let z = 0; z < PER; z++) for (let x = 0; x < PER; x++) v.run(gx + x, gz + z, 0, top, plain);
     if (cut) return;
     const base = this.base[i] * PER;
     if (type === Cover.Barrier) this.barrier(v, i, gx, gz, base);
     else if (type === Cover.Crates) this.crates(v, i, gx, gz, base, top);
-    else this.container(v, i, gx, gz, base, seed);
+    else if (type === Cover.Container) this.container(v, i, gx, gz, base, seed);
+    else this.vehicle(v, i, gx, gz, base, top, type, plain);
   }
 
   /** A wide foot, a narrow stem and a lip as wide as the foot, with hazard paint at the ends. */
@@ -158,6 +207,39 @@ export class Covers {
             } else v.set(gx + x, y0 + 3, gz + z, planks);
           }
         }
+      }
+    }
+  }
+
+  /** Wheels under a painted body: a car with a cabin, a van that is one box, or a truck with its load behind the cab. */
+  private vehicle(v: Volume, i: number, gx: number, gz: number, base: number, top: number, type: Cover, paint: number): void {
+    for (let z = 0; z < PER; z++) {
+      for (let x = 0; x < PER; x++) {
+        const [px, pz] = [gx + x, gz + z];
+        const { along, across, long } = this.lengthwise(i, px, pz);
+        const fromEnd = Math.min(along, long - 1 - along);
+        const side = across === 0 || across === 7;
+        const wheel = side && (fromEnd === 2 || fromEnd === 3);
+        if (wheel) v.run(px, pz, base, base + 2, TYRE);
+        else if (side || fromEnd === 0) v.carve(px, pz, base, base + 1);
+        else v.paint(px, base, pz, TYRE);
+
+        if (type === Cover.Car) {
+          // Bonnet and boot are lower than the cabin.
+          if (along < 3 || along > long - 3) v.carve(px, pz, base + 5, top);
+          else if (side || along === 3 || along === long - 3) v.run(px, pz, base + 5, top - 1, GLASS);
+        } else if (type === Cover.Van) {
+          if (along === 0) v.carve(px, pz, base + 6, top);
+          else if (along === 1 || (side && along < 6)) v.run(px, pz, base + 6, top - 2, GLASS);
+        } else if (along < CAB) {
+          v.carve(px, pz, base + CAB_HIGH, top);
+          if (along === 0 || (side && along < 4)) v.run(px, pz, base + 5, base + 8, GLASS);
+        } else if (along < CAB + 2) v.carve(px, pz, base + 3, top);
+        else v.run(px, pz, base + 3, top, side && along % 4 === 0 ? LOAD_SEAM : material(LOAD, 1));
+
+        const lamp = across === 1 || across === 6;
+        if (lamp && along === 0) v.paint(px, base + 3, pz, HEADLIGHT);
+        else if (lamp && along === long - 1) v.paint(px, base + 3, pz, TAIL_LIGHT);
       }
     }
   }

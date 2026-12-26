@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { Block, MAP_D, MAP_W, type MapId, type Terrain } from '../contract';
 import { OPEN_GROUND } from '../sim/terrain';
 import { type Beyond, offMap, outBy } from './beyond';
+import type { Weathering } from './looks';
 import type { Land, Spot } from './outskirts';
 import { pickQuality, type Quality } from './quality';
 import type { Res } from './res';
@@ -182,6 +183,7 @@ export class Surround implements Beyond {
   private height: Float32Array;
   private water: Float32Array;
   private solids = new Map<number, Solid[]>();
+  private weathering: Weathering | undefined;
 
   constructor(res: Res, quality: Quality = pickQuality()) {
     this.fine = quality === 'high';
@@ -202,6 +204,7 @@ export class Surround implements Beyond {
   /** Builds the surroundings of a new match and frees those of the last one. */
   load(map: MapId, t: Terrain): void {
     this.dispose();
+    this.weathering = THEMES[map].look?.weathering;
     const sectors = Array.from({ length: SECTORS }, () => new Quads(2000));
     const sheet = new Quads(500);
     const land = this.survey(map, t);
@@ -310,7 +313,7 @@ export class Surround implements Beyond {
   private survey(map: MapId, t: Terrain): Land {
     const { xs, zs, fine } = this;
     const seed = seedOf(t);
-    const land: Land = { fine, seed, chance: (x, z, salt) => rnd(x, z, salt * 131 + seed) };
+    const land: Land = { fine, seed, snow: this.weathering === 'snow', chance: (x, z, salt) => rnd(x, z, salt * 131 + seed) };
     const outskirts = THEMES[map];
     for (let j = 0, c = 0; j + 1 < zs.length; j++) {
       for (let i = 0; i + 1 < xs.length; i++, c++) {
@@ -366,7 +369,7 @@ export class Surround implements Beyond {
 
   private paint(patch: Patch, c: number, x: number, z: number, h: number): void {
     const [top, side] = groundSkins(
-      this.kind[this.cellAt(x, z)] as Block, x, z, h, this.fine, outBy(x, z) < (this.fine ? NEAR : 1),
+      this.kind[this.cellAt(x, z)] as Block, x, z, h, this.fine, outBy(x, z) < (this.fine ? NEAR : 1), this.weathering,
     );
     patch.h[c] = h;
     patch.top[c] = top;

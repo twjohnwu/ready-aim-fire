@@ -2,7 +2,7 @@
 // A column of voxels is a row of bits, so hidden faces are dropped a word at a time.
 // Everything here is allocated once and reused by every rebuild.
 import { MAP_D, MAP_W } from '../contract';
-import { FACE_GLOW, Tile, VERTEX_UNIT } from './textures';
+import { FACE_GLINT, FACE_GLOW, Tile, VERTEX_UNIT } from './textures';
 
 /** Voxels per block along each axis. */
 export const PER = 4;
@@ -26,13 +26,15 @@ const UNITS = 1 / (PER * VERTEX_UNIT);
 const FOOT = 0.7;
 
 // ---------- materials ----------
-// A voxel's look packed in 30 bits: 7 per colour channel, 5 for the texture layer, 2 for the
-// spread of its shades, then two flags. Equal numbers merge into one face.
+// A voxel's look packed in 31 bits: 7 per colour channel, 5 for the texture layer, 2 for the
+// spread of its shades, then three flags. Equal numbers merge into one face.
 
 /** The voxel shines by itself. */
 export const GLOW = 1 << 28;
 /** The voxel is part of a crown and leans with the wind. */
 export const SWAY = 1 << 29;
+/** The voxel is wet and glints like water. */
+export const WET = 1 << 30;
 
 export function material(color: number, spread = 2, tile: Tile = Tile.Plain, flags = 0): number {
   return ((color >> 17) & 127) | (((color >> 9) & 127) << 7) | (((color >> 1) & 127) << 14)
@@ -117,7 +119,7 @@ export function quadIndex(quads: number): Uint32Array {
 
 /** Look bits of a face from a packed material. */
 function lookOf(mat: number): number {
-  return ((mat >> 26) & 3) | (mat & GLOW ? FACE_GLOW : 0);
+  return ((mat >> 26) & 3) | (mat & GLOW ? FACE_GLOW : 0) | (mat & WET ? FACE_GLINT : 0);
 }
 
 function rgbaOf(mat: number, f: number): number {
@@ -146,9 +148,18 @@ export class Volume {
 
   /** Empties the volume and places it over a chunk. */
   begin(chunkX: number, chunkZ: number): void {
+    this.place(chunkX * CHUNK_W * PER - PAD, chunkZ * CHUNK_D * PER - PAD);
+  }
+
+  /** Empties the volume and places its middle at a voxel column, for a thing drawn by itself. */
+  centre(gx: number, gz: number): void {
+    this.place(gx - SX / 2, gz - SZ / 2);
+  }
+
+  private place(ox: number, oz: number): void {
     this.solid.fill(0);
-    this.ox = chunkX * CHUNK_W * PER - PAD;
-    this.oz = chunkZ * CHUNK_D * PER - PAD;
+    this.ox = ox;
+    this.oz = oz;
   }
 
   /** True for a voxel column of the chunk itself, not of the ring around it. */

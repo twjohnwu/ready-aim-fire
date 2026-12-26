@@ -24,13 +24,16 @@ function digest({ terrain, ground, cover, buildings }: GeneratedMap): string {
   return hash.toString(16).padStart(8, '0');
 }
 
-/** Digests of seeds 1 to 20 under the code of commit 96829bf, before there were more than nine maps. */
+/**
+ * Digests of seeds 1 to 20 under the code of commit 96829bf, before there were more than nine maps;
+ * those of downtown since its Christmas tree, and of the highway since its traffic.
+ */
 const BEFORE = {
   city: 'de263152 2513882d 6edb43f8 d93b4236 3bc43c47 cd4a7b6f 4cd78a7f 8f1a8c90 b057e362 eb18bf14 c1e6a116 4f620f11 796e78a3 17dbd990 8fbfe763 d486bb31 fd0e701b 8f85e506 1aa26f77 2301189d',
-  downtown: '5c573466 4856fedf 60643797 a99d5a12 94d3991b c1597fae b887a019 ca090df7 55fc1375 7b0332bd 73e26dc6 6f340baa 71247bbb f8ff85a7 5c730c06 16983802 5ce11d73 d160b295 2ddc6332 f3840cc5',
+  downtown: 'fb60996c 967f0529 1337ed51 e1c9f5dc ac547e79 4d34c2cd b4d1ef6b d5f2c5bb 486f2b1b 6b084671 f94bdca2 b0e85ed6 2bfcefed 83d05efd d58c2e82 9330cd2d a0b3932d e6542ec3 d464befe 1a5fd04a',
   battlefield: '2711430d b34eb162 ea036478 4af312a1 68aa79fe 08f23fb2 9feb82ee 4093083c cc0be645 aa5690c2 a1786a79 bdfed69a 20e43f72 1346ff1a 1384851a f900cd76 3140dea8 32a67fd8 48ee2197 3d1b3918',
   railway: '4d3c94ab a33a214f 93b63838 1fd5e973 09520157 84de6f6f c44fa826 ea429ebd e209e1ea 74f81ebb 11403209 56c2adb2 f4feeb5c f98aec80 20817830 e2703a98 1f81d84b b27f0ac1 20f9af40 993eeca6',
-  highway: '2fec6dff 43360fa9 1a95e436 9907a719 0d4edef5 8cae996e 76fb4ace aaf8acce 4766c83a 4df20303 3fb719cc da86c244 1622b4c8 d86176aa 8d1176dc d190ec15 16f0700f cd8d841c 058e7848 76c1e5ab',
+  highway: 'a901bbdc ca762f84 5146c9e9 e56ad0e9 f88731be 03667908 7f3cdb41 39d815bc b445a1ee 7ffb6c05 6fb7cebb 10e806f3 871a164e 7eacb346 f3a715ab 80805a4c 153583a5 0f172b68 4aa7e282 734e16b8',
   forest: 'd467c789 c12f702d 63af2a78 c9662f6d 9d121192 5d1f3b69 bc807709 1d2e8026 ea74737e 67a93c69 b4904aeb 13d6d6ee ef854b96 ed039779 f09bd660 3b494367 c55a090d 57def0e9 ae22ed32 699641a6',
   warehouse: '89b4eb5c 21606324 621a520e 69426a37 77ba0bcd 47a1e1f8 b4b17709 da2223b1 934493f8 fafa879d 98e1c186 6053e093 1ac39b18 f113c38a 18ef15cc 767feba0 050aecf1 fb493cb9 3efc8f8f ae794c21',
   river: 'f5f1a8a6 4a77a3ad f605a109 3fc4677c 8410888f e35ad1ae 8ca03b5a efa6a651 a2a9ba0e c2220281 aa87d8c0 2523ec30 c044cc9c 53d18f15 d42db961 6dddbc8d 71ec6eb7 85c8a2fc a95b9f2b 3e255dd8',

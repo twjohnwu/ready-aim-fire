@@ -83,6 +83,7 @@ export class VoxelTerrain extends TerrainView {
   private sculptor = new Sculptor(this.volume, this.buildings, this.lane, this.cut);
   private chunks: Sheet[] = [];
   private water: Sheet;
+  private solid: THREE.Material;
   private uniforms: VoxelUniforms = {
     uTime: { value: 0 }, uWind: { value: new THREE.Vector3(WIND_X, WIND_Z, SWAY_REACH) },
   };
@@ -98,13 +99,13 @@ export class VoxelTerrain extends TerrainView {
   constructor(res: Res) {
     super(res);
     const tiles = res.own(paintTiles());
-    const solid = voxelMaterial(res, tiles, this.uniforms);
+    this.solid = voxelMaterial(res, tiles, this.uniforms);
     for (let c = 0; c < CHUNKS; c++) {
       const middle = new THREE.Vector3(
         ((c % CHUNKS_X) + 0.5) * CHUNK_W, 16, (Math.floor(c / CHUNKS_X) + 0.5) * CHUNK_D,
       );
       // Wide enough for the tallest roof and a leaning crown at the edge.
-      this.chunks.push(res.own(new Sheet(solid, sphere(middle, Math.hypot(CHUNK_W / 2 + 1, 16, CHUNK_D / 2 + 1)))));
+      this.chunks.push(res.own(new Sheet(this.solid, sphere(middle, Math.hypot(CHUNK_W / 2 + 1, 16, CHUNK_D / 2 + 1)))));
     }
     const wet = voxelMaterial(res, tiles, this.uniforms, { transparent: true, depthWrite: false });
     this.water = res.own(new Sheet(wet, sphere(new THREE.Vector3(MAP_W / 2, 0, MAP_D / 2), Math.hypot(MAP_W, MAP_D) / 2 + 4)));
@@ -165,6 +166,26 @@ export class VoxelTerrain extends TerrainView {
     const gx = Math.max(0, Math.min(MAP_VX - 1, Math.floor(x * PER)));
     const gz = Math.max(0, Math.min(MAP_VZ - 1, Math.floor(z * PER)));
     return this.sculptor.tops[gz * MAP_VX + gx] / PER;
+  }
+
+  tree(i: number, height: number): THREE.Object3D {
+    const { quads } = this;
+    const foot = this.sculptor.lone(i, height * PER) / PER;
+    quads.count = 0;
+    this.volume.mesh(quads);
+    const n = quads.count;
+    const shape = new THREE.BufferGeometry();
+    const face = new Uint8Array(quads.face.slice(0, n * 4).buffer);
+    for (let k = 3; k < face.length; k += 4) face[k] = 0; // torn from its roots it no longer sways
+    shape.setAttribute('position', new THREE.BufferAttribute(quads.position.slice(0, n * 16), 4));
+    shape.setAttribute('aColor', new THREE.BufferAttribute(new Uint8Array(quads.color.slice(0, n * 4).buffer), 4, true));
+    shape.setAttribute('aFace', new THREE.BufferAttribute(face, 4));
+    shape.setIndex(new THREE.BufferAttribute(quadIndex(n), 1));
+    // Its vertices stay where they were on the map, which its shades and textures go by.
+    const mesh = new THREE.Mesh(shape, this.solid);
+    mesh.scale.setScalar(VERTEX_UNIT);
+    mesh.position.set(-(i % MAP_W) - 0.5, -foot, -Math.floor(i / MAP_W) - 0.5);
+    return new THREE.Group().add(mesh);
   }
 
   private nextChunk(): number {

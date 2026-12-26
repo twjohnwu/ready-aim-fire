@@ -1,4 +1,5 @@
 import { Block, MAP_D } from '../../contract';
+import { CHRISTMAS } from '../looks';
 import { G, type Kit, ringRoad, STEEL, town, townhouses } from '../outskirts';
 import { skin } from '../skins';
 import { clearOf, lattice, slab, solid, steps, type Theme } from './parts';
@@ -33,14 +34,14 @@ const free = clearOf([LATTICE.x - 8, LATTICE.x + 8, LATTICE.z - 7, 0], [MAST.x -
 const streets = town((x) => x >= 29 && x < 35);
 
 export const tokyo: Theme = {
-  mood: [0xb4cbe4, 0xfff0e4, 1.9, 0x686c78],
-  weather: 'clear',
+  mood: [0xa9b6c8, 0xf0f0fa, 1.6, 0x7c8290],
+  weather: 'snow',
   landmarks: [{ ...LATTICE, top: G + 38.25 }, { ...MAST, top: G + 44 }],
   look: {
+    weathering: 'snow', lights: CHRISTMAS,
     walls: { [Block.Brick]: WALLS, [Block.Concrete]: [0xdcd8d0, 0xc0c4c8, 0xb0a89c], [Block.Metal]: [0x6f98b0, 0x7a8a9c] },
     roofs: [0x5c6470, 0x7a7c80, 0x48505c], plain: true,
     signs: [0xf0384a, 0x2f8fe0, 0xf6c22e, 0xe85aa8],
-    leaves: [0xf2b6c8, 0xf8d0da, 0xd890a8],
     low: { [Block.Brick]: { body: 0xc83c28, band: 0xf0e8d8, top: [0x3a4048, 0x2e3440] } },
   },
   land(x, z, d, edge, noise) {

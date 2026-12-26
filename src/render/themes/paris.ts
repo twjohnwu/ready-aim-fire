@@ -1,6 +1,7 @@
 import { Block, MAP_D } from '../../contract';
 import { G, type Kit, ringRoad, town, townhouses, tree } from '../outskirts';
 import { outBy } from '../beyond';
+import { CHRISTMAS } from '../looks';
 import { skin } from '../skins';
 import { clearOf, lattice, slab, solid, steps, type Theme } from './parts';
 
@@ -51,10 +52,11 @@ const free = clearOf([PARK[0], PARK[1], PARK[2], 0], [DOME.x - 8, DOME.x + 8, MA
 const streets = town((x) => x >= 29 && x < 35);
 
 export const paris: Theme = {
-  mood: [0xb8d0e8, 0xffe8c4, 1.9, 0x74695a],
-  weather: 'leaves',
+  mood: [0xb4bfcc, 0xfff0dc, 1.7, 0x80807e],
+  weather: 'snow',
   landmarks: [{ ...TOWER, top: G + 41 }, { ...DOME, top: G + 17 }],
   look: {
+    weathering: 'snow', lights: CHRISTMAS,
     walls: { [Block.Concrete]: WALLS }, roofs: [0x6a7682, 0x74808c], mansard: 0x66727e, plain: true,
   },
   land(x, z, d, edge, noise) {

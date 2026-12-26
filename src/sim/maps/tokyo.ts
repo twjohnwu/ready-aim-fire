@@ -1,7 +1,7 @@
 import { Block, MAP_W } from '../../contract';
 import { randInt } from '../rng';
 import type { Rng } from '../rng';
-import { Builder, houses, OPEN_GROUND } from './builder';
+import { Builder, christmasTree, houses, OPEN_GROUND, strew } from './builder';
 
 const SHOPS = [Block.Brick, Block.Brick, Block.Concrete, Block.Metal];
 
@@ -36,5 +36,12 @@ export function tokyo(rng: Rng): Builder {
   b.land(0, MAP_W - 1, 31, 34, OPEN_GROUND + 2, Block.Stone);
   b.land(0, MAP_W - 1, 32, 33, OPEN_GROUND + 2, Block.Rail);
   houses(b, rng, [18, 45, 37, 38], { kinds: [Block.Brick], wide: [3, 4], high: [4, 5], gap: 0.6 });
+
+  // Christmas trees: at two corners of the crossing, on every stretch of pavement, and near both starts.
+  const [north, south] = rng() < 0.5 ? [26, 37] : [37, 26];
+  christmasTree(b, north, 14);
+  christmasTree(b, south, 25);
+  for (const z of [16, 23]) for (const x0 of [18, 39]) christmasTree(b, randInt(rng, x0, x0 + 6), z);
+  for (const x0 of [2, 49]) strew(b, rng, 1, [x0, x0 + 12, 3, 11], 1, 1, (x, z) => christmasTree(b, x, z));
   return b;
 }

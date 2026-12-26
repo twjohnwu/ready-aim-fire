@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import {
   GRAVITY, MAP_D, MAP_W, type ProjectileState, type ShellId, type Side, type Terrain, type Vec3,
 } from '../contract';
+import { cellAt, inMap } from '../sim/terrain';
 import { type Beyond, meet, offMap } from './beyond';
 import type { Effects } from './effects';
 import { buildShot, type ShotKind } from './models';
@@ -326,6 +327,14 @@ export class Projectiles {
     for (const { state } of this.live.values()) {
       const { x, y, z } = state.pos;
       if (state.proc && state.shell === shell && Math.hypot(x - pos.x, y - pos.y, z - pos.z) < 1e-6) return state;
+    }
+    return null;
+  }
+
+  /** The way a shot was flying that has ended in this cell since the last update(). */
+  course(list: ProjectileState[], cell: number): Vec3 | null {
+    for (const { state } of this.live.values()) {
+      if (!list.includes(state) && inMap(state.pos.x, state.pos.z) && cellAt(state.pos.x, state.pos.z) === cell) return state.vel;
     }
     return null;
   }

@@ -4,6 +4,8 @@ import type { Rng } from '../rng';
 import type { World3 } from '../terrain';
 
 export const OPEN_GROUND = 3;
+/** Top of a decorated Christmas tree: no other tree on a map that has them is as tall, which tells them apart. */
+export const CHRISTMAS_TREE = OPEN_GROUND + 7;
 
 export class Builder {
   readonly world: World3;
@@ -71,23 +73,30 @@ export function houses(b: Builder, rng: Rng, [x0, x1, z0, z1]: readonly number[]
   }
 }
 
+export function christmasTree(b: Builder, x: number, z: number): void {
+  b.fill(x, x, z, z, CHRISTMAS_TREE, Block.Leaf);
+}
+
+/** Whether nothing stands on an area of `w` by `d` cells or right beside it, and none of that is water. */
+export function isFree({ world: { terrain, ground } }: Builder, x: number, z: number, w: number, d: number): boolean {
+  for (let cz = Math.max(0, z - 1); cz <= Math.min(MAP_D - 1, z + d); cz++) {
+    for (let cx = Math.max(0, x - 1); cx <= Math.min(MAP_W - 1, x + w); cx++) {
+      const cell = cz * MAP_W + cx;
+      if (terrain.height[cell] !== ground[cell] || terrain.kind[cell] === Block.Water) return false;
+    }
+  }
+  return true;
+}
+
 /** Puts up to `count` small things of `w` by `d` cells at random free places of an area, a clear cell around each. */
 export function strew(
   b: Builder, rng: Rng, count: number, [x0, x1, z0, z1]: readonly number[], w: number, d: number,
   put: (x: number, z: number) => void,
 ): void {
-  const { terrain, ground } = b.world;
   for (let tries = 0, done = 0; done < count && tries < count * 20; tries++) {
     const x = randInt(rng, x0, x1 - w + 1);
     const z = randInt(rng, z0, z1 - d + 1);
-    let free = true;
-    for (let cz = Math.max(0, z - 1); cz <= Math.min(MAP_D - 1, z + d); cz++) {
-      for (let cx = Math.max(0, x - 1); cx <= Math.min(MAP_W - 1, x + w); cx++) {
-        const cell = cz * MAP_W + cx;
-        if (terrain.height[cell] !== ground[cell] || terrain.kind[cell] === Block.Water) free = false;
-      }
-    }
-    if (!free) continue;
+    if (!isFree(b, x, z, w, d)) continue;
     put(x, z);
     done++;
   }

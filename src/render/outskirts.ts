@@ -6,7 +6,7 @@ import { Block, MAP_D, MAP_W } from '../contract';
 import type { FirstMaps } from '../sim/maps';
 import { OPEN_GROUND } from '../sim/terrain';
 import { outBy } from './beyond';
-import { type Skin, skin, waves } from './skins';
+import { type Skin, skin, SNOW_CAP, waves } from './skins';
 import { Tile } from './textures';
 
 /** Ground of a place: its kind and height in blocks, a multiple of a quarter. */
@@ -16,6 +16,8 @@ export interface Land {
   /** For the voxel terrain; the plain one gets far less. */
   fine: boolean;
   seed: number;
+  /** Snow lies on the ground, the roofs and the trees. */
+  snow: boolean;
   /** Noise in [0, 1) per whole position. */
   chance(x: number, z: number, salt: number): number;
 }
@@ -102,7 +104,7 @@ export function tree(kit: Kit, x: number, z: number, d: number, r: number): void
     const half = Math.max(0.25, quarter(wide * w));
     // Far trees stand on their crowns: the trunks would not be seen.
     const low = far && n === 0 ? y : foot + quarter(crown * from);
-    kit.box(x - half, x + half, low, foot + quarter(crown * to), z - half, z + half, n === 1 ? light : dark, light, !far && n === 0);
+    kit.box(x - half, x + half, low, foot + quarter(crown * to), z - half, z + half, n === 1 ? light : dark, kit.snow ? SNOW_CAP : light, !far && n === 0);
   });
   kit.stops(x - wide, x + wide, z - wide, z + wide, y + tall, Block.Leaf);
 }
@@ -141,12 +143,13 @@ export function building(
   const wall = walls.length === 0 ? skin(tones[Math.floor(r * 3)], 0, tile)
     : skin(walls[Math.floor(r * walls.length)], 0, style === 0 ? Tile.Deco : tile);
   const top = G + storeys;
+  const roof = kit.snow ? SNOW_CAP : ROOF;
   // A tall tower is drawn in near its top.
   const step = kit.fine && style === 1 && storeys > 8 && x1 - x0 > 4 && z1 - z0 > 4;
   if (step) {
-    kit.box(x0, x1, G, top - 3, z0, z1, wall, ROOF);
-    kit.box(x0 + 1, x1 - 1, top - 3, top, z0 + 1, z1 - 1, wall, ROOF);
-  } else kit.box(x0, x1, G, top, z0, z1, wall, ROOF);
+    kit.box(x0, x1, G, top - 3, z0, z1, wall, roof);
+    kit.box(x0 + 1, x1 - 1, top - 3, top, z0 + 1, z1 - 1, wall, roof);
+  } else kit.box(x0, x1, G, top, z0, z1, wall, roof);
   kit.stops(x0, x1, z0, z1, top, kind);
   if (!kit.fine || r * 5 % 1 < 0.5 || x1 - x0 < 4 || z1 - z0 < 4) return;
   const [x, z] = [Math.floor(x0 + 1.5), Math.floor(z0 + 1.5)];

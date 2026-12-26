@@ -94,8 +94,9 @@ export class Falling {
     this.large = false;
   }
 
-  /** A crater was dug: what stood in it comes down. */
+  /** A crater was dug: what stood in it comes down. Trees fall whole (timber.ts). */
   dug(t: Terrain, cells: number[]): void {
+    for (const i of cells) if (this.kind[i] === Block.Leaf) this.lower(t, i, Infinity);
     for (const i of cells) if (t.crater[i] === 1) this.lower(t, i, DUG);
   }
 

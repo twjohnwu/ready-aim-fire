@@ -4,11 +4,14 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Block, MAP_D, MAP_W, type Terrain } from '../contract';
-import { Style, type AddBox } from './buildings';
+import { DX, DZ, Style, type AddBox } from './buildings';
+import { Covers } from './cover';
+import { CHRISTMAS_TREE } from '../sim/maps/builder';
 import { OPEN_GROUND } from '../sim/terrain';
 import { terrainTop } from './projectiles';
 import type { Res } from './res';
-import { CELLS, noise, RUBBLE_COLORS, SWAY_REACH, SWAY_STEP, TerrainView, WIND_X, WIND_Z } from './terrain';
+import { natural } from './skins';
+import { CELLS, COLORS, noise, RUBBLE_COLORS, SWAY_REACH, SWAY_STEP, TerrainView, WIND_X, WIND_Z } from './terrain';
 import { paintTiles, Tile, tiledMaterial } from './textures';
 
 /** Height of the crown at the top of a tree; the trunk fills the rest of the column. */
@@ -17,6 +20,11 @@ const LEAF_HEIGHT = 2.4;
 const TIERS = [[0, 0.42, 1.5], [0.38, 0.74, 1.1], [0.7, 1, 0.7]];
 /** Room for building decorations; boxes past it are not drawn. */
 const MAX_DECOR = 4096;
+
+/** Balls on a Christmas tree, their colours and that of the star. */
+const BAUBLES = 10;
+const BAUBLE_COLORS = [0xff4438, 0xffc94a, 0x4a9cff, 0xf4f6ff];
+const STAR = 0xffe066;
 
 /** Brightness kept by the cells around a crater. */
 const SINGED = 0.68;
@@ -40,6 +48,10 @@ const TILES: Record<Block, [Tile, Tile, Tile]> = {
   [Block.Scorched]: [Tile.Scorched, Tile.Scorched, Tile.Scorched],
   [Block.Rubble]: [Tile.Gravel, Tile.Gravel, Tile.Gravel],
 };
+
+/** Leaves with snow on them: brighter than their tile. */
+const SNOW_ON_LEAVES = new THREE.Color(2.4, 2, 2.6);
+const WHITE = new THREE.Color(0xffffff);
 
 /** Window tile of each building style, and the share of its windows that are lit. */
 const FACADES: [Tile, number][] = [[Tile.Brick, 0], [Tile.Brownstone, 0.22], [Tile.Deco, 0.3], [Tile.Glass, 0.18]];
@@ -67,10 +79,12 @@ export class BoxTerrain extends TerrainView {
   /** Height of each leaf block, and of its bottom where it sways. */
   private leafH = new Float32Array(CELLS);
   private leafBase = new Float32Array(CELLS);
+  /** Tells the traffic of the highway from buildings. */
+  private covers = new Covers();
   private windTime = 0;
   private windWait = 0;
 
-  constructor(res: Res) {
+  constructor(private res: Res) {
     super(res);
     /** A mesh of textured boxes; the shape is copied because it gains a per-instance attribute. */
     const instanced = (shape: THREE.BufferGeometry, mat: THREE.Material, max: number) => {
@@ -102,6 +116,7 @@ export class BoxTerrain extends TerrainView {
   }
 
   protected build(t: Terrain): void {
+    this.covers.load(t, this.buildings.look.traffic);
     for (const layer of this.layers()) {
       layer.mesh.count = 0;
       layer.slot.fill(-1);
@@ -163,12 +178,33 @@ export class BoxTerrain extends TerrainView {
     mesh.instanceMatrix.needsUpdate = true;
   }
 
+  tree(i: number, height: number): THREE.Object3D {
+    const { res } = this;
+    const { look } = this.buildings;
+    const group = new THREE.Group();
+    const whole = height - Math.min(OPEN_GROUND, height - 1);
+    const christmas = look.lights !== undefined && height >= CHRISTMAS_TREE;
+    const leafH = christmas ? whole : Math.min(LEAF_HEIGHT, whole);
+    const trunkH = whole - leafH;
+    if (trunkH > 0) res.cube(group, res.solid(COLORS[Block.Wood]), 1, trunkH, 1, 0, trunkH / 2, 0);
+    this.color.setHex(look.leaves?.[noise(i) < 0.5 ? 0 : 1] ?? COLORS[Block.Leaf]);
+    if (look.weathering === 'snow' && !christmas) this.color.lerp(WHITE, 0.5);
+    const leaves = res.solid(this.color.getHex());
+    for (const [y0, y1, w] of TIERS) res.cube(group, leaves, w, (y1 - y0) * leafH, w, 0, trunkH + ((y0 + y1) / 2) * leafH, 0);
+    if (!christmas) return group;
+    this.hang(i, trunkH, leafH, (x, y, z, size, color) => res.cube(group, res.flat(color), size, size, size, x, y, z));
+    return group;
+  }
+
   /** Repacks the decorations of every building column that stands whole and is not cut. */
   private dress(t: Terrain): void {
     this.decor.count = 0;
     for (let i = 0; i < CELLS; i++) {
       if (this.cut[i] !== 0) continue;
-      if (this.buildings.intact(t, i)) this.buildings.decorate(t, i, this.addBox);
+      const car = this.covers.paint(t, i);
+      if (car) this.windows(t, i, car.windows);
+      else if (this.buildings.intact(t, i)) this.buildings.decorate(t, i, this.addBox);
+      else if (this.christmas(t, i)) this.baubles(t, i);
       this.rubble(t, i);
     }
     this.decor.instanceMatrix.needsUpdate = true;
@@ -185,6 +221,42 @@ export class BoxTerrain extends TerrainView {
     this.decor.setColorAt(k, this.color.setHex(color));
     this.decorTile.setXYZW(k, top, side, below, lit);
   };
+
+  /** A dark band around a car, just under its roof. */
+  private windows(t: Terrain, i: number, color: number | null): void {
+    if (color === null) return;
+    this.addBox(
+      (i % MAP_W) + 0.5, t.height[i] - 0.45, Math.floor(i / MAP_W) + 0.5, 1.02, 0.5, 1.02, color, Tile.Plain, Tile.Plain, Tile.Plain, 0,
+    );
+  }
+
+  private christmas(t: Terrain, i: number): boolean {
+    return this.buildings.look.lights !== undefined && t.kind[i] === Block.Leaf && t.crater[i] === 0 && t.height[i] >= CHRISTMAS_TREE;
+  }
+
+  /** Balls on the four sides of the crown's tiers, and a star on top. */
+  private baubles(t: Terrain, i: number): void {
+    const x = (i % MAP_W) + 0.5;
+    const z = Math.floor(i / MAP_W) + 0.5;
+    this.hang(i, this.leafBase[i], this.leafH[i], (dx, y, dz, size, color) => (
+      this.addBox(x + dx, y, z + dz, size, size, size, color, Tile.Plain, Tile.Plain, Tile.Plain, 0)
+    ));
+  }
+
+  private hang(
+    i: number, base: number, leafH: number, put: (dx: number, y: number, dz: number, size: number, color: number) => void,
+  ): void {
+    for (let k = 0; k < BAUBLES; k++) {
+      const share = (k + 0.5) / BAUBLES;
+      const half = TIERS[TIERS.findIndex(([, to]) => share < to)][2] / 2;
+      const along = (noise(i + k * CELLS) - 0.5) * half * 1.6;
+      put(
+        DX[k % 4] * half + DZ[k % 4] * along, base + share * leafH, DZ[k % 4] * half + DX[k % 4] * along,
+        0.24, BAUBLE_COLORS[(k >> 1) % BAUBLE_COLORS.length],
+      );
+    }
+    put(0, base + leafH + 0.2, 0, 0.45, STAR);
+  }
 
   /** True for a cell that is not a crater itself but touches one. */
   private rim(t: Terrain, i: number): boolean {
@@ -265,14 +337,15 @@ export class BoxTerrain extends TerrainView {
     const crater = t.crater[i] === 1;
     const n = noise(i);
     const style = this.buildings.style[i];
-    const building = style !== Style.None && !crater && kind !== Block.Scorched
+    const car = this.covers.paint(t, i);
+    const building = style !== Style.None && !car && !crater && kind !== Block.Scorched
       && kind !== Block.Rubble;
     // Higher columns are lighter so height reads in the straight-down view; facades less so.
     const shade = (building ? this.buildings.tone[i] : 0.9 + n * 0.16)
       * (1 + Math.max(-3, Math.min(h - 3, 8)) * (building ? 0.025 : 0.07))
       * (this.rim(t, i) ? SINGED : 1);
     // The top two levels of an Art Deco tower are decorations, set back from the edge.
-    if (!cut && style === Style.Deco && this.buildings.intact(t, i)) h -= 2;
+    if (!cut && building && style === Style.Deco && this.buildings.intact(t, i)) h -= 2;
 
     this.hide(this.trunks, i);
     this.hide(this.leaves, i);
@@ -282,6 +355,7 @@ export class BoxTerrain extends TerrainView {
     let face = TILES[kind] ?? TILES[Block.Stone];
     let lit = 0;
     const { look } = this.buildings;
+    const snow = look.weathering === 'snow';
     const own = building ? this.buildings.wall(i) : null;
     const low = !building && !crater && h > OPEN_GROUND ? look.low?.[kind] : undefined;
     if (building) {
@@ -289,11 +363,16 @@ export class BoxTerrain extends TerrainView {
       const [window, share] = style === Style.Glass && look.sheds ? [Tile.Metal, 0] : FACADES[own !== null && style === Style.Brick ? Style.Deco : style];
       face = [Tile.Roof, window, window];
       lit = share;
-    } else if (low) {
+      if (snow) face = [Tile.Plain, window, window];
+    } else if (car || low) {
       face = [Tile.Plain, Tile.Plain, Tile.Plain];
     } else if (kind === Block.Road && this.lane[i]) {
       face = [this.lane[i] === 1 ? Tile.RoadDashX : Tile.RoadDashZ, face[1], face[2]];
     }
+    // Snow covers the open ground, and what traffic leaves of it the roads.
+    const snowed = snow && !crater && !building && !car && h <= OPEN_GROUND + 2
+      && (natural(kind) || (kind === Block.Concrete && h <= OPEN_GROUND) || (kind === Block.Road && n < 0.35 && !this.lane[i]));
+    if (snowed) face = [Tile.Plain, face[1], face[2]];
     if (crater) face = [Tile.Char, Tile.Scorched, Tile.Scorched];
 
     if (kind === Block.Leaf && cut) {
@@ -302,7 +381,7 @@ export class BoxTerrain extends TerrainView {
       top = Math.min(3, Math.max(h - 1, 0));
       face = TILES[Block.Grass];
       // A shot is stopped by the whole column, so the trunk fills the cell's width.
-      const leafH = Math.min(LEAF_HEIGHT, h - top);
+      const leafH = this.christmas(t, i) ? h - top : Math.min(LEAF_HEIGHT, h - top);
       const trunkH = h - top - leafH;
       if (trunkH > 0) {
         this.m.makeScale(1, trunkH, 1).setPosition(x, top + trunkH / 2, z);
@@ -315,6 +394,7 @@ export class BoxTerrain extends TerrainView {
       const leaf = look.leaves ? Tile.Plain : Tile.Leaf;
       if (look.leaves) this.color.setHex(look.leaves[n < 0.5 ? 0 : 1]);
       else this.color.setScalar(0.85 + n * 0.3);
+      if (snow && !this.christmas(t, i)) this.color.lerp(SNOW_ON_LEAVES, 0.5);
       this.put(this.leaves, i, leaf, leaf, leaf);
     } else if (kind === Block.Water && !crater) {
       top = Math.max(h - 0.6, 0.1);
@@ -326,9 +406,11 @@ export class BoxTerrain extends TerrainView {
 
     if (top <= 0) this.hide(this.ground, i);
     else {
-      const bed = kind === Block.Water && !crater ? 0.6 : shade;
+      const wet = look.weathering === 'wet' && !crater && kind === Block.Road ? 0.78 : 1;
+      const bed = kind === Block.Water && !crater ? 0.6 : shade * wet;
       this.m.makeScale(1, top, 1).setPosition(x, top / 2, z);
-      if (low) this.color.setHex(low.body);
+      if (car) this.color.setHex(car.body);
+      else if (low) this.color.setHex(low.body);
       else if (own !== null) this.color.setHex(own).multiplyScalar(bed);
       else this.color.setScalar(bed);
       this.put(this.ground, i, face[0], face[1], face[2], lit);

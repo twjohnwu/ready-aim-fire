@@ -1,7 +1,7 @@
 import { Block, MAP_D, MAP_W } from '../../contract';
 import { randInt } from '../rng';
 import type { Rng } from '../rng';
-import { Builder, OPEN_GROUND } from './builder';
+import { Builder, christmasTree, OPEN_GROUND } from './builder';
 
 const PLAZA = 8.5;
 const STOREYS = 6;
@@ -53,6 +53,11 @@ export function paris(rng: Rng): Builder {
     for (let n = 0; n < 6; n++) {
       b.fill(x0 + (n % 3) * 4, x0 + (n % 3) * 4, n < 3 ? 8 : 31, n < 3 ? 8 : 31, OPEN_GROUND + randInt(rng, 4, 5), Block.Leaf);
     }
+    // The middle one of each row is a Christmas tree.
+    for (const z of [8, 31]) christmasTree(b, x0 + 4, z);
   }
+  // Two more at the side of the boulevard to the north and to the south, clear of the way around the arch.
+  christmasTree(b, 29, 8);
+  christmasTree(b, 34, 31);
   return b;
 }

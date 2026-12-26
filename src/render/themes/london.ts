@@ -69,10 +69,11 @@ const free = clearOf(
 const streets = town((x) => x >= 29 && x < 35);
 
 export const london: Theme = {
-  mood: [0xa3adb6, 0xe6e8ec, 1.6, 0x5e5c58],
+  mood: [0x949ea8, 0xdce2ea, 1.4, 0x55565a],
   weather: 'rain',
   landmarks: [{ ...CLOCK, top: G + 33 }, { ...WHEEL, top: G + 23.5 }, { ...BRIDGE, top: G + 20.5 }],
   look: {
+    weathering: 'wet',
     walls: { [Block.Brick]: WALLS.slice(0, 3), [Block.Concrete]: [0xe0dccc, 0xd0c8b4] },
     roofs: [0x5a6068, 0x6c5a50], plain: true,
     low: { [Block.Brick]: { body: 0xc4231f, band: 0x26303a, top: [0xc4231f, 0xb01e1a] } },

@@ -1,5 +1,6 @@
 // The two New York maps: streets around them, and the harbour with the Statue of Liberty behind.
 import { Block } from '../../contract';
+import { CHRISTMAS } from '../looks';
 import { G, type Kit, type Outskirts, ringRoad, town, townhouses } from '../outskirts';
 import { skin } from '../skins';
 import { clearOf, slab, solid, steps, type Theme } from './parts';
@@ -94,6 +95,7 @@ export const city: Theme = {
   mood: [0x9cc4ec, 0xfff2da, 2.0, 0x6a6a70],
   weather: 'clear',
   landmarks,
+  look: { lights: CHRISTMAS },
   land: harbour(town((x) => CITY_STREETS.has(Math.floor(x)))),
   dress(kit) {
     liberty(kit);
@@ -107,6 +109,7 @@ export const downtown: Theme = {
   mood: [0xb3bac4, 0xe4e9f4, 1.7, 0x70707c],
   weather: 'snow',
   landmarks,
+  look: { weathering: 'snow', lights: CHRISTMAS },
   land: harbour(town((x) => DOWNTOWN_STREETS.has(Math.floor(x)))),
   dress(kit) {
     liberty(kit);

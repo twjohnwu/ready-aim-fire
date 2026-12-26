@@ -2,13 +2,14 @@
 // craters, trees and buildings. Every choice comes from hashes of the map position, so a rebuilt
 // chunk looks the same and meets its neighbours. Heights below are in voxels unless noted.
 import { Block, MAP_D, MAP_W, type Terrain } from '../contract';
+import { CHRISTMAS_TREE } from '../sim/maps/builder';
 import { OPEN_GROUND } from '../sim/terrain';
 import { hash, Prop, Style, type Buildings } from './buildings';
 import { Covers } from './cover';
 import type { LowLook } from './looks';
 import { RUBBLE_COLORS } from './terrain';
 import { Tile } from './textures';
-import { GLOW, MAP_VX, MAP_VZ, material, PER, SWAY, tint, type Volume } from './volume';
+import { GLOW, MAP_VX, MAP_VZ, material, PER, SWAY, tint, type Volume, WET } from './volume';
 
 const GROUND = OPEN_GROUND * PER;
 
@@ -64,6 +65,12 @@ const PEBBLES = [0x9b9c9a, 0x76777a, 0xb4b0a4].map((c) => material(c, 0));
 const SHELLS = [0xf6efe2, 0xf0b9a4].map((c) => material(c, 0));
 const PUDDLE = material(0x4d6272, 0);
 const SANDBAG = [0xb09a6c, 0xa08a5e].map((c) => material(c, 1));
+
+const SNOW = [0xdde5ee, 0xe6edf4, 0xeef3f8, 0xf6f9fc].map((c) => material(c, 1));
+/** Red, gold, blue and silver balls, the tree they hang on and the star on top. */
+const BAUBLES = [0xff4438, 0xffc94a, 0x4a9cff, 0xf4f6ff].map((c) => material(c, 0, Tile.Plain, SWAY | GLOW));
+const FIR = [0x1f6a3a, 0x2a7d46, 0x174a2a].map((c) => material(c, 2, Tile.Plain, SWAY));
+const STAR = material(0xffe066, 0, Tile.Plain, SWAY | GLOW);
 
 const CHAR = [0x1c1613, 0x29201b, 0x3b332d, 0x4a3a2c].map((c) => material(c, 2));
 const EMBER = material(0xc4481a, 0, Tile.Plain, GLOW);
@@ -170,7 +177,7 @@ export class Sculptor {
 
   load(t: Terrain): void {
     this.t = t;
-    this.covers.load(t);
+    this.covers.load(t, this.buildings.look.traffic);
     const { style, seed } = this.buildings;
     this.sheds.clear();
     const { look } = this.buildings;
@@ -215,6 +222,10 @@ export class Sculptor {
     if (this.cut[i] === 1 || !this.standing(i) || this.covers.intact(this.t, i)) return;
     this.trim(i);
     this.props(i);
+  }
+
+  private get snow(): boolean {
+    return this.buildings.look.weathering === 'snow';
   }
 
   private standing(i: number): boolean {
@@ -308,7 +319,8 @@ export class Sculptor {
     const singed = this.singed(i);
     // Higher ground is lighter, so height reads in the straight-down view.
     const light = 1 + Math.max(-3, Math.min(h - OPEN_GROUND, 8)) * 0.06;
-    const shades = TOPS[kind as Block] ?? DIRT;
+    const snow = this.snow && kind !== Block.Sand;
+    const shades = snow ? SNOW : TOPS[kind as Block] ?? DIRT;
     const under = kind === Block.Sand ? SAND[0] : kind === Block.Stone ? STONE[0] : EARTH;
     const trench = kind !== Block.Sand && this.drop.some((d, s) => d > 0 && this.beside[s] === Block.Dirt);
     for (let z = 0; z < PER; z++) {
@@ -340,7 +352,7 @@ export class Sculptor {
         this.soil(gx, gz, top, mat, under);
         if (trench && wear === 1 && rnd(gx >> 1, gz >> 1, 3) < 0.55) {
           this.loose(gx, gz, top, SANDBAG[(gx + gz) & 1]);
-        } else if (bare) this.growth(gx, gz, top, kind, n);
+        } else if (bare && !snow) this.growth(gx, gz, top, kind, n);
       }
     }
   }
@@ -450,6 +462,8 @@ export class Sculptor {
     const x0 = (i % MAP_W) * PER;
     const z0 = Math.floor(i / MAP_W) * PER;
     const singed = this.singed(i);
+    const { snow } = this;
+    const wet = this.buildings.look.weathering === 'wet';
     const zebra = kind === Block.Road ? this.crossing(i) : 0;
     const cover = kind === Block.Road && !this.lane[i] && !zebra && hash(i) % 29 === 0 && this.drop.every((d) => d === 0);
     const base = h * PER;
@@ -470,7 +484,10 @@ export class Sculptor {
           else if (zebra === 1 && gx % 2 === 0) mat = ZEBRA;
           else if (zebra === 2 && gz % 2 === 0) mat = ZEBRA;
           else if (cover && x < 3 && z < 3 && x > 0 && z > 0) mat = MANHOLE;
-          else if (patch === 0 && waves(gx, gz, 7, 65) < 0.3) mat = PUDDLE;
+          else if (patch === 0 && waves(gx, gz, 7, 65) < (wet ? 0.55 : 0.3)) mat = PUDDLE;
+          if (wet) mat = (mat === PUDDLE ? mat : tint(mat, 0.74)) | WET;
+          // Traffic keeps parts of the road clear.
+          else if (snow && (patch === 0 || patch === 3) && mat !== DASH && mat !== ZEBRA) mat = SNOW[patch];
         } else if (kind === Block.Wood) {
           mat = DECK[this.deckRow(gx, gz)];
           under = PILE;
@@ -479,7 +496,9 @@ export class Sculptor {
         else if (kind === Block.Rail) {
           [off, mat] = this.track(i, x, z, gx, gz);
           under = GRAVEL[0];
-        }
+          if (snow && off < 0) mat = SNOW[patch];
+        } else if (snow) mat = SNOW[patch];
+        else if (wet) mat = tint(mat, 0.82) | WET;
 
         for (let side = 0; side < 4; side++) {
           const k = this.toEdge(side, x, z);
@@ -528,7 +547,7 @@ export class Sculptor {
         const [gx, gz] = [x0 + x, z0 + z];
         this.v.run(gx, gz, 0, top - 1, inside);
         this.v.set(gx, top - 2, gz, material(band, 0));
-        this.v.run(gx, gz, top - 1, top, material(tops[((gx + gz) >> 1) & 1], 0));
+        this.v.run(gx, gz, top - 1, top, this.snow ? SNOW[2] : material(tops[((gx + gz) >> 1) & 1], 0));
         this.put(gx, gz, top);
       }
     }
@@ -590,6 +609,18 @@ export class Sculptor {
 
   // ---------- trees ----------
 
+  /** The tree of a cell by itself, `h` voxels high, without the soil under it; returns the height of its foot. */
+  lone(i: number, h: number): number {
+    const { v } = this;
+    const x0 = (i % MAP_W) * PER;
+    const z0 = Math.floor(i / MAP_W) * PER;
+    const foot = Math.min(GROUND, h - PER);
+    v.centre(x0, z0);
+    this.tree(i, h, h, false);
+    for (let z = 0; z < PER; z++) for (let x = 0; x < PER; x++) v.carve(x0 + x, z0 + z, 0, foot);
+    return foot;
+  }
+
   private tree(i: number, h: number, top: number, cut: boolean): void {
     const { v } = this;
     const cx = i % MAP_W;
@@ -622,12 +653,20 @@ export class Sculptor {
     if (cut) return;
 
     if (this.buildings.look.palms) return this.palm(x0, z0, trunk, h);
+    if (this.buildings.look.lights && h >= CHRISTMAS_TREE * PER) return this.christmasTree(x0, z0, foot, trunk, h);
+    const { snow } = this;
     const conical = !this.leaves && (seed >>> 3) % 5 < 2;
     const [leafA, leafB, inside] = this.leaves ?? LEAVES[(conical ? 2 : 0) + ((seed >>> 6) & 1)];
     const low = foot + Math.max(4, Math.round((h - foot) * (conical ? 0.22 : 0.34)));
     const span = h - low;
     const fruit = (seed >>> 8) % 3 === 0 && !conical ? FRUIT[(seed >>> 10) % 3] : 0;
     const tiers = Math.max(3, Math.round(span / 4.5));
+    /** Of the crown at height y. */
+    const radius = (y: number) => {
+      const f = (y - low + 0.5) / span;
+      if (!conical) return Math.max(0.8, 3.75 * Math.sqrt(Math.max(0, 1 - ((f - 0.42) / 0.62) ** 2)));
+      return Math.max(0.8, (3.4 * (1 - f) ** 0.85 + 0.75) * (1 - 0.35 * ((f * tiers) % 1)));
+    };
     for (let z = -2; z < PER + 2; z++) {
       for (let x = -2; x < PER + 2; x++) {
         const gx = x0 + x;
@@ -635,26 +674,51 @@ export class Sculptor {
         const d = Math.hypot(x - 1.5, z - 1.5);
         v.crown(gx, gz, low, span);
         for (let y = d < 1 ? Math.max(low, trunk) : low; y < h; y++) {
-          const f = (y - low + 0.5) / span;
-          let r: number;
-          if (conical) {
-            const u = (f * tiers) % 1;
-            r = (3.4 * (1 - f) ** 0.85 + 0.75) * (1 - 0.35 * u);
-          } else {
-            const g = (f - 0.42) / 0.62;
-            r = 3.75 * Math.sqrt(Math.max(0, 1 - g * g));
-          }
-          r = Math.max(r, 0.8);
+          const r = radius(y);
           if (d > r || (conical && y >= h - 2 && (x !== 1 || z !== 1))) continue;
           const n = rnd(gx, gz, 100 + y);
           const shell = d > r - 1.1;
           // Gaps in the outer leaves let the darker inside show.
           if (shell && d > 1 && n < 0.16) continue;
+          if (snow && (y + 1 === h || d > radius(y + 1))) {
+            v.set(gx, y, gz, SNOW[2] | SWAY);
+            continue;
+          }
           const clump = rnd(gx >> 1, gz >> 1, 300 + (y >> 1));
           v.set(gx, y, gz, !shell ? inside : fruit !== 0 && n > 0.965 ? fruit : clump < 0.55 ? leafA : leafB);
         }
       }
     }
+  }
+
+  /** A wide green cone in tiers, hung with shining balls, and a star on top. */
+  private christmasTree(x0: number, z0: number, foot: number, trunk: number, h: number): void {
+    const { v, snow } = this;
+    const low = foot + 3;
+    const span = h - low;
+    const radius = (y: number) => {
+      const f = (y - low + 0.5) / span;
+      return Math.max(0.8, (4.3 * (1 - f) ** 0.9 + 0.7) * (1 - 0.3 * ((f * 6) % 1)));
+    };
+    for (let z = -3; z < PER + 3; z++) {
+      for (let x = -3; x < PER + 3; x++) {
+        const gx = x0 + x;
+        const gz = z0 + z;
+        const d = Math.hypot(x - 1.5, z - 1.5);
+        v.crown(gx, gz, low, span);
+        for (let y = d < 1 ? Math.max(low, trunk) : low; y < h; y++) {
+          const r = radius(y);
+          if (d > r) continue;
+          const n = rnd(gx, gz, 100 + y);
+          const shell = d > r - 1.1;
+          if (shell && n < 0.12) v.set(gx, y, gz, BAUBLES[Math.floor(n * 400) & 3]);
+          else if (snow && n < 0.7 && (y + 1 === h || d > radius(y + 1))) v.set(gx, y, gz, SNOW[2] | SWAY);
+          else v.set(gx, y, gz, shell ? FIR[n < 0.6 ? 0 : 1] : FIR[2]);
+        }
+      }
+    }
+    for (let k = 0; k < 4; k++) v.run(x0 + 1 + (k & 1), z0 + 1 + (k >> 1), h, h + 3, STAR);
+    for (const [x, z] of [[0, 1], [3, 1], [1, 0], [1, 3], [0, 2], [3, 2], [2, 0], [2, 3]]) v.set(x0 + x, h + 1, z0 + z, STAR);
   }
 
   /** Leaves too low for a tree fill their cell, with a ragged top. */
@@ -705,7 +769,7 @@ export class Sculptor {
     const wall = tint(own !== null ? material(own, 1) : shed ? SHEET[0] : style === Style.Brick ? BRICKS[seed % 4]
       : style === Style.Deco ? LIMESTONE : PANES[0], f);
     const roofs = buildings.look.roofs;
-    const roof = tint(roofs ? material(roofs[seed % roofs.length], 1) : ROOFS[seed % 3], f);
+    const roof = this.snow ? SNOW[seed & 3] : tint(roofs ? material(roofs[seed % roofs.length], 1) : ROOFS[seed % 3], f);
     for (let z = 0; z < PER; z++) {
       for (let x = 0; x < PER; x++) {
         const gx = x0 + x;

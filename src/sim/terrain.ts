@@ -1,7 +1,7 @@
 import { Block, MAP_D, MAP_W } from '../contract';
-import type { MapId, Terrain } from '../contract';
+import type { MapId, Terrain, Vec3 } from '../contract';
 import { VEHICLES } from './data';
-import { Builder, OPEN_GROUND } from './maps/builder';
+import { Builder, christmasTree, isFree, OPEN_GROUND } from './maps/builder';
 import { type FirstMaps, MAPS } from './maps';
 import { randInt } from './rng';
 import type { Rng } from './rng';
@@ -135,6 +135,8 @@ function downtown(rng: Rng): Builder {
       }
     });
   });
+  // One great Christmas tree on the plaza, not in the line between the starts.
+  christmasTree(b, TOWER_XS[Math.floor(plaza / TOWER_ROWS.length)] + TOWER_WIDTH / 2, TOWER_ROWS[plaza % TOWER_ROWS.length][0] + 3);
   // Sidewalks along the diagonal, so it reads apart from the streets it cuts.
   for (let z = 0; z < MAP_D; z++) {
     for (let x = CITY_X0; x <= CITY_X1; x++) {
@@ -172,7 +174,42 @@ function railway(): Builder {
   return b;
 }
 
-function highway(): Builder {
+/** Length and height of what is stuck on the highway: mostly cars, now and then a van or a truck. */
+const TRAFFIC: readonly [number, number][] = [[3, 2], [3, 2], [3, 2], [4, 3], [6, 3]];
+const CAR_WIDTH = 2;
+/** The level parts of the road, and the lane along each of its sides. */
+const DECKS: readonly [number, number][] = [[18, 29], [34, 45]];
+const LANES = [16, 22];
+const CARS_ON_DECK = 4;
+const ROAD_Z0 = 15;
+const ROAD_Z1 = 24;
+
+/** Leaves a vehicle at a random place of an area, if that is free. The return value takes it away again. */
+function park(b: Builder, rng: Rng, [x0, x1, z0, z1]: readonly number[], alongX: boolean): (() => void) | null {
+  const [long, high] = TRAFFIC[randInt(rng, 0, TRAFFIC.length - 1)];
+  const [w, d] = alongX ? [long, CAR_WIDTH] : [CAR_WIDTH, long];
+  const x = randInt(rng, x0, x1 - w + 1);
+  const z = randInt(rng, z0, z1 - d + 1);
+  if (!isFree(b, x, z, w, d)) return null;
+  const { terrain, ground } = b.world;
+  const [level, under] = [ground[z * MAP_W + x], terrain.kind[z * MAP_W + x]];
+  b.fill(x, x + w - 1, z, z + d - 1, level + high, Block.Metal);
+  return () => b.land(x, x + w - 1, z, z + d - 1, level, under);
+}
+
+/** Whether the widest vehicle could drive the highway from end to end without leaving it, were the gap bridged. */
+export function roadOpen({ terrain }: World3): boolean {
+  const height = terrain.height.map((h, i) => {
+    const x = i % MAP_W;
+    const z = Math.floor(i / MAP_W);
+    if (z < ROAD_Z0 || z > ROAD_Z1) return 255;
+    return x > DECKS[0][1] && x < DECKS[1][0] ? OPEN_GROUND + 2 : h;
+  });
+  const row = SPAWN_Z * MAP_W;
+  return pathExists({ ...terrain, height }, row + PLAYER_SPAWN_X + 4, row + COMPUTER_SPAWN_X - 5, WIDEST_RADIUS);
+}
+
+function highway(rng: Rng): Builder {
   const b = new Builder(Block.Grass);
   for (const [x0, x1] of [[17, 29], [34, 46]]) {
     b.land(x0, x1, 15, 24, OPEN_GROUND + 1, Block.Concrete);
@@ -182,6 +219,22 @@ function highway(): Builder {
   b.land(16, 17, 16, 23, OPEN_GROUND + 1, Block.Road);
   b.land(46, 47, 16, 23, OPEN_GROUND + 1, Block.Road);
   b.land(30, 33, 15, 24, OPEN_GROUND, Block.Stone);
+
+  // A traffic jam: cars on both sides of the road, never so many that nothing gets through.
+  for (const [x0, x1] of DECKS) {
+    for (let tries = 0, done = 0; done < CARS_ON_DECK && tries < 60; tries++) {
+      const z = LANES[randInt(rng, 0, 1)];
+      const remove = park(b, rng, [x0, x1, z, z + 1], true);
+      if (!remove) continue;
+      if (roadOpen(b.world)) done++;
+      else remove();
+    }
+  }
+  // One went over the edge, and others were left on the grass beside the road.
+  park(b, rng, [31, 32, 16, 23], false);
+  for (const z0 of [9, 26]) {
+    for (let tries = 0, done = 0; done < 2 && tries < 40; tries++) if (park(b, rng, [18, 45, z0, z0 + 4], true)) done++;
+  }
   return b;
 }
 
@@ -328,9 +381,9 @@ export function pathExists(terrain: Terrain, start: number, goal: number, r: num
  * Stands one object on free, level ground away from the starts, one clear cell from any
  * other structure. Null when this random spot does not allow it.
  */
-function tryCover(world: World3, rng: Rng, containers: boolean): CoverObject | null {
+function tryCover(world: World3, map: MapId, rng: Rng): CoverObject | null {
   const { terrain, ground } = world;
-  const roll = randInt(rng, 0, containers ? 2 : 1);
+  const roll = randInt(rng, 0, MAPS[map].containers ? 2 : 1);
   const shape = (['barrier', 'crates', 'container'] as const)[roll];
   let w: number;
   let d: number;
@@ -368,7 +421,7 @@ function tryCover(world: World3, rng: Rng, containers: boolean): CoverObject | n
     terrain.height[cell] = level + rise;
     terrain.kind[cell] = kind;
   }
-  if (startsConnected(world)) return { shape, cells };
+  if (startsConnected(world) && (map !== 'highway' || roadOpen(world))) return { shape, cells };
   cells.forEach((cell, i) => {
     terrain.height[cell] = level;
     terrain.kind[cell] = under[i];
@@ -377,11 +430,10 @@ function tryCover(world: World3, rng: Rng, containers: boolean): CoverObject | n
 }
 
 function scatterCover(world: World3, map: MapId, rng: Rng): CoverObject[] {
-  const containers = MAPS[map].containers === true;
   const wanted = randInt(rng, COVER_MIN, COVER_MAX);
   const cover: CoverObject[] = [];
   for (let tries = 0; cover.length < wanted && tries < 2000; tries++) {
-    const object = tryCover(world, rng, containers);
+    const object = tryCover(world, map, rng);
     if (object) cover.push(object);
   }
   return cover;
@@ -455,6 +507,55 @@ export function digCrater(world: World3, x: number, z: number, large: boolean): 
     }
   }
   return changed;
+}
+
+/** Whether a tree, or a piece of a hedge, stands on a cell. */
+export function isTree({ terrain, ground }: World3, cell: number): boolean {
+  return terrain.kind[cell] === Block.Leaf && terrain.height[cell] > ground[cell];
+}
+
+/** What a felled tree may have stood on. */
+const PLAIN_GROUND = [Block.Grass, Block.Dirt, Block.Sand, Block.Stone, Block.Road, Block.Concrete];
+
+/** The ground of a felled tree: that of most open cells around it, those beside it counting twice, or bare earth amid craters. */
+function groundUnder({ terrain, ground }: World3, cell: number): Block {
+  const x = cell % MAP_W;
+  const z = Math.floor(cell / MAP_W);
+  const votes = PLAIN_GROUND.map(() => 0);
+  for (let nz = Math.max(0, z - 1); nz <= Math.min(MAP_D - 1, z + 1); nz++) {
+    for (let nx = Math.max(0, x - 1); nx <= Math.min(MAP_W - 1, x + 1); nx++) {
+      const next = nz * MAP_W + nx;
+      const kind = PLAIN_GROUND.indexOf(terrain.kind[next]);
+      if (kind >= 0 && terrain.height[next] === ground[next] && !terrain.crater[next]) votes[kind] += nx === x || nz === z ? 2 : 1;
+    }
+  }
+  const most = Math.max(...votes);
+  return most > 0 ? PLAIN_GROUND[votes.indexOf(most)] : Block.Dirt;
+}
+
+/**
+ * Fells the trees within `radius` of an explosion, and the one on the cell `struck` by the shot
+ * itself; returns their cells. As for a vehicle's hull, height counts only above or below the tree.
+ */
+export function fellTrees(world: World3, pos: Vec3, radius: number, struck: number | null): number[] {
+  const { terrain, ground } = world;
+  const felled: number[] = [];
+  const fell = (cell: number) => {
+    terrain.kind[cell] = groundUnder(world, cell);
+    terrain.height[cell] = ground[cell];
+    felled.push(cell);
+  };
+  if (struck !== null && isTree(world, struck)) fell(struck);
+  if (radius <= 0) return felled;
+  for (let cz = Math.max(0, Math.floor(pos.z - radius)); cz <= Math.min(MAP_D - 1, Math.floor(pos.z + radius)); cz++) {
+    for (let cx = Math.max(0, Math.floor(pos.x - radius)); cx <= Math.min(MAP_W - 1, Math.floor(pos.x + radius)); cx++) {
+      const cell = cz * MAP_W + cx;
+      if (!isTree(world, cell)) continue;
+      const vertical = Math.max(ground[cell] - pos.y, 0, pos.y - terrain.height[cell]);
+      if (trig.hypot(cx + 0.5 - pos.x, cz + 0.5 - pos.z, vertical) <= radius) fell(cell);
+    }
+  }
+  return felled;
 }
 
 /** True where a shell strikes ground rather than a structure, water or the outside of the map. */

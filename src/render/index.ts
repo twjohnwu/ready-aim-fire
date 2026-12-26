@@ -4,6 +4,7 @@ import type {
   CreateRenderer, MatchState, Renderer, Side, SimEvent, VehicleId, VehicleState,
 } from '../contract';
 import { VEHICLES } from '../sim/data';
+import { cellAt, inMap } from '../sim/terrain';
 import { Aftermath } from './aftermath';
 import { AimLine } from './aimline';
 import { seenPreview } from './beyond';
@@ -16,6 +17,7 @@ import { Effects } from './effects';
 import { Firing, type FireCue } from './firing';
 import { GroundMarks } from './ground';
 import { DESTROY_AFTER } from './killscenes';
+import { Lights } from './lights';
 import { Markers } from './markers';
 import { Plating } from './plating';
 import { Projectiles } from './projectiles';
@@ -27,6 +29,7 @@ import { HIT_BEAT, KILL_BEAT, SPLIT_SECONDS, Split } from './split';
 import { Surround } from './surround';
 import type { TerrainView } from './terrain';
 import { skyOf, THEMES } from './themes';
+import { Timber } from './timber';
 import { VehicleView } from './vehicle';
 import { VoxelTerrain } from './voxels';
 import { WeatherView } from './weather';
@@ -41,7 +44,7 @@ export interface SceneRenderer extends Renderer {
   windingUp(): boolean;
   /** True while a large building comes down; the rules have to wait for it. */
   collapsing(): boolean;
-  /** Takes falling pieces, and those of a runner, out of the picture at once. */
+  /** Takes falling pieces and trees, and what is left of a runner, out of the picture at once. */
   clearFalling(): void;
   /** Ends a playing scene, a wind-up or a large collapse at once and blanks the picture until the next frame(). */
   endScene(): void;
@@ -89,10 +92,12 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   const marks = new Markers(res);
   const after = new Aftermath(fx);
   const falling = new Falling(res, fx, pickQuality());
+  const timber = new Timber(fx, terrain, res.box, pickQuality());
   const broken = new Breakdown(res, fx, pickQuality());
   const split = new Split(res, fx, pickQuality());
   const plating = new Plating(res, pickQuality());
-  const weather = new WeatherView(res);
+  const weather = new WeatherView(res, pickQuality());
+  const lights = new Lights(res, pickQuality());
   const rig = new CameraRig(terrain, surround, shots.shown);
   const ringGeo = res.own(new THREE.RingGeometry(0.85, 1, 24));
   const vehicles: Record<Side, VehicleView> = {
@@ -101,8 +106,8 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   };
   scene.add(
     hemi, sun, sky.mesh, terrain.group, surround.group, vehicles.player.root, vehicles.computer.root, shots.root, fx.root, aim.root,
-    cuts.root, firing.root, marks.root, ground.mesh, weather.mesh, falling.root, broken.root, split.root,
-    plating.root,
+    cuts.root, firing.root, marks.root, ground.mesh, weather.mesh, falling.root, timber.root, broken.root, split.root,
+    plating.root, lights.root,
   );
 
   let loaded = false;
@@ -119,6 +124,8 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   /** Where the last blast or beam of the events being handled ended, and where to burn. */
   const strike = new THREE.Vector3();
   let haveStrike = false;
+  /** The last beam: the cell it ended in and the way it went. */
+  const ray = { cell: -1, x: 0, z: 0 };
   const point = new THREE.Vector3();
   const burnAt = new THREE.Vector3();
   /** What the playing scene shows at its cue: the damage of a thrown-back beam, or all of an instant kill. */
@@ -273,6 +280,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         const pos = e.shell === 'bomb1910' ? shots.shownAt(e.pos) : e.pos;
         strike.set(pos.x, pos.y, pos.z);
         haveStrike = true;
+        ray.cell = -1;
         // Molotov fireballs (the only molotov impacts with a radius) scatter after the landing.
         if (state.turn === 'player' && !(e.shell === 'molotov' && e.radius > 0)) marks.landed(pos);
         if (e.on === 'vehicle') {
@@ -307,6 +315,9 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       }
       case 'beam':
         strike.set(e.to.x, e.to.y, e.to.z);
+        ray.cell = inMap(e.to.x, e.to.z) ? cellAt(e.to.x, e.to.z) : -1;
+        ray.x = e.to.x - e.from.x;
+        ray.z = e.to.z - e.from.z;
         haveStrike = true;
         if (!filmReflection(e, state)) fx.beam(e.from, e.to);
         if (e.result === 'terrain') fx.explode(e.to, 1, terrain.debrisAt(state.terrain, e.to.x, e.to.y, e.to.z));
@@ -355,6 +366,10 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         terrain.update(state.terrain, e.cells);
         after.crater(state.terrain, e.cells.filter((i) => state.terrain.crater[i] === 1));
         falling.dug(state.terrain, e.cells);
+        timber.felled(
+          state.terrain, e.cells, haveStrike ? strike : null,
+          (cell) => (cell === ray.cell ? ray : shots.course(state.projectiles, cell)),
+        );
         break;
       case 'collapse':
         falling.collapse(state.terrain, e.cells);
@@ -406,6 +421,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       sun.intensity = strength;
       hemi.groundColor.setHex(bounce);
       terrain.load(state.terrain, theme.look);
+      lights.load(state.terrain, terrain, theme.look?.lights);
       surround.load(state.map, state.terrain);
       ground.load(state.terrain);
       shaking.player = shaking.computer = 0;
@@ -424,6 +440,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       kill = null;
       after.clear();
       falling.load(state.terrain);
+      timber.load(state.terrain, theme.look);
       aiming = false;
       aim.set(null);
       marks.clear();
@@ -479,6 +496,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       plating.update(vehicles, slow);
       firing.update(slow);
       falling.update(slow);
+      timber.update(slow);
       shots.loaded = firing.windingUp;
       shots.over = state.phase === 'over';
       rig.loading = firing.windingUp || firing.recoiling;
@@ -486,12 +504,14 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       const camera = rig.update(state, slow, aiming && rig.mode === 'top' ? 0 : fx.shake);
       rig.fog(fog);
       const barrel = rig.sight(state, eye, look);
-      terrain.clearView(state.terrain, barrel ? eye : null, look, state.player, state.computer);
-      terrain.animate(state.terrain, dt); // real time: it also paces the chunk rebuilds
+      // Not the rules' own: that is ahead of the events a scene or a wind-up still holds back.
+      terrain.clearView(timber.shown, barrel ? eye : null, look, state.player, state.computer);
+      terrain.animate(timber.shown, dt); // real time: it also paces the chunk rebuilds
       sky.update(slow);
       surround.update(dt);
       ground.update(slow);
       weather.update(camera, time);
+      lights.update(state.terrain, terrain, time);
       fx.glow.begin(camera);
       // The rest of a volley hangs still while the rules wait, so a scene leaves it out.
       const still = rig.staged || split.playing;
@@ -548,6 +568,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     collapsing: () => falling.collapsing,
     clearFalling() {
       falling.cancel();
+      timber.cancel();
       split.cancel();
     },
     sceneAwaits: () => cuts.awaits ?? (split.awaits ? 'split' : null),
@@ -563,6 +584,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       if (split.playing) split.cancel(); // else only its pieces lie there
       cutShort = held.length > 0;
       falling.cancel();
+      timber.cancel();
       cuts.cancel();
       for (const { root } of Object.values(vehicles)) root.position.set(0, 0, 0); // back from a dodge
       if (firing.windingUp) firing.cancel();
@@ -578,6 +600,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       cuts.cancel();
       firing.cancel();
       split.cancel();
+      timber.cancel();
       scene.clear();
       res.dispose();
       gl.dispose();

@@ -2,6 +2,7 @@
 // noise of the ground are those of sculpt.ts, so its patches run on across the border.
 import { Block } from '../contract';
 import { OPEN_GROUND } from '../sim/terrain';
+import type { Weathering } from './looks';
 import { FACE_GLINT, Tile } from './textures';
 
 /** Equal skins are the same object, so faces can be merged by comparing them. `look` as in aFace. */
@@ -76,12 +77,22 @@ const TILES: Partial<Record<Block, [Tile, Tile]>> = {
   [Block.Scorched]: [Tile.Scorched, Tile.Scorched],
 };
 
+const SNOW = [0xdde5ee, 0xe6edf4, 0xeef3f8, 0xf6f9fc].map((c) => skin(c));
+/** What lies on roofs and crowns in the snow. */
+export const SNOW_CAP = SNOW[2];
 const PAVING = skin(0xffffff, 1, Tile.Concrete);
+const WET_PAVING = skin(0xd0d2d8, 1 | FACE_GLINT, Tile.Concrete);
+const WET_ASPHALT = [skin(0x34373f, 1 | FACE_GLINT), skin(0x3a3d46, 1 | FACE_GLINT)];
 const ASPHALT = [skin(0x474a52), skin(0x4d5058)];
 const GRAVEL = skin(0x6f675f, 3);
 const EARTH = skin(0x7a5636, 3);
 const DEEP = skin(0x5d5a58, 2);
 const BED = skin(0xb79f6c, 2);
+
+/** Kinds that snow covers whole. */
+const SNOWED: Partial<Record<Block, true>> = {
+  [Block.Grass]: true, [Block.Dirt]: true, [Block.Stone]: true, [Block.Concrete]: true,
+};
 
 export const natural = (kind: Block) => (
   kind === Block.Grass || kind === Block.Dirt || kind === Block.Sand || kind === Block.Stone
@@ -91,14 +102,22 @@ export const natural = (kind: Block) => (
  * Top and side of the ground at a point, `h` blocks high; `fine` for the look of the voxel terrain.
  * Its patches of colour are as large as on the map when `near` the border, and larger farther out.
  */
-export function groundSkins(kind: Block, x: number, z: number, h: number, fine: boolean, near: boolean): [Skin, Skin] {
+export function groundSkins(
+  kind: Block, x: number, z: number, h: number, fine: boolean, near: boolean, weathering?: Weathering,
+): [Skin, Skin] {
   const p = near ? patch(Math.floor(x * 4), Math.floor(z * 4)) : fine ? patch(Math.floor(x / 2), Math.floor(z / 2)) : 3;
   if (!fine) {
     const [top, side] = TILES[kind] ?? [Tile.Concrete, Tile.Concrete];
     const dim = kind === Block.Water ? 0.79 : p < 2 ? 0.97 : 1;
-    const grey = shade(0xffffff, dim);
+    const grey = shade(0xffffff, weathering === 'wet' && kind === Block.Road ? dim * 0.8 : dim);
+    if (weathering === 'snow' && (kind in SNOWED)) return [skin(shade(0xf4f7fb, dim), 0), skin(grey, 0, side)];
     return [skin(grey, 0, top), skin(grey, 0, side)];
   }
+  // Traffic keeps parts of the roads clear.
+  const snowed = weathering === 'snow' && (kind in SNOWED || (kind === Block.Road && (p === 0 || p === 3)));
+  if (snowed) return [SNOW[p], kind === Block.Road ? DEEP : kind === Block.Concrete ? PAVING : EARTH];
+  if (weathering === 'wet' && kind === Block.Road) return [WET_ASPHALT[p & 1], DEEP];
+  if (weathering === 'wet' && kind === Block.Concrete) return [WET_PAVING, PAVING];
   const shades = GROUND[kind];
   if (shades) {
     // Higher ground is lighter, as on the map.
