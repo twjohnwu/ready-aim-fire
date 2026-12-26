@@ -1,8 +1,8 @@
-// The Audio button of the tools and its panel: a switch and a volume slider each for effects and music.
+// The sound group of the settings: a switch and a volume slider each for effects and music.
 import { t, type MessageKey } from '../i18n';
-import { button, el, localized, tap, translated } from './dom';
+import { button, el, localized, tap } from './dom';
 
-/** What the panel reads as it is built and sets as it is used. Volumes go from 0 to 100. */
+/** What the group reads as it is built and sets as it is used. Volumes go from 0 to 100. */
 export interface AudioHandlers {
   sound: {
     volume(): number;
@@ -25,23 +25,22 @@ interface Row {
   label(): void;
 }
 
-/**
- * Pressing `opener` opens the panel, over a match that goes on. The switch of the effects is told
- * through `onMute`; returns what sets it from outside.
- */
-export function createAudioPanel(
+export interface AudioRows {
+  /** The first control, where the focus of the panel begins. */
+  first: HTMLButtonElement;
+  /** Sets the switch of the effects from outside. */
+  setMuted(muted: boolean): void;
+  /** Drops a press that is held. */
+  release(): void;
+}
+
+/** Fills `parent`, under a heading that also says when nothing can be heard. The switch of the effects is told through `onMute`. */
+export function createAudioRows(
   parent: HTMLElement,
-  opener: HTMLButtonElement,
   { sound, music }: AudioHandlers,
   onMute: (muted: boolean) => void,
-  onToggle: (open: boolean) => void,
-): (muted: boolean) => void {
-  const root = el('div', 'raf-confirm', '', parent);
-  root.hidden = true;
-  const panel = el('div', 'raf-confirm-panel', '', root);
-  panel.setAttribute('role', 'dialog');
-  panel.setAttribute('aria-modal', 'true');
-  localized(() => panel.setAttribute('aria-label', t('tool.audio')));
+): AudioRows {
+  const heading = el('h3', '', '', parent);
 
   function addRow(
     [onKey, offKey, volumeKey]: MessageKey[],
@@ -50,7 +49,7 @@ export function createAudioPanel(
     setOn: (value: boolean) => void,
     setVolume: (value: number) => void,
   ): Row {
-    const line = el('div', 'raf-audio-row', '', panel);
+    const line = el('div', 'raf-audio-row', '', parent);
     const toggle = button('', '', line);
     const slider = el('input', '', '', line);
     Object.assign(slider, { type: 'range', min: '0', max: '100', step: '5' });
@@ -60,7 +59,7 @@ export function createAudioPanel(
     slider.addEventListener('input', () => {
       number.textContent = slider.value;
       setVolume(Number(slider.value));
-      labelOpener();
+      labelHeading();
     });
     // The zoom lock of the page stops the touches that would drag the slider; two fingers still get there.
     slider.addEventListener('touchmove', (e) => {
@@ -75,7 +74,7 @@ export function createAudioPanel(
       row.on = !row.on;
       row.label();
       setOn(row.on);
-      labelOpener();
+      labelHeading();
     }));
     return row;
   }
@@ -90,54 +89,22 @@ export function createAudioPanel(
     ['tool.musicOn', 'tool.musicOff', 'audio.musicVolume'], music.on(), music.volume(),
     music.setOn, music.setVolume,
   );
-  const close = translated(button('', '', el('div', 'raf-confirm-row', '', panel)), 'audio.close');
-  releases.push(tap(close, () => set(false)));
 
-  function labelOpener(): void {
+  function labelHeading(): void {
     const heard = [effects, tunes].some((row) => row.on && row.slider.value !== '0');
-    opener.textContent = t(heard ? 'tool.audio' : 'tool.audioOff');
+    heading.textContent = t(heard ? 'tool.audio' : 'tool.audioOff');
   }
-  localized(labelOpener);
-  opener.setAttribute('aria-haspopup', 'dialog');
+  localized(labelHeading);
 
-  function set(open: boolean): void {
-    if (root.hidden !== open) return;
-    root.hidden = !open;
-    for (const release of releases) release();
-    onToggle(open);
-    (open ? effects.toggle : opener).focus();
-  }
-
-  releases.push(tap(opener, () => set(true)));
-  // During a match the keys belong to the game, unless this button was reached with the keyboard.
-  for (const type of ['keydown', 'keyup'] as const) {
-    opener.addEventListener(type, (e) => {
-      if ((e.code === 'Space' || e.code === 'Enter') && opener.matches(':focus-visible')) e.stopPropagation();
-    });
-  }
-
-  // Beside the panel, pressed and released: not where a drag of a slider ends.
-  let beside = false;
-  root.addEventListener('pointerdown', (e) => (beside = e.target === root));
-  root.addEventListener('click', (e) => {
-    if (beside && e.target === root) set(false);
-  });
-  root.addEventListener('keyup', (e) => e.stopPropagation()); // the game takes the space bar's from a button
-  root.addEventListener('keydown', (e) => {
-    if (e.code !== 'Tab') return;
-    // The focus goes round inside the panel.
-    const [from, to] = e.shiftKey ? [effects.toggle, close] : [close, effects.toggle];
-    if (e.target !== from) return;
-    e.preventDefault();
-    to.focus();
-  });
-  window.addEventListener('keydown', (e) => {
-    if (e.code === 'Escape') set(false);
-  });
-
-  return (muted) => {
-    effects.on = !muted;
-    effects.label();
-    labelOpener();
+  return {
+    first: effects.toggle,
+    setMuted(muted) {
+      effects.on = !muted;
+      effects.label();
+      labelHeading();
+    },
+    release() {
+      for (const release of releases) release();
+    },
   };
 }

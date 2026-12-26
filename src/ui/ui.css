@@ -118,7 +118,7 @@
   gap: 2px 24px;
 }
 
-/* Awards and Back: in the top left corner, level with the sound, fullscreen and language buttons on the right.
+/* Awards and Back: in the top left corner, level with the Settings button on the right.
    Above what scrolls under it, which may be see-through and so painted over what comes before it. */
 .raf-corner {
   position: fixed;
@@ -215,7 +215,7 @@
    outside of what scrolls: iPhones cut even a fixed picture off at the edges of the scrolling box around it. */
 .raf-pairing:has(> .raf-qr) {
   --free: calc(100vw - var(--safe-l) - var(--safe-r));
-  /* never under the tools: at most three of them, 200px, with 8px at each end and the gap */
+  /* never under the Settings button, with room to spare for the text beside the code */
   --qr: min(100dvh - var(--safe-t) - var(--safe-b) - 16px, var(--free) / 2, var(--free) - 228px, 640px);
   display: grid;
   grid-template: auto minmax(0, 1fr) / var(--qr) minmax(0, 1fr);
@@ -393,8 +393,8 @@
   margin-bottom: 10px;
 }
 
-/* The heading in the middle of the screen: as much room on the left as the sound, fullscreen and language
-   buttons need on the right, and it wraps where that is too little. As high as Back, so that what follows
+/* The heading in the middle of the screen, with the same room on both sides for the buttons in the corners;
+   it wraps where that is too little. As high as Back, so that what follows
    starts below the corners. */
 .raf-screen .raf-menu-head {
   justify-content: center;
@@ -897,7 +897,7 @@
 .raf-picker {
   position: absolute;
   inset: 0;
-  z-index: 2; /* above the sound and fullscreen buttons */
+  z-index: 2; /* above the tools */
   display: flex;
   align-items: center;
   justify-content: center;
@@ -978,7 +978,7 @@
   box-shadow: inset 4px 4px 0 #e8685c, inset -4px -4px 0 #74201a;
 }
 
-/* ---------- toasts, sound and fullscreen, rotate, error ---------- */
+/* ---------- toasts, tools, rotate, error ---------- */
 
 .raf-toasts {
   position: absolute;
@@ -1125,13 +1125,17 @@
   width: max-content;
 }
 
-/* narrow, long labels on two lines: four of them fit between the HP bars on a phone */
+/* narrow, long labels on two lines: they fit between the HP bars on a phone */
 .raf-tool {
   max-width: 64px;
   padding: 0 4px;
   font-size: 12px;
   line-height: 1.15;
   opacity: 0.8;
+}
+
+.raf-settings {
+  max-width: none; /* one word, which cannot wrap */
 }
 
 .raf-screen:not([hidden]) ~ .raf-tools {
@@ -1430,7 +1434,43 @@
   }
 }
 
-/* ---------- audio panel ---------- */
+/* ---------- settings panel ---------- */
+
+.raf-settings-panel {
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
+}
+
+.raf-settings-groups {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+.raf-settings-groups .raf-btn {
+  touch-action: pan-y;
+}
+
+.raf-settings-groups section + section {
+  margin-top: 16px;
+}
+
+.raf-settings-groups h3 {
+  margin-bottom: 8px;
+  font-size: 16px;
+  color: #ffd84a;
+}
+
+.raf-settings-groups .raf-modes {
+  margin: 10px 0 4px; /* the outline of the chosen one is outside of it */
+}
+
+.raf-settings-groups .raf-direction {
+  font-size: 14px;
+}
 
 .raf-audio-row {
   display: flex;
@@ -1487,4 +1527,146 @@
   font-size: 11px;
   color: #8f97ad;
   text-decoration: underline;
+}
+
+/* ---------- upright phones ---------- */
+
+/* Only with the screen direction "Follow the phone": index.ts sets the class while a phone is held upright.
+   From the top: the tools, one vehicle (hud.ts picks which), the turn line with the aim strip, messages.
+   At the bottom, for the thumbs: the stick or the gauge and the pad on the left, shell and fire on the right. */
+.raf-upright .raf-hud {
+  display: grid;
+  grid-template: minmax(96px, auto) auto 1fr / minmax(0, 1fr); /* the turn line stays put as the vehicle changes */
+  gap: 6px;
+  align-items: start;
+  padding: calc(var(--safe-t) + 58px) calc(var(--safe-r) + 8px) 0 calc(var(--safe-l) + 8px);
+}
+
+.raf-upright .raf-fighter {
+  position: relative;
+  inset: auto;
+  grid-area: 1 / 1;
+  width: auto;
+}
+
+.raf-upright .raf-centre {
+  position: relative;
+  inset: auto;
+  grid-area: 2 / 1;
+  justify-self: center;
+  max-width: 100%;
+  transform: none;
+}
+
+.raf-upright .raf-banner {
+  text-align: center;
+  white-space: normal;
+}
+
+.raf-upright .raf-hit-slot,
+.raf-upright .raf-award-slot {
+  top: calc(var(--safe-t) + 236px); /* below the turn line; the two never show together */
+  bottom: auto;
+}
+
+.raf-upright .raf-hit strong {
+  font-size: 19px;
+}
+
+.raf-upright .raf-award-notice {
+  max-width: 90vw;
+}
+
+.raf-upright .raf-toasts {
+  top: calc(var(--safe-t) + 320px);
+}
+
+.raf-upright .raf-peer {
+  width: max-content;
+  max-width: 90vw;
+  text-align: center;
+}
+
+/* the player's own, under the enemy's block */
+.raf-own-energy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.raf-own-energy > span {
+  color: #ffd84a;
+}
+
+.raf-own-energy > .raf-bar {
+  flex: 1;
+}
+
+/* No higher than a thumb reaches. The number is inside, as the pad is right beside it. */
+.raf-upright .raf-elevation {
+  top: max(var(--safe-t) + 240px, 100% - var(--safe-b) - 374px);
+}
+
+.raf-upright .raf-scale .raf-pointer {
+  right: 0;
+  left: 0;
+  padding: 1px 0;
+  font-size: 11px;
+  text-align: center;
+}
+
+.raf-upright .raf-scale .raf-pointer::before {
+  content: none;
+}
+
+/* between the gauge and the fire button: 44px keys on the narrowest phones */
+.raf-upright .raf-pad {
+  --key: min(50px, (100vw - var(--safe-l) - var(--safe-r) - 188px) / 3);
+  grid-template-columns: repeat(3, var(--key));
+  grid-template-rows: repeat(3, var(--key));
+}
+
+.raf-upright .raf-fine {
+  min-width: 0;
+  min-height: 0;
+}
+
+/* The title and the result start below the buttons in the top corners. */
+.raf-upright .raf-title:not(.raf-versus) > h1,
+.raf-upright .raf-result > h1 {
+  padding-top: 48px;
+}
+
+/* Only one button in each corner here. */
+.raf-upright .raf-screen .raf-menu-head {
+  padding: 0 76px;
+}
+
+.raf-upright .raf-screen .raf-menu-head h2 {
+  font-size: 18px;
+}
+
+/* The heading of a code is level with the Settings button, which leaves the room for the code. */
+.raf-upright .raf-pairing:has(> .raf-qr) {
+  --qr: min(var(--free) - 16px, 100dvh - var(--safe-t) - var(--safe-b) - 236px, 640px);
+  grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr);
+  padding: calc(var(--safe-t) + 6px) calc(var(--safe-r) + 8px) calc(var(--safe-b) + 8px) calc(var(--safe-l) + 8px);
+}
+
+.raf-upright .raf-pairing:has(> .raf-qr) .raf-menu-head {
+  margin: 0 0 8px;
+  padding: 0 80px 0 0;
+}
+
+/* The slider has a line of its own, which makes it long enough. */
+.raf-upright .raf-audio-row {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 12px;
+}
+
+.raf-upright .raf-audio-row input {
+  flex: 1 0 100%;
+  order: 1;
 }

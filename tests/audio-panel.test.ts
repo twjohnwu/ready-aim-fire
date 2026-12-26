@@ -115,11 +115,14 @@ function setup(state = { sound: 100, music: 60, on: true, muted: false }) {
   const ui = createUi(root as unknown as HTMLElement, handlers as Parameters<typeof createUi>[1]);
   ui.setMuted(state.muted);
   const tools = root.all().find((n) => n.className === 'raf-tools')!;
-  const opener = tools.children.find((n) => n.textContent.startsWith('Audio'))!;
-  const panel = root.all().find((n) => n.attributes['aria-label'] === 'Audio')!;
-  const [soundSwitch, musicSwitch, close] = panel.all().filter((n) => n.tag === 'button');
+  const opener = tools.children.find((n) => n.textContent === 'Settings')!;
+  const panel = root.all().find((n) => n.attributes['aria-label'] === 'Settings')!;
+  const buttons = panel.all().filter((n) => n.tag === 'button');
+  const [soundSwitch, musicSwitch] = buttons;
+  const close = buttons.at(-1)!;
+  const heading = panel.all().find((n) => n.tag === 'h3')!;
   const [soundSlider, musicSlider] = panel.all().filter((n) => n.tag === 'input');
-  return { ui, did, other, tools, opener, panel, backdrop: panel.parent!, soundSwitch, musicSwitch, close, soundSlider, musicSlider };
+  return { ui, did, other, tools, opener, panel, heading, backdrop: panel.parent!, soundSwitch, musicSwitch, close, soundSlider, musicSlider };
 }
 function drag(slider: Element, value: number): void {
   slider.value = String(value);
@@ -148,13 +151,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('the audio panel', () => {
-  it('takes the place of the sound button: the bar has no more buttons than before', () => {
+describe('the sound group of the settings', () => {
+  it('is behind the Settings button, which has taken the place of three', () => {
     const { tools } = setup();
-    // Audio, full screen, new match, switch side, language.
-    expect(tools.children.map((n) => n.textContent)).toEqual(
-      ['Audio', t('tool.fullscreen'), t('tool.quit'), t('pvp.switchSide'), expect.stringContaining('EN')],
-    );
+    expect(tools.children.map((n) => n.textContent)).toEqual([t('tool.settings'), t('tool.quit'), t('pvp.switchSide')]);
   });
 
   it('opens and closes, and gives the focus back', () => {
@@ -216,17 +216,17 @@ describe('the audio panel', () => {
     expect(soundSlider.parent!.children.at(-1)!.textContent).toBe('45');
   });
 
-  it('shows what is set, and on the button when nothing can be heard', () => {
+  it('shows what is set, and in the heading when nothing can be heard', () => {
     const first = setup({ sound: 35, music: 80, on: false, muted: true });
     expect([first.soundSlider.value, first.musicSlider.value]).toEqual(['35', '80']);
     expect([first.soundSwitch.textContent, first.musicSwitch.textContent]).toEqual(['Sound off', 'Music off']);
-    expect(first.opener.textContent).toBe('Audio off');
+    expect(first.heading.textContent).toBe('Audio off');
     press(first.musicSwitch);
-    expect([first.musicSwitch.textContent, first.opener.textContent]).toEqual(['Music on', 'Audio']);
+    expect([first.musicSwitch.textContent, first.heading.textContent]).toEqual(['Music on', 'Audio']);
     drag(first.musicSlider, 0);
-    expect(first.opener.textContent).toBe('Audio off');
+    expect(first.heading.textContent).toBe('Audio off');
     setLang('zh-TW');
-    expect([first.musicSwitch.textContent, first.opener.textContent]).toEqual(['音樂開', '聲音關']);
+    expect([first.musicSwitch.textContent, first.heading.textContent]).toEqual(['音樂開', '聲音關']);
     expect(first.soundSlider.attributes['aria-label']).toBe('音效音量');
   });
 

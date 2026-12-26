@@ -1,0 +1,381 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { HudView, VehicleState } from '../src/contract';
+import type { OverlayUi } from '../src/ui';
+import { rig } from './helpers';
+
+/** As much of an element as the overlay touches. */
+class Node extends EventTarget {
+  children: Node[] = [];
+  className = '';
+  hidden = false;
+  disabled = false;
+  value = '';
+  scrollTop = 0;
+  style = { setProperty: () => {} };
+  attributes: Record<string, string> = {};
+  private text = '';
+  classList = {
+    toggle: (name: string, on: boolean) => {
+      const names = this.className.split(' ').filter((n) => n !== name);
+      this.className = [...names, ...(on ? [name] : [])].join(' ');
+    },
+  };
+  get textContent(): string {
+    return this.text + this.children.map((c) => c.textContent).join('');
+  }
+  set textContent(text: string) {
+    this.text = text;
+    this.children = [];
+  }
+  appendChild(child: Node): void {
+    this.children.push(child);
+  }
+  setAttribute(name: string, value: string): void {
+    this.attributes[name] = value;
+  }
+  setPointerCapture(): void {}
+  getBoundingClientRect() {
+    return { left: 0, top: 0, right: 10, bottom: 10, width: 10, height: 10 };
+  }
+  focus(): void {}
+  all(name: string): Node[] {
+    const own = this.className.split(' ').includes(name) ? [this] : [];
+    return [...own, ...this.children.flatMap((c) => c.all(name))];
+  }
+}
+
+function touch(node: Node, types = ['pointerdown', 'pointerup']): void {
+  for (const type of types) {
+    node.dispatchEvent(Object.assign(new Event(type), { button: 0, pointerId: 1, clientX: 5, clientY: 5 }));
+  }
+}
+
+let root: Node;
+let ui: OverlayUi;
+let store: Map<string, string>;
+let phone: EventTarget & { matches: boolean };
+let page: Node & { documentElement: Node & { requestFullscreen: ReturnType<typeof vi.fn> }; fullscreenElement?: Node };
+let orientation: { lock: ReturnType<typeof vi.fn>; unlock: ReturnType<typeof vi.fn> };
+const onQuit = vi.fn();
+
+const one = (name: string) => root.all(name)[0];
+const settings = () => one('raf-settings');
+const dialog = () => root.all('raf-confirm').find((n) => n.all('raf-settings-panel').length > 0)!;
+const choice = (name: string) => root.all('raf-direction').find((n) => n.textContent === name)!;
+const chosen = () => root.all('raf-direction').filter((n) => n.attributes['aria-pressed'] === 'true').map((n) => n.textContent);
+const upright = () => one('raf').className.split(' ').includes('raf-upright');
+/** What a phone held this way shows and does. */
+const state = () => ({ prompt: !one('raf-rotate').hidden, paused: ui.paused(), upright: upright() });
+function turn(to: 'upright' | 'sideways'): void {
+  phone.matches = to === 'upright';
+  phone.dispatchEvent(new Event('change'));
+}
+
+const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Version/18.0 Safari/604.1';
+
+/** A fresh page load, on the title; what is stored stays. */
+async function load({ userAgent = '', api = true } = {}): Promise<void> {
+  vi.resetModules();
+  vi.stubGlobal('window', Object.assign(new EventTarget(), {
+    setTimeout: () => 0, clearTimeout: () => {},
+    matchMedia: (query: string) => (query.includes('orientation') ? phone : { matches: false }),
+  }));
+  page = Object.assign(new Node(), {
+    createElement: () => new Node(), documentElement: Object.assign(new Node(), { requestFullscreen: vi.fn() }), fullscreenEnabled: api,
+  });
+  vi.stubGlobal('document', page);
+  vi.stubGlobal('navigator', { language: 'en-US', userAgent, maxTouchPoints: 5 });
+  root = new Node();
+  const { createUi } = await import('../src/ui');
+  const nothing = () => {};
+  ui = createUi(root as unknown as HTMLElement, {
+    onStart: nothing, onEndMove: nothing, onAimDelta: nothing, onFire: nothing, onPass: nothing,
+    onChangeShell: nothing, onRestart: nothing, onQuit, onMute: nothing,
+    audio: {
+      sound: { volume: () => 50, setVolume: nothing, sample: nothing },
+      music: { on: () => true, setOn: nothing, volume: () => 50, setVolume: nothing },
+    },
+  });
+  ui.showTitle();
+}
+
+beforeEach(() => {
+  store = new Map();
+  phone = Object.assign(new EventTarget(), { matches: false });
+  orientation = { lock: vi.fn(async () => {}), unlock: vi.fn() };
+  vi.stubGlobal('screen', { orientation });
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => void store.set(key, value),
+  });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.resetModules();
+});
+
+describe('the Settings button', () => {
+  it('is on the title screen, alone in the bar, and beside New match in a match', async () => {
+    await load();
+    const shown = () => one('raf-tools').children.filter((n) => !n.hidden).map((n) => n.textContent);
+    expect(shown()).toEqual(['Settings']);
+    ui.showHud();
+    expect(shown()).toEqual(['Settings', 'New match']);
+    expect(dialog().hidden).toBe(true);
+    touch(settings());
+    expect(dialog().hidden).toBe(false);
+  });
+
+  it('opens a panel with sound, screen and language in groups', async () => {
+    await load();
+    const groups = one('raf-settings-groups').children;
+    expect(groups.map((g) => g.children[0].textContent)).toEqual(['Audio', 'Screen', 'Language']);
+    const [sound, screen, language] = groups;
+    expect(sound.all('raf-audio-row').map((n) => n.children[0].textContent)).toEqual(['Sound on', 'Music on']);
+    expect(sound.all('raf-audio-row').map((n) => n.children[1].attributes['aria-label'])).toEqual(['Sound volume', 'Music volume']);
+    expect(screen.all('raf-btn').map((n) => n.textContent)).toEqual(['Full screen', 'Landscape only', 'Follow the phone']);
+    expect(language.all('raf-btn').map((n) => n.textContent)).toEqual(['中文 / EN']);
+  });
+
+  it('switches the language of the panel and of the screen behind it', async () => {
+    await load();
+    touch(settings());
+    const start = () => one('raf-primary').textContent;
+    expect([start(), settings().textContent]).toEqual(['Start game', 'Settings']);
+    touch(one('raf-lang'));
+    expect([start(), settings().textContent, chosen()]).toEqual(['開始遊戲', '設定', ['僅橫向']]);
+    expect(store.get('raf-lang')).toBe('zh-TW');
+    expect(dialog().hidden).toBe(false);
+  });
+});
+
+describe('the screen direction', () => {
+  it('is landscape only at first: held upright, the phone shows the prompt and the match waits', async () => {
+    await load();
+    expect(chosen()).toEqual(['Landscape only']);
+    ui.showHud();
+    expect(state()).toEqual({ prompt: false, paused: false, upright: false });
+    turn('upright');
+    expect(state()).toEqual({ prompt: true, paused: true, upright: false });
+    turn('sideways');
+    expect(state()).toEqual({ prompt: false, paused: false, upright: false });
+  });
+
+  it('follows the phone once chosen, at once and during a match', async () => {
+    await load();
+    ui.showHud();
+    touch(settings());
+    touch(choice('Follow the phone'));
+    expect(chosen()).toEqual(['Follow the phone']);
+    turn('upright');
+    expect(state()).toEqual({ prompt: false, paused: false, upright: true });
+    touch(choice('Landscape only'));
+    expect(state()).toEqual({ prompt: true, paused: true, upright: false });
+    touch(choice('Follow the phone'));
+    expect(state()).toEqual({ prompt: false, paused: false, upright: true });
+    turn('sideways');
+    expect(state()).toEqual({ prompt: false, paused: false, upright: false });
+  });
+
+  it('can be changed from the prompt itself, with a finger or a key', async () => {
+    const byKey = (node: Node) => void node.dispatchEvent(Object.assign(new Event('click'), { detail: 0 }));
+    for (const press of [touch, byKey]) {
+      store.clear();
+      phone.matches = true;
+      await load();
+      ui.showHud();
+      expect(state()).toEqual({ prompt: true, paused: true, upright: false });
+      const [button] = one('raf-rotate').all('raf-btn');
+      expect(button.textContent).toBe('Play upright');
+      press(button);
+      expect(store.get('raf-direction')).toBe('follow');
+      expect(state()).toEqual({ prompt: false, paused: false, upright: true });
+      expect(chosen()).toEqual(['Follow the phone']);
+    }
+  });
+
+  it('is stored, and there again after a reload; anything else stored counts as landscape only', async () => {
+    await load();
+    touch(choice('Follow the phone'));
+    expect(store.get('raf-direction')).toBe('follow');
+    phone.matches = true;
+    await load();
+    expect(chosen()).toEqual(['Follow the phone']);
+    expect(state()).toEqual({ prompt: false, paused: false, upright: true });
+    touch(choice('Landscape only'));
+    await load();
+    expect([chosen(), state().prompt]).toEqual([['Landscape only'], true]);
+    store.set('raf-direction', 'sideways');
+    await load();
+    expect(chosen()).toEqual(['Landscape only']);
+  });
+
+  it('drops the stick when the phone is turned', async () => {
+    await load();
+    touch(choice('Follow the phone'));
+    ui.showHud();
+    touch(one('raf-stick'), ['pointerdown']);
+    touch(one('raf-stick'), ['pointermove']);
+    const stick = one('raf-stick');
+    stick.dispatchEvent(Object.assign(new Event('pointermove'), { pointerId: 1, clientX: 90, clientY: 5 }));
+    expect(ui.stick().x).toBeGreaterThan(0.9);
+    turn('upright');
+    expect(ui.stick()).toEqual({ x: 0, y: 0 });
+  });
+});
+
+describe('full screen from the settings', () => {
+  const settle = () => new Promise((done) => setTimeout(done, 0));
+
+  it.each([['Landscape only', 1], ['Follow the phone', 0]])('with %s turns the page sideways %i times', async (name, locks) => {
+    await load();
+    touch(settings());
+    touch(choice(name));
+    const { requestFullscreen } = page.documentElement;
+    requestFullscreen.mockImplementation(async () => void (page.fullscreenElement = root));
+    touch(one('raf-full'));
+    await settle();
+    expect(requestFullscreen).toHaveBeenCalledTimes(1);
+    expect(orientation.lock).toHaveBeenCalledTimes(locks);
+    expect(dialog().hidden).toBe(true);
+    // Another choice counts at once.
+    touch(choice(locks ? 'Follow the phone' : 'Landscape only'));
+    expect([orientation.lock.mock.calls.length, orientation.unlock.mock.calls.length > 0]).toEqual([1, true]);
+  });
+
+  it('opens the steps for the home screen on an iPhone, in place of the panel', async () => {
+    await load({ userAgent: IPHONE, api: false });
+    const hint = root.all('raf-confirm').find((n) => n.all('raf-hint').length > 0)!;
+    touch(settings());
+    touch(one('raf-full'));
+    expect([dialog().hidden, hint.hidden, ui.paused()]).toEqual([true, false, true]);
+  });
+});
+
+describe('the vehicles at the top of the match', () => {
+  type Change = Partial<HudView> & { me?: Partial<VehicleState>; foe?: Partial<VehicleState> };
+  const base = rig('ballista', 'tiger2').sim.state;
+  let view: HudView;
+  /** Puts the match on the HUD with these changes, which stay. */
+  function show({ me, foe, ...rest }: Change = {}): void {
+    view = { ...view, ...rest, player: { ...view.player, ...me }, computer: { ...view.computer, ...foe } };
+    ui.updateHud(view);
+  }
+  /** Whose block is on the screen, by its label. */
+  const shown = () => root.all('raf-fighter').filter((n) => !n.hidden).map((n) => n.all('raf-fighter-title')[0].children[0].textContent);
+
+  async function begin(held: 'upright' | 'sideways'): Promise<void> {
+    vi.useFakeTimers();
+    await load();
+    Object.assign(window, { setTimeout, clearTimeout });
+    touch(choice('Follow the phone'));
+    turn(held);
+    ui.showHud();
+    view = {
+      turn: 'player', phase: 'move', player: { ...base.player }, computer: { ...base.computer },
+      playerShell: 'shell', computerShell: 'shell', shellChangesLeft: 1, yawDeg: 0, pitchDeg: 0, canDrive: true, canAim: false,
+      quietTurns: 0, beamCooldown: 0, canPass: false, difficulty: 'easy', pvp: false,
+    } as HudView;
+    show();
+  }
+  afterEach(() => void vi.useRealTimers());
+
+  it('are one at a time upright: that of the side on turn', async () => {
+    await begin('upright');
+    expect(shown()).toEqual(['You']);
+    show({ turn: 'computer' });
+    expect(shown()).toEqual(['CPU']);
+    show({ turn: 'player' });
+    expect(shown()).toEqual(['You']);
+  });
+
+  it.each([
+    ['damage', { foe: { hp: 5000 } }], ['fire', { foe: { burnStacks: 1 } }], ['a breakdown', { foe: { brokenDown: true } }],
+    ['another vehicle', { foe: { id: 'runnerBike' } }], ['shields that go down', { foe: { shieldTurns: 2 } }],
+  ] as [string, Change][])('change for two seconds upon %s of the other side', async (_, change) => {
+    await begin('upright');
+    show(change);
+    expect(shown()).toEqual(['CPU']);
+    vi.advanceTimersByTime(1900);
+    show(); // the frames in between do not make it longer
+    expect(shown()).toEqual(['CPU']);
+    vi.advanceTimersByTime(200);
+    expect(shown()).toEqual(['You']);
+  });
+
+  it('do not change for what is no news: energy, the side on turn, or shields counting down', async () => {
+    await begin('upright');
+    show({ foe: { shieldTurns: 2 } });
+    vi.advanceTimersByTime(2100);
+    show({ me: { hp: 4000, energy: 20 }, foe: { shieldTurns: 1, energy: 50 } });
+    expect(shown()).toEqual(['You']);
+    show({ foe: { shieldTurns: 0 } }); // ready again
+    expect(shown()).toEqual(['CPU']);
+  });
+
+  it('show the player hit in the enemy turn, on into the own turn', async () => {
+    await begin('upright');
+    show({ turn: 'computer' });
+    show({ me: { hp: 4000 } });
+    expect(shown()).toEqual(['You']);
+    show({ foe: { hp: 3000 } }); // on turn: its block is back soon anyway
+    expect(shown()).toEqual(['You']);
+    show({ turn: 'player' });
+    vi.advanceTimersByTime(2100);
+    expect(shown()).toEqual(['You']);
+  });
+
+  it.each([['player', 'You', 'CPU'], ['computer', 'CPU', 'You']] as const)(
+    'show the other side when one update strikes both in the turn of the %s', async (side, own, other) => {
+      await begin('upright');
+      show({ turn: side });
+      show({ me: { hp: 4000 }, foe: { hp: 3000 } });
+      expect(shown()).toEqual([other]);
+      vi.advanceTimersByTime(2100);
+      expect(shown()).toEqual([own]);
+    },
+  );
+
+  /** The text of each energy bar that is on the screen, with who it belongs to. */
+  const energy = () => {
+    const bars = (n: Node): Node[] => (n.hidden ? [] : [...(n.className.includes('raf-energy') ? [n] : []), ...n.children.flatMap(bars)]);
+    return bars(one('raf-hud')).map((n) => n.textContent);
+  };
+
+  it('leave the own energy under the enemy while the player can drive, and only one bar of it ever', async () => {
+    await begin('upright');
+    show({ me: { energy: 70 } });
+    expect(energy()).toEqual(['Energy 70']);
+    show({ turn: 'computer', phase: 'flight', canDrive: false });
+    expect([shown(), energy()]).toEqual([['CPU'], []]);
+    show({ canDrive: true, me: { energy: 60 } });
+    expect([shown(), energy()]).toEqual([['CPU'], ['Energy 60']]);
+    expect(one('raf-own-energy').textContent).toBe('YouEnergy 60');
+    show({ me: { hp: 4000 } }); // its own block comes up
+    expect([shown(), energy()]).toEqual([['You'], ['Energy 60']]);
+    vi.advanceTimersByTime(2100);
+    expect([shown(), energy()]).toEqual([['CPU'], ['Energy 60']]);
+    turn('sideways');
+    expect([shown(), energy()]).toEqual([['You', 'CPU'], ['Energy 60']]);
+  });
+
+  it('start a new match with the side on turn', async () => {
+    await begin('upright');
+    show({ foe: { hp: 0 } });
+    ui.showHud();
+    show({ foe: { hp: 10000 } });
+    expect(shown()).toEqual(['You']);
+  });
+
+  it('are both there sideways, at all times, also after a turn of the phone', async () => {
+    await begin('sideways');
+    expect(shown()).toEqual(['You', 'CPU']);
+    show({ turn: 'computer' });
+    expect(shown()).toEqual(['You', 'CPU']);
+    show({ me: { hp: 4000 } });
+    expect(shown()).toEqual(['You', 'CPU']);
+    turn('upright');
+    expect(shown()).toHaveLength(1);
+    turn('sideways');
+    expect(shown()).toEqual(['You', 'CPU']);
+  });
+});

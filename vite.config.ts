@@ -56,7 +56,7 @@ export default defineConfig({
         name: 'Ready, Aim, Fire',
         short_name: 'RAF',
         display: 'fullscreen',
-        orientation: 'landscape',
+        orientation: 'any',
         background_color: '#1b1f2a',
         theme_color: '#1b1f2a',
         start_url: './',

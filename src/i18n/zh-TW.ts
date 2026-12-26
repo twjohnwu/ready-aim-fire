@@ -136,7 +136,13 @@ export const zhTW = {
   'tool.audioOff': '聲音關',
   'audio.soundVolume': '音效音量',
   'audio.musicVolume': '音樂音量',
-  'audio.close': '關閉',
+  'tool.settings': '設定',
+  'settings.screen': '畫面',
+  'settings.direction': '畫面方向',
+  'settings.language': '語言',
+  'settings.close': '關閉',
+  'direction.landscape': '僅橫向',
+  'direction.follow': '跟隨手機',
   'tool.fullscreen': '全螢幕',
   'tool.quit': '新對戰',
   'hint.addToHome': '安裝遊戲即可全螢幕遊玩：\n1. 點「分享」\n2. 選「加入主畫面」\n3. 從主畫面的圖示開啟遊戲',
@@ -147,6 +153,7 @@ export const zhTW = {
   'confirm.yes': '確定',
   'confirm.no': '取消',
   'screen.rotate': '請將手機轉為橫向',
+  'screen.playUpright': '直向遊玩',
 
   'hud.player': '玩家',
   // In a match between two humans.

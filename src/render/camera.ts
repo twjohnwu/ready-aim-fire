@@ -27,10 +27,21 @@ const PIVOT_DROP = rad(24);
 const TOP_FOV = 20;
 const BARREL_FOV = 62;
 const GROUND = 3;
+/**
+ * On an upright screen the barrel view needs this much more than its angle and distances: half of it
+ * comes from a wider lens, half from standing further back. As much is then seen across as on a square one.
+ */
+const reachOf = (aspect: number) => 1 / Math.sqrt(Math.min(1, aspect));
+/** The aim camera of an upright screen looks down by this more, so that the gun is above the controls. */
+const UPRIGHT_TILT = rad(6);
+/** Half of what an upright top view shows of the long axis, at least: the starts are clear of bars and controls. */
+const UPRIGHT_HALF = 45;
 /** How far past the player's vehicle the view is kept clear in the aim and watch framings. */
 const CLEAR_AHEAD = 5;
 /** Screen-up in the top view is world -z, so +x (the long axis) points right. */
 const TOP_YAW = Math.PI;
+/** On an upright screen it is +x: the long axis runs up, away from the player's start. */
+const UPRIGHT_YAW = Math.PI / 2;
 
 /** How long the close look at a struck vehicle lasts, and how near a landing must be to earn it. */
 export const HIT_CAM_SECONDS = 1.6;
@@ -95,9 +106,14 @@ export class CameraRig {
   private ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 500);
   private persp = new THREE.PerspectiveCamera(BARREL_FOV, 1, 0.3, 3000);
   private halfH = MAP_D / 2 + 1;
+  private topYaw = TOP_YAW;
+  /** See reachOf; 1 unless the screen is upright. */
+  private reach = 1;
+  private tilt = 0;
+  private lens = BARREL_FOV;
   private topDistance = 100;
   private target = new THREE.Vector3();
-  /** Yaw of the camera as last drawn, and its turn away from TOP_YAW at the barrel end. */
+  /** Yaw of the camera as last drawn, and its turn away from topYaw at the barrel end. */
   private drawnYaw = TOP_YAW;
   private swing = 0;
   /** What the barrel view shows now, where it is heading, and where the blend started. */
@@ -129,16 +145,18 @@ export class CameraRig {
     private terrainView: TerrainView, private beyond: Beyond | null = null,
     private shown: (p: ProjectileState) => Vec3 = (p) => p.pos,
   ) {
-    this.ortho.position.set(MAP_W / 2, 100, MAP_D / 2);
-    this.ortho.up.set(0, 0, -1);
-    this.ortho.lookAt(MAP_W / 2, 0, MAP_D / 2);
     this.resize(16 / 9);
   }
 
   resize(aspect: number): void {
-    const needW = MAP_W / 2 + 1;
-    const needH = MAP_D / 2 + 1;
-    this.halfH = Math.max(needH, needW / aspect);
+    const upright = aspect < 1;
+    const needLong = MAP_W / 2 + 1;
+    const needShort = MAP_D / 2 + 1;
+    this.halfH = upright ? Math.max(UPRIGHT_HALF, needShort / aspect) : Math.max(needShort, needLong / aspect);
+    this.topYaw = upright ? UPRIGHT_YAW : TOP_YAW;
+    this.ortho.position.set(MAP_W / 2, 100, MAP_D / 2);
+    this.ortho.up.set(upright ? 1 : 0, 0, upright ? 0 : -1);
+    this.ortho.lookAt(MAP_W / 2, 0, MAP_D / 2);
     const halfW = this.halfH * aspect;
     this.ortho.left = -halfW;
     this.ortho.right = halfW;
@@ -146,6 +164,9 @@ export class CameraRig {
     this.ortho.bottom = -this.halfH;
     this.ortho.updateProjectionMatrix();
     this.persp.aspect = aspect;
+    this.reach = reachOf(aspect);
+    this.lens = upright ? 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(rad(BARREL_FOV / 2)) * this.reach)) : BARREL_FOV;
+    this.tilt = UPRIGHT_TILT * Math.min(1, 2 * Math.max(0, 1 - aspect)); // all of it from 1:2 on
     this.topDistance = this.halfH / Math.tan(THREE.MathUtils.degToRad(TOP_FOV / 2));
   }
 
@@ -175,14 +196,14 @@ export class CameraRig {
    */
   stage(views: readonly [StageView, StageView], state: MatchState): void {
     const obstacle = ({ at, yaw, back }: StageView) => (
-      this.topAt(state, at.x - Math.sin(yaw) * back, at.z - Math.cos(yaw) * back)
+      this.topAt(state, at.x - Math.sin(yaw) * back * this.reach, at.z - Math.cos(yaw) * back * this.reach)
     );
     this.cutTo('scene', obstacle(views[0]) <= obstacle(views[1]) ? views[0] : views[1]);
   }
 
   /** Cuts to a machine being loaded: from the side with nothing in between, or else from higher up. */
   stageGun(shot: GunShot, state: MatchState): void {
-    const half = Math.tan(rad(BARREL_FOV / 2)) * Math.min(1, this.persp.aspect);
+    const half = Math.tan(rad(this.lens / 2)) * Math.min(1, this.persp.aspect);
     const distance = (shot.radius * GUN_VIEW_ROOM) / Math.sin(Math.atan(half));
     let best: StageView | null = null;
     let least = Infinity;
@@ -304,7 +325,7 @@ export class CameraRig {
     this.onStage = null;
     this.newShot();
     this.mix = 1;
-    this.drawnYaw = TOP_YAW;
+    this.drawnYaw = this.topYaw;
     this.swing = 0;
   }
 
@@ -332,7 +353,7 @@ export class CameraRig {
     const sz = Math.cos(this.time * 47) * shake;
 
     if (this.blend === 0) {
-      this.drawnYaw = TOP_YAW;
+      this.drawnYaw = this.topYaw;
       this.swing = 0; // the next blend takes the short way round
       this.ortho.position.set(MAP_W / 2 + sx, 100, MAP_D / 2 + sz);
       return this.ortho;
@@ -341,7 +362,7 @@ export class CameraRig {
     const { pos, yaw, pitch } = this.current;
     // Yaw and pitch are blended separately: the picture never rolls, so it always has one
     // yaw that the stick can follow. Mid-blend the turn keeps going the same way round.
-    const short = Math.atan2(Math.sin(yaw - TOP_YAW), Math.cos(yaw - TOP_YAW));
+    const short = Math.atan2(Math.sin(yaw - this.topYaw), Math.cos(yaw - this.topYaw));
     const turns = this.blend < 1 ? Math.round((this.swing - short) / (Math.PI * 2)) : 0;
     this.swing = short + turns * Math.PI * 2;
 
@@ -350,10 +371,10 @@ export class CameraRig {
     this.persp.position.copy(this.target).lerp(pos, t);
     this.persp.position.x += sx;
     this.persp.position.y += sz * 0.5;
-    this.drawnYaw = TOP_YAW + this.swing * t;
+    this.drawnYaw = this.topYaw + this.swing * t;
     // A camera looks along its local -z, hence the half turn.
     this.persp.rotation.set(THREE.MathUtils.lerp(-Math.PI / 2, pitch, t), this.drawnYaw + Math.PI, 0, 'YXZ');
-    this.persp.fov = THREE.MathUtils.lerp(TOP_FOV, BARREL_FOV, t);
+    this.persp.fov = THREE.MathUtils.lerp(TOP_FOV, this.lens, t);
     this.persp.updateProjectionMatrix();
     return this.persp;
   }
@@ -427,7 +448,7 @@ export class CameraRig {
   private aimPose(state: MatchState): void {
     const { player } = state;
     const def = VEHICLES[player.id];
-    const back = def.muzzleLen * 1.2 + 4.5;
+    const back = (def.muzzleLen * 1.2 + 4.5) * this.reach;
     const pivot = player.y + def.pivot[1];
     const raise = THREE.MathUtils.clamp(player.pitch / PITCH_MAX, 0, 1);
     const wanted = Math.min(MAX_LOOK_UP, THREE.MathUtils.lerp(MIN_AIM_LOOK, MAX_LOOK_UP, raise));
@@ -437,15 +458,15 @@ export class CameraRig {
     this.goal.pos.set(x, y, z);
     this.goal.yaw = player.yaw;
     // Tilts down further if a wall pushed the camera up, so the barrel stays on screen.
-    this.goal.pitch = Math.min(wanted, PIVOT_DROP - Math.atan2(y - pivot, back));
+    this.goal.pitch = Math.min(wanted, PIVOT_DROP - Math.atan2(y - pivot, back)) - this.tilt;
   }
 
   /** Behind and above the player's shot, looking at it. */
   private followPose(state: MatchState): void {
-    const back = 9;
+    const back = 9 * this.reach;
     const x = this.focus.x - Math.sin(this.followYaw) * back;
     const z = this.focus.z - Math.cos(this.followYaw) * back;
-    const y = Math.max(this.focus.y + 4.5, this.topAt(state, x, z) + 1.5);
+    const y = Math.max(this.focus.y + 4.5 * this.reach, this.topAt(state, x, z) + 1.5);
     this.goal.pos.set(x, y, z);
     this.goal.yaw = this.followYaw;
     this.goal.pitch = Math.atan2(this.focus.y - y, back);
@@ -455,11 +476,11 @@ export class CameraRig {
   private hitPose(state: MatchState): void {
     const v = state[this.victim];
     const foe = state[this.victim === 'player' ? 'computer' : 'player'];
-    const back = VEHICLES[v.id].radius * 1.5 + 6;
+    const back = (VEHICLES[v.id].radius * 1.5 + 6) * this.reach;
     const yaw = Math.atan2(v.x - foe.x, v.z - foe.z) + HIT_ANGLE;
     const x = v.x - Math.sin(yaw) * back;
     const z = v.z - Math.cos(yaw) * back;
-    const y = Math.max(v.y + 4.5, this.topAt(state, x, z) + 1.5);
+    const y = Math.max(v.y + 4.5 * this.reach, this.topAt(state, x, z) + 1.5);
     this.goal.pos.set(x, y, z);
     this.goal.yaw = yaw;
     this.goal.pitch = Math.atan2(v.y + 1.4 - y, back);
@@ -467,7 +488,10 @@ export class CameraRig {
 
   /** Where the scene or the machine wants the camera, raised over whatever stands there. */
   private stagePose(state: MatchState): void {
-    const { at, yaw, back, lift } = this.stageView;
+    const { at, yaw } = this.stageView;
+    const reach = this.onStage === 'scene' ? this.reach : 1; // a machine being loaded is framed for the screen already
+    const back = this.stageView.back * reach;
+    const lift = this.stageView.lift * reach;
     const x = at.x - Math.sin(yaw) * back;
     const z = at.z - Math.cos(yaw) * back;
     const y = Math.max(at.y + lift, this.topAt(state, x, z) + 1);
@@ -479,11 +503,11 @@ export class CameraRig {
   /** Behind and above the player's vehicle, facing the computer's; independent of the barrel. */
   private watchPose(state: MatchState): void {
     const { player, computer } = state;
-    const back = 10;
+    const back = 10 * this.reach;
     const yaw = Math.atan2(computer.x - player.x, computer.z - player.z);
     const x = player.x - Math.sin(yaw) * back;
     const z = player.z - Math.cos(yaw) * back;
-    const y = Math.max(player.y + 6, this.topAt(state, x, z) + 1.5);
+    const y = Math.max(player.y + 6 * this.reach, this.topAt(state, x, z) + 1.5);
     this.goal.pos.set(x, y, z);
     this.goal.yaw = yaw;
     this.goal.pitch = Math.min(rad(-14), rad(13) - Math.atan2(y - player.y - 1, back));

@@ -1,4 +1,5 @@
 // Full screen: what the button can do on this device, and doing it.
+import { getDirection } from './direction';
 
 /** toggle: Fullscreen API. hint: only "Add to Home Screen" works. none: no button. */
 export type FullscreenMode = 'toggle' | 'hint' | 'none';
@@ -42,19 +43,28 @@ export function readDevice(): Device {
   };
 }
 
-/** Enters full screen and turns to landscape, or leaves. Call from a user gesture. */
+const fullElement = (doc: FsDocument) => doc.fullscreenElement ?? doc.webkitFullscreenElement;
+
+/** Enters full screen, turned to landscape unless the screen follows the phone, or leaves. Call from a user gesture. */
 export async function toggleFullscreen(): Promise<void> {
   const doc = document as FsDocument;
-  if (doc.fullscreenElement ?? doc.webkitFullscreenElement) {
+  if (fullElement(doc)) {
     await (doc.exitFullscreen ?? doc.webkitExitFullscreen)?.call(doc);
     return;
   }
   const root = doc.documentElement as FsElement;
   await (root.requestFullscreen ?? root.webkitRequestFullscreen)?.call(root);
+  await turnFullscreen();
+}
+
+/** Holds a page in full screen sideways, or lets it turn with the phone: whichever is chosen. */
+export async function turnFullscreen(): Promise<void> {
+  if (!fullElement(document as FsDocument)) return;
   // TypeScript's DOM types no longer list lock().
   const orientation = screen.orientation as
     | (ScreenOrientation & { lock?: (to: string) => Promise<void> })
     | undefined;
+  if (getDirection() === 'follow') orientation?.unlock?.();
   // Desktops and iPads refuse the lock; full screen still stands.
-  await orientation?.lock?.('landscape').catch(() => {});
+  else await orientation?.lock?.('landscape').catch(() => {});
 }

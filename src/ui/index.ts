@@ -2,24 +2,27 @@
 import type { Ui, UiHandlers } from '../contract';
 import type { Earned } from '../awards/store';
 import type { MapId, Side } from '../contract';
-import { getLang, nextLang, onLangChange, setLang, switchLabel, t, type MessageKey } from '../i18n';
+import { getLang, onLangChange, t, type MessageKey } from '../i18n';
 import type { Role } from '../net/link';
-import { createAudioPanel, type AudioHandlers } from './audio';
+import type { AudioHandlers } from './audio';
 import { earnedLine } from './awards';
 import { createBannerSlot, type HitBanner } from './banner';
 import { createConfirm } from './confirm';
+import { getDirection } from './direction';
 import { button, el, localized, shownOf, tap, textOf, translated } from './dom';
-import { fullscreenMode, readDevice, toggleFullscreen } from './fullscreen';
+import { fullscreenMode, readDevice, toggleFullscreen, turnFullscreen } from './fullscreen';
 import { createHud } from './hud';
 import { createHomeHint, createInstaller, isIOS, isIOSSafari } from './install';
 import { createMenus, type Loadout, type PairingHandlers, type VersusMenus } from './menus';
 import { createPictures, type Picture } from './pictures';
+import { createSettings } from './settings';
 import './ui.css';
 import { lockZoom } from './zoom';
 
 const TOAST_MS = 1200;
 const MAP_NAME_MS = 2500;
-const ROTATE_QUERY = '(orientation: portrait) and (max-width: 699px)';
+/** A phone held upright. */
+const UPRIGHT_QUERY = '(orientation: portrait) and (max-width: 699px)';
 
 /** What the overlay offers on top of the contract's Ui. */
 export interface OverlayUi extends Ui {
@@ -89,38 +92,52 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
   const rotate = el('div', 'raf-rotate', '', wrap);
   el('div', 'raf-rotate-icon', '', rotate);
   translated(el('p', '', '', rotate), 'screen.rotate');
-  const portrait = window.matchMedia(ROTATE_QUERY);
+  const playUpright = translated(button('raf-play-upright', '', rotate), 'screen.playUpright');
+  tap(playUpright, () => settings.chooseDirection('follow'));
+  playUpright.addEventListener('keyup', (e) => e.stopPropagation()); // the game takes the space bar's from a button
+  const portrait = window.matchMedia(UPRIGHT_QUERY);
+  const mustTurn = () => portrait.matches && getDirection() === 'landscape';
   let confirming = false;
   let hinting = false;
   let adjusting = false; // unlike the other dialogs, this one does not pause the match
-  const syncBlock = () => hud.block(portrait.matches || confirming || hinting || adjusting);
+  const syncBlock = () => hud.block(mustTurn() || confirming || hinting || adjusting);
   const syncRotate = () => {
-    rotate.hidden = !portrait.matches;
+    rotate.hidden = !mustTurn();
+    const upright = portrait.matches && !mustTurn();
+    wrap.classList.toggle('raf-upright', upright);
+    hud.setUpright(upright);
+    hud.block(true); // the controls move under the fingers that hold them
     syncBlock();
   };
   portrait.addEventListener('change', syncRotate);
   syncRotate();
 
+  const fullMode = fullscreenMode(device);
+  const onFullscreen = {
+    toggle: () => void toggleFullscreen().catch(() => toast(t('toast.noFullscreen'))),
+    hint: () => homeHint.open(),
+    none: null,
+  }[fullMode];
+  // On every screen: in the match beside New match, elsewhere in the top right corner.
   const tools = el('div', 'raf-tools', '', wrap);
-  const setMuted = createAudioPanel(wrap, button('raf-tool', '', tools), handlers.audio, handlers.onMute, (open) => {
-    adjusting = open;
-    syncBlock();
+  const settings = createSettings(wrap, button('raf-tool raf-settings', '', tools), {
+    audio: handlers.audio,
+    onMute: handlers.onMute,
+    onFullscreen,
+    onDirection() {
+      syncRotate();
+      void turnFullscreen();
+    },
+    onToggle(open) {
+      adjusting = open;
+      syncBlock();
+    },
   });
 
   const homeHint = createHomeHint(wrap, isIOSSafari(device.userAgent), (open) => {
     hinting = open;
     syncBlock();
   });
-
-  const fullMode = fullscreenMode(device);
-  if (fullMode !== 'none') {
-    const full = translated(button('raf-tool', '', tools), 'tool.fullscreen');
-    if (fullMode === 'toggle') {
-      tap(full, () => void toggleFullscreen().catch(() => toast(t('toast.noFullscreen'))));
-    } else {
-      tap(full, () => homeHint.open());
-    }
-  }
 
   // New match: only while a match is running, and only after a yes.
   const quitButton = button('raf-tool', '', tools);
@@ -145,10 +162,6 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     e.preventDefault();
     onSwitch();
   });
-
-  // Language: on every screen, like the sound button.
-  const langButton = button('raf-tool', switchLabel(), tools);
-  tap(langButton, () => setLang(nextLang()));
 
   function setInMatch(on: boolean): void {
     quitButton.hidden = !on;
@@ -254,7 +267,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     stick: () => hud.stick(),
     // No shot may land behind a dialog. The query itself is asked too: on a page that was turned while
     // hidden, the prompt appears a moment after the page.
-    paused: () => !rotate.hidden || portrait.matches || confirming || hinting,
+    paused: () => !rotate.hidden || mustTurn() || confirming || hinting,
     showError(text) {
       if (!errorNode) {
         errorNode = el('p', '', '', el('div', 'raf-error', '', wrap));
@@ -262,6 +275,6 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
       }
       errorNode.textContent = text;
     },
-    setMuted,
+    setMuted: settings.setMuted,
   };
 };

@@ -1,5 +1,5 @@
 // In-match overlay: HP bars, status, phase banner, buttons, stick, shell picker and keyboard.
-import { SUDDEN_DEATH_TURNS, type Difficulty, type HudView, type ShellId, type UiHandlers, type VehicleId } from '../contract';
+import { SUDDEN_DEATH_TURNS, type Difficulty, type HudView, type ShellId, type Side, type UiHandlers, type VehicleId } from '../contract';
 import { onLangChange, t } from '../i18n';
 import { SHELLS, VEHICLES } from '../sim/data';
 import { createAimControls, FINE_STEP, type Turn } from './aim';
@@ -16,6 +16,8 @@ export interface Hud {
   freeze(): void;
   /** While blocked (rotate prompt) held controls are dropped and no input is taken. */
   block(on: boolean): void;
+  /** On an upright screen only one side's bars and status show at a time. */
+  setUpright(on: boolean): void;
   update(view: HudView): void;
   stick(): { x: number; y: number };
 }
@@ -36,6 +38,14 @@ const TURN_KEYS: Record<string, [number, number]> = {
 
 /** The sudden-death countdown shows for this many last turns. */
 const COUNTDOWN_FROM = 10;
+
+/** On an upright screen, how long what happened to the side that is not on turn stays up. */
+export const GLANCE_MS = 2000;
+
+/** Whether something happened to a vehicle that is to be seen; its shields count only as they go down or are back. */
+const struck = (a: HudView['player'], b: HudView['player']) =>
+  a.id !== b.id || a.hp !== b.hp || a.burnStacks !== b.burnStacks || a.brokenDown !== b.brokenDown ||
+  (a.shieldTurns ?? 0) > 0 !== (b.shieldTurns ?? 0) > 0;
 
 export function createHud(
   parent: HTMLElement,
@@ -127,11 +137,21 @@ export function createHud(
   const updateComputerShield = shieldLine(computer.box);
 
   const status = el('div', 'raf-status', '', player.box);
-  const energyBar = el('div', 'raf-bar raf-energy', '', status);
-  const energyFill = el('i', '', '', energyBar);
-  const energyText = el('b', '', '', energyBar);
-  const setEnergyWidth = onChange<number>((v) => (energyFill.style.width = `${v}%`));
-  const setEnergy = textOf(energyText);
+  function energyBar(parent: Element) {
+    const bar = el('div', 'raf-bar raf-energy', '', parent);
+    const fill = el('i', '', '', bar);
+    const setWidth = onChange<number>((v) => (fill.style.width = `${v}%`));
+    const setText = textOf(el('b', '', '', bar));
+    return (energy: number) => {
+      setWidth(energy);
+      setText(t('hud.energy', { energy }));
+    };
+  }
+  const updateEnergy = energyBar(status);
+  // Upright, the player drives out of the way of a shot while the enemy's block is up: this goes under it.
+  const ownEnergy = el('div', 'raf-own-energy', '', computer.box);
+  const setOwner = textOf(el('span', '', '', ownEnergy));
+  const updateOwnEnergy = energyBar(ownEnergy);
   const showBroken = shownOf(translated(el('span', 'raf-broken', '', status), 'hud.brokenSelf'));
   const setSpeed = textOf(el('span', '', '', status));
   const burn = el('span', 'raf-burn', '', status);
@@ -280,8 +300,34 @@ export function createHud(
   window.addEventListener('blur', releaseAll);
   document.addEventListener('visibilitychange', releaseAll);
 
+  let upright = false;
+  /** The side shown because something happened to it, until the timer is up. */
+  let glance: Side | null = null;
+  let glanceTimer = 0;
+  const shownSide = (): Side => glance ?? view?.turn ?? 'player';
+  function showFighters(): void {
+    player.box.hidden = upright && shownSide() !== 'player';
+    computer.box.hidden = upright && shownSide() !== 'computer';
+    ownEnergy.hidden = !player.box.hidden || !view?.canDrive;
+  }
+  function endGlance(): void {
+    window.clearTimeout(glanceTimer);
+    glance = null;
+    showFighters();
+  }
+  /** Brings up the side that is not on turn when something happened to it, whatever happened to the other. */
+  function look(last: HudView, next: HudView): void {
+    const side = next.turn === 'player' ? 'computer' : 'player';
+    if (!struck(last[side], next[side])) return;
+    glance = side;
+    window.clearTimeout(glanceTimer);
+    glanceTimer = window.setTimeout(endGlance, GLANCE_MS);
+  }
+
   function update(next: HudView): void {
+    if (view) look(view, next);
     view = next;
+    showFighters();
     const me = next.player;
     player.update(me, next.pvp);
     computer.update(next.computer, next.pvp);
@@ -289,8 +335,9 @@ export function createHud(
     setModeStyle(next.pvp ? 'pvp' : next.difficulty);
 
     const energy = Math.max(0, Math.min(100, Math.floor(me.energy)));
-    setEnergyWidth(energy);
-    setEnergy(t('hud.energy', { energy }));
+    updateEnergy(energy);
+    updateOwnEnergy(energy);
+    setOwner(t(next.pvp ? 'hud.you' : 'hud.player'));
     setSpeed(t('hud.speed', { speed: me.speed }));
     showBroken(me.brokenDown);
     showComputerBroken(next.computer.brokenDown);
@@ -348,6 +395,8 @@ export function createHud(
 
   return {
     show() {
+      view = null; // a new match: nothing in it has changed yet
+      endGlance();
       live = true;
       root.hidden = false;
     },
@@ -359,6 +408,10 @@ export function createHud(
     block(on) {
       blocked = on;
       if (on) releaseAll();
+    },
+    setUpright(on) {
+      upright = on;
+      showFighters();
     },
     update,
     stick() {

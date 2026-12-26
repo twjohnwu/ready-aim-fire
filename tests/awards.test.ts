@@ -482,7 +482,7 @@ describe('the shell picker', () => {
     expect(picture.mock.calls).toEqual(Object.keys(SHELLS).map((id) => ['shell', id]));
 
     const before = names();
-    touch(one('raf-tools').all('raf-tool').at(-1)!); // the language button
+    touch(one('raf-lang')); // in the settings
     expect(names()).not.toEqual(before);
     expect(alts()).toEqual(names());
   });

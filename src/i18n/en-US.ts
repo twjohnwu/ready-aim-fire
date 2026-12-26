@@ -176,7 +176,13 @@ export const enUS: Messages = {
   'tool.audioOff': 'Audio off',
   'audio.soundVolume': 'Sound volume',
   'audio.musicVolume': 'Music volume',
-  'audio.close': 'Close',
+  'tool.settings': 'Settings',
+  'settings.screen': 'Screen',
+  'settings.direction': 'Screen direction',
+  'settings.language': 'Language',
+  'settings.close': 'Close',
+  'direction.landscape': 'Landscape only',
+  'direction.follow': 'Follow the phone',
   'tool.fullscreen': 'Full screen',
   'tool.quit': 'New match',
   'hint.addToHome':
@@ -189,6 +195,7 @@ export const enUS: Messages = {
   'confirm.yes': 'Yes',
   'confirm.no': 'Cancel',
   'screen.rotate': 'Turn your phone sideways',
+  'screen.playUpright': 'Play upright',
 
   'hud.player': 'You',
   'hud.you': 'You',
