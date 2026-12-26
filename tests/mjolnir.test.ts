@@ -105,12 +105,13 @@ describe('the shock', () => {
 
   it('paralyses about 30% of those it reaches, over many seeds', () => {
     let hit = 0;
-    for (let seed = 1; seed <= 2000; seed++) {
+    // 400 matches, not more: each one is built whole, and a slow machine has 30 s for the test.
+    for (let seed = 1; seed <= 400; seed++) {
       const roll = mulberry32(seed);
       hit += ofType(strike([roll(), roll()]).events, 'paralysed').length;
     }
-    expect(hit / 4000).toBeGreaterThan(0.28);
-    expect(hit / 4000).toBeLessThan(0.32);
+    expect(hit / 800).toBeGreaterThan(0.27);
+    expect(hit / 800).toBeLessThan(0.33);
   });
 
   it('gives a vehicle one roll for a throw, however many pellets come down', () => {

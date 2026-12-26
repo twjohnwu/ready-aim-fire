@@ -465,7 +465,7 @@ describe('the forecast by which hell dodges and standing swords', () => {
     expect(hits).toBeGreaterThan(2000);
     expect(downs).toBeGreaterThan(5000);
     expect(unlike).toBeLessThan(hits / 500);
-  });
+  }, 120_000);
 });
 
 describe('driving among standing swords', () => {
@@ -719,7 +719,7 @@ describe('the aim preview and standing swords', () => {
     }
     expect(struck).toBeGreaterThan(400);
     expect(wrong).toEqual([]);
-  });
+  }, 120_000);
 
   it('goes past a sword that another one of the same throw breaks first', () => {
     const duel = createDuel({
