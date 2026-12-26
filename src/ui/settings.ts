@@ -1,5 +1,6 @@
 // The Settings button of the tools and its panel: sound, screen and language.
 import { nextLang, setLang, switchLabel, t } from '../i18n';
+import { createShow, draw } from './art';
 import { createAudioRows, type AudioHandlers } from './audio';
 import { DIRECTIONS, getDirection, setDirection, type Direction } from './direction';
 import { button, el, localized, tap, translated } from './dom';
@@ -12,6 +13,8 @@ export interface SettingsHandlers {
   /** Another screen direction was chosen, and is stored. */
   onDirection(): void;
   onToggle(open: boolean): void;
+  /** While true a press of the Settings button does nothing: the screen under it is about to go. */
+  busy?(): boolean;
 }
 
 /** What is set from outside the panel, which then shows it. */
@@ -24,9 +27,11 @@ export interface Settings {
 export function createSettings(
   parent: HTMLElement,
   opener: HTMLButtonElement,
-  { audio, onMute, onFullscreen, onDirection, onToggle }: SettingsHandlers,
+  { audio, onMute, onFullscreen, onDirection, onToggle, busy }: SettingsHandlers,
 ): Settings {
-  translated(opener, 'tool.settings');
+  opener.classList.toggle('raf-bare', true);
+  draw('gear', opener);
+  localized(() => opener.setAttribute('aria-label', t('tool.settings')));
   opener.setAttribute('aria-haspopup', 'dialog');
   const root = el('div', 'raf-confirm', '', parent);
   root.hidden = true;
@@ -89,7 +94,12 @@ export function createSettings(
     (open ? sound.first : opener).focus();
   }
 
-  releases.push(tap(opener, () => set(true)));
+  const show = createShow(opener);
+  releases.push(tap(opener, () => {
+    if (busy?.()) return;
+    show.play(); // beside the panel, which does not wait for it
+    set(true);
+  }));
   // During a match the keys belong to the game, unless this button was reached with the keyboard.
   for (const type of ['keydown', 'keyup'] as const) {
     opener.addEventListener(type, (e) => {

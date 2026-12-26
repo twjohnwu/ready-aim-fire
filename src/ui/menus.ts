@@ -5,11 +5,13 @@ import { onLangChange, t, type MessageKey } from '../i18n';
 import type { Link, Role } from '../net/link';
 import type { EndReason, Peer } from '../net/session';
 import { SHELLS, VEHICLES } from '../sim/data';
+import { createPress, draw, type Press } from './art';
 import { earnedLine, renderAwards } from './awards';
 import { createConfirm } from './confirm';
 import { DIFFICULTIES, getDifficulty, setDifficulty } from './difficulty';
 import { button, el } from './dom';
 import type { Installer } from './install';
+import { createLevels } from './levels';
 import { createPairing, type Pairing } from './pairing';
 import { createPictures, type AddPicture } from './pictures';
 import { addResult, loadRecord, type MatchRecord } from './record';
@@ -61,6 +63,8 @@ export interface VersusMenus {
 }
 
 export interface Menus extends VersusMenus {
+  /** A button of the title has been pressed and its screen is about to go: no other press counts. */
+  busy(): boolean;
   /** notice: shown above the buttons until the title is left. */
   showTitle(notice?: readonly MessageKey[]): void;
   /** The two-player screen. notice: how the last session ended. */
@@ -98,6 +102,31 @@ export function createMenus(
     redraw();
   }, () => {}); // only on a menu, where nothing has to stand still
 
+  let levelsButton: HTMLElement | null = null;
+  const levelsDialog = createLevels(parent, () => levelsButton);
+
+  /** The presses of the drawn buttons on the open screen. */
+  const presses: Press[] = [];
+  const busy = () => presses.some((press) => press.running());
+  /** Ends the shows of those buttons: their screen goes. */
+  function dropShows(): void {
+    for (const press of presses.splice(0)) press.drop();
+  }
+
+  /** A press that does not count while a drawn button is about to leave the screen. */
+  function onClick(node: HTMLElement, action: () => void): void {
+    node.addEventListener('click', () => {
+      if (!busy()) action();
+    });
+  }
+
+  /** Puts on the show of a drawn button, then acts. */
+  function onPress(node: HTMLButtonElement, action: () => void): void {
+    const press = createPress(node, action);
+    presses.push(press);
+    onClick(node, press.press);
+  }
+
   /** The open connection screen, as long as it has no link. */
   let search: Pairing | null = null;
   function stopPairing(): void {
@@ -109,6 +138,7 @@ export function createMenus(
   }
 
   function open(className: string): HTMLElement {
+    dropShows();
     screen.className = `raf-screen ${className}`;
     screen.textContent = '';
     screen.hidden = false;
@@ -117,6 +147,7 @@ export function createMenus(
 
   function show(render: () => void): void {
     resetDialog.close();
+    levelsDialog.close();
     stopPairing();
     current = render;
     render();
@@ -124,7 +155,9 @@ export function createMenus(
   }
 
   function close(): void {
+    dropShows();
     resetDialog.close();
+    levelsDialog.close();
     stopPairing();
     current = null;
     screen.hidden = true;
@@ -160,25 +193,39 @@ export function createMenus(
     el('h1', '', t('title.sub'), root);
     noticeLine(notice, root);
     el('p', 'raf-version', versionLine(), root);
-    button('raf-primary', t('menu.start'), root).addEventListener('click', () => showVehicles(single));
+    const start = button('raf-start raf-bare raf-primary', '', root);
+    draw('start', start);
+    el('span', 'raf-art-text', t('menu.start'), start);
+    onPress(start, () => showVehicles(single));
     renderModes(root);
     const records = el('div', 'raf-record', '', root);
     // Only the chosen mode's record: three in a row were too long for a phone.
     el('p', '', recordLine(getDifficulty(), loadRecord(getDifficulty())), records);
     if (pairing) {
-      const versus = button('raf-to-versus', t('pvp.menu'), root);
-      versus.addEventListener('click', () => showVersus());
+      const versus = button('raf-duel raf-to-versus', '', root);
+      draw('duel', versus);
+      el('span', 'raf-art-text', t('pvp.menu'), versus);
+      onPress(versus, () => showVersus());
       const { wins, losses } = loadRecord('pvp');
       if (wins + losses > 0) el('p', 'raf-record', t('pvp.record', { wins, losses }), root);
     }
-    button('raf-to-awards raf-tool raf-corner', t('menu.awards'), root).addEventListener('click', showAwards); // top left corner
+    const awards = button('raf-to-awards raf-bare raf-tool raf-corner', '', root); // top left corner
+    awards.setAttribute('aria-label', t('menu.awards'));
+    draw('trophy', awards);
+    onClick(awards, showAwards);
     if (installer.mode() !== 'none') {
-      button('raf-install', t('menu.install'), root).addEventListener('click', installer.install);
+      onClick(button('raf-install', t('menu.install'), root), installer.install);
     }
     const links = el('div', 'raf-links', '', root);
-    outLink('menu.source', sourceUrl(__REPOSITORY_URL__, __BUILD_COMMIT__), links);
-    outLink('menu.licence', './LICENSE.txt', links);
-    outLink('menu.notices', './THIRD-PARTY-NOTICES.txt', links);
+    for (const [key, href] of [
+      ['menu.source', sourceUrl(__REPOSITORY_URL__, __BUILD_COMMIT__)],
+      ['menu.licence', './LICENSE.txt'],
+      ['menu.notices', './THIRD-PARTY-NOTICES.txt'],
+    ] as const) {
+      outLink(key, href, links).addEventListener('click', (e) => {
+        if (busy()) e.preventDefault();
+      });
+    }
   }
 
   /** One button for each mode, the chosen one highlighted. */
@@ -186,12 +233,20 @@ export function createMenus(
     const row = el('div', 'raf-modes', '', root);
     row.setAttribute('role', 'group');
     row.setAttribute('aria-label', t('menu.difficulty'));
-    el('span', '', t('menu.difficulty'), row);
+    const label = el('span', 'raf-modes-label', '', row);
+    el('span', '', t('menu.difficulty'), label);
+    levelsButton = button('raf-info', '', label);
+    levelsButton.setAttribute('aria-label', t('levels.title'));
+    levelsButton.setAttribute('aria-haspopup', 'dialog');
+    draw('info', levelsButton);
+    onClick(levelsButton, levelsDialog.open);
     for (const id of DIFFICULTIES) {
       const chosen = id === getDifficulty();
-      const node = button(`raf-mode raf-${id}${chosen ? ' raf-chosen' : ''}`, t(`difficulty.${id}`), row);
+      const node = button(`raf-mode raf-${id}${chosen ? ' raf-chosen' : ''}`, '', row);
+      draw(id, node);
+      el('span', '', t(`difficulty.${id}`), node);
       node.setAttribute('aria-pressed', String(chosen));
-      node.addEventListener('click', () => {
+      onClick(node, () => {
         setDifficulty(id);
         redraw();
       });
@@ -354,7 +409,7 @@ export function createMenus(
   }
 
   return {
-    showTitle, showResult, showVersus, showPairing, close, redraw,
+    showTitle, showResult, showVersus, showPairing, close, redraw, busy,
     showConnecting: (onLeave) => show(() => renderWait('pvp.connecting', onLeave)),
     showPicks: showVehicles,
     showWait: (onLeave) => show(() => renderWait('pvp.waitReady', onLeave)),
@@ -370,11 +425,12 @@ export function createMenus(
 /** Where the source of this build is: the licence (GPL-3.0-or-later) asks that players can get it. */
 export const sourceUrl = (repository: string, commit: string) => (commit ? `${repository}/tree/${commit}` : repository);
 
-function outLink(key: MessageKey, href: string, root: HTMLElement): void {
+function outLink(key: MessageKey, href: string, root: HTMLElement): HTMLAnchorElement {
   const link = el('a', 'raf-source', t(key), root);
   link.href = href;
   link.target = '_blank';
   link.rel = 'noopener';
+  return link;
 }
 
 /** Build version and the time it was built, in the player's own time zone. */

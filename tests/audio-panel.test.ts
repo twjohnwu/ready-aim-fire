@@ -115,8 +115,8 @@ function setup(state = { sound: 100, music: 60, on: true, muted: false }) {
   const ui = createUi(root as unknown as HTMLElement, handlers as Parameters<typeof createUi>[1]);
   ui.setMuted(state.muted);
   const tools = root.all().find((n) => n.className === 'raf-tools')!;
-  const opener = tools.children.find((n) => n.textContent === 'Settings')!;
-  const panel = root.all().find((n) => n.attributes['aria-label'] === 'Settings')!;
+  const opener = tools.children.find((n) => n.attributes['aria-label'] === 'Settings')!;
+  const panel = root.all().find((n) => n.attributes.role === 'dialog' && n.attributes['aria-label'] === 'Settings')!;
   const buttons = panel.all().filter((n) => n.tag === 'button');
   const [soundSwitch, musicSwitch] = buttons;
   const close = buttons.at(-1)!;
@@ -135,7 +135,7 @@ beforeEach(() => {
   windowNode = new Element('#window');
   root = new Element('div');
   vi.stubGlobal('window', Object.assign(windowNode, {
-    matchMedia: () => ({ matches: false, addEventListener() {} }), setTimeout, clearTimeout, location: { search: '' },
+    matchMedia: (query: string) => ({ matches: query.includes('reduced-motion'), addEventListener() {} }), setTimeout, clearTimeout, location: { search: '' },
   }));
   vi.stubGlobal('document', Object.assign(documentNode, {
     createElement: (tag: string) => new Element(tag), createElementNS: (_ns: string, tag: string) => new Element(tag),
@@ -154,7 +154,7 @@ afterEach(() => {
 describe('the sound group of the settings', () => {
   it('is behind the Settings button, which has taken the place of three', () => {
     const { tools } = setup();
-    expect(tools.children.map((n) => n.textContent)).toEqual([t('tool.settings'), t('tool.quit'), t('pvp.switchSide')]);
+    expect(tools.children.map((n) => n.attributes['aria-label'] ?? n.textContent)).toEqual([t('tool.settings'), t('tool.quit'), t('pvp.switchSide')]);
   });
 
   it('opens and closes, and gives the focus back', () => {

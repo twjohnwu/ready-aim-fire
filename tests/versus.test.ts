@@ -108,7 +108,7 @@ class Phone {
       location.hash = '';
     };
     this.page = Object.assign(new EventTarget(), {
-      setTimeout: () => 0, clearTimeout: () => {}, matchMedia: () => Object.assign(new EventTarget(), { matches: false }),
+      setTimeout: () => 0, clearTimeout: () => {}, matchMedia: (query: string) => Object.assign(new EventTarget(), { matches: query.includes('reduced-motion') }),
       location, history: { state: null, replaceState },
     });
   }

@@ -80,7 +80,7 @@ const card = (name: string) => click(screen().all('raf-card').find((c) => c.text
 async function load() {
   vi.resetModules();
   page = Object.assign(new EventTarget(), {
-    setTimeout: () => 0, clearTimeout: () => {}, matchMedia: () => Object.assign(new EventTarget(), { matches: false }),
+    setTimeout: () => 0, clearTimeout: () => {}, matchMedia: (query: string) => Object.assign(new EventTarget(), { matches: query.includes('reduced-motion') }),
     location: { search: '?q=low' },
   });
   vi.stubGlobal('window', page);

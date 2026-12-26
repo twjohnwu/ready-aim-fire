@@ -74,11 +74,14 @@ function turn(to: 'upright' | 'sideways'): void {
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Version/18.0 Safari/604.1';
 
 /** A fresh page load, on the title; what is stored stays. */
-async function load({ userAgent = '', api = true } = {}): Promise<void> {
+async function load({ userAgent = '', api = true, motion = false } = {}): Promise<void> {
   vi.resetModules();
   vi.stubGlobal('window', Object.assign(new EventTarget(), {
-    setTimeout: () => 0, clearTimeout: () => {},
-    matchMedia: (query: string) => (query.includes('orientation') ? phone : { matches: false }),
+    // With motion the timers are the test's to run.
+    setTimeout: motion ? setTimeout : () => 0, clearTimeout: motion ? clearTimeout : () => {},
+    matchMedia: (query: string) => (
+      query.includes('orientation') ? phone : { matches: !motion && query.includes('reduced-motion') } // reduced motion: a press acts at once
+    ),
   }));
   page = Object.assign(new Node(), {
     createElement: () => new Node(), documentElement: Object.assign(new Node(), { requestFullscreen: vi.fn() }), fullscreenEnabled: api,
@@ -109,6 +112,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.resetModules();
 });
@@ -116,11 +120,33 @@ afterEach(() => {
 describe('the Settings button', () => {
   it('is on the title screen, alone in the bar, and beside New match in a match', async () => {
     await load();
-    const shown = () => one('raf-tools').children.filter((n) => !n.hidden).map((n) => n.textContent);
+    const shown = () => one('raf-tools').children.filter((n) => !n.hidden).map((n) => n.attributes['aria-label'] ?? n.textContent);
     expect(shown()).toEqual(['Settings']);
     ui.showHud();
     expect(shown()).toEqual(['Settings', 'New match']);
     expect(dialog().hidden).toBe(true);
+    touch(settings());
+    expect(dialog().hidden).toBe(false);
+  });
+
+  it('opens the panel as it is pressed in a match, also with motion', async () => {
+    vi.useFakeTimers();
+    await load({ motion: true });
+    ui.showHud();
+    touch(settings());
+    expect(dialog().hidden).toBe(false);
+    expect(settings().className.split(' ')).toContain('raf-showing');
+  });
+
+  it('does nothing while Start is on its way to the next screen', async () => {
+    vi.useFakeTimers();
+    await load({ motion: true });
+    one('raf-start').dispatchEvent(Object.assign(new Event('click'), { detail: 0 }));
+    touch(settings());
+    expect(dialog().hidden).toBe(true);
+    expect(settings().className.split(' ')).not.toContain('raf-showing');
+    vi.runAllTimers();
+    expect(one('raf-screen').className.split(' ')).toContain('raf-select');
     touch(settings());
     expect(dialog().hidden).toBe(false);
   });
@@ -140,9 +166,9 @@ describe('the Settings button', () => {
     await load();
     touch(settings());
     const start = () => one('raf-primary').textContent;
-    expect([start(), settings().textContent]).toEqual(['Start game', 'Settings']);
+    expect([start(), settings().attributes['aria-label']]).toEqual(['Start game', 'Settings']);
     touch(one('raf-lang'));
-    expect([start(), settings().textContent, chosen()]).toEqual(['開始遊戲', '設定', ['僅橫向']]);
+    expect([start(), settings().attributes['aria-label'], chosen()]).toEqual(['開始遊戲', '設定', ['僅橫向']]);
     expect(store.get('raf-lang')).toBe('zh-TW');
     expect(dialog().hidden).toBe(false);
   });

@@ -56,7 +56,7 @@ const screen = () => root.all('raf-screen')[0];
 const parts = () => screen().children.map((c) => c.className.split(' ').at(-1));
 
 beforeEach(() => {
-  vi.stubGlobal('window', new EventTarget());
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { matchMedia: () => ({ matches: true }) })); // reduced motion: a press acts at once
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} });
   vi.stubGlobal('document', { createElement: () => new Node() });
   root = new Node();

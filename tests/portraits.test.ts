@@ -43,7 +43,7 @@ const click = (node: Node) => void node.dispatchEvent(new Event('click'));
 const settle = () => new Promise((done) => setTimeout(done, 0));
 
 beforeEach(() => {
-  vi.stubGlobal('window', new EventTarget());
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { matchMedia: () => ({ matches: true }) })); // reduced motion: a press acts at once
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} });
   vi.stubGlobal('navigator', { language: 'en-US' });
   vi.stubGlobal('document', { createElement: (tag: string) => new Node(tag) });

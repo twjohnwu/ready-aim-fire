@@ -94,7 +94,7 @@ const label = () => root.all('raf-mode-tag')[0];
 async function load(query = '') {
   vi.resetModules();
   vi.doMock('../src/ui', overlay);
-  page = Object.assign(new EventTarget(), { setTimeout, clearTimeout, location: { search: `?${query}&map=battlefield&seed=1&q=low` } });
+  page = Object.assign(new EventTarget(), { setTimeout, clearTimeout, matchMedia: () => ({ matches: true }), location: { search: `?${query}&map=battlefield&seed=1&q=low` } });
   vi.stubGlobal('window', page);
   vi.stubGlobal('location', (page as unknown as Window).location);
   root = new Node();

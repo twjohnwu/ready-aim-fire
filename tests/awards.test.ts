@@ -332,7 +332,7 @@ const notice = () => one('raf-award-slot').textContent;
 async function load(query = '') {
   vi.resetModules();
   page = Object.assign(new EventTarget(), {
-    setTimeout: () => 0, clearTimeout: () => {}, matchMedia: () => Object.assign(new EventTarget(), { matches: false }),
+    setTimeout: () => 0, clearTimeout: () => {}, matchMedia: (query: string) => Object.assign(new EventTarget(), { matches: query.includes('reduced-motion') }),
     location: { search: `?${query}&map=battlefield&seed=1&q=low` },
   });
   vi.stubGlobal('window', page);

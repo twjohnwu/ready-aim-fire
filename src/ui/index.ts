@@ -133,6 +133,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
       adjusting = open;
       syncBlock();
     },
+    busy: () => menus.busy(),
   });
 
   const homeHint = createHomeHint(wrap, isIOSSafari(device.userAgent), (open) => {

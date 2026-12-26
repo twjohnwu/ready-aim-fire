@@ -356,9 +356,25 @@
   opacity: 0.6;
 }
 
+.raf-modes > .raf-modes-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 1;
+}
+
+.raf-modes-label > span {
+  opacity: 0.6;
+}
+
 .raf-modes .raf-btn {
   min-width: 84px;
   opacity: 0.6;
+}
+
+.raf-modes .raf-hell {
+  background: #6b120d;
+  box-shadow: inset 3px 3px 0 #a8261e, inset -3px -3px 0 #3a0906;
 }
 
 .raf-modes .raf-chosen {
@@ -1537,6 +1553,574 @@
   font-size: 11px;
   color: #8f97ad;
   text-decoration: underline;
+}
+
+/* ---------- drawn buttons ---------- */
+
+.raf-art,
+.raf-art svg {
+  display: block;
+}
+
+.raf-art svg {
+  width: 100%;
+  height: auto;
+}
+
+/* Only the picture is seen of these, without the box of a button. */
+.raf-bare,
+.raf-bare:active:not(:disabled) {
+  border: 0;
+  background: none;
+  box-shadow: none;
+  opacity: 1;
+}
+
+/* yellow with a black edge: over the dark menus and over a bright battlefield */
+.raf-bare:focus-visible {
+  outline: 3px solid #ffd84a;
+  box-shadow: 0 0 0 5px #000;
+}
+
+/* The width of the picture sets the height; the word lies over it. */
+.raf-start,
+.raf-duel {
+  position: relative;
+  flex: none;
+}
+
+/* round, also for the finger; the mortar stands outside, at its left */
+.raf-start {
+  width: 132px;
+  height: 132px;
+  min-width: 0;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.raf-start svg {
+  overflow: visible;
+}
+
+.raf-duel {
+  max-width: 100%;
+  overflow: hidden; /* the smoke must not make the screen scroll */
+}
+
+.raf-duel {
+  width: 294px;
+  padding: 0;
+}
+
+.raf-art-text {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+/* inside the circle: two English words on two lines, the Chinese ones on one */
+.raf-start .raf-art-text {
+  inset: 0 12%;
+  line-height: 1.1;
+  white-space: normal;
+  word-break: keep-all;
+}
+
+/* above the ground, between the tanks */
+.raf-duel .raf-art-text {
+  inset: 0 0 46%;
+  font-size: 20px;
+}
+
+.raf-to-awards,
+.raf-settings,
+.raf-info {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.raf-art-trophy {
+  width: 40px;
+}
+
+.raf-tool > .raf-art {
+  margin: 0 -4px; /* no wider than high */
+}
+
+.raf-art-gear {
+  width: 40px;
+}
+
+/* off the ground they stand on, dark or bright */
+.raf-art-trophy svg,
+.raf-art-gear svg {
+  filter: drop-shadow(2px 2px 0 rgba(0, 0, 0, 0.6));
+}
+
+.raf-art-gear svg {
+  overflow: visible; /* the ends of the tools */
+}
+
+.raf-settings.raf-showing {
+  position: relative;
+  z-index: 1; /* the tools over the button beside it */
+}
+
+/* 44px for the finger, which reach into the empty gaps above and below the line */
+.raf-modes .raf-info {
+  min-width: 44px;
+  min-height: 44px;
+  margin: -14px 0 -4px;
+  padding: 0;
+  border: 0;
+  opacity: 1;
+}
+
+.raf-info,
+.raf-info:active:not(:disabled) {
+  background: none;
+  box-shadow: none;
+}
+
+.raf-art-info {
+  width: 20px;
+}
+
+.raf-modes .raf-mode:has(> .raf-art) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 8px;
+}
+
+.raf-art-easy,
+.raf-art-hard,
+.raf-art-hell {
+  flex: none;
+  width: 28px;
+}
+
+.raf-flash,
+.raf-smoke,
+.raf-bomb,
+.raf-landing,
+.raf-wrench,
+.raf-screwdriver {
+  opacity: 0;
+}
+
+.raf-gear {
+  transform-origin: 10px 10px;
+}
+
+.raf-wrench,
+.raf-screwdriver {
+  transform-origin: 6px 16px;
+}
+
+.raf-rays {
+  transform-origin: 7px 7px;
+}
+
+.raf-flames {
+  transform-origin: 7px 14px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .raf-start:not(.raf-showing) {
+    animation: raf-breathe 3s ease-in-out infinite;
+  }
+
+  .raf-chosen .raf-rays {
+    animation: raf-spin 16s linear infinite;
+  }
+
+  .raf-chosen .raf-drift {
+    animation: raf-drift 4s ease-in-out infinite;
+  }
+
+  .raf-chosen .raf-flames {
+    animation: raf-flicker 0.9s steps(1) infinite;
+  }
+}
+
+/* The show of a press. art.ts sets how long it is, and leaves it out where motion is to be reduced. */
+.raf-showing .raf-art {
+  animation: raf-lit var(--show) ease-out both;
+}
+
+.raf-showing .raf-recoil {
+  animation: raf-recoil var(--show) ease-out both;
+}
+
+/* the mortar, into the ground */
+.raf-start.raf-showing .raf-recoil {
+  animation-name: raf-kick;
+}
+
+.raf-showing .raf-bomb {
+  animation: raf-bomb var(--show) linear both;
+}
+
+.raf-showing .raf-landing {
+  animation: raf-landing var(--show) steps(1) both;
+}
+
+.raf-showing .raf-flash {
+  animation: raf-flash var(--show) steps(1) both;
+}
+
+.raf-showing .raf-smoke {
+  animation: raf-smoke var(--show) ease-out both;
+}
+
+.raf-showing .raf-gear {
+  animation: raf-gear var(--show) ease-out both;
+}
+
+.raf-showing .raf-wrench,
+.raf-showing .raf-screwdriver {
+  --lean: -45deg;
+  animation: raf-cross var(--show) ease-out both;
+}
+
+.raf-showing .raf-screwdriver {
+  --lean: 45deg;
+}
+
+@keyframes raf-breathe {
+  50% {
+    transform: scale(1.015);
+  }
+}
+
+@keyframes raf-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes raf-drift {
+  25% {
+    transform: translateX(-1px);
+  }
+  75% {
+    transform: translateX(1px);
+  }
+}
+
+@keyframes raf-flicker {
+  0% {
+    transform: none;
+  }
+  25% {
+    transform: scale(1, 0.86);
+  }
+  50% {
+    transform: scale(-1, 0.96);
+  }
+  75% {
+    transform: scale(-1, 0.82);
+  }
+}
+
+@keyframes raf-lit {
+  0%,
+  35% {
+    filter: brightness(1.45);
+  }
+  70%,
+  100% {
+    filter: none;
+  }
+}
+
+/* in blocks of the picture */
+@keyframes raf-recoil {
+  25% {
+    transform: translateX(-2px);
+  }
+}
+
+@keyframes raf-kick {
+  25% {
+    transform: translate(-1px, 1px);
+  }
+}
+
+/* up from the muzzle and down on the button */
+@keyframes raf-bomb {
+  0% {
+    opacity: 1;
+    transform: none;
+  }
+  20% {
+    transform: translate(5px, -12px);
+  }
+  40% {
+    transform: translate(10px, -18px);
+  }
+  60% {
+    transform: translate(15px, -17px);
+  }
+  79% {
+    opacity: 1;
+    transform: translate(20px, -8px);
+  }
+  80%,
+  100% {
+    opacity: 0;
+    transform: translate(20px, -8px);
+  }
+}
+
+@keyframes raf-landing {
+  0% {
+    opacity: 0;
+  }
+  80%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes raf-flash {
+  0%,
+  25% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes raf-smoke {
+  0%,
+  25% {
+    opacity: 0;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.6;
+    transform: translateY(-2px);
+  }
+}
+
+@keyframes raf-gear {
+  to {
+    transform: rotate(135deg) scale(0.6);
+  }
+}
+
+@keyframes raf-cross {
+  0% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  30% {
+    opacity: 1;
+  }
+  80%,
+  100% {
+    opacity: 1;
+    transform: rotate(var(--lean));
+  }
+}
+
+/* narrow or short screens */
+@media (max-width: 359px), (max-height: 419px) {
+  .raf-start {
+    width: 110px;
+    height: 110px;
+    font-size: 18px;
+  }
+}
+
+@media (max-height: 419px) {
+  .raf-duel {
+    width: 222px;
+  }
+
+  .raf-duel .raf-art-text {
+    font-size: 15px;
+  }
+
+  .raf-modes .raf-info {
+    margin-top: -6px;
+  }
+}
+
+/* Too low for one column: Start, with Install under it, stands at the left of the rest.
+   Rows: name, notice, version, difficulties, record, two players and its record, links. */
+@media (max-height: 640px) and (min-width: 560px) {
+  .raf-title:not(.raf-versus) {
+    display: grid;
+    grid-template: 1fr repeat(6, auto) 1fr / auto auto;
+    justify-content: center;
+    align-items: center;
+    justify-items: center;
+    gap: 5px 36px;
+  }
+
+  .raf-title:not(.raf-versus) > h1,
+  .raf-title:not(.raf-versus) > .raf-notice,
+  .raf-title:not(.raf-versus) > .raf-version,
+  .raf-title:not(.raf-versus) > .raf-links {
+    grid-column: 1 / -1;
+  }
+
+  .raf-title:not(.raf-versus) > h1 {
+    grid-row: 1;
+    padding-top: 0;
+  }
+
+  .raf-title > .raf-notice {
+    grid-row: 2;
+  }
+
+  .raf-title > .raf-version {
+    grid-row: 3;
+  }
+
+  .raf-title > .raf-links {
+    grid-row: 8;
+  }
+
+  .raf-title > .raf-start {
+    grid-area: 4 / 1 / 8;
+    margin-left: 78px; /* the mortar */
+  }
+
+  .raf-title:has(> .raf-install) > .raf-start {
+    grid-row-end: 6;
+  }
+
+  .raf-title > .raf-install {
+    grid-area: 6 / 1 / 8;
+    margin-left: 78px;
+  }
+
+  .raf-title > .raf-modes {
+    grid-area: 4 / 2;
+  }
+
+  .raf-title > .raf-record {
+    grid-area: 5 / 2;
+  }
+
+  .raf-title > .raf-to-versus {
+    grid-area: 6 / 2;
+  }
+
+  .raf-title > .raf-to-versus ~ .raf-record {
+    grid-area: 7 / 2;
+  }
+}
+
+/* ---------- the difficulties compared ---------- */
+
+.raf-levels {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 720px);
+  max-height: 100%;
+  padding: 12px;
+  font-size: 13px;
+}
+
+.raf-levels-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+/* The lines of the three columns are level with each other. */
+.raf-levels-columns {
+  display: grid;
+  grid-template: repeat(6, auto) / repeat(3, minmax(0, 1fr));
+  gap: 6px 8px;
+}
+
+.raf-level {
+  display: grid;
+  grid-row: span 6;
+  grid-template-rows: subgrid;
+  padding: 8px;
+  border: 3px solid #000;
+  background: #3d4358;
+  font-weight: normal;
+  text-align: left;
+}
+
+.raf-level h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 16px;
+}
+
+.raf-level-hell {
+  background: #6b120d;
+}
+
+.raf-level small,
+.raf-level p > span {
+  display: block;
+}
+
+.raf-level small {
+  color: #ffe9a0;
+  font-size: 11px;
+}
+
+.raf-levels-same {
+  margin-top: 10px;
+}
+
+.raf-levels .raf-confirm-row {
+  margin-top: 10px;
+}
+
+.raf-levels .raf-confirm-row .raf-btn {
+  font-size: 16px;
+}
+
+/* upright phones: narrow columns, and on the narrowest one under the other */
+@media (max-width: 479px) {
+  .raf-levels {
+    padding: 8px;
+    font-size: 12px;
+  }
+
+  .raf-levels-columns {
+    column-gap: 4px;
+  }
+
+  .raf-level {
+    padding: 6px 5px;
+  }
+}
+
+@media (max-width: 359px) {
+  .raf-levels-columns {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .raf-level {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
 }
 
 /* ---------- upright phones ---------- */
