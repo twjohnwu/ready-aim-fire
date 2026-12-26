@@ -1,5 +1,5 @@
 import { Block, GRAVITY, MAP_D, MAP_W, MUZZLE_SPEED } from '../contract';
-import type { ProjectileState, ShellId, Side, Terrain, Vec3, VehicleState } from '../contract';
+import type { MatchState, ProjectileState, ShellId, Side, SimEvent, Terrain, Vec3, VehicleState } from '../contract';
 import { direction, launchPoint, MAX_STEP, scale, traceBeam } from './ballistics';
 import { blastBuildings, rubbleRng } from './collapse';
 import {
@@ -63,6 +63,17 @@ export interface ShotsRecord {
   payloads: { id: number; damage: number; throw: number; track?: BombTrack }[];
 }
 
+/** Where the shots in the air will be if they hit no vehicle, counted in steps of `dt` from now on. */
+export interface Forecast {
+  dt: number;
+  /** For each step until the last one is down, the places at which a vehicle in the way would be hit. */
+  passes: Vec3[][];
+  /** `radius` is that of the blast, 0 for a shell without one. */
+  impacts: { step: number; pos: Vec3; radius: number }[];
+}
+
+const FORECAST_STEPS = 1200; // 20 s; no shot is in the air for half as long
+
 export class Projectiles {
   private nextId = 1;
   private payloads = new Map<number, Payload>();
@@ -102,6 +113,38 @@ export class Projectiles {
     const ignited = throws.map((sides) => new Set(sides));
     this.nextId = nextId;
     this.payloads = new Map(payloads.map((p) => [p.id, { damage: p.damage, ignited: ignited[p.throw], track: p.track }]));
+  }
+
+  /**
+   * Flies the shots now in the air to their end in a copy of the match, `dt` at a time. The match stays as it
+   * is, and none of its rolls are used or looked at: what a Molotov scatters where it breaks is left out.
+   */
+  forecast(dt: number): Forecast {
+    const { state, world } = this.arena;
+    const { height, kind, crater } = state.terrain;
+    const terrain = { height: height.slice(), kind: kind.slice(), crater: crater.slice() };
+    const gone = { x: -1000, hp: Infinity };
+    const copy: MatchState = {
+      ...state, terrain, projectiles: state.projectiles.map((p) => ({ ...p })),
+      player: { ...state.player, ...gone }, computer: { ...state.computer, ...gone },
+    };
+    const result: Forecast = { dt, passes: [], impacts: [] };
+    const emit = (event: SimEvent) => {
+      if (event.type === 'impact') result.impacts.push({ step: result.passes.length - 1, pos: event.pos, radius: BLAST_RADIUS[event.shell] });
+    };
+    // Without the buildings: only the one 1910 shell can bring them down, and nothing flies after it.
+    const flight = new Projectiles({ state: copy, world: { terrain, ground: world.ground }, rng: () => 0, emit }, [], this.seed);
+    const shots = this.save();
+    flight.load({
+      ...shots,
+      payloads: shots.payloads.map((p) => (p.track ? { ...p, track: { ...p.track, body: { ...p.track.body } } } : p)),
+    });
+    while (copy.projectiles.length > 0 && result.passes.length < FORECAST_STEPS) {
+      result.passes.push(copy.projectiles.flatMap((p) => placesPassed(p, dt, terrain)));
+      flight.step(dt);
+      copy.projectiles = copy.projectiles.filter((p) => !p.fragment);
+    }
+    return result;
   }
 
   private fireBeam(shooter: VehicleState): void {
@@ -324,6 +367,19 @@ function moveInAir(p: Moving, limit: number): number {
   };
   p.vel = { x: p.vel.x, y: p.vel.y - GRAVITY * h, z: p.vel.z };
   return h;
+}
+
+/** Where a projectile is looked for in a vehicle during its next step: up to the first solid place, that included. */
+function placesPassed(p: ProjectileState, dt: number, terrain: Terrain): Vec3[] {
+  if (p.rolling) return [{ ...p.pos, y: p.pos.y + BOMB_RADIUS }];
+  const body: Moving = { pos: p.pos, vel: p.vel };
+  const places: Vec3[] = [];
+  for (let left = dt; left > 1e-9;) {
+    left -= moveInAir(body, left);
+    places.push(body.pos);
+    if (isSolid(terrain, body.pos.x, body.pos.y, body.pos.z)) break;
+  }
+  return places;
 }
 
 function newBomb(from: Vec3, vel: Vec3): BombBody {

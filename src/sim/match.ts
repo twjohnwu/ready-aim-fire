@@ -118,6 +118,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
   let aimFrom: Aim = { yaw: 0, pitch: 0 };
   let aimTo: Aim = { yaw: 0, pitch: 0 };
   let computerDrive: Drive | null = null; // not on easy
+  let retreat: Drive | null = null; // on hell, the first part of its turn when the player is too close
   let evade: Drive | null = null;
 
   function setPhase(phase: Phase): void {
@@ -142,6 +143,11 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     v.brokenDown = v.id === 'tiger2' && rng() < BREAKDOWN_CHANCE;
     if (v.brokenDown) arena.emit({ type: 'breakdown', side });
     if (isHuman(side)) return;
+    computerDrive = retreat = tactician?.retreat() ?? null;
+    if (!retreat) driveOrAim();
+  }
+
+  function driveOrAim(): void {
     computerDrive = tactician?.planDrive() ?? null;
     if (!computerDrive) beginComputerAim();
   }
@@ -204,13 +210,13 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     settleLeft = SETTLE_TIME;
     const usual = isHuman(otherSide(side)) ? null : evadeDirection(rng, state.computer, state.player);
     evade = usual && { ...usual, distance: Infinity, time: Infinity };
-    if (side === 'player' && tactician) evade = tactician.evasion(usual);
     setPhase('flight');
     if (shell === 'beam') {
       state.beamCooldown[side] = BEAM_COOLDOWN;
       beamFired = true;
     }
     projectiles.fire(state[side], shell);
+    if (side === 'player' && tactician) evade = tactician.evasion(usual, () => projectiles.forecast(TICK));
   }
 
   function isOver(): boolean {
@@ -232,7 +238,9 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     const moved = drive(computer, player, terrain, plan.x, plan.z, time);
     plan.distance -= moved;
     plan.time -= dt;
-    if (moved === 0 || plan.distance <= 1e-6 || plan.time <= 0) beginComputerAim();
+    if (moved > 0 && plan.distance > 1e-6 && plan.time > 0) return;
+    if (plan === retreat) driveOrAim();
+    else beginComputerAim();
   }
 
   function driveHuman(side: Side, drives: Record<Side, DriveInput>, dt: number): void {
@@ -254,7 +262,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
       const moved = drive(computer, player, terrain, evade.x, evade.z, Math.min(dt, evade.distance / computer.speed));
       evade.distance -= moved;
       if (evade.distance <= 1e-6 || tactician?.maySpend() === false) evade = null;
-      else if (moved === 0) evade = { ...evade, x: -evade.x, z: -evade.z };
+      else if (moved === 0) evade = evade.distance < Infinity ? null : { ...evade, x: -evade.x, z: -evade.z };
     }
     projectiles.step(dt);
   }

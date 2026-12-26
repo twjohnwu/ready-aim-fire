@@ -1,4 +1,4 @@
-import type { PartBox, Vec3, VehicleState } from '../contract';
+import type { PartBox, Vec3, VehicleId, VehicleState } from '../contract';
 import { VEHICLES } from './data';
 import * as trig from './trig';
 
@@ -14,8 +14,8 @@ const VEHICLE_HEIGHT = 2;
 // Where boxes overlap, the part with the most specific rule wins.
 const PRIORITY: Record<HitRole, number> = { barrel: 0, wheel: 1, turret: 2, body: 3 };
 
-/** The vehicle part containing the world point, or null. */
-export function hitPart(v: VehicleState, p: Vec3): PartHit | null {
+/** The vehicle part containing the world point, or coming within `margin` of it on every axis, or null. */
+export function hitPart(v: VehicleState, p: Vec3, margin = 0): PartHit | null {
   const dx = p.x - v.x;
   const dy = p.y - v.y;
   const dz = p.z - v.z;
@@ -40,10 +40,18 @@ export function hitPart(v: VehicleState, p: Vec3): PartHit | null {
   for (const part of def.parts) {
     if (part.role === 'deco') continue;
     const at = local[part.attach];
-    if (!at.every((value, axis) => Math.abs(value - part.center[axis]) <= part.size[axis] / 2)) continue;
+    if (!at.every((value, axis) => Math.abs(value - part.center[axis]) <= part.size[axis] / 2 + margin)) continue;
     if (!best || PRIORITY[part.role] < PRIORITY[best.role]) best = { role: part.role, wheel: part.wheel };
   }
   return best;
+}
+
+/** No part reaches farther than this sideways from the vehicle's origin, wherever it and its gun point. */
+export function sideReach(id: VehicleId): number {
+  const { parts, pivot } = VEHICLES[id];
+  return Math.max(...parts.filter(({ role }) => role !== 'deco').map(({ center: [x, y, z], size: [w, h, d] }) => (
+    trig.hypot(Math.abs(x) + w / 2, Math.abs(y - pivot[1]) + h / 2, Math.abs(z) + d / 2)
+  )));
 }
 
 /** Distance from a point to the vehicle's hull, taken as an upright cylinder of its driving radius. */

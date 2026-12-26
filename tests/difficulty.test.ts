@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Block, MAP_W } from '../src/contract';
 import type { Difficulty, ShellId, Sim, SimEvent, VehicleId, VehicleState } from '../src/contract';
 import { createSim, wheelZone } from '../src/sim';
+import { exactAim } from '../src/sim/computer';
 import type { Aim } from '../src/sim/computer';
 import { createMatch } from '../src/sim/match';
 import { mulberry32 } from '../src/sim/rng';
@@ -56,6 +57,31 @@ describe('the easy computer', () => {
         { playerVehicle: SELECTABLE[seed % 9], map: MAP_IDS[(seed * 2 + 1) % 9], seed }, { x: Math.sin(seed), z: Math.cos(seed) },
       ));
       expect(sim.state.difficulty).toBe('easy');
+      expect([events.length, digest(events)], `seed ${seed}`).toEqual([count, log]);
+    }
+  });
+});
+
+describe('the hard computer', () => {
+  /** As above, recorded before the hell computer learned to look where a shot comes down and to keep its distance. */
+  const BEFORE: readonly [number, number, string][] = [
+    [1, 323, '6e0023b3'], [2, 144, '26292ced'], [3, 384, '8a89a052'], [4, 332, '658f4905'],
+    [5, 299, 'ab125594'], [6, 275, 'c322acfd'], [7, 330, '3d3a816f'], [8, 301, '03b808db'],
+    [9, 23, 'fb5a7e61'], [10, 9, '3ea16651'], [11, 176, '00666ad0'], [12, 72, '1b8bf769'],
+    [13, 343, '716151da'], [14, 287, '4ce1d51b'], [15, 171, 'bf8e12d0'], [16, 331, '97cc41c8'],
+    [17, 383, '6f347dab'], [18, 173, '8ed68745'], [19, 14, 'afc0058e'], [20, 227, '3cad3705'],
+    [21, 122, '2b3799b8'], [22, 364, '8e1db4d6'], [23, 293, '304efc81'], [24, 74, '9d06a20b'],
+    [25, 372, '40526324'], [26, 305, 'ca33fd77'], [27, 22, 'c1f6907c'], [28, 107, '1ee353a1'],
+    [29, 29, 'c4cf2be8'], [30, 160, 'fc9d8f10'], [31, 411, '69b99f6a'], [32, 40, 'b7420baf'],
+    [33, 174, 'd6ded948'], [34, 334, 'a84fe6e3'], [35, 414, 'a4918941'], [36, 65, '3795c04e'],
+  ];
+
+  it('plays the same matches as before that', () => {
+    for (const [seed, count, log] of BEFORE) {
+      const { events } = portably(() => playScript(
+        { playerVehicle: SELECTABLE[seed % 9], map: MAP_IDS[(seed * 5 + 1) % 18], seed, difficulty: 'hard' },
+        { x: Math.sin(seed), z: Math.cos(seed) },
+      ));
       expect([events.length, digest(events)], `seed ${seed}`).toEqual([count, log]);
     }
   });
@@ -368,9 +394,16 @@ describe('driving of a smart computer', () => {
 
   it('keeps energy for the dodge skill', () => {
     for (const [id, moves] of [['mortar', false], ['abrams', true]] as const) {
-      const { state } = field(3, 'hell', id);
-      state.computer.energy = 30;
-      expect(new Tactician('hell', state, () => 0).evasion(null) !== null, id).toBe(moves);
+      const sim = field(3, 'hell', id);
+      const { player, computer, terrain } = sim.state;
+      computer.energy = 30;
+      const { x, z } = computer;
+      sim.endMove();
+      const { yaw, pitch } = exactAim(player, computer, 'shell', terrain);
+      sim.setAim(yaw, pitch);
+      sim.fire();
+      runUntil(sim, () => sim.state.projectiles.length === 0);
+      expect(computer.x !== x || computer.z !== z, id).toBe(moves);
     }
   });
 

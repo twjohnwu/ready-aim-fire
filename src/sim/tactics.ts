@@ -10,10 +10,12 @@ import {
   killChance, MAX_BURN_STACKS, reflectsBeam,
 } from './damage';
 import { VEHICLES } from './data';
-import { bodyCentre, distanceToHull, hitPart, partCentre } from './hit';
+import { bodyCentre, distanceToHull, hitPart, partCentre, sideReach } from './hit';
 import { predictBomb } from './projectile';
+import type { Forecast } from './projectile';
 import type { Rng } from './rng';
 import { cellAt, isSolid } from './terrain';
+import * as trig from './trig';
 import { drive, START_ENERGY, steerFor } from './vehicle';
 
 const DEG = Math.PI / 180;
@@ -31,7 +33,10 @@ interface Skill {
   nearShare: number;
   /** What a better place has to be worth more than the one it stands on. */
   worthMoving: number;
-  /** Picks the zone to hit, leads a player who always dodges the same way, plans its shells ahead, evades every shot. */
+  /**
+   * Picks the zone to hit, leads a player who always dodges the same way, plans its shells ahead, evades every shot
+   * that would hurt it, by no more than it takes, and backs away from a player who comes too close.
+   */
   expert: boolean;
 }
 
@@ -73,7 +78,17 @@ const PER_BLOCK = -0.1;
 const WHEEL_BONUS = 0.1; // of a shot's damage, for a wheel or track that still turns
 const DODGED = 1; // blocks driven during a flight that count as a dodge
 const SAME_WAY = 0.7; // cosine between two dodges
-const EVADE_DISTANCE = 4; // blocks
+const WAYS = 32; // directions it looks for a way out in, straight as well
+const WAY_STEP = 0.25; // blocks between the places on a way that it considers
+const EVADE_FARTHEST = 9; // blocks; out of the blast of the 1910 shell with room to spare
+const EVADE_MARGIN = 0.25; // blocks a shot has to miss by, where it drives to
+const KEEP_AWAY = 6; // blocks from the player, centre to centre
+const RETREAT_MARGIN = 0.1;
+const RETREAT_TIME = 4; // s
+const RETREAT_FARTHEST = 12; // blocks
+const RETREAT_GAIN = 0.5; // blocks farther from the player that make a retreat worth it although it falls short
+const COVER_DETOUR = 1; // energy that it spends more to end behind cover
+const ELBOW = 2; // blocks it has to be able to drive on from where it retreats to
 
 export interface Drive extends DriveInput {
   /** Blocks left to drive. */
@@ -146,17 +161,100 @@ export class Tactician {
     return this.state.computer.energy > this.reserve();
   }
 
-  /** How it drives while the player's shot flies. `usual` is what the easy computer would do. */
-  evasion(usual: DriveInput | null): Drive | null {
-    const { computer, player } = this.state;
-    let way = usual;
-    if (this.skill.expert) {
-      const side = this.rng() < 0.5 ? 1 : -1;
-      way = { x: (computer.z - player.z) * side, z: (player.x - computer.x) * side };
+  /** How it drives while the player's shot flies. `usual` is what the easy computer would do; `forecast` is of that shot. */
+  evasion(usual: DriveInput | null, forecast: () => Forecast): Drive | null {
+    if (!this.maySpend()) return null;
+    if (this.skill.expert) return this.dodge(forecast());
+    if (!usual) return null;
+    return { ...steerFor(this.state.computer, Math.atan2(usual.x, usual.z)), distance: Infinity, time: Infinity };
+  }
+
+  /**
+   * The shortest straight drive to a place where the shot does it no harm, or null when it does none where it
+   * stands, or when there is no such place that it gets to in time. Whether the dodge skill or the machine gun
+   * would stop the shot, it cannot know.
+   */
+  private dodge(shot: Forecast): Drive | null {
+    const { computer, player, terrain } = this.state;
+    if (computer.brokenDown || (isClear(computer, shot, 0, 0) && !firstHit(computer, shot, 0, 0))) return null;
+    let best: Drive | null = null;
+    let last: Pass | null = null; // what hit it in the last place mostly does in the next one too, so that is tried first
+    for (let i = 0; i < WAYS; i++) {
+      const input = steerFor(computer, (i * 2 * Math.PI) / WAYS);
+      // As the match drives: step by step, the last one cut short.
+      const probe = { ...computer };
+      let covered = 0;
+      let step = 0;
+      let open = true;
+      for (let stop = WAY_STEP; open && stop < Math.min(best?.distance ?? Infinity, EVADE_FARTHEST + WAY_STEP); stop += WAY_STEP) {
+        while (open && stop - covered > probe.speed * shot.dt) {
+          const moved = drive(probe, player, terrain, input.x, input.z, shot.dt);
+          covered += moved;
+          open = moved > 0 && isClear(probe, shot, step, EVADE_MARGIN, step) && !firstHit(probe, shot, step, EVADE_MARGIN, step);
+          step += 1;
+          open &&= step < shot.passes.length;
+        }
+        if (!open) break;
+        const there = { ...probe };
+        const moved = drive(there, player, terrain, input.x, input.z, (stop - covered) / there.speed);
+        if (there.energy < this.reserve()) break;
+        if (covered + moved < stop - 1e-6 || !isClear(there, shot, step, EVADE_MARGIN)) continue;
+        if (last && last.step >= step && hitPart(there, last.pos, EVADE_MARGIN)) continue;
+        const hit = firstHit(there, shot, step, EVADE_MARGIN);
+        last = hit ?? last;
+        if (hit) continue;
+        best = { ...input, distance: stop, time: Infinity };
+      }
     }
-    if (!way || !this.maySpend()) return null;
-    const distance = this.skill.expert ? EVADE_DISTANCE : Infinity;
-    return { ...steerFor(computer, Math.atan2(way.x, way.z)), distance, time: Infinity };
+    return best;
+  }
+
+  /** Away from a player who has come too close; null when none has, or when there is nowhere to go. */
+  retreat(): Drive | null {
+    const { computer, player, terrain } = this.state;
+    if (!this.skill.expert || computer.brokenDown || !this.maySpend() || this.gap(computer) >= KEEP_AWAY) return null;
+
+    let best: Drive | null = null;
+    let bestGap = Math.min(KEEP_AWAY + RETREAT_MARGIN, this.gap(computer) + RETREAT_GAIN);
+    let bestCost = Infinity;
+    for (let i = 0; i < WAYS; i++) {
+      const input = steerFor(computer, (i * 2 * Math.PI) / WAYS);
+      const probe = { ...computer };
+      let covered = 0;
+      let end = { v: { ...computer }, covered: 0 }; // the place on this way farthest from the player
+      for (let time = 0; time < RETREAT_TIME && covered < RETREAT_FARTHEST && this.gap(end.v) < KEEP_AWAY + RETREAT_MARGIN;) {
+        const seconds = WAY_STEP / probe.speed;
+        const moved = drive(probe, player, terrain, input.x, input.z, seconds);
+        covered += moved;
+        time += seconds;
+        if (moved < WAY_STEP / 2 || probe.energy < this.reserve()) break; // against something, or spent
+        if (this.gap(probe) > this.gap(end.v)) end = { v: { ...probe }, covered };
+      }
+      const gap = Math.min(KEEP_AWAY + RETREAT_MARGIN, this.gap(end.v));
+      // Of two ways as dear, the one that leads farther off.
+      const cost = computer.energy - end.v.energy - this.gap(end.v) - (this.inSight(end.v) ? 0 : COVER_DETOUR);
+      if (gap < bestGap - 1e-9 || (gap < bestGap + 1e-9 && cost >= bestCost - 1e-9) || !this.canGoOn(end.v)) continue;
+      bestGap = gap;
+      bestCost = cost;
+      best = { ...input, distance: end.covered, time: RETREAT_TIME + 1 };
+    }
+    return best;
+  }
+
+  /** Blocks between a place of its own and the player, centre to centre. */
+  private gap(v: VehicleState): number {
+    const { player } = this.state;
+    return trig.hypot(v.x - player.x, v.z - player.z);
+  }
+
+  private canGoOn(v: VehicleState): boolean {
+    const { player, terrain } = this.state;
+    for (let i = 0; i < 8; i++) {
+      const probe = { ...v, energy: START_ENERGY };
+      const input = steerFor(probe, (i * Math.PI) / 4);
+      if (drive(probe, player, terrain, input.x, input.z, ELBOW / probe.speed) > ELBOW / 2) return true;
+    }
+    return false;
   }
 
   /** The best place a straight drive leads to, or null when it is no better than where it stands. */
@@ -166,6 +264,7 @@ export class Tactician {
     this.wasHit = false;
     if (computer.brokenDown || !this.maySpend()) return null;
 
+    const nearest = Math.min(KEEP_AWAY, this.gap(computer));
     let best: Drive | null = null;
     let bestWorth = this.worth(computer, wasHit) + this.skill.worthMoving;
     for (let i = 0; i < DIRECTIONS; i++) {
@@ -183,6 +282,7 @@ export class Tactician {
           if (moved < wanted / 2) break; // against something
         }
         if (stop - covered > 1e-6 || time > DRIVE_TIME || probe.energy < this.reserve()) break;
+        if (this.skill.expert && this.gap(probe) < nearest) continue;
         const worth = this.worth(probe, wasHit) + covered * PER_BLOCK;
         if (worth <= bestWorth) continue;
         bestWorth = worth;
@@ -431,6 +531,27 @@ export class Tactician {
     this.error.yaw -= skill.corrected * clampTo(yawOff, MAX_CORRECTION);
     this.error.pitch -= skill.corrected * clampTo(pitchOff, MAX_CORRECTION);
   }
+}
+
+type Pass = { step: number; pos: Vec3 };
+
+/** Whether a vehicle that stands here is out of the blasts by `margin` blocks, from step `from` to step `to`. */
+function isClear(v: VehicleState, { impacts }: Forecast, from: number, margin: number, to = Infinity): boolean {
+  return !impacts.some(({ step, pos, radius }) => (
+    radius > 0 && step >= from && step <= to && distanceToHull(v, pos) <= radius + margin
+  ));
+}
+
+/** Where a shot comes within `margin` blocks of a vehicle that stands here in those steps, or null. */
+function firstHit(v: VehicleState, { passes }: Forecast, from: number, margin: number, to = Infinity): Pass | null {
+  const reach = sideReach(v.id) + 2 * margin;
+  for (let step = from; step <= to && step < passes.length; step++) {
+    for (const pos of passes[step]) {
+      const [dx, dz] = [pos.x - v.x, pos.z - v.z];
+      if (dx * dx + dz * dz < reach * reach && hitPart(v, pos, margin)) return { step, pos };
+    }
+  }
+  return null;
 }
 
 function meanOf(points: Vec3[]): Vec3 | null {
