@@ -404,6 +404,7 @@ export function startGame(
       wheels: { player: parked(sim.state.player), computer: parked(sim.state.computer) },
     };
     match = created;
+    created.announcer.sync(sim.state); // a match switched to may be under way
     sound.effect('hush'); // nothing of the match before is heard in this one
     renderer.setView(viewMode(sim.state));
     renderer.loadMatch(sim.state);
@@ -429,6 +430,7 @@ export function startGame(
       renderer.endScene();
       renderer.clearFalling();
       if (versus?.recorded) addCounts(forPvp({ add: { started: 1 }, min: {} }));
+      ui.clearMessages('match', 'event'); // those of the seat or the match before, such as "your vehicle"
       const opened = open(sim);
       sim.onEvents = (tick, events) => count(opened, events, tick);
       sim.onRewind = (tick) => opened.pvp?.rewind(tick);
@@ -440,6 +442,9 @@ export function startGame(
       match.held.length = match.later.length = 0;
       match.aimKey = null;
       match.phase = sim.state.phase;
+      match.announcer.sync(sim.state);
+      ui.clearMessages('event'); // before the notice of the repair, below; the match is still the same one
+      match.bannerLeft = 0;
       match.resultIn = RESULT_DELAY;
       renderer.endScene();
       renderer.clearFalling();
@@ -466,7 +471,7 @@ export function startGame(
   function openInvitation(): void {
     const code = takeInvitation(window.location, window.history);
     if (code === null) return;
-    if (match || versus) ui.toast(t('pair.busy'));
+    if (match || versus) ui.toast(t('pair.busy'), 'page');
     else ui.showPairing('guest', code);
   }
 
@@ -651,7 +656,7 @@ export function startGame(
       (state.quietTurns ?? 0) >= SUDDEN_DEATH_TURNS &&
       events.some((e) => e.type === 'over')
     ) {
-      ui.toast(t('toast.suddenDeath'));
+      ui.toast(t('toast.suddenDeath'), 'match');
     }
     updateAimLine(current);
     renderer.frame(state, dt);
@@ -735,5 +740,5 @@ export function startGame(
   openInvitation();
   window.addEventListener('hashchange', openInvitation); // a link opened in the page that is already there
   requestAnimationFrame(loop);
-  return ui.toast;
+  return (text) => ui.toast(text, 'page'); // the page's own messages, such as that of an update
 }

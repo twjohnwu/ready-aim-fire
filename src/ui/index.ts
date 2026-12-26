@@ -24,6 +24,12 @@ const MAP_NAME_MS = 2500;
 /** A phone held upright. */
 const UPRIGHT_QUERY = '(orientation: portrait) and (max-width: 699px)';
 
+/**
+ * What a toast is about: the page, which outlives any match; the match on screen, such as its map; or what
+ * has just happened in it.
+ */
+export type ToastKind = 'page' | 'match' | 'event';
+
 /** What the overlay offers on top of the contract's Ui. */
 export interface OverlayUi extends Ui {
   /** notice: what the title says about how the last session between two devices ended. */
@@ -43,6 +49,12 @@ export interface OverlayUi extends Ui {
   /** Offers a button that hands this screen the other side, or takes it away; for trying the mode in one page. */
   offerSwitch(onSwitch: (() => void) | null): void;
   hitBanner(banner: HitBanner): void;
+  toast(text: string, kind?: ToastKind): void;
+  /**
+   * Takes down the messages of these kinds, and with those of events the hit banner; what stays keeps its
+   * time. Those of the page are not taken down this way.
+   */
+  clearMessages(...kinds: Exclude<ToastKind, 'page'>[]): void;
   /** Names the map for a moment, at the start of a match. */
   showMap(map: MapId): void;
   /** The notice of an earned award; null takes it away. The game decides when and how long. */
@@ -115,7 +127,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
 
   const fullMode = fullscreenMode(device);
   const onFullscreen = {
-    toggle: () => void toggleFullscreen().catch(() => toast(t('toast.noFullscreen'))),
+    toggle: () => void toggleFullscreen().catch(() => toast(t('toast.noFullscreen'), TOAST_MS, 'page')),
     hint: () => homeHint.open(),
     none: null,
   }[fullMode];
@@ -196,8 +208,8 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
 
   let errorNode: HTMLElement | null = null;
 
-  function toast(text: string, least = TOAST_MS): void {
-    const node = el('div', 'raf-toast', text, toasts);
+  function toast(text: string, least = TOAST_MS, kind: ToastKind = 'event'): void {
+    const node = el('div', `raf-toast raf-toast-${kind}`, text, toasts);
     // Longer sentences stay up longer, so they can be read.
     window.setTimeout(() => node.remove(), Math.min(4000, Math.max(least, text.length * 120)));
   }
@@ -252,8 +264,14 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
       onSwitch = handler;
       switchButton.hidden = handler === null;
     },
-    toast: (text) => toast(text),
-    showMap: (map) => toast(t(`map.${map}.name`), MAP_NAME_MS),
+    toast: (text, kind) => toast(text, TOAST_MS, kind),
+    clearMessages(...kinds) {
+      for (const node of Array.from(toasts.children)) {
+        if (kinds.some((kind) => node.className === `raf-toast raf-toast-${kind}`)) node.remove();
+      }
+      if (kinds.includes('event')) banners.clear();
+    },
+    showMap: (map) => toast(t(`map.${map}.name`), MAP_NAME_MS, 'match'),
     hitBanner: banners.show,
     awardNotice,
     showResult(winner, earned, loadout) {

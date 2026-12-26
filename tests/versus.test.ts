@@ -41,6 +41,7 @@ vi.mock('three', async (original) => ({
 /** As much of an element as the overlay touches. */
 class Node extends EventTarget {
   children: Node[] = [];
+  private parent: Node | null = null;
   className = '';
   scrollTop = 0;
   private text = '';
@@ -63,10 +64,13 @@ class Node extends EventTarget {
     this.children = [];
   }
   appendChild(child: Node): void {
+    child.parent = this;
     this.children.push(child);
   }
   setAttribute(): void {}
-  remove(): void {}
+  remove(): void {
+    if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this);
+  }
   setPointerCapture(): void {}
   getBoundingClientRect() {
     return { left: 0, top: 0, right: 10, bottom: 10, width: 10, height: 10 };
@@ -1046,6 +1050,181 @@ describe('the awards of a match that was repaired', () => {
   }, 30_000);
 });
 
+/**
+ * A fire that catches in these matches at tick `at`, told like one of the rules' own. The sides are the
+ * host's: given to both matches it is shared, given to one it makes the two come to differ. Without
+ * `heard` it is only there, as one that began earlier; with `hit` a hit is told along with it.
+ */
+function ignite(
+  matches: Lockstep[], at: number,
+  { side = 'player' as Side, heard = true, hit = false } = {},
+): void {
+  for (const match of matches) {
+    const { rules } = match;
+    const step = rules.step.bind(rules);
+    let lit = false;
+    rules.step = (dt, drives) => {
+      const events = step(dt, drives);
+      if (!lit && dt > 0 && match.ticks === at) {
+        lit = true;
+        Object.assign(rules.state[side], { burnStacks: 1, burnTurnsLeft: 4 });
+        if (heard) events.push({ type: 'burn', side, stacks: 1 });
+        if (hit) events.push({ ...HIT, side });
+      }
+      return events;
+    };
+  }
+}
+
+const HIT = { type: 'damage', side: 'player' as Side, amount: 1, cause: 'direct', part: 'body', crit: false, halved: false, hpAfter: 1 } as const;
+
+describe('the fire messages of a match that was repaired', () => {
+  const told = (phone: Phone, words: RegExp) => phone.root.textContent.match(words)?.length ?? 0;
+  const CAUGHT = /vehicle is burning ×1/g;
+  const OUT = /fire is out/g;
+
+  const toasts = (phone: Phone) => phone.root.all('raf-toast');
+  /** Counts the messages that match `words` among those put up from now on. */
+  function from(phone: Phone) {
+    const before = new Set(toasts(phone));
+    return (words: RegExp) => toasts(phone).filter((n) => !before.has(n) && n.textContent.match(words)).length;
+  }
+
+  /** The page's timers run by the match's clock, so that what it shows goes in its time. */
+  const expire = (phone: Phone) => void Object.assign(phone.page, { setTimeout: clock.after });
+
+  /** A match in its second turn, the toasts timed by the match's clock and not by the machine's. */
+  async function begin(prepare = () => {}) {
+    await connect();
+    prepare();
+    vi.spyOn(performance, 'now').mockImplementation(() => clock.now);
+    const sims = start(8000);
+    run(() => sims.every((s) => s.state.turnNumber === 2));
+    return sims;
+  }
+
+  it('say that a vehicle caught fire, though the drifted match had told the same before', async () => {
+    const sims = await begin();
+    const [, guest] = sims;
+    const early = guest.ticks + 5;
+    ignite([guest], early);
+    run(() => guest.ticks > early, 10);
+    expect(told(phones[1], CAUGHT)).toBe(1); // told by the drifted match
+    run(() => guest.repairs === 1, 10);
+    expect(guest.rules.state.player.burnStacks).toBe(0);
+    const announced = phones.map(from);
+    const at = Math.max(...sims.map((s) => s.ticks)) + 90;
+    ignite(sims, at);
+    run(() => sims.every((s) => s.ticks > at + 5), 60);
+    expect(guest.repairs).toBe(1);
+    expect(announced[0](CAUGHT)).toBe(1);
+    expect(announced[1](CAUGHT)).toBe(1);
+  }, 30_000);
+
+  it('say that a fire went out, though only the repair had brought it', async () => {
+    const sims = await begin();
+    const [host, guest] = sims;
+    ignite([host], host.ticks + 5);
+    run(() => guest.repairs === 1, 10);
+    expect(guest.rules.state.player.burnStacks).toBe(1);
+    expect(told(phones[1], CAUGHT)).toBe(0); // the repair itself tells of no fire
+    run(() => host.rules.state.player.burnStacks === 0, 120);
+    wait(2);
+    expect(guest.repairs).toBe(1);
+    expect(told(phones[0], OUT)).toBe(1);
+    expect(told(phones[1], OUT)).toBe(1);
+  }, 30_000);
+
+  it('say that the fire on its own vehicle went out, though only the repair had brought it', async () => {
+    const sims = await begin();
+    const [host, guest] = sims;
+    ignite([host], host.ticks + 5, { side: 'computer' }); // the guest drives it
+    run(() => guest.repairs === 1, 10);
+    expect(guest.state.player.burnStacks).toBe(1);
+    const announced = from(phones[1]);
+    run(() => host.rules.state.computer.burnStacks === 0, 120);
+    wait(2);
+    expect(guest.repairs).toBe(1);
+    expect(announced(OUT)).toBe(1);
+  }, 30_000);
+
+  it('are taken down with the hit banner by the repair, which leaves its own notice and those of the page', async () => {
+    const sims = await begin(() => expire(phones[1])); // the name of the map has had its time by now
+    const [, guest] = sims;
+    const [, phone] = phones;
+    (phone.page as unknown as Window).location.hash = '#join=abc';
+    phone.on(() => phone.page.dispatchEvent(new Event('hashchange')));
+    const at = guest.ticks + 5;
+    ignite([guest], at, { hit: true });
+    run(() => guest.ticks > at, 10);
+    expect(told(phone, CAUGHT)).toBe(1);
+    expect(phone.root.all('raf-hit').length).toBe(1);
+    run(() => guest.repairs === 1, 10);
+    expect(toasts(phone).map((n) => n.textContent)).toEqual([
+      'Finish this match first, then open the invitation again.', 'Match resynchronised',
+    ]);
+    expect(phone.root.all('raf-hit')).toEqual([]);
+  }, 30_000);
+
+  it('leave the name of the map up for its own time when the repair comes early', async () => {
+    await connect();
+    const [, phone] = phones;
+    expire(phone);
+    const [, guest] = start(8000);
+    const shown = clock.now; // the match opened within a frame of this
+    const named = () => told(phone, /Battlefield/g);
+    expect(named()).toBe(1);
+    guest.rules.state.player.x += 0.5;
+    run(() => guest.repairs === 1, 2);
+    expect(phone.root.textContent).toContain('Match resynchronised');
+    expect(named()).toBe(1);
+    run(() => clock.now >= shown + 2400, 3);
+    expect(named()).toBe(1);
+    run(() => clock.now >= shown + 2600, 1);
+    expect(named()).toBe(0);
+  }, 30_000);
+
+  it('leave the notice of sudden death up through a repair of the finished match', async () => {
+    await connect({ delay: () => 100 });
+    const sims = start(undefined, [['Howitzer', 'Destroyer Death Ray'], ['Tiger', 'Lance']]);
+    const [, guest] = sims;
+    const [, phone] = phones;
+    // The last quiet turn, with a shell that is cooling, so that it can be passed.
+    for (const { rules } of sims) Object.assign(rules.state, { beamCooldown: { player: 1, computer: 0 }, quietTurns: 29 });
+    // The guest's match differs from the moment it ends.
+    const pass = guest.rules.passTurn.bind(guest.rules);
+    guest.rules.passTurn = (side) => {
+      const passed = pass(side);
+      guest.rules.state.player.x += 0.5;
+      return passed;
+    };
+    const at = sims.findIndex((s) => s.state.turn === 'player');
+    phones[at].on(() => sims[at].endMove());
+    run(() => sims[at].state.phase === 'aim', 5);
+    phones[at].on(() => sims[at].passTurn());
+    const notice = () => toasts(phone).filter((n) => n.textContent === 'Sudden death: more HP wins').length;
+    run(() => notice() === 1, 5);
+    expect(guest.repairs).toBe(0);
+    run(() => guest.repairs === 1, 5);
+    expect(guest.state.phase).toBe('over');
+    expect(phone.root.textContent).toContain('Match resynchronised');
+    expect(notice()).toBe(1);
+  }, 30_000);
+
+  it('and the hit banner are shown in a match against the computer', async () => {
+    clock = new Clock();
+    const phone = new Phone('&seed=1&vehicle=howitzer');
+    await phone.load();
+    phone.run(16);
+    const { sim } = phone.page.__raf!;
+    const step = sim.step.bind(sim);
+    sim.step = (dt, drives) => [...step(dt, drives), { type: 'burn', side: 'player', stacks: 1 }, HIT];
+    phone.run(32);
+    expect(told(phone, CAUGHT)).toBe(1);
+    expect(phone.root.all('raf-hit').length).toBe(1);
+  });
+});
+
 describe('two builds of the game', () => {
   function meet(builds: [string, string]) {
     const own = new Clock();
@@ -1278,6 +1457,8 @@ describe('a host that does not keep to the rules of the session', () => {
 });
 
 describe('both sides in one page', () => {
+  afterEach(() => void vi.useRealTimers());
+
   it('can be played, switched and left', async () => {
     clock = new Clock();
     vi.useFakeTimers();
@@ -1311,6 +1492,73 @@ describe('both sides in one page', () => {
     expect(mine.mismatches).toBe(0);
     expect(phone.counts(true)).toEqual({});
     vi.useRealTimers();
+  });
+
+  /** A match in one page, this screen on the host's side. */
+  async function begin() {
+    clock = new Clock();
+    vi.useFakeTimers();
+    const phone = new Phone('&seed=5&pvp=loopback');
+    await phone.load();
+    const go = (n: number) => {
+      for (let i = 0; i < n; i++) phone.on(() => {
+        vi.advanceTimersByTime(16);
+        phone.run((clock.now += 16));
+      });
+    };
+    go(5);
+    phone.pick();
+    go(20);
+    const mine = phone.sim;
+    const button = phone.root.all('raf-tool').find((n) => n.textContent === 'Switch side')!;
+    phone.touch(button);
+    const theirs = phone.sim;
+    phone.touch(button);
+    const at = () => Math.max(mine.ticks, theirs.ticks) + 5;
+    return { phone, go, mine, theirs, button, at };
+  }
+
+  it('says that a fire went out which began before the sides were switched', async () => {
+    // The other side picks at random: here the first of each, so that no shot lights a fire or has to cool.
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const { phone, go, mine, theirs, button, at } = await begin();
+    ignite([mine, theirs], at(), { heard: false });
+    go(20);
+    const fire = () => mine.rules.state.player;
+    expect([fire().burnStacks, fire().burnTurnsLeft]).toEqual([1, 4]);
+    /** The side on turn takes its shot, and the next turn begins. */
+    const shoot = () => {
+      const sim = mine.state.turn === 'player' ? mine : theirs;
+      const { turnNumber } = mine.state;
+      phone.on(() => sim.endMove());
+      go(20);
+      phone.on(() => {
+        sim.setAim(1.57, 1);
+        sim.fire();
+      });
+      for (let i = 0; i < 100 && (mine.state.turnNumber === turnNumber || theirs.state.turnNumber === turnNumber); i++) go(20);
+    };
+    // Each turn that begins takes one from it: with one left it goes out as the next one begins.
+    for (let i = 0; i < 3; i++) shoot();
+    expect([fire().burnStacks, fire().burnTurnsLeft]).toEqual([1, 1]);
+    phone.touch(button);
+    expect(phone.root.textContent).not.toContain('fire is out');
+    shoot();
+    go(20);
+    expect([mine.mismatches, theirs.mismatches]).toEqual([0, 0]);
+    expect(phone.root.textContent).toContain('fire is out');
+  });
+
+  it('takes the messages and the hit banner of the other seat down on a switch', async () => {
+    const { phone, go, mine, theirs, button, at } = await begin();
+    ignite([mine, theirs], at(), { hit: true });
+    go(20);
+    expect(phone.root.textContent).toContain('Your vehicle is burning');
+    expect(phone.root.all('raf-hit').length).toBe(1);
+    phone.touch(button);
+    expect(phone.sim).toBe(theirs);
+    expect(phone.root.textContent).not.toContain('is burning');
+    expect(phone.root.all('raf-hit')).toEqual([]);
   });
 });
 

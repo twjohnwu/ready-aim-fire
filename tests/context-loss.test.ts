@@ -34,6 +34,7 @@ vi.mock('../src/ui', () => ({
     return {
       showTitle: nothing, showHud: nothing, showError: nothing, setMuted: nothing, showMap: nothing,
       updateHud: nothing, toast: nothing, hitBanner: nothing, awardNotice: nothing, showResult: nothing,
+      clearMessages: nothing,
       offerSwitch: nothing, peerNotice: (key: string | null) => void (seen.notice = key),
       offerReload: (on: boolean) => void (seen.reload = on), stick: () => seen.stick, paused: () => false,
       versus: {

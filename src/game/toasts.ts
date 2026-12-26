@@ -1,5 +1,5 @@
 // Turns sim events into messages: hit banners, and short toasts for the rest.
-import type { Side, SimEvent, VehicleId } from '../contract';
+import type { MatchState, Side, SimEvent, VehicleId } from '../contract';
 import { t } from '../i18n';
 import { wheelZone } from '../sim';
 import type { HitBanner, HitTone } from '../ui/banner';
@@ -67,6 +67,11 @@ function bannerFor(e: SimEvent, vehicleOf?: (side: Side) => VehicleId): Ranked |
 
 export interface Announcer {
   announce(events: SimEvent[]): void;
+  /**
+   * Takes over the fires of a match whose events were not all heard here; nothing is told of them. What was
+   * told before may be told again at once.
+   */
+  sync(state: Pick<MatchState, Side>): void;
 }
 
 /** vehicleOf tells which vehicle a side drives now: a wheel event does not say. */
@@ -110,6 +115,11 @@ export function createAnnouncer(
   }
 
   return {
+    sync({ player, computer }) {
+      shownAt.clear();
+      burn.player = player.burnStacks;
+      burn.computer = computer.burnStacks;
+    },
     announce(events) {
       const now = performance.now();
       let best: Ranked | null = null;
