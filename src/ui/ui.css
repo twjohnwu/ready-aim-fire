@@ -563,6 +563,16 @@
   background: #2f9bd6;
 }
 
+/* the computer's own, mirrored like its HP; the player's line in that block is not */
+.raf-computer > .raf-energy {
+  margin-top: 4px;
+}
+
+.raf-computer > .raf-energy i {
+  left: auto;
+  right: 0;
+}
+
 .raf-status {
   display: flex;
   flex-wrap: wrap;

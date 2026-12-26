@@ -408,18 +408,42 @@ describe('the vehicles at the top of the match', () => {
     await begin('upright');
     show({ me: { energy: 70 } });
     expect(energy()).toEqual(['Energy 70']);
-    show({ turn: 'computer', phase: 'flight', canDrive: false });
-    expect([shown(), energy()]).toEqual([['CPU'], []]);
+    show({ turn: 'computer', phase: 'flight', canDrive: false, foe: { energy: 45 } });
+    expect([shown(), energy()]).toEqual([['CPU'], ['Energy 45']]); // the computer's own
     show({ canDrive: true, me: { energy: 60 } });
-    expect([shown(), energy()]).toEqual([['CPU'], ['Energy 60']]);
+    expect([shown(), energy()]).toEqual([['CPU'], ['Energy 45', 'Energy 60']]);
     expect(one('raf-own-energy').textContent).toBe('YouEnergy 60');
     show({ me: { hp: 4000 } }); // its own block comes up
     expect([shown(), energy()]).toEqual([['You'], ['Energy 60']]);
     vi.advanceTimersByTime(2100);
-    expect([shown(), energy()]).toEqual([['CPU'], ['Energy 60']]);
+    expect([shown(), energy()]).toEqual([['CPU'], ['Energy 45', 'Energy 60']]);
     turn('sideways');
-    expect([shown(), energy()]).toEqual([['You', 'CPU'], ['Energy 60']]);
+    expect([shown(), energy()]).toEqual([['You', 'CPU'], ['Energy 60', 'Energy 45']]);
   });
+
+  /** The energy bar of the enemy's block itself, if it is there; the player's line in that block is not it. */
+  const theirs = () => one('raf-computer').children.filter((n) => n.className.includes('raf-energy') && !n.hidden);
+
+  it.each(['easy', 'hard'] as const)("show the computer's energy under its HP on %s, sideways and upright", async (difficulty) => {
+    for (const held of ['sideways', 'upright'] as const) {
+      await begin(held);
+      show({ difficulty, turn: 'computer', canDrive: false, foe: { energy: 80 } });
+      const blocks = one('raf-computer').children;
+      expect(theirs().map((n) => n.textContent)).toEqual(['Energy 80']);
+      expect(blocks.indexOf(theirs()[0])).toBe(blocks.indexOf(one('raf-computer').all('raf-hp')[0]) + 1);
+      show({ foe: { energy: 33.7 } });
+      expect(theirs().map((n) => n.textContent)).toEqual(['Energy 33']);
+    }
+  });
+
+  it.each([['on hell', { difficulty: 'hell' }], ['between two players', { pvp: true }]] as [string, Change][])(
+    "show no energy of the enemy %s", async (_, change) => {
+      await begin('sideways');
+      show(change);
+      expect(theirs()).toEqual([]);
+      expect(energy()).toEqual(['Energy 100']);
+    },
+  );
 
   it('start a new match with the side on turn', async () => {
     await begin('upright');

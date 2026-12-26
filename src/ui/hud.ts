@@ -127,8 +127,25 @@ export function createHud(
     };
   }
 
+  /** An energy bar, hidden while there is no value to show. */
+  function energyBar(parent: Element) {
+    const bar = el('div', 'raf-bar raf-energy', '', parent);
+    const show = shownOf(bar);
+    const fill = el('i', '', '', bar);
+    const setWidth = onChange<number>((v) => (fill.style.width = `${v}%`));
+    const setText = textOf(el('b', '', '', bar));
+    return (value: number | null) => {
+      show(value !== null);
+      if (value === null) return;
+      const energy = Math.max(0, Math.min(100, Math.floor(value)));
+      setWidth(energy);
+      setText(t('hud.energy', { energy }));
+    };
+  }
+
   const player = fighter('player');
   const computer = fighter('computer');
+  const updateComputerEnergy = energyBar(computer.box); // first, to be right under its HP
   const setMode = textOf(computer.tag);
   const setModeStyle = onChange<Difficulty | 'pvp'>((id) => (computer.tag.className = `raf-mode-tag raf-${id}`));
   const showComputerBroken = shownOf(
@@ -137,16 +154,6 @@ export function createHud(
   const updateComputerShield = shieldLine(computer.box);
 
   const status = el('div', 'raf-status', '', player.box);
-  function energyBar(parent: Element) {
-    const bar = el('div', 'raf-bar raf-energy', '', parent);
-    const fill = el('i', '', '', bar);
-    const setWidth = onChange<number>((v) => (fill.style.width = `${v}%`));
-    const setText = textOf(el('b', '', '', bar));
-    return (energy: number) => {
-      setWidth(energy);
-      setText(t('hud.energy', { energy }));
-    };
-  }
   const updateEnergy = energyBar(status);
   // Upright, the player drives out of the way of a shot while the enemy's block is up: this goes under it.
   const ownEnergy = el('div', 'raf-own-energy', '', computer.box);
@@ -334,9 +341,10 @@ export function createHud(
     setMode(next.pvp ? t('hud.pvp') : t(`difficulty.${next.difficulty}`));
     setModeStyle(next.pvp ? 'pvp' : next.difficulty);
 
-    const energy = Math.max(0, Math.min(100, Math.floor(me.energy)));
-    updateEnergy(energy);
-    updateOwnEnergy(energy);
+    updateEnergy(me.energy);
+    updateOwnEnergy(me.energy);
+    // On hell it is part of the difficulty that the computer's is not shown; another human's never is.
+    updateComputerEnergy(next.pvp || next.difficulty === 'hell' ? null : next.computer.energy);
     setOwner(t(next.pvp ? 'hud.you' : 'hud.player'));
     setSpeed(t('hud.speed', { speed: me.speed }));
     showBroken(me.brokenDown);
