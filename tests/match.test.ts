@@ -22,11 +22,11 @@ function shares<T extends string>(pick: (seed: number) => T, draws = 20000): Rec
 }
 
 describe('computer odds', () => {
-  it('fires Shell 40% and every other shell 10%', () => {
+  it('fires Shell 40% and every other shell 7.5%', () => {
     const odds = shares((seed) => drawShell(mulberry32(seed)));
     expect(Object.keys(odds).sort()).toEqual(Object.keys(SHELLS).sort());
     for (const [id, share] of Object.entries(odds)) {
-      expect(Math.abs(share - (id === 'shell' ? 0.4 : 0.1))).toBeLessThan(0.015);
+      expect(Math.abs(share - (id === 'shell' ? 0.4 : 0.075))).toBeLessThan(0.015);
     }
   });
 

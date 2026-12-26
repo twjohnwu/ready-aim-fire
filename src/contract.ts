@@ -20,7 +20,7 @@ export type Side = 'player' | 'computer';
 export type VehicleId =
   | 'ballista' | 'mangonel' | 'trebuchet' | 'howitzer' | 'mortar'
   | 'tiger2' | 'abrams' | 'runner' | 'runnerBike' | 'quarryback';
-export type ShellId = 'lance' | 'boulder' | 'rooster' | 'shell' | 'beam' | 'bomb1910' | 'molotov';
+export type ShellId = 'lance' | 'boulder' | 'rooster' | 'shell' | 'beam' | 'bomb1910' | 'molotov' | 'mjolnir' | 'sword';
 export type MapId =
   | 'city' | 'downtown' | 'battlefield' | 'railway' | 'highway'
   | 'forest' | 'warehouse' | 'river' | 'beach'
@@ -104,6 +104,11 @@ export interface VehicleState {
   brokenDown: boolean; // Tiger II: cannot move until its next turn
   /** Turns of the opponent for which the shields cannot reflect a beam: 0 = ready, null = no shields. */
   shieldTurns: number | null;
+  /**
+   * Mjölnir: 'paralysed' from the shock until its lost turn has passed (no moving, dodging or gun block);
+   * then 'immune' to another shock until the end of its next turn of its own.
+   */
+  paralysis: 'paralysed' | 'immune' | null;
 }
 
 export interface ProjectileState {
@@ -122,6 +127,12 @@ export interface ProjectileState {
   fragment: boolean;
 }
 
+/** What can stand on a ground cell. */
+export type ObstacleKind = 'sword';
+
+/** It stands on top of its cell's column until something breaks it. */
+export interface Obstacle { kind: ObstacleKind; cell: number }
+
 export interface MatchState {
   map: MapId;
   terrain: Terrain;
@@ -131,6 +142,8 @@ export interface MatchState {
   phase: Phase;
   turnNumber: number;
   projectiles: ProjectileState[];
+  /** At most one for each cell, in the order of the cells. */
+  obstacles: Obstacle[];
   playerShell: ShellId;
   shellChangesLeft: number; // player only, starts at 5
   computerShell: ShellId; // what the computer will fire / fired this turn
@@ -148,6 +161,9 @@ export interface MatchState {
 
 export type DamageCause = 'direct' | 'blast' | 'burn' | 'reflect' | 'kill';
 
+/** What broke an obstacle. */
+export type BreakCause = 'shot' | 'blast' | 'beam' | 'vehicle' | 'crater';
+
 export type SimEvent =
   | { type: 'phase'; turn: Side; phase: Phase }
   | { type: 'fired'; side: Side; shell: ShellId; proc: boolean }
@@ -164,6 +180,12 @@ export type SimEvent =
   | { type: 'wheelHit'; side: Side; wheel: number }
   | { type: 'burn'; side: Side; stacks: number } // stacks 0 = fire went out
   | { type: 'breakdown'; side: Side }
+  | { type: 'shock'; pos: Vec3; radius: number } // Mjölnir came down or struck
+  | { type: 'split'; pos: Vec3 } // a flying sword split at the top of its arc: into five, a Mangonel's into three
+  | { type: 'swordLanded'; cell: number } // it stays standing there
+  | { type: 'swordBroken'; cell: number; cause: BreakCause }
+  | { type: 'paralysed'; side: Side } // by a shock
+  | { type: 'turnSkipped'; side: Side } // the turn a paralysed vehicle loses
   | { type: 'transform'; side: Side; to: VehicleId } // runner -> runnerBike
   | { type: 'procEffect'; shell: ShellId; pos: Vec3 } // instant kill landed
   | { type: 'terrainChanged'; cells: number[] }

@@ -170,7 +170,7 @@ export class ShotDownScene extends GunScene {
 
   constructor(res: Res, fx: SceneFx, quality: Quality) {
     super(res, fx, quality, SPLINTER_TIME, 'downed');
-    this.shell = new FilmedShot(res, quality, ['lance', 'boulder', 'shell', 'molotov']);
+    this.shell = new FilmedShot(res, quality, ['lance', 'boulder', 'shell', 'molotov', 'mjolnir', 'sword']);
     this.group.add(this.shell.root);
   }
 

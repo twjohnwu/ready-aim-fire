@@ -193,3 +193,22 @@ describe('the size of these buttons', () => {
     for (const name of ['end-move', 'fire']) expect(sheet).not.toMatch(new RegExp(`\\.raf-${name}\\b`)); // no shape of their own
   });
 });
+
+describe('the tag of a paralysed vehicle', () => {
+  const tags = () => root.all('raf-paralysed');
+
+  it('is up for the side that is paralysed, and not for one that is immune', () => {
+    const shown = () => tags().map((n) => !n.hidden);
+    expect(tags()).toHaveLength(2);
+    const up = () => tags().filter((n) => !n.hidden).map((n) => n.textContent);
+    expect(shown()).toEqual([false, false]);
+    show({ player: { ...view.player, paralysis: 'paralysed' } });
+    expect(up()).toEqual([TABLES['en-US']['hud.paralysedSelf']]);
+    show({ player: { ...view.player, paralysis: 'immune' }, computer: { ...view.computer, paralysis: 'paralysed' } });
+    expect(up()).toEqual([TABLES['en-US']['hud.paralysed']]);
+    setLang('zh-TW');
+    expect(up()).toEqual([TABLES['zh-TW']['hud.paralysed']]);
+    show({ computer: { ...view.computer, paralysis: null } });
+    expect(shown()).toEqual([false, false]);
+  });
+});

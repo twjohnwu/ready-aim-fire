@@ -155,8 +155,12 @@ export function createSound(
   let sceneBus: GainNode | null = null;
   let wreckBus: GainNode | null = null;
   let shotBus: GainNode | null = null;
-  /** Times of the audio clock: until when a breaking bottle is not heard again, the next pop and tick. */
+  /** Times of the audio clock: until when a breaking bottle or thunder is not heard again, the next pop and tick. */
   let burningUntil = 0;
+  let thunderUntil = 0;
+  /** Likewise a sword going into the ground, and one breaking. */
+  let thunkUntil = 0;
+  let ringUntil = 0;
   let nextPop = 0;
   let nextTick = 0;
 
@@ -362,6 +366,54 @@ export function createSound(
     }
     for (const at of [0.04, 0.17, 0.29, 0.47]) zap(audio, at, 0.35);
     rumble(audio, 3500, 0.18, 0.4, { at: 0.62, attack: 0.05 }, 'highpass');
+  }
+
+  /** Mjölnir's shock: a sharp crack, the thunder that rolls after it, and a deep blow under both. */
+  function thunder(audio: AudioContext): void {
+    if (audio.currentTime < thunderUntil) return; // the pellets of a split shot make one clap
+    thunderUntil = audio.currentTime + 0.4;
+    const into = bus(audio);
+    rumble(audio, 3000, 0.6, 0.08, { into }, 'highpass');
+    tone(audio, 'square', 1800, 90, 0.15, 0.09, { into });
+    rumble(audio, 900, 0.45, 0.25, { into, at: 0.04 });
+    rumble(audio, 260, 0.55, 0.9, { into, at: 0.1, attack: 0.08 });
+    tone(audio, 'sine', 70, 28, 0.4, 0.8, { into, at: 0.05 });
+  }
+
+  /** A short buzz of current through a vehicle. */
+  function buzz(audio: AudioContext): void {
+    const shape = { at: 0.18, attack: 0.02, release: 0.08 };
+    tone(audio, 'sawtooth', 110, 104, 0.18, 0.35, shape);
+    tone(audio, 'square', 223, 214, 0.08, 0.35, shape);
+    for (const at of [0.2, 0.31, 0.43]) zap(audio, at, 0.18);
+  }
+
+  /** The flying sword splits: steel drawn, ringing upwards. */
+  function shing(audio: AudioContext): void {
+    const into = bus(audio);
+    rumble(audio, 5000, 0.25, 0.25, { into, attack: 0.08 }, 'highpass');
+    tone(audio, 'triangle', 1400, 3600, 0.2, 0.3, { into, attack: 0.02 });
+    tone(audio, 'sine', 4200, 4300, 0.1, 0.45, { into, at: 0.06 });
+  }
+
+  /** A blade goes into the ground and stands there, humming. */
+  function thunk(audio: AudioContext): void {
+    if (audio.currentTime < thunkUntil) return; // the swords of one throw come down together
+    thunkUntil = audio.currentTime + 0.2;
+    const into = bus(audio);
+    tone(audio, 'sine', 170, 60, 0.4, 0.12, { into });
+    rumble(audio, 600, 0.35, 0.07, { into });
+    tone(audio, 'triangle', 1250, 1180, 0.07, 0.2, { into, at: 0.02 });
+  }
+
+  /** A blade snaps: a short ring of metal. */
+  function ring(audio: AudioContext): void {
+    if (audio.currentTime < ringUntil) return; // all that one blast breaks ring once
+    ringUntil = audio.currentTime + 0.25;
+    const into = bus(audio);
+    rumble(audio, 3500, 0.2, 0.04, { into }, 'highpass');
+    tone(audio, 'triangle', 2350, 2320, 0.2, 0.3, { into });
+    tone(audio, 'sine', 3730, 3700, 0.12, 0.25, { into });
   }
 
   /** The sheets of a shuddering runner knocking against each other, until the cue 0.45 s later. */
@@ -725,10 +777,17 @@ export function createSound(
       tone(audio, 'sawtooth', 1400, 200, 0.4, 0.45);
     },
     breakdown,
+    thunder,
+    buzz,
+    shing,
+    thunk,
+    ring,
   };
 
   const VOICE_OF: Partial<Record<SimEvent['type'], keyof typeof VOICES>> = {
     fired: 'fire', damage: 'hit', beam: 'beam', breakdown: 'breakdown',
+    shock: 'thunder', paralysed: 'buzz',
+    split: 'shing', swordLanded: 'thunk', swordBroken: 'ring',
   };
 
   /** The context to play on, if anything may sound now. */
@@ -870,7 +929,7 @@ export function createSound(
       if (name === 'hush') {
         for (const side of [...voices.keys()]) park(side);
         for (const node of [...buses.keys()]) retire(node);
-        burningUntil = nextPop = nextTick = 0;
+        burningUntil = thunderUntil = thunkUntil = ringUntil = nextPop = nextTick = 0;
         return;
       }
       const audio = audible();

@@ -79,6 +79,80 @@
   gap: 12px;
 }
 
+/* While a new version is on its way: a bar along the top edge of a menu, with its word between the corner buttons. */
+.raf-updating {
+  position: absolute;
+  top: var(--safe-t);
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.raf-updating-track {
+  align-self: stretch;
+  height: 4px;
+  overflow: hidden;
+  background: #23273a;
+}
+
+.raf-updating-track i {
+  display: block;
+  width: 40%;
+  height: 100%;
+  background: #ffd84a;
+  animation: raf-updating 1.2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .raf-updating-track i {
+    animation: none;
+  }
+}
+
+@keyframes raf-updating {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
+/* The second selector outweighs the rules for upright phones, such as that of a screen with a code. */
+.raf-screen:has(+ .raf-updating:not([hidden])),
+.raf-upright .raf-screen:has(+ .raf-updating:not([hidden])) {
+  padding-top: calc(var(--safe-t) + 26px);
+}
+
+.raf-update {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+/* After a reload that has not come, on a menu other than the result: at its foot, with room made to scroll past. */
+.raf-update-dock {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--safe-b) + 8px);
+}
+
+.raf-update-dock .raf-notice {
+  margin: 0;
+}
+
+.raf-screen:has(~ .raf-update-dock:not([hidden])),
+.raf-upright .raf-screen:has(~ .raf-update-dock:not([hidden])) {
+  padding-bottom: calc(var(--safe-b) + 130px);
+}
+
 .raf-versus .raf-menu-head {
   align-self: stretch;
 }

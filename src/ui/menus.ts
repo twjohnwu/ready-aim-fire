@@ -4,12 +4,13 @@ import type { Difficulty, ShellId, Side, VehicleId } from '../contract';
 import { onLangChange, t, type MessageKey } from '../i18n';
 import type { Link, Role } from '../net/link';
 import type { EndReason, Peer } from '../net/session';
+import type { UpdateOffer } from '../pwa/update';
 import { SHELLS, VEHICLES } from '../sim/data';
 import { createPress, draw, type Press } from './art';
 import { earnedLine, renderAwards } from './awards';
 import { createConfirm } from './confirm';
 import { DIFFICULTIES, getDifficulty, setDifficulty } from './difficulty';
-import { button, el } from './dom';
+import { button, el, translated } from './dom';
 import type { Installer } from './install';
 import { createLevels } from './levels';
 import { createPairing, type Pairing } from './pairing';
@@ -64,7 +65,7 @@ export interface VersusMenus {
 }
 
 export interface Menus extends VersusMenus {
-  /** A button of the title has been pressed and its screen is about to go: no other press counts. */
+  /** No press that leads on counts: a drawn button is about to take the screen away, or lock() is on. */
   busy(): boolean;
   /** notice: shown above the buttons until the title is left. */
   showTitle(notice?: readonly MessageKey[]): void;
@@ -75,6 +76,12 @@ export interface Menus extends VersusMenus {
   /** earned: the awards of the match that ended. loadout: what the next battle starts with at once. */
   showResult(winner: Side, earned?: readonly Earned[], loadout?: Loadout): void;
   close(): void;
+  /** The moving bar over every menu while a new version is on its way. */
+  setUpdating(on: boolean): void;
+  /** What the result screens offer while a new version waits; null takes it away. */
+  offerUpdate(offer: UpdateOffer | null): void;
+  /** While on, the page is about to be loaded anew: no match is started or joined. */
+  lock(on: boolean): void;
   /** Draws the open screen again, keeping the scroll position. */
   redraw(): void;
 }
@@ -86,9 +93,82 @@ export function createMenus(
   installer: Installer,
   pairing?: PairingHandlers,
   addPicture: AddPicture = createPictures(),
+  onResultMenu: (open: boolean) => void = () => {},
 ): Menus {
   const screen = el('div', 'raf-screen', '', parent);
   screen.hidden = true;
+
+  // Right after the screen, which the stylesheet counts on to make room for it.
+  const bar = el('div', 'raf-updating', '', parent);
+  bar.setAttribute('role', 'status');
+  el('i', '', '', el('div', 'raf-updating-track', '', bar));
+  translated(el('span', '', '', bar), 'update.busy');
+  let updating = false;
+  /** Shown with a menu only, never over a match. */
+  const syncBar = () => (bar.hidden = !updating || screen.hidden);
+  syncBar();
+
+  let offered: UpdateOffer | null = null;
+  // Over the menus other than the result, which has the box in its column: there once a reload has not come.
+  const dock = el('div', 'raf-update raf-update-dock', '', parent);
+  dock.hidden = true;
+  let fillDock = () => {};
+  /** Puts the offer into the result screen that is open; does nothing on another one. */
+  let fillOffer = () => {};
+
+  /**
+   * Returns what fills the box. It is built once for each kind of offer and then only filled: a button made
+   * anew each second would lose its press.
+   */
+  function offerBox(box: HTMLElement): () => void {
+    let built: boolean | null = null; // whether for a reload that has not come
+    let left: HTMLElement | null = null;
+    return () => {
+      box.hidden = offered === null;
+      if (!offered) return;
+      const failed = offered.failed === true;
+      if (built !== failed) {
+        built = failed;
+        box.textContent = '';
+        el('p', 'raf-notice', t(failed ? 'update.failed' : 'update.ready'), box).setAttribute('role', 'status');
+        left = failed ? null : el('p', 'raf-update-left', '', box);
+        const name = failed ? 'raf-update-retry' : 'raf-update-now';
+        // Not through onClick(): it works while everything else is locked.
+        button(`raf-primary ${name}`, t(failed ? 'update.retry' : 'update.now'), box)
+          .addEventListener('click', () => offered?.update());
+      }
+      if (!left) return;
+      const { seconds } = offered;
+      left.hidden = seconds === null;
+      left.textContent = seconds === null ? '' : t('update.countdown', { seconds });
+    };
+  }
+
+  function updateBox(root: HTMLElement): void {
+    fillOffer = offerBox(el('div', 'raf-update', '', root));
+    fillOffer();
+  }
+
+  /** Shown with a menu only, never over a match. */
+  function syncDock(): void {
+    dock.hidden = !offered?.failed || screen.hidden || screen.className.split(' ').includes('raf-result');
+    if (!dock.hidden) fillDock();
+  }
+
+  /** Empties the box, which is built anew in the language of the moment. */
+  function resetDock(): void {
+    dock.textContent = '';
+    fillDock = offerBox(dock);
+    syncDock();
+  }
+
+  /** While the update is counting down, it wins over whatever else a button of the result would do. */
+  function unlessUpdating(action: () => void): () => void {
+    return () => {
+      if (offered && offered.seconds !== null) offered.update();
+      else action();
+    };
+  }
 
   /** Draws the open screen again; a language change calls it. */
   let current: (() => void) | null = null;
@@ -108,7 +188,8 @@ export function createMenus(
 
   /** The presses of the drawn buttons on the open screen. */
   const presses: Press[] = [];
-  const busy = () => presses.some((press) => press.running());
+  let locked = false;
+  const busy = () => locked || presses.some((press) => press.running());
   /** Ends the shows of those buttons: their screen goes. */
   function dropShows(): void {
     for (const press of presses.splice(0)) press.drop();
@@ -140,9 +221,12 @@ export function createMenus(
 
   function open(className: string): HTMLElement {
     dropShows();
+    fillOffer = () => {};
     screen.className = `raf-screen ${className}`;
     screen.textContent = '';
     screen.hidden = false;
+    syncBar();
+    resetDock();
     return screen;
   }
 
@@ -161,8 +245,11 @@ export function createMenus(
     levelsDialog.close();
     stopPairing();
     current = null;
+    fillOffer = () => {};
     screen.hidden = true;
     screen.textContent = '';
+    syncBar();
+    syncDock();
   }
 
   const recordLine = (id: Difficulty, r: MatchRecord) =>
@@ -273,7 +360,7 @@ export function createMenus(
       el('small', '', secondName(name, v.nameEn), card);
       el('span', 'raf-stats', t('menu.stats', { speed: v.speed, wheels: v.wheels }), card);
       el('span', '', t(`vehicle.${v.id}.desc`), card);
-      card.addEventListener('click', () => showShells(v.id, on));
+      onClick(card, () => showShells(v.id, on));
     }
   }
 
@@ -290,7 +377,7 @@ export function createMenus(
       el('small', '', secondName(name, s.nameEn), card);
       el('em', '', t('menu.quote', { quote: t(`shell.${s.id}.quote`) }), card);
       el('span', '', t(`shell.${s.id}.desc`), card);
-      card.addEventListener('click', () => {
+      onClick(card, () => {
         close();
         on.onPick(vehicle, s.id);
       });
@@ -314,18 +401,28 @@ export function createMenus(
     el('h1', '', t(won ? 'result.won' : 'result.lost'), root);
     el('p', 'raf-record', recordLine(mode, record), root);
     listEarned(earned, root);
+    updateBox(root);
     const row = el('div', 'raf-result-row', '', root);
     if (loadout) {
-      button('raf-primary', t('result.next'), row).addEventListener('click', () => {
+      onClick(button('raf-primary', t('result.next'), row), unlessUpdating(() => {
         close();
         onStart(loadout.vehicle, loadout.shell);
-      });
+      }));
     }
-    button('raf-change', t('pvp.change'), row).addEventListener('click', () => showVehicles({ onPick: onStart, onBack: back }));
-    button('raf-leave', t('pvp.toTitle'), row).addEventListener('click', () => {
+    onClick(button('raf-change', t('pvp.change'), row), unlessUpdating(() => {
+      showVehicles({
+        onPick: onStart,
+        onBack: () => {
+          back();
+          onResultMenu(false);
+        },
+      });
+      onResultMenu(true);
+    }));
+    button('raf-leave', t('pvp.toTitle'), row).addEventListener('click', unlessUpdating(() => {
       close();
       onRestart();
-    });
+    }));
   }
 
   function listEarned(earned: readonly Earned[], root: HTMLElement): void {
@@ -352,15 +449,16 @@ export function createMenus(
       showTitle();
     });
     noticeLine(notice, root);
-    button('raf-primary', t('pvp.host'), root).addEventListener('click', () => showPairing('host'));
-    button('raf-primary', t('pvp.join'), root).addEventListener('click', () => showPairing('guest'));
+    onClick(button('raf-primary', t('pvp.host'), root), () => showPairing('host'));
+    onClick(button('raf-primary', t('pvp.join'), root), () => showPairing('guest'));
   }
 
   function showPairing(role: Role, invitation?: string): void {
     stopPairing();
     pairing?.onPairing(true);
     const found = (link: Link) => {
-      if (search !== next) return link.close(); // too late: the player has gone back
+      // Too late: the player has gone back. Or the page is about to go, and a match would go with it.
+      if (search !== next || locked) return link.close();
       search = null;
       pairing?.onLink(link, role);
     };
@@ -401,16 +499,29 @@ export function createMenus(
     const line = peerLine();
     if (line) el('p', 'raf-notice', t(line), root);
     listEarned(earned, root);
+    updateBox(root);
     const row = el('div', 'raf-result-row', '', root);
     if (!ended) {
-      button('raf-primary', t('pvp.rematch'), row).addEventListener('click', on.onRematch);
-      button('raf-change', t('pvp.change'), row).addEventListener('click', on.onChange);
+      onClick(button('raf-primary', t('pvp.rematch'), row), on.onRematch);
+      onClick(button('raf-change', t('pvp.change'), row), on.onChange);
     }
     button('raf-leave', t(ended ? 'pvp.toTitle' : 'pvp.disconnect'), row).addEventListener('click', on.onLeave);
   }
 
   return {
     showTitle, showResult, showVersus, showPairing, close, redraw, busy,
+    setUpdating(on) {
+      updating = on;
+      syncBar();
+    },
+    offerUpdate(offer) {
+      offered = offer;
+      fillOffer();
+      syncDock();
+    },
+    lock(on) {
+      locked = on;
+    },
     showConnecting: (onLeave) => show(() => renderWait('pvp.connecting', onLeave)),
     showPicks: showVehicles,
     showWait: (onLeave) => show(() => renderWait('pvp.waitReady', onLeave)),
@@ -435,7 +546,7 @@ function outLink(key: MessageKey, href: string, root: HTMLElement): HTMLAnchorEl
 }
 
 /** Build version and the time it was built, in the player's own time zone. */
-function versionLine(): string {
+export function versionLine(): string {
   if (typeof __BUILD_VERSION__ === 'undefined') return '';
   const built = new Date(__BUILD_TIME__);
   const pad = (n: number) => String(n).padStart(2, '0');

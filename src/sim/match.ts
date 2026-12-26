@@ -1,13 +1,14 @@
 import { MUZZLE_SPEED, PITCH_MAX, PITCH_MIN, SUDDEN_DEATH_TURNS } from '../contract';
 import type {
-  AimPreview, DriveInput, MatchConfig, MatchState, Phase, ShellId, Side, Sim, SimEvent, Vec3,
+  AimPreview, DriveInput, MatchConfig, MatchState, Phase, ShellId, Side, Sim, SimEvent, Vec3, VehicleState,
 } from '../contract';
-import { direction, flightAt, launchPoint, scale, traceBeam, traceShot } from './ballistics';
+import { direction, flightAt, launchPoint, scale, TICK, traceBeam, traceShot } from './ballistics';
 import { computerAim, drawShell, drawShellButBeam, drawVehicle, evadeDirection } from './computer';
 import type { Aim } from './computer';
 import { damageBatch, endMatch, otherSide, reflectsBeam, tickBurn } from './damage';
 import type { Arena } from './damage';
-import { BOMB_FUSE, predictBomb, Projectiles } from './projectile';
+import { trample } from './obstacles';
+import { BOMB_FUSE, predictBomb, Projectiles, traceThrow } from './projectile';
 import type { Rng, SeededRng } from './rng';
 import { fingerprint, packTerrain, unpackTerrain } from './snapshot';
 import type { Snapshot } from './snapshot';
@@ -17,7 +18,6 @@ import { generateMap, MAP_IDS } from './terrain';
 import * as trig from './trig';
 import { createVehicle, drive } from './vehicle';
 
-const TICK = 1 / 60;
 export const SHELL_CHANGES = 5;
 export const BEAM_COOLDOWN = 1; // own turns, after the one of the shot
 const BREAKDOWN_CHANCE = 0.1;
@@ -83,6 +83,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     phase: 'move',
     turnNumber: 0,
     projectiles: [],
+    obstacles: [],
     playerShell: config.playerShell,
     shellChangesLeft: SHELL_CHANGES,
     computerShell: config.pvp?.computerShell ?? 'shell',
@@ -98,7 +99,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
   // A cooldown that began this turn starts to count with the side's next one.
   let beamFired = false;
   let beamReflected = false;
-  const tactician = config.pvp || state.difficulty === 'easy' ? null : new Tactician(state.difficulty, state, rng);
+  const tactician = config.pvp || state.difficulty === 'easy' ? null : new Tactician(state.difficulty, state, rng, world.ground);
   const arena: Arena = {
     state, world, rng,
     emit: (event) => {
@@ -140,11 +141,20 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     if (isOver()) return;
 
     const v = state[side];
+    if (v.paralysis === 'paralysed') return skipTurn(v);
     v.brokenDown = v.id === 'tiger2' && rng() < BREAKDOWN_CHANCE;
     if (v.brokenDown) arena.emit({ type: 'breakdown', side });
     if (isHuman(side)) return;
     computerDrive = retreat = tactician?.retreat() ?? null;
     if (!retreat) driveOrAim();
+  }
+
+  /** The turn a paralysed vehicle loses passes at once; it is immune until its next turn of its own ends. */
+  function skipTurn(v: VehicleState): void {
+    v.paralysis = 'immune';
+    v.brokenDown = false; // no roll for a turn that is not taken, and the last one's is over
+    arena.emit({ type: 'turnSkipped', side: v.side });
+    endTurn(true);
   }
 
   function driveOrAim(): void {
@@ -178,7 +188,9 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     if (target.shieldTurns === 0) arena.emit({ type: 'shieldReady', side: target.side });
   }
 
-  function endTurn(): void {
+  function endTurn(skipped = false): void {
+    const v = state[state.turn];
+    if (!skipped && v.paralysis === 'immune') v.paralysis = null;
     state.quietTurns = hpLost ? 0 : state.quietTurns + 1;
     if (state.quietTurns >= SUDDEN_DEATH_TURNS) {
       endMatch(arena, state.computer.hp - state.player.hp >= HP_TIE ? 'computer' : 'player');
@@ -202,7 +214,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     // The player cannot move until the shot is fired, so this is also the position at firing.
     aimTo = tactician
       ? tactician.aim(state.computerShell)
-      : computerAim(rng, computer, player, state.computerShell, state.terrain);
+      : computerAim(rng, computer, player, state.computerShell, state.terrain, state.obstacles);
     setPhase('aim');
   }
 
@@ -232,10 +244,17 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     if (aimTime >= COMPUTER_AIM_TIME) fireShot('computer', state.computerShell);
   }
 
+  /** Drives, and breaks what the vehicle has run into. Returns the distance covered. */
+  function driveOn(v: VehicleState, x: number, z: number, dt: number): number {
+    const moved = drive(v, state[otherSide(v.side)], state.terrain, x, z, dt);
+    if (moved > 0) trample(arena, v);
+    return moved;
+  }
+
   function tickComputerDrive(plan: Drive, dt: number): void {
-    const { computer, player, terrain } = state;
+    const { computer } = state;
     const time = Math.min(dt, plan.distance / computer.speed);
-    const moved = drive(computer, player, terrain, plan.x, plan.z, time);
+    const moved = driveOn(computer, plan.x, plan.z, time);
     plan.distance -= moved;
     plan.time -= dt;
     if (moved > 0 && plan.distance > 1e-6 && plan.time > 0) return;
@@ -244,11 +263,11 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
   }
 
   function driveHuman(side: Side, drives: Record<Side, DriveInput>, dt: number): void {
-    drive(state[side], state[otherSide(side)], state.terrain, drives[side].x, drives[side].z, dt);
+    driveOn(state[side], drives[side].x, drives[side].z, dt);
   }
 
   function tickFlight(dt: number, drives: Record<Side, DriveInput>): void {
-    const { player, computer, terrain } = state;
+    const { computer } = state;
     if (state.projectiles.length === 0) {
       settleLeft -= dt;
       if (settleLeft <= 0) endTurn();
@@ -259,7 +278,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
       tactician?.track(state.projectiles);
       driveHuman(defender, drives, dt);
     } else if (evade) {
-      const moved = drive(computer, player, terrain, evade.x, evade.z, Math.min(dt, evade.distance / computer.speed));
+      const moved = driveOn(computer, evade.x, evade.z, Math.min(dt, evade.distance / computer.speed));
       evade.distance -= moved;
       if (evade.distance <= 1e-6 || tactician?.maySpend() === false) evade = null;
       else if (moved === 0) evade = evade.distance < Infinity ? null : { ...evade, x: -evade.x, z: -evade.z };
@@ -281,11 +300,11 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
   }
 
   function preview(side: Side): AimPreview {
-    const { terrain } = state;
+    const { terrain, obstacles } = state;
     const me = state[side];
     const foe = state[otherSide(side)];
     const shell = shellOf(side);
-    const from = launchPoint(me, foe, terrain);
+    const from = launchPoint(me, foe, terrain, shell === 'beam' ? [] : obstacles);
     const dir = direction(me.yaw, me.pitch);
     const full = me.id === 'trebuchet';
     if (shell === 'beam') {
@@ -298,14 +317,19 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
 
     const vel = scale(dir, MUZZLE_SPEED);
     if (full && shell === 'bomb1910') {
-      const path = predictBomb(from, vel, foe, terrain);
+      const path = predictBomb(from, vel, foe, terrain, obstacles);
       return { points: path, landing: path[path.length - 1] };
     }
     const maxTime = shell === 'bomb1910' ? BOMB_FUSE : undefined;
-    const end = traceShot(from, vel, terrain, foe, maxTime);
+    // The other swords of a throw can break one in the way of the middle one. Not of a Mangonel's: they scatter by
+    // rolls that are yet to be made, so only the one it would throw without them is followed.
+    const end = shell === 'sword' && obstacles.length > 0 && me.id !== 'mangonel'
+      ? traceThrow(me.id, from, vel, foe, state, world.ground)[0]
+      : traceShot(from, vel, terrain, foe, maxTime, obstacles, shell === 'sword');
     const time = full ? end.time : end.time / 2;
     const points: Vec3[] = [];
     for (let i = 0; i <= PREVIEW_POINTS; i++) points.push(flightAt(from, vel, (time * i) / PREVIEW_POINTS));
+    if (full) points[PREVIEW_POINTS] = end.pos; // the same place, but to the last digit
     return { points, landing: full ? end.pos : null };
   }
 

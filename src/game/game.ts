@@ -9,7 +9,7 @@ import { AWARDS, metalOf } from '../awards/table';
 import { addTo, createLedger, createTally, type Delta, type Ledger, type MatchFacts, type Tally } from '../awards/tally';
 import { onLangChange, t, type MessageKey } from '../i18n';
 import { REPAIR_WINDOW, type Lockstep } from '../net/lockstep';
-import type { Screen } from '../pwa/update';
+import type { Mode, Screen, UpdateOffer } from '../pwa/update';
 import { takeInvitation } from '../net/signal';
 import { createRenderer, heldUntil, type FireCue, type SceneCue, type SceneRenderer } from '../render';
 import { createPortraits } from '../render/portraits';
@@ -38,6 +38,7 @@ const MAX_DT = 0.05; // s
 const FINEST = 1 / 60; // s, the longest step in which the rules cannot move a shot they have just fired
 const RESULT_DELAY = 2.5; // s, so the final explosion shows
 const RESULT_FRAME = 0.1; // s between redraws behind the result screen
+export const LOST_TURN_HOLD = 1.2; // s the match waits after a paralysed vehicle loses its turn, so that it is seen
 const NOTICE_TIME = 2; // s each award's notice stays
 /** Seconds without a picture until the player is offered to load the page again. */
 export const RELOAD_AFTER = 8;
@@ -64,8 +65,10 @@ interface Match {
   notice: { item: Earned; left: number } | null;
   /** Seconds the last hit banner still shows. */
   bannerLeft: number;
-  /** Stops the rules while the renderer plays a scene. */
+  /** Stops the rules while the renderer plays a scene, or a lost turn is being told. */
   hold: SceneHold;
+  /** Seconds left of the wait after a lost turn. */
+  lostTurn: number;
   /** Events the playing scene has not shown yet: announced and put on the HUD when it does. */
   held: SimEvent[];
   /** What the rules made of a beam that is still being loaded: shown once it is released. */
@@ -111,7 +114,7 @@ function hudView(state: MatchState): HudView {
     computerShell: state.computerShell,
     yawDeg: ((degrees(me.yaw) % 360) + 360) % 360,
     pitchDeg: degrees(me.pitch),
-    canDrive: (moving || dodging) && me.energy > 0 && !me.brokenDown,
+    canDrive: (moving || dodging) && me.energy > 0 && !me.brokenDown && me.paralysis !== 'paralysed',
     canAim: state.turn === 'player' && state.phase === 'aim',
     quietTurns: state.quietTurns ?? 0,
     beamCooldown: state.beamCooldown.player,
@@ -157,12 +160,24 @@ function placeOf(state: MatchState): Place {
   };
 }
 
-/** Reports each change of screen to `onScreen`; returns the overlay's toast. */
+/** What the page can show on the game's overlay, such as that of an update. */
+export interface GamePage {
+  /** ms: for a message that has to stay longer than the others. */
+  toast(text: string, ms?: number): void;
+  updating(on: boolean): void;
+  offerUpdate(offer: UpdateOffer | null): void;
+  /** No match may be started or joined while the page is about to be loaded anew. */
+  lock(on: boolean): void;
+  /** Disconnects from the other device, for a reload; null when there is none. */
+  leave(): Promise<unknown> | null;
+}
+
+/** Reports each change of screen to `onScreen`; returns what the page can show on the overlay. */
 export function startGame(
   canvas: HTMLCanvasElement,
   root: HTMLElement,
-  onScreen: (screen: Screen) => void = () => {},
-): (text: string) => void {
+  onScreen: (screen: Screen, mode?: Mode) => void = () => {},
+): GamePage {
   const params = readParams(window.location.search);
   if (params.difficulty) forceDifficulty(params.difficulty);
   let renderer: SceneRenderer;
@@ -186,6 +201,8 @@ export function startGame(
   const chimed = new WeakSet<Earned>();
   /** A host or join screen is open. */
   let searching = false;
+  /** The page is about to be loaded anew: an invitation waits for it. */
+  let locked = false;
   loadCounts(); // the first time, takes over the win records before a new result joins them
 
   /** Keeps the screen on while two phones are linked or looking for each other, and during a match. */
@@ -227,6 +244,8 @@ export function startGame(
       if (live()?.changeShell(id) === false) ui.toast(t('toast.noShellChange'));
     },
     onRestart: backToTitle,
+    // The vehicle screen reached from a result is a menu: a new version need not wait there.
+    onResultMenu: (open) => onScreen(open ? 'title' : 'result'),
     // No result screen, so nothing is recorded. Ignored once the match is decided, between two humans
     // on both devices, so a quit cannot discard a result that is about to be shown; it only cuts a scene short.
     onQuit: () => {
@@ -245,14 +264,14 @@ export function startGame(
     picture: createPortraits(),
     pairing: {
       // The screens of two players count as a match: a new version must not reload the page under a link.
-      onPairing: (open) => onScreen(open ? 'match' : 'title'),
+      onPairing: (open) => onScreen(open ? 'match' : 'title', open ? 'two' : 'single'),
       onSearch(on) {
         searching = on;
         wake();
       },
       onLink(link, role) {
         searching = false; // the screen closes, and the session takes over
-        onScreen('match');
+        onScreen('match', 'two');
         versus = runSession(ui, stage, link, role, { pickMatch });
         versus.begin();
         away = false; // nothing was told yet; the page may still be behind the app that passed the code on
@@ -262,6 +281,22 @@ export function startGame(
     },
   });
   ui.setMuted(sound.muted());
+  const page: GamePage = {
+    toast: (text, ms) => ui.toast(text, 'page', ms), // the page's own messages outlive any match
+    updating: (on) => ui.updating(on),
+    offerUpdate: (offer) => ui.offerUpdate(offer),
+    lock(on) {
+      locked = on;
+      ui.lock(on);
+      if (!on && renderer) openInvitation(); // one that came meanwhile; not on a page that cannot play
+    },
+    leave() {
+      if (!versus || versus.ended()) return null;
+      versus.leave();
+      // A link does not say when a message has gone, so this never settles: the caller's whole wait passes.
+      return new Promise(() => {});
+    },
+  };
 
   try {
     renderer = createRenderer(canvas);
@@ -270,7 +305,7 @@ export function startGame(
     const showError = () => ui.showError(t('error.webgl'));
     showError();
     onLangChange(showError);
-    return ui.toast;
+    return page;
   }
 
   /** Puts the match on the HUD; a side with a result still held keeps what was last shown. */
@@ -281,7 +316,7 @@ export function startGame(
     // The match goes on until its last shot has left, or its last scene has shown the kill.
     if (unseen.some((e) => e.type === 'over')) view.phase = 'flight';
     for (const e of unseen) {
-      if (e.type !== 'damage' && e.type !== 'transform' && e.type !== 'shieldDown') continue;
+      if (e.type !== 'damage' && e.type !== 'transform' && e.type !== 'shieldDown' && e.type !== 'paralysed') continue;
       view[e.side] = current.shown[e.side];
       view.quietTurns = current.shown.quietTurns; // the countdown would give the hit away
     }
@@ -391,8 +426,10 @@ export function startGame(
       bannerLeft: 0,
       // Without a picture no scene gets on, so none is waited for.
       hold: new SceneHold(() => (
-        !renderer.contextLost() && (renderer.inScene() || renderer.windingUp() || renderer.collapsing())
+        !renderer.contextLost()
+          && (renderer.inScene() || renderer.windingUp() || renderer.collapsing() || created.lostTurn > 0)
       )),
+      lostTurn: 0,
       held: [],
       later: [],
       phase: sim.state.phase,
@@ -410,7 +447,7 @@ export function startGame(
     renderer.loadMatch(sim.state);
     ui.showHud(pvp);
     ui.showMap(sim.state.map);
-    onScreen('match');
+    onScreen('match', pvp ? 'two' : 'single');
     music.battle(sim.state.map);
     wake();
     window.__raf = { sim, renderer, ui };
@@ -445,6 +482,7 @@ export function startGame(
       match.announcer.sync(sim.state);
       ui.clearMessages('event'); // before the notice of the repair, below; the match is still the same one
       match.bannerLeft = 0;
+      match.lostTurn = 0;
       match.resultIn = RESULT_DELAY;
       renderer.endScene();
       renderer.clearFalling();
@@ -464,11 +502,13 @@ export function startGame(
       drop();
       ui.showTwoPlayers(notice);
       noResult(notice);
+      onScreen('title'); // without a link this is a menu like any other
     },
   };
 
   /** Opens the connection screen when the page was opened with an invitation link. A match goes first. */
   function openInvitation(): void {
+    if (locked) return; // it stays in the address
     const code = takeInvitation(window.location, window.history);
     if (code === null) return;
     if (match || versus) ui.toast(t('pair.busy'), 'page');
@@ -482,6 +522,7 @@ export function startGame(
     addTo(counted, current.tally.count([{ type: 'over', winner }], factsOf(current)));
     if (session.recorded) current.earned = addCounts(forPvp(counted));
     session.showResult(won, session.recorded ? addResult('pvp', won) : loadRecord('pvp'), current.earned);
+    onScreen('result', 'two'); // under the link still: a new version is only offered
     sound.outcome?.(won ? 'won' : 'lost', current.earned.length);
   }
 
@@ -629,6 +670,7 @@ export function startGame(
       current.sinceFrame = 0;
       return;
     }
+    current.lostTurn = Math.max(0, current.lostTurn - real);
     if (current.hold.pass(real)) {
       stopDriving();
       renderer.frame(sim.state, dt);
@@ -643,6 +685,8 @@ export function startGame(
     renderer.setView(viewMode(state));
     driving(current, dt);
     show(current, events);
+    // What comes of the next turn waits; nothing but this device's own clock is held.
+    if (events.some((e) => e.type === 'turnSkipped')) current.lostTurn = LOST_TURN_HOLD;
     const cue = renderer.sceneAwaits();
     if (cue) current.held.push(...heldUntil(cue, events));
     if (cue === 'returned') current.held.push(...events.filter((e) => e.type === 'shieldDown'));
@@ -671,7 +715,7 @@ export function startGame(
       // Between two humans the choice of the next vehicle follows without a new screen of the game.
       music.result(state.winner === 'player', current.pvp !== null);
       wake();
-      if (current.pvp && versus) return finishVersus(current, current.pvp.total, versus); // the screen stays 'match'
+      if (current.pvp && versus) return finishVersus(current, current.pvp.total, versus);
       ui.showResult(state.winner, current.earned, current.loadout); // which lists what was not announced yet
       sound.outcome?.(state.winner === 'player' ? 'won' : 'lost', current.earned.length);
       onScreen('result');
@@ -731,7 +775,7 @@ export function startGame(
 
   music.menu();
   if (params.pvp === 'loopback') {
-    onScreen('match');
+    onScreen('match', 'two');
     versus = runLoopback(ui, stage, { pickMatch });
     versus.begin();
     wake();
@@ -740,5 +784,5 @@ export function startGame(
   openInvitation();
   window.addEventListener('hashchange', openInvitation); // a link opened in the page that is already there
   requestAnimationFrame(loop);
-  return (text) => ui.toast(text, 'page'); // the page's own messages, such as that of an update
+  return page;
 }

@@ -1,18 +1,18 @@
 // The messages two devices exchange, and the check of what the other one sends: it is not trusted.
 import {
   Block, MAP_D, MAP_W, PITCH_MAX, PITCH_MIN, SUDDEN_DEATH_TURNS,
-  type MapId, type Phase, type ShellId, type Side, type VehicleId, type VehicleState,
+  type MapId, type Obstacle, type Phase, type ShellId, type Side, type VehicleId, type VehicleState,
 } from '../contract';
 import { SHELLS, VEHICLES, type Snapshot } from '../sim';
-import { BASE_DAMAGE, BURN_TURNS, MAX_BURN_STACKS, SHIELD_COOLDOWN } from '../sim/damage';
+import { BURN_TURNS, killChance, MAX_BURN_STACKS, SHIELD_COOLDOWN } from '../sim/damage';
 import { BEAM_COOLDOWN, SETTLE_TIME, SHELL_CHANGES } from '../sim/match';
-import { BOMB_FUSE, SHOTS_MAX } from '../sim/projectile';
+import { BOMB_FUSE, isOneThrow, SHOTS_MAX } from '../sim/projectile';
 import { CELL_MAX, isPacked } from '../sim/snapshot';
 import { MAP_IDS } from '../sim/terrain';
 import { HAS_SHIELD, START_ENERGY } from '../sim/vehicle';
 
 /** Goes up whenever a message changes. Every message carries it as `v`. */
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 
 /** The build of the game; both devices need the same one, as both reckon the match. */
 export const buildVersion = (): string => (typeof __BUILD_VERSION__ === 'undefined' ? 'dev' : __BUILD_VERSION__);
@@ -104,6 +104,10 @@ const place = shape({ x: within(-FAR, MAP_W + FAR), y: within(-1, FAR), z: withi
 const speed = within(-SPEED_MAX, SPEED_MAX);
 const velocity = shape({ x: speed, y: speed, z: speed });
 const fuse = within(-ROUNDING, BOMB_FUSE);
+const obstacle = shape({ kind: oneOf('sword'), cell: upTo(MAP_W * MAP_D - 1) });
+/** At most one for each cell, and in the order of the cells: the rules look them up by it. */
+const obstacles: Check = (v) => list(obstacle, MAP_W * MAP_D)(v)
+  && (v as Obstacle[]).every(({ cell }, i, all) => i === 0 || all[i - 1].cell < cell);
 const packed = (max: number): Check => (v) => isPacked(v, MAP_W * MAP_D, max);
 
 const act: Check = (v) => oneOf('endMove', 'fire', 'pass')(v) || shape({ shell })(v) || shape({ aim: pair })(v);
@@ -115,6 +119,7 @@ const vehicleShape = (of: Side): Check => shape({
   yaw: within(-Math.PI, Math.PI), pitch: within(PITCH_MIN, PITCH_MAX), hp: num, maxHp: num,
   energy: within(0, START_ENERGY), speed: num, wheelsHit: list(bool), burnStacks: upTo(MAX_BURN_STACKS),
   burnTurnsLeft: upTo(BURN_TURNS), brokenDown: bool, shieldTurns: orNull(upTo(SHIELD_COOLDOWN)),
+  paralysis: orNull(oneOf('paralysed', 'immune')),
 });
 
 /** What depends on the kind of vehicle: it stands on the map, whole or damaged but never better than new. */
@@ -135,6 +140,7 @@ const snapshotShape = shape({
     projectiles: list(shape({
       id: upTo(MANY), owner: side, shell, pos: place, vel: velocity, proc: bool, fuse, rolling: bool, fragment: bool,
     }), SHOTS_MAX),
+    obstacles,
     playerShell: shell, shellChangesLeft: upTo(SHELL_CHANGES), computerShell: shell, winner: orNull(side),
     quietTurns: upTo(SUDDEN_DEATH_TURNS),
     beamCooldown: shape({ player: upTo(BEAM_COOLDOWN), computer: upTo(BEAM_COOLDOWN) }),
@@ -144,7 +150,7 @@ const snapshotShape = shape({
   shots: shape({
     nextId: upTo(MANY), throws: list(list(side, 2), SHOTS_MAX),
     payloads: list(shape({
-      id: upTo(MANY), damage: num, throw: count,
+      id: upTo(MANY), damage: num, throw: count, missed: maybe(oneOf(true)), whole: maybe(oneOf(true)),
       track: maybe(shape({ body: shape({ pos: place, vel: velocity, fuse, rolling: bool }), from: place })),
     }), SHOTS_MAX),
   }),
@@ -161,16 +167,33 @@ function isDecidedRight({ player, computer, phase, winner, turn, quietTurns }: S
   return quietTurns === SUDDEN_DEATH_TURNS && lost - won < ROUNDING;
 }
 
-/** Every shot in the air is there once, and has what the rules keep about it. */
-function areShotsWhole({ state: { projectiles, phase }, shots: { nextId, throws, payloads } }: Snapshot): boolean {
+/**
+ * Every shot in the air is there once, and has what the rules keep about it. All of them are of one throw of the side
+ * whose turn it is: a turn has a single shot, and the next one begins when nothing of it is left.
+ */
+function areShotsWhole({ state, shots: { nextId, throws, payloads } }: Snapshot): boolean {
+  const { projectiles, phase, turn } = state;
   const kept = new Map(payloads.map((p) => [p.id, p]));
   if (kept.size !== payloads.length || new Set(projectiles.map((p) => p.id)).size !== projectiles.length) return false;
   if (phase !== 'flight' && projectiles.length > 0) return false;
   if (!payloads.every((p) => p.id < nextId && p.throw < throws.length)) return false;
+  // The end of a match takes the shots out of the air, but not what was kept of them.
+  if (phase !== 'over' && payloads.length !== projectiles.length) return false;
+  if (throws.length !== (payloads.length > 0 ? 1 : 0)) return false;
+  if (projectiles.length === 0) return true;
+  const [first] = projectiles;
+  const { id } = state[turn]; // a Runner that splits meanwhile fires as before
+  const pieces = projectiles.map((p) => ({
+    fragment: p.fragment, whole: kept.get(p.id)?.whole === true, damage: kept.get(p.id)?.damage ?? 0,
+  }));
+  if (!isOneThrow(id, first.shell, pieces)) return false;
   return projectiles.every((p) => {
     const payload = kept.get(p.id);
-    if (!payload || !within(0, BASE_DAMAGE[p.shell])(payload.damage)) return false;
+    if (!payload || p.owner !== turn || p.shell !== first.shell) return false;
+    if (p.proc && (p.fragment || killChance(id, p.shell) === 0)) return false;
     if (p.fragment && p.shell !== 'molotov') return false;
+    if (payload.whole && p.shell !== 'sword') return false;
+    if (payload.missed && p.shell !== 'mjolnir') return false; // only a hammer flies on past a vehicle
     if (p.shell !== 'bomb1910') return p.fuse === 0 && !p.rolling && payload.track === undefined;
     return payload.track !== undefined && Math.abs(p.fuse - payload.track.body.fuse) <= FUSE_LAG;
   });

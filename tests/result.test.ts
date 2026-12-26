@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Side, Sim } from '../src/contract';
+import type { Stage } from '../src/game/versus';
 import { setLang, t } from '../src/i18n';
+import type { Lockstep } from '../src/net/lockstep';
 import { SHELLS, VEHICLES } from '../src/sim/data';
 
 /** The game with its whole overlay, on stand-ins for the GPU and the page. */
@@ -65,6 +67,7 @@ let root: Node;
 let store: Map<string, string>;
 let page: EventTarget & { __raf?: { sim: Sim } };
 let screens: string[];
+let modes: (string | undefined)[];
 
 function frames(n: number): void {
   for (let i = 0; i < n; i++) nextFrame((now += 1000 / 60));
@@ -77,11 +80,11 @@ const row = () => inScreen('raf-result-row').children;
 const card = (name: string) => click(screen().all('raf-card').find((c) => c.textContent.startsWith(name))!);
 
 /** A fresh page load, on the title. */
-async function load() {
+async function load(search = '?q=low') {
   vi.resetModules();
   page = Object.assign(new EventTarget(), {
     setTimeout: () => 0, clearTimeout: () => {}, matchMedia: (query: string) => Object.assign(new EventTarget(), { matches: query.includes('reduced-motion') }),
-    location: { search: '?q=low' },
+    location: { search },
   });
   vi.stubGlobal('window', page);
   vi.stubGlobal('location', (page as unknown as Window).location);
@@ -92,8 +95,12 @@ async function load() {
   vi.stubGlobal('requestAnimationFrame', (run: (time: number) => void) => void (nextFrame = run));
   root = new Node();
   screens = [];
+  modes = [];
   const { startGame } = await import('../src/game/game');
-  startGame({ clientWidth: 800, clientHeight: 400 } as HTMLCanvasElement, root as unknown as HTMLElement, (s) => screens.push(s));
+  startGame({ clientWidth: 800, clientHeight: 400 } as HTMLCanvasElement, root as unknown as HTMLElement, (s, mode) => {
+    screens.push(s);
+    modes.push(mode);
+  });
   (await import('../src/i18n')).setLang('en-US');
   frames(2);
 }
@@ -243,5 +250,29 @@ describe('the result screen against the computer', () => {
     click(inScreen('raf-leave'));
     expect(screen().className).toBe('raf-screen raf-title');
     expect(screens.at(-1)).toBe('title');
+  });
+});
+
+describe('the result screen between two humans', () => {
+  it('is reported as theirs, under which a new version does not come by itself', async () => {
+    let stage!: Stage;
+    const showResult = vi.fn();
+    vi.doMock('../src/game/versus', () => ({
+      runSession: () => {},
+      runLoopback: (_ui: unknown, given: Stage) => {
+        stage = given;
+        return { recorded: false, begin() {}, frame() {}, away() {}, leave() {}, confirmed: () => true, ended: () => false, showResult };
+      },
+    }));
+    await load('?pvp=loopback&q=low');
+    const { createSim } = await import('../src/sim');
+    const sim = createSim({ playerVehicle: 'howitzer', playerShell: 'shell', seed: 1 });
+    sim.state.pvp = true;
+    stage.play(sim as unknown as Lockstep);
+    frames(2);
+    finish('player');
+    expect(showResult).toHaveBeenCalledTimes(1);
+    expect([screens.at(-1), modes.at(-1)]).toEqual(['result', 'two']);
+    vi.doUnmock('../src/game/versus');
   });
 });

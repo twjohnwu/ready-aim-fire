@@ -253,7 +253,7 @@ describe('Mangonel', () => {
     expect(arena.state.winner).toBe('player');
   });
 
-  it('rolls the instant kill per pellet and does not split the 1910', () => {
+  it('rolls the instant kill per pellet, and splits the 1910 too', () => {
     const { sim, force } = rig('mangonel', 'abrams', 'rooster');
     force(0, 0.5, 0.5, NEVER, 0.5, 0.5, 0.09, 0.5, 0.5, 0.1, 0.5, 0.5, NEVER);
     sim.endMove();
@@ -263,7 +263,7 @@ describe('Mangonel', () => {
     const bomb = rig('mangonel', 'abrams', 'bomb1910').sim;
     bomb.endMove();
     bomb.fire();
-    expect(bomb.state.projectiles).toHaveLength(1);
+    expect(bomb.state.projectiles.length).toBeGreaterThanOrEqual(4);
   });
 });
 

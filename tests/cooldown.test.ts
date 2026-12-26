@@ -19,7 +19,7 @@ vi.mock('../src/sim/computer', async (original) => {
 });
 
 /** Computer draws: the beam, or Shell; then exact aim. */
-const BEAM = [0.75, 0];
+const BEAM = [0.65, 0];
 const SHELL = [0, 0];
 
 /** Runs to the start of the side's next turn. */
@@ -258,7 +258,8 @@ describe('the computer and the cooldowns', () => {
   });
 
   const vehicles = Object.values(VEHICLES).filter((v) => v.selectable).map((v) => v.id);
-  const shells = Object.keys(SHELLS) as ShellId[];
+  // Without Mjölnir: a turn that the computer loses to its shock breaks the every-second-turn pattern below.
+  const shells = (Object.keys(SHELLS) as ShellId[]).filter((id) => id !== 'mjolnir');
 
   /** A full match in which the player fires whenever it can, and passes otherwise. */
   function play(seed: number) {
@@ -274,7 +275,7 @@ describe('the computer and the cooldowns', () => {
       }
       for (const e of sim.step(1 / 30, IDLE)) {
         if (e.type === 'fired') acts[e.side].push(e.shell);
-        else if (e.type === 'passed') acts[e.side].push('pass');
+        else if (e.type === 'passed' || e.type === 'turnSkipped') acts[e.side].push('pass'); // lost to a Mjölnir of the computer
       }
     }
     return { sim, acts };

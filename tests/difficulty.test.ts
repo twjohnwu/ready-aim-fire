@@ -43,6 +43,7 @@ describe('the easy computer', () => {
    * before held on arm64 only. Seeds 1, 12, 15, 16, 20 and 30 differed on x64 in the last digits of a few numbers.
    * Seeds 6, 15 and 24, the ones on the highway, were recorded again when it got its traffic.
    * Seeds 11, 20 and 29 (forest) and 31 (city, with its park) were recorded again when shots began to fell trees.
+   * 27 of the 30 were recorded again when the computer began to use Mjölnir and the flying sword.
    */
   const SEEDS = Array.from({ length: 31 }, (_, i) => i + 1).filter((seed) => seed !== 17);
 

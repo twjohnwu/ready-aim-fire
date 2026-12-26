@@ -24,9 +24,11 @@ import { Projectiles } from './projectiles';
 import { pickQuality } from './quality';
 import { Res } from './res';
 import { heldUntil, killAt, type ResultCue, type SceneCue } from './scene';
+import { Shock } from './shock';
 import { Sky } from './sky';
 import { HIT_BEAT, KILL_BEAT, SPLIT_SECONDS, Split } from './split';
 import { Surround } from './surround';
+import { Swords } from './swords';
 import type { TerrainView } from './terrain';
 import { skyOf, THEMES } from './themes';
 import { Timber } from './timber';
@@ -94,7 +96,9 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   const falling = new Falling(res, fx, pickQuality());
   const timber = new Timber(fx, terrain, res.box, pickQuality());
   const broken = new Breakdown(res, fx, pickQuality());
+  const shock = new Shock(res, fx, pickQuality());
   const split = new Split(res, fx, pickQuality());
+  const swords = new Swords(res, fx, pickQuality());
   const plating = new Plating(res, pickQuality());
   const weather = new WeatherView(res, pickQuality());
   const lights = new Lights(res, pickQuality());
@@ -106,7 +110,8 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   };
   scene.add(
     hemi, sun, sky.mesh, terrain.group, surround.group, vehicles.player.root, vehicles.computer.root, shots.root, fx.root, aim.root,
-    cuts.root, firing.root, marks.root, ground.mesh, weather.mesh, falling.root, timber.root, broken.root, split.root,
+    cuts.root, firing.root, marks.root, ground.mesh, weather.mesh, falling.root, timber.root, broken.root, shock.root,
+    split.root, swords.root,
     plating.root, lights.root,
   );
 
@@ -219,7 +224,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     if (filmed || killAhead || state.phase === 'over') return;
     const v = state[side];
     const floor = (x: number, z: number) => terrain.shownTop(state.terrain, x, z);
-    const shot = shots.stopped(state.projectiles, other(side), v.x, v.z);
+    const shot = shots.stopped(state.projectiles, other(side), v.x, v.z, true);
     if (!shot) return;
     vehicles[side].update(v, 0, time); // the after-images stand where the rules have it now
     cuts.dodge(shot, v, state[other(side)], floor, (material) => vehicles[side].shadow(material));
@@ -286,7 +291,10 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         if (e.on === 'vehicle') {
           const side = sideAt(state, e.pos.x, e.pos.z);
           struck[side] = true;
-          fx.explode(e.pos, e.radius, VEHICLE_DEBRIS.get(state[side].id));
+          // A blade has no blast; the sparks and the damage's own debris show that it struck.
+          if (e.shell !== 'sword') fx.explode(e.pos, e.radius, VEHICLE_DEBRIS.get(state[side].id));
+        } else if (e.shell === 'sword') {
+          fx.spray(pos, 8, 2.5, 0.14, [...terrain.debrisAt(state.terrain, pos.x, pos.y, pos.z)], 0.4, 9);
         } else {
           fx.explode(pos, e.radius, terrain.debrisAt(state.terrain, pos.x, pos.y, pos.z));
         }
@@ -407,6 +415,23 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       case 'breakdown':
         broken.strike(state[e.side]);
         break;
+      case 'shock':
+        shock.strike(e.pos, e.radius, (x, z) => terrain.shownTop(state.terrain, x, z));
+        fx.jolt(0.06);
+        break;
+      case 'split': {
+        // The heading of any sword in the air is near enough that of the one that split.
+        const vel = state.projectiles.find((p) => p.shell === 'sword')?.vel;
+        swords.split(e.pos, vel ? Math.atan2(vel.x, vel.z) : 0, state[state.turn].id === 'mangonel');
+        break;
+      }
+      case 'swordBroken':
+        swords.shatter(e.cell, state.terrain);
+        break;
+      case 'swordLanded': // the standing swords are drawn from the state in frame()
+      case 'paralysed': // the arcs round the vehicle are drawn from the state in frame()
+      case 'turnSkipped':
+        break;
     }
   }
 
@@ -433,6 +458,8 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       firing.cancel();
       split.cancel();
       broken.clear();
+      shock.clear();
+      swords.clear();
       plating.clear();
       held.length = parted.length = 0;
       cutShort = ended = false;
@@ -525,13 +552,18 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       marks.root.visible = !rig.filming; // the flag would stand in the middle of the picture
       marks.update(state, camera, viewHeight, time, rig.mode === 'barrel' && !rig.hitting);
       if (!secret) after.update(asSeen(state.player), asSeen(state.computer), slow, time);
+      // Neither a beam still being loaded nor a kill still being filmed takes a sword away early.
+      if (!secret && held.length === 0) swords.stand(state);
       broken.update(state.player, state.computer, ended, slow, zoom);
+      shock.update(slow, zoom);
+      swords.update(slow);
       fx.update(slow, camera);
       fx.glow.end();
       gl.render(scene, camera);
     },
 
     handle(events, state) {
+      swords.hear(events); // all of them: a scene may hold some back, and stand() waits for it
       if (lost) return;
       struck.player = struck.computer = false;
       haveStrike = false;

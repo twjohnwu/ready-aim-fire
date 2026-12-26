@@ -147,8 +147,15 @@
   font-weight: bold;
 }
 
+.raf-paralysed {
+  display: block;
+  color: #8fd0ff;
+  font-weight: bold;
+}
+
 /* a row of its own, so it stays clear of the centre column */
-.raf-status .raf-broken {
+.raf-status .raf-broken,
+.raf-status .raf-paralysed {
   flex: 1 0 100%;
 }
 

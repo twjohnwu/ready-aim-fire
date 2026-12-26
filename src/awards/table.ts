@@ -12,7 +12,7 @@ export type Section = 'modes' | 'vehicles' | 'shells' | 'effects' | 'pvp';
 export type IconId =
   | 'medal' | 'cross' | 'crown' | 'flag' | 'clock' | 'heart' | 'star' | 'vehicle' | 'shell' | 'lance'
   | 'boulder' | 'rooster' | 'shield' | 'beam' | 'gun' | 'tower' | 'target' | 'barrel' | 'track'
-  | 'dodge' | 'burst';
+  | 'dodge' | 'burst' | 'bolt' | 'sword';
 
 export interface AwardDef {
   id: string;
@@ -99,6 +99,8 @@ const COMMON: readonly AwardDef[] = [
   effect('direct', 'target', 'award.direct', 'award.need.direct', [1, 25, 150, 500]),
   effect('barrel', 'barrel', 'award.barrel', 'award.need.barrel', [1, 5, 25, 100]),
   effect('wheel', 'track', 'award.wheel', 'award.need.wheel', [1, 10, 50, 200]),
+  effect('paralyse', 'bolt', 'award.paralyse', 'award.need.paralyse', RARE),
+  effect('swordStood', 'sword', 'award.swordStood', 'award.need.swordStood', [5, 25, 100, 300]),
   effect('dodge', 'dodge', 'award.dodge', 'award.need.dodge', [1, 5, 20, 75]),
   effect('damage', 'burst', 'award.damage', 'award.need.damage', [1000, 20000, 100000, 500000]),
 ];

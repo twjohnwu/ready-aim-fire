@@ -48,6 +48,7 @@ export const GLANCE_MS = 2000;
 /** Whether something happened to a vehicle that is to be seen; its shields count only as they go down or are back. */
 const struck = (a: HudView['player'], b: HudView['player']) =>
   a.id !== b.id || a.hp !== b.hp || a.burnStacks !== b.burnStacks || a.brokenDown !== b.brokenDown ||
+  (a.paralysis === 'paralysed') !== (b.paralysis === 'paralysed') ||
   (a.shieldTurns ?? 0) > 0 !== (b.shieldTurns ?? 0) > 0;
 
 export function createHud(
@@ -154,6 +155,9 @@ export function createHud(
   const showComputerBroken = shownOf(
     translated(el('span', 'raf-broken', '', computer.box), 'hud.broken'),
   );
+  const showComputerParalysed = shownOf(
+    translated(el('span', 'raf-paralysed', '', computer.box), 'hud.paralysed'),
+  );
   const updateComputerShield = shieldLine(computer.box);
 
   const status = el('div', 'raf-status', '', player.box);
@@ -163,6 +167,7 @@ export function createHud(
   const setOwner = textOf(el('span', '', '', ownEnergy));
   const updateOwnEnergy = energyBar(ownEnergy);
   const showBroken = shownOf(translated(el('span', 'raf-broken', '', status), 'hud.brokenSelf'));
+  const showParalysed = shownOf(translated(el('span', 'raf-paralysed', '', status), 'hud.paralysedSelf'));
   const setSpeed = textOf(el('span', '', '', status));
   const burn = el('span', 'raf-burn', '', status);
   const setBurn = textOf(burn);
@@ -355,6 +360,8 @@ export function createHud(
     setSpeed(t('hud.speed', { speed: me.speed }));
     showBroken(me.brokenDown);
     showComputerBroken(next.computer.brokenDown);
+    showParalysed(me.paralysis === 'paralysed');
+    showComputerParalysed(next.computer.paralysis === 'paralysed');
     updateShield(me);
     updateComputerShield(next.computer);
     showBurn(me.burnStacks > 0);

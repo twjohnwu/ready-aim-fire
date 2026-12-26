@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MatchState } from '../src/contract';
 import { createAnnouncer } from '../src/game/toasts';
+import { setLang } from '../src/i18n';
 import { install } from './fakedom';
 
 afterEach(() => {
@@ -57,5 +58,37 @@ describe('the messages of a match that is taken over', () => {
     ui.clearMessages('match', 'event');
     expect(shown()).toEqual(['of the page']);
     expect(page.root.all('raf-hit')).toEqual([]);
+  });
+});
+
+describe('the message of a wheel run into a sword', () => {
+  it.each([
+    ['en-US', /^Your .*wheel.* damaged: /],
+    ['zh-TW', /^我方.*輪.*受損：/],
+  ] as const)('is that of a wheel hit, in %s', (lang, expected) => {
+    setLang(lang);
+    const told: string[] = [];
+    createAnnouncer((text) => told.push(text), () => 'howitzer').announce([
+      { type: 'swordBroken', cell: 3, cause: 'vehicle' }, { type: 'wheelHit', side: 'player', wheel: 0 },
+    ]);
+    setLang('en-US');
+    expect(told).toEqual([expect.stringMatching(expected)]);
+  });
+});
+
+describe('the messages of a paralysis', () => {
+  it.each([
+    ['en-US', ['Enemy vehicle is paralysed', 'Enemy vehicle loses the turn', 'Your vehicle is paralysed']],
+    ['zh-TW', ['敵方被麻痺了', '敵方失去這回合', '我方被麻痺了']],
+  ] as const)('are told in %s', (lang, expected) => {
+    setLang(lang);
+    const told: string[] = [];
+    createAnnouncer((text) => told.push(text)).announce([
+      { type: 'shock', pos: { x: 0, y: 0, z: 0 }, radius: 5 },
+      { type: 'paralysed', side: 'computer' }, { type: 'turnSkipped', side: 'computer' },
+      { type: 'paralysed', side: 'player' },
+    ]);
+    setLang('en-US');
+    expect(told).toEqual(expected);
   });
 });

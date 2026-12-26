@@ -147,6 +147,43 @@ const molotov: Ammo = {
   },
 };
 
+/** A war hammer: a heavy head across the front, on a short wrapped handle. */
+const mjolnir: Ammo = {
+  frames: 1,
+  draw: (g) => {
+    const steel = speckle([0x8b929c, 0x818893, 0x969da6]);
+    g.box(-0.24, 0.24, -0.16, 0.16, 0.08, 0.36, steel);
+    // Darker rims and a pale band round the two striking faces.
+    for (const x of [-0.24, 0.24]) g.tint([x, x, -0.16, 0.16, 0.08, 0.36], 0x5a5f66);
+    for (const x of [-0.16, 0.16]) g.tint([x, x, -0.16, 0.16, 0.08, 0.36], 0xb9c2cc);
+    // Handle with its leather grip, ending in an iron pommel and the loop of the strap.
+    g.box(-0.04, 0.04, -0.04, 0.04, -0.4, 0.04, timber('z', [0x8a5a2e, 0x7d5029, 0x966434]));
+    g.box(-0.04, 0.04, -0.04, 0.04, -0.4, -0.2, (_, __, z) => (Math.floor(z / AMMO_VOXEL) & 1 ? 0x4a2e1a : 0x5d3c22));
+    g.box(-0.08, 0.08, -0.08, 0.08, -0.48, -0.44, IRON);
+    g.box(0.08, 0.08, 0, 0, -0.56, -0.48, 0x5d3c22);
+  },
+};
+
+/** A Chinese straight sword: a slim blade with pale cyan edges, a jade guard, a dark grip and a red tassel. */
+const sword: Ammo = {
+  frames: 1,
+  draw: (g, glow) => {
+    const jade = speckle([0x2fa06f, 0x279162, 0x3bb37f]);
+    // The blade, narrowing to its point.
+    g.box(-0.04, 0.04, -0.04, 0.04, -0.24, 0.84, speckle([0xdfe6ee, 0xd5dde7, 0xe9eef4]));
+    g.box(-0.04, 0.04, -0.04, -0.04, 0.84, 0.92, 0xf4f8ff);
+    for (const x of [-0.12, 0.12]) glow.box(x, x, -0.04, -0.04, -0.24, 0.68, 0x74c4bc);
+    // Guard, with its two ends turned towards the point.
+    g.box(-0.2, 0.2, -0.08, 0.08, -0.36, -0.28, jade);
+    for (const x of [-0.2, 0.2]) g.box(x, x, -0.04, 0.04, -0.2, -0.2, jade);
+    g.box(-0.04, 0.04, -0.04, 0.04, -0.68, -0.36, (_, __, z) => (Math.floor(z / AMMO_VOXEL) & 1 ? 0x241813 : 0x3d2a20));
+    g.box(-0.08, 0.08, -0.04, 0.04, -0.76, -0.68, jade);
+    // The tassel, and the strand that hangs from it.
+    g.box(-0.08, 0.08, -0.08, 0.08, -0.92, -0.84, speckle([RED, 0xb32b22]));
+    g.box(0.04, 0.04, -0.2, -0.12, -0.92, -0.92, 0x8f1f1a);
+  },
+};
+
 /** A faceted crystal held in a basalt mount, its light leaving at the front. */
 const emitter: Ammo = {
   frames: 1,
@@ -180,7 +217,7 @@ const emitter: Ammo = {
   },
 };
 
-const AMMO: Record<AmmoKind, Ammo> = { lance, boulder, rooster, shell, bomb1910, molotov };
+const AMMO: Record<AmmoKind, Ammo> = { lance, boulder, rooster, shell, bomb1910, molotov, mjolnir, sword };
 
 export function isAmmo(kind: ShellId | 'fragment'): kind is AmmoKind {
   return kind in AMMO;

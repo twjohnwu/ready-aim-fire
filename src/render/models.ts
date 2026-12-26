@@ -51,6 +51,18 @@ export function buildShot(res: Res, kind: ShotKind): THREE.Group {
       res.cube(g, res.solid(0xe8e1cf), 0.18, 0.18, 0.1, 0, 0, 0.52);
       res.cube(g, res.flat(0xff8a1e), 0.22, 0.22, 0.22, 0, 0, 0.68);
       break;
+    case 'mjolnir':
+      res.cube(g, res.solid(0x8b929c), 0.56, 0.32, 0.3, 0, 0, 0.22);
+      res.cube(g, res.solid(0x7d5029), 0.1, 0.1, 0.52, 0, 0, -0.19);
+      res.cube(g, res.solid(0x5a5f66), 0.16, 0.16, 0.08, 0, 0, -0.49);
+      break;
+    case 'sword':
+      res.cube(g, res.solid(0xdfe6ee), 0.14, 0.08, 1.2, 0, 0, 0.28);
+      res.cube(g, res.flat(0xa8f0e6), 0.24, 0.03, 1.08, 0, 0, 0.22); // the glow along its edges
+      res.cube(g, res.solid(0x2fa06f), 0.44, 0.16, 0.12, 0, 0, -0.32);
+      res.cube(g, res.solid(0x2e201a), 0.1, 0.1, 0.38, 0, 0, -0.57);
+      res.cube(g, res.solid(0xc8342a), 0.18, 0.18, 0.16, 0, 0, -0.84);
+      break;
     case 'fragment':
       res.cube(g, res.flat(0xff6a14), 0.34, 0.34, 0.34);
       res.cube(g, res.flat(0xffd23c), 0.24, 0.24, 0.42);

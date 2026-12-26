@@ -2,6 +2,7 @@
 import type { Ui, UiHandlers } from '../contract';
 import type { Earned } from '../awards/store';
 import type { MapId, Side } from '../contract';
+import type { UpdateOffer } from '../pwa/update';
 import { getLang, onLangChange, t, type MessageKey } from '../i18n';
 import type { Role } from '../net/link';
 import type { AudioHandlers } from './audio';
@@ -49,7 +50,8 @@ export interface OverlayUi extends Ui {
   /** Offers a button that hands this screen the other side, or takes it away; for trying the mode in one page. */
   offerSwitch(onSwitch: (() => void) | null): void;
   hitBanner(banner: HitBanner): void;
-  toast(text: string, kind?: ToastKind): void;
+  /** ms: how long it stays, its fade included, for one that needs more than the others. */
+  toast(text: string, kind?: ToastKind, ms?: number): void;
   /**
    * Takes down the messages of these kinds, and with those of events the hit banner; what stays keeps its
    * time. Those of the page are not taken down this way.
@@ -61,10 +63,21 @@ export interface OverlayUi extends Ui {
   awardNotice(item: Earned | null): void;
   /** earned: the awards of the match, listed on the result screen. loadout: what its next battle starts with. */
   showResult(winner: Side, earned?: readonly Earned[], loadout?: Loadout): void;
+  /** The moving bar over the menus while a new version is on its way. */
+  updating(on: boolean): void;
+  /** The result screen's offer to update now; null takes it away. */
+  offerUpdate(offer: UpdateOffer | null): void;
+  /** While on, no button starts or joins a match. */
+  lock(on: boolean): void;
 }
 
-/** Without `pairing` the title does not offer the two-player mode. */
-export type OverlayHandlers = UiHandlers & { audio: AudioHandlers; pairing?: PairingHandlers; picture?: Picture };
+/**
+ * Without `pairing` the title does not offer the two-player mode. onResultMenu: a menu was opened from a
+ * result screen, or left for it again.
+ */
+export type OverlayHandlers = UiHandlers & {
+  audio: AudioHandlers; pairing?: PairingHandlers; picture?: Picture; onResultMenu?(open: boolean): void;
+};
 
 export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayUi => {
   localized(() => (document.documentElement.lang = getLang()));
@@ -84,6 +97,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     installer,
     handlers.pairing,
     addPicture,
+    handlers.onResultMenu,
   );
   const banners = createBannerSlot(wrap);
   const toasts = el('div', 'raf-toasts', '', wrap);
@@ -208,10 +222,11 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
 
   let errorNode: HTMLElement | null = null;
 
-  function toast(text: string, least = TOAST_MS, kind: ToastKind = 'event'): void {
+  function toast(text: string, least = TOAST_MS, kind: ToastKind = 'event', ms?: number): void {
     const node = el('div', `raf-toast raf-toast-${kind}`, text, toasts);
+    if (ms !== undefined) node.style.animationDuration = `${ms}ms`; // the stylesheet's fade is over sooner
     // Longer sentences stay up longer, so they can be read.
-    window.setTimeout(() => node.remove(), Math.min(4000, Math.max(least, text.length * 120)));
+    window.setTimeout(() => node.remove(), ms ?? Math.min(4000, Math.max(least, text.length * 120)));
   }
 
   function clearMatch(): void {
@@ -264,7 +279,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
       onSwitch = handler;
       switchButton.hidden = handler === null;
     },
-    toast: (text, kind) => toast(text, TOAST_MS, kind),
+    toast: (text, kind, ms) => toast(text, TOAST_MS, kind, ms),
     clearMessages(...kinds) {
       for (const node of Array.from(toasts.children)) {
         if (kinds.some((kind) => node.className === `raf-toast raf-toast-${kind}`)) node.remove();
@@ -284,6 +299,9 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
       toasts.textContent = ''; // a message still up would cover the buttons of the result
       menus.showResult(winner, earned, loadout);
     },
+    updating: menus.setUpdating,
+    offerUpdate: menus.offerUpdate,
+    lock: menus.lock,
     stick: () => hud.stick(),
     // No shot may land behind a dialog. The query itself is asked too: on a page that was turned while
     // hidden, the prompt appears a moment after the page.

@@ -8,7 +8,7 @@ import { install, type FakeElement } from './fakedom';
 
 vi.mock('../src/ui/pairing', () => ({ createPairing: () => ({ render: () => {}, stop: () => {} }) }));
 
-const ORDER: ShellId[] = ['lance', 'rooster', 'boulder', 'shell', 'beam', 'bomb1910', 'molotov'];
+const ORDER: ShellId[] = ['lance', 'rooster', 'boulder', 'shell', 'mjolnir', 'sword', 'beam', 'bomb1910', 'molotov'];
 
 let page: ReturnType<typeof install>;
 let root: FakeElement;

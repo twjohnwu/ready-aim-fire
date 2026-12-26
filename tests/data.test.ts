@@ -44,7 +44,7 @@ describe('vehicle data', () => {
     for (const m of wheels) expect(m.positions.length).toBeGreaterThan(0);
   });
 
-  it('has seven shells', () => {
-    expect(Object.keys(SHELLS)).toHaveLength(7);
+  it('has nine shells', () => {
+    expect(Object.keys(SHELLS)).toHaveLength(9);
   });
 });

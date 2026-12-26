@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Renderer, Side, Ui } from '../src/contract';
-import { RELOAD_AFTER } from '../src/game/game';
+import { RELOAD_AFTER, type GamePage } from '../src/game/game';
 import type { Link, Role } from '../src/net/link';
 import { INPUT_DELAY, Lockstep } from '../src/net/lockstep';
 import { createLoopback, type Loopback, type LoopbackOptions } from '../src/net/loopback';
@@ -9,6 +9,7 @@ import {
   AWAY_LIMIT, EARLY_MAX, EARLY_SIZE, LOBBY_LIMIT, Session, STALL_LIMIT, START_LIMIT, WAIT_LIMIT, type SessionHooks,
 } from '../src/net/session';
 import { encodeSignal } from '../src/net/signal';
+import { createUpdatePolicy, LEAVE_WAIT, RELOAD_WAIT } from '../src/pwa/update';
 import type { Snapshot } from '../src/sim';
 import type { SceneRenderer } from '../src/render';
 import { Clock, createDuelist } from './duelists';
@@ -102,6 +103,12 @@ class Phone {
   /** Milliseconds between frames. */
   frame = () => 1000 / 60;
 
+  /** What the page was told of its screens, and what it can show on the overlay. */
+  readonly screens: string[] = [];
+  overlay!: GamePage;
+  /** An update policy that hears of the screens, once one is wired. */
+  hear: (screen: 'title' | 'match' | 'result', players?: 'single' | 'two') => void = () => {};
+
   /** What the address bar was changed to. */
   address: string | null = null;
 
@@ -142,7 +149,28 @@ class Phone {
       },
     }));
     const { startGame } = await this.on(() => import('../src/game/game'));
-    this.on(() => startGame(this.canvas as unknown as HTMLCanvasElement, this.root as unknown as HTMLElement));
+    this.overlay = this.on(() => startGame(
+      this.canvas as unknown as HTMLCanvasElement, this.root as unknown as HTMLElement,
+      (screen, players) => {
+        this.screens.push(players ? `${screen} ${players}` : screen);
+        this.hear(screen, players);
+      },
+    ));
+  }
+
+  /** The update policy on this device's overlay, as main.ts wires them; returns it with its reload. */
+  wireUpdates() {
+    const reload = vi.fn();
+    const updates = createUpdatePolicy({
+      reload, notify: () => {},
+      leave: () => this.overlay.leave(),
+      lock: (on) => this.overlay.lock(on),
+      busy: (on) => this.overlay.updating(on),
+      offer: (offer) => this.overlay.offerUpdate(offer),
+      stayed: () => {},
+    });
+    this.hear = updates.at;
+    return { updates, reload };
   }
 
   /** What this device is told arrives with its own globals in place. */
@@ -424,6 +452,116 @@ describe('the end of a session', () => {
       expect(p.counts(true)).toEqual({ 'pvp.started': 1 });
       expect(p.store.has('raf-record-pvp')).toBe(false);
     }
+  });
+
+  it('by an update on the result screen: the other one is told of a leaving', async () => {
+    await connect({ delay: () => 40 });
+    start(1000);
+    const [host, guest] = phones;
+    expect(host.screens.at(-1)).toBe('match two');
+    run(finished);
+    let told: Promise<unknown> | null = null;
+    host.on(() => (told = host.overlay.leave()));
+    expect(told).toBeInstanceOf(Promise);
+    expect(host.screen).toContain('Start game');
+    wait(0.5);
+    expect(guest.screen).toContain('Your opponent has disconnected.');
+    expect(host.overlay.leave()).toBeNull(); // nobody to tell any more
+    expect(guest.overlay.leave()).toBeNull();
+  }, 30_000);
+
+  it('by an update: nothing starts or joins a match before the reload', async () => {
+    await connect({ delay: () => 40 });
+    start(1000);
+    const [host] = phones;
+    run(finished);
+    const { updates, reload } = host.wireUpdates();
+    host.on(() => {
+      updates.at('match', 'two');
+      updates.ready();
+      updates.at('result', 'two');
+    });
+    vi.useFakeTimers();
+    try {
+      host.click('raf-update-now');
+      expect(host.screen).toContain('Start game');
+      host.click('raf-start');
+      host.click('raf-to-versus');
+      expect(host.screen).toContain('Start game');
+      const location = (host.page as unknown as Window).location;
+      location.hash = '#join=nonsense';
+      host.on(() => host.page.dispatchEvent(new Event('hashchange')));
+      expect(host.screen).toContain('Start game');
+      expect(location.hash).toBe('#join=nonsense'); // for the page that is loaded next
+      expect(reload).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(LEAVE_WAIT);
+      expect(reload).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(60_000); // still here: still nothing, until asked to try again
+      host.click('raf-start');
+      host.click('raf-to-versus');
+      expect(host.screen).toContain('Start game');
+      host.click('raf-update-retry');
+      expect(reload).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 30_000);
+
+  it('by an update on the title: an invitation waits for the next load, also on a page that stays', async () => {
+    const phone = new Phone('&seed=5');
+    await phone.load();
+    const { updates, reload } = phone.wireUpdates();
+    vi.useFakeTimers();
+    try {
+      phone.on(() => updates.ready());
+      expect(reload).toHaveBeenCalledTimes(1);
+      const location = (phone.page as unknown as Window).location;
+      location.hash = '#join=nonsense';
+      phone.on(() => phone.page.dispatchEvent(new Event('hashchange')));
+      expect(phone.screen).toContain('Start game');
+      expect(location.hash).toBe('#join=nonsense');
+      for (const ms of [RELOAD_WAIT, 60_000]) {
+        phone.on(() => vi.advanceTimersByTime(ms));
+        expect(location.hash).toBe('#join=nonsense');
+        expect(phone.one('raf-pairing')).toBeUndefined();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('by an update: both sides in one page pick nothing before the reload', async () => {
+    const phone = new Phone('&seed=5&pvp=loopback');
+    await phone.load();
+    await vi.waitFor(() => expect(phone.screen).toContain('Choose a vehicle'));
+    const card = (name: string) => phone.root.all('raf-card').filter((c) => c.textContent.startsWith(name)).at(-1)!;
+    const press = (name: string) => phone.on(() => card(name).dispatchEvent(new Event('click')));
+    press('Howitzer');
+    phone.on(() => phone.overlay.lock(true));
+    press('Shell');
+    expect(phone.screen).not.toBe('');
+    expect(phone.page.__raf).toBeUndefined();
+    phone.on(() => phone.overlay.lock(false));
+    press('Shell');
+    await vi.waitFor(() => expect(phone.page.__raf).toBeDefined());
+    expect(phone.screen).toBe('');
+  });
+
+  it('by a cut link with a new version waiting: it comes on the two-player screen', async () => {
+    await connect();
+    start();
+    wait(2);
+    const [host] = phones;
+    const { updates, reload } = host.wireUpdates();
+    host.on(() => {
+      updates.at('match', 'two');
+      updates.ready();
+    });
+    expect(reload).not.toHaveBeenCalled();
+    link.cut();
+    wait(0.1);
+    expect(host.screen).toContain('Host a match');
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 
   it('by a cut link', async () => {

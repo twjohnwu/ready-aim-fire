@@ -18,13 +18,21 @@ export interface Arena {
   batch?: boolean;
 }
 
+/** As much of it as breaking an obstacle takes. */
+export type Stage = Pick<Arena, 'state' | 'emit'>;
+
 export const BASE_DAMAGE: Record<ShellId, number> = {
   lance: 1000, boulder: 1000, rooster: 1000, shell: 1000, beam: 3000, bomb1910: 1000, molotov: 500,
+  mjolnir: 1000, sword: 1000,
 };
 export const BLAST_RADIUS: Record<ShellId, number> = {
   lance: 0, boulder: 2, rooster: 0, shell: 2, beam: 0, bomb1910: 5, molotov: 0,
+  mjolnir: 0, sword: 0,
 };
 export const BLAST_SHARE = 0.5;
+export const SHOCK_RADIUS = 5; // Mjölnir, measured as a blast is
+const MANGONEL_SHOCK_RADIUS = 3; // of each of its hammers
+export const SHOCK_CHANCE = 0.3;
 const REFLECT_DAMAGE = 2000;
 export const SHIELD_COOLDOWN = 2; // turns of the opponent, after the one of the reflection
 const DODGE_COST = 10;
@@ -48,6 +56,8 @@ export function killChance(id: VehicleId, shell: ShellId): number {
   if (shell === 'rooster') return id === 'mangonel' ? 0.1 : 0.01;
   return 0;
 }
+
+export const shockRadius = (id: VehicleId): number => (id === 'mangonel' ? MANGONEL_SHOCK_RADIUS : SHOCK_RADIUS);
 
 export function otherSide(side: Side): Side {
   return side === 'player' ? 'computer' : 'player';
@@ -121,16 +131,22 @@ export function applyDamage(
   if (v.hp === 0) defeat(arena, v);
 }
 
-/** Dodge skill, then machine gun. A stopped shot does nothing at all. */
-export function isStopped(arena: Arena, v: VehicleState, shell: ShellId): boolean {
+/** The dodge skill. A paralysed vehicle does not use it. */
+export function isDodged(arena: Arena, v: VehicleState): boolean {
   const { rng, emit } = arena;
   const dodge = DODGE_CHANCE[v.id];
-  if (dodge && v.energy > 0 && rng() < dodge) {
+  if (v.paralysis !== 'paralysed' && dodge && v.energy > 0 && rng() < dodge) {
     v.energy = Math.max(0, v.energy - DODGE_COST);
     emit({ type: 'dodged', side: v.side });
     return true;
   }
-  const block = blockChance(v.id, shell);
+  return false;
+}
+
+/** The machine gun. A paralysed vehicle does not fire it. */
+export function isBlocked(arena: Arena, v: VehicleState, shell: ShellId): boolean {
+  const { rng, emit } = arena;
+  const block = v.paralysis === 'paralysed' ? 0 : blockChance(v.id, shell);
   if (block > 0 && rng() < block) {
     emit({ type: 'blocked', side: v.side });
     return true;
@@ -138,11 +154,16 @@ export function isStopped(arena: Arena, v: VehicleState, shell: ShellId): boolea
   return false;
 }
 
+/** Dodge skill, then machine gun. A stopped shot does nothing to the vehicle. */
+export function isStopped(arena: Arena, v: VehicleState, shell: ShellId): boolean {
+  return isDodged(arena, v) || isBlocked(arena, v, shell);
+}
+
 /** Damage of a direct hit that was neither dodged nor blocked. */
 export function dealDirect(
   arena: Arena, v: VehicleState, part: PartHit, shot: { shell: ShellId; damage: number; proc: boolean; pos: Vec3 },
 ): void {
-  const { emit, state } = arena;
+  const { emit } = arena;
   if (HAS_SHIELD.has(v.id)) emit({ type: 'shield', side: v.side });
   if (shot.proc) {
     emit({ type: 'procEffect', shell: shot.shell, pos: shot.pos });
@@ -157,11 +178,15 @@ export function dealDirect(
     part: part.role, crit, halved,
   });
 
-  const { wheel } = part;
-  if (wheel === undefined || v.id !== target || v.wheelsHit[wheel] || v.hp === 0) return;
+  if (part.wheel !== undefined && v.id === target) hitWheel(arena, v, part.wheel);
+}
+
+/** A wheel or track zone that is hit for the first time stops doing its part. */
+export function hitWheel(arena: Stage, v: VehicleState, wheel: number): void {
+  if (v.wheelsHit[wheel] || v.hp === 0) return;
   v.wheelsHit[wheel] = true;
-  refreshVehicle(v, state.terrain);
-  emit({ type: 'wheelHit', side: v.side, wheel });
+  refreshVehicle(v, arena.state.terrain);
+  arena.emit({ type: 'wheelHit', side: v.side, wheel });
 }
 
 /** Shield soldiers throw the beam back at the shooter, unless they did so a short while ago. */
@@ -183,6 +208,26 @@ export function blastVictims(
   if (radius <= 0) return [];
   return [state[otherSide(owner)], state[owner]]
     .filter((v) => v !== directlyHit && distanceToHull(v, pos) <= radius);
+}
+
+/**
+ * The shock of Mjölnir: no damage, but every living vehicle in reach, the shooter's too, may be paralysed.
+ * The rolls come from the match's generator in the order of blastVictims, the shooter's opponent first, one for
+ * each vehicle that can be paralysed and has had none from this throw yet (`rolled`, shared by its pellets).
+ * A shot that has decided the match rolls nothing.
+ */
+export function shock(arena: Arena, owner: Side, pos: Vec3, rolled: Set<Side>): void {
+  const { state, rng, emit } = arena;
+  const radius = shockRadius(state[owner].id);
+  emit({ type: 'shock', pos, radius });
+  if (state.player.hp === 0 || state.computer.hp === 0) return; // the winner may not be named yet
+  for (const v of blastVictims(state, owner, pos, radius, null)) {
+    if (v.paralysis || rolled.has(v.side)) continue;
+    rolled.add(v.side);
+    if (rng() >= SHOCK_CHANCE) continue;
+    v.paralysis = 'paralysed';
+    emit({ type: 'paralysed', side: v.side });
+  }
 }
 
 export function igniteVehicle(arena: Arena, v: VehicleState): void {

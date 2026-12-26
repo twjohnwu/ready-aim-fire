@@ -16,12 +16,14 @@ import type { VoxelMesh } from './voxmodels/kit';
 const GLOW: Record<ShellId, number> = {
   lance: 0xfff1a8, boulder: 0xff7a1e, rooster: 0xffd23c, shell: 0xffffff,
   beam: 0xb45cff, bomb1910: 0xff5533, molotov: 0xff8a1e,
+  mjolnir: 0x8fd0ff, sword: 0x7fe8d8,
 };
 
 /** Width of each model in blocks, as seen from behind. */
 const WIDTH: Record<ShotKind, number> = {
   lance: 0.3, boulder: 0.7, rooster: 0.5, shell: 0.38,
   beam: 0.3, bomb1910: 0.74, molotov: 0.3, fragment: 0.34,
+  mjolnir: 0.56, sword: 0.3,
 };
 const MIN_SHOT_PX = 11;
 const MIN_MARKER_PX = 8;
@@ -241,7 +243,8 @@ export class Projectiles {
       if (rolling) shot.group.position.y += (WIDTH[shot.kind] / 2) * size;
       const yaw = Math.atan2(p.vel.x, p.vel.z);
       let pitch = -Math.atan2(p.vel.y, flat);
-      if (rolling || shot.kind === 'boulder' || shot.kind === 'molotov' || shot.kind === 'fragment') {
+      if (rolling || shot.kind === 'boulder' || shot.kind === 'molotov' || shot.kind === 'fragment'
+        || shot.kind === 'mjolnir') {
         shot.spin += dt * (shot.stuck ? 0 : rolling ? flat / 0.35 : 7);
         pitch = shot.spin;
       }
@@ -283,6 +286,7 @@ export class Projectiles {
     const { glow } = this.fx;
     const fiery = shot.kind === 'molotov' || shot.kind === 'fragment';
     if (fiery) glow.sprite(x, y, z, Math.max(1.3, 20 * px), 0xff7a1e, 0.8);
+    else if (shot.kind === 'sword') glow.sprite(x, y, z, Math.max(1, 16 * px), GLOW.sword, 0.8);
     else if (shot.kind !== 'rooster' && shot.kind !== 'beam') {
       glow.sprite(x, y, z, Math.max(0.8, 14 * px), 0xffe6a0, 0.75);
     }
@@ -307,13 +311,15 @@ export class Projectiles {
 
   /**
    * The shot of `owner` that has gone out of play since the last update(), as the rules left
-   * it; the one closest to (x, z) if there are several. `list` is what is still in play.
+   * it; the one closest to (x, z) if there are several. `list` is what is still in play. With
+   * `dodged`, a hammer still in play counts too: dodged, it is not stopped but flies on.
    */
-  stopped(list: ProjectileState[], owner: Side, x: number, z: number): ProjectileState | null {
+  stopped(list: ProjectileState[], owner: Side, x: number, z: number, dodged = false): ProjectileState | null {
     let best = Infinity;
     let found: ProjectileState | null = null;
     this.live.forEach(({ kind, state }) => {
-      if (kind === 'fragment' || state.owner !== owner || list.includes(state)) return;
+      if (kind === 'fragment' || state.owner !== owner) return;
+      if (list.includes(state) && !(dodged && kind === 'mjolnir')) return;
       const d = Math.hypot(state.pos.x - x, state.pos.z - z);
       if (d >= best) return;
       best = d;

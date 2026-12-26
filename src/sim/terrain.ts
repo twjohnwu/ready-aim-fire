@@ -9,6 +9,7 @@ import * as trig from './trig';
 
 export { OPEN_GROUND };
 export const SMALL_CRATER_RADIUS = 2;
+export const MEDIUM_CRATER_RADIUS = 3; // of each 1910 bomb of a Mangonel
 export const LARGE_CRATER_RADIUS = 5;
 export const SPAWN_Z = MAP_D / 2;
 export const PLAYER_SPAWN_X = 10;
@@ -486,10 +487,12 @@ export function generateMap(map: MapId, rng: Rng): GeneratedMap {
  * Digs a crater and returns the changed cells. Depth counts from the original
  * ground, so repeated hits do not dig deeper, and the outer ring of a large
  * crater is one block deep: together this keeps every crater climbable.
+ * Only a large one takes structures; a smaller one may be given another radius.
  */
-export function digCrater(world: World3, x: number, z: number, large: boolean): number[] {
+export function digCrater(
+  world: World3, x: number, z: number, large: boolean, radius = large ? LARGE_CRATER_RADIUS : SMALL_CRATER_RADIUS,
+): number[] {
   const { terrain, ground } = world;
-  const radius = large ? LARGE_CRATER_RADIUS : SMALL_CRATER_RADIUS;
   const changed: number[] = [];
   for (let cz = Math.max(0, Math.floor(z - radius)); cz <= Math.min(MAP_D - 1, Math.floor(z + radius)); cz++) {
     for (let cx = Math.max(0, Math.floor(x - radius)); cx <= Math.min(MAP_W - 1, Math.floor(x + radius)); cx++) {

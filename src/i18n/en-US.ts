@@ -15,7 +15,7 @@ export const enUS: Messages = {
     'A nimble two-wheeled ballista. Shield soldiers can reflect the beam.\n20% instant kill with the Lance of Longinus.',
   'vehicle.mangonel.name': VEHICLES.mangonel.nameEn,
   'vehicle.mangonel.desc':
-    'Fires 4 to 6 pellets at once. Shield soldiers can reflect the beam.\n10% instant kill with the Rooster.',
+    'Fires 4 to 6 pellets at once; they share the damage. Shield soldiers can reflect the beam.\n10% instant kill with the Rooster.',
   'vehicle.trebuchet.name': VEHICLES.trebuchet.nameEn,
   'vehicle.trebuchet.desc':
     "Shows the full arc and landing point. Shield soldiers can reflect the beam.\n20% instant kill with Sisyphus's Boulder.",
@@ -54,6 +54,16 @@ export const enUS: Messages = {
   'shell.shell.name': SHELLS.shell.nameEn,
   'shell.shell.desc': '1000 damage, blast radius 2, leaves a small crater.',
   'shell.shell.quote': 'Exactly what it says.',
+  'shell.mjolnir.name': SHELLS.mjolnir.nameEn,
+  'shell.mjolnir.desc':
+    '1000 damage. Where it lands or hits, a harmless shock of radius 5: 30% chance to paralyse for one turn (no moving or attacking).',
+  'shell.mjolnir.quote':
+    "Thor's hammer: thrown, it never misses, and thunder follows. That is why the lightning always hits us before we hear the thunder…",
+  'shell.sword.name': SHELLS.sword.nameEn,
+  'shell.sword.desc':
+    'Halfway through its flight it splits into 5 swords that share 1000 damage. Where they land they stay as obstacles, broken by a shot that hits them or a vehicle that runs into them; a wheel or track that runs into one is damaged.',
+  'shell.sword.quote':
+    'An advanced art of Mount Shu sword control. Steer the blade with your qi, subdue demons with the will of the sword, and gather spirit energy into blades of light that fall straight down like rain.',
   'shell.beam.name': SHELLS.beam.nameEn,
   'shell.beam.desc':
     "3000 damage, straight-line range 50, can't be dodged. Cools down 1 turn.\nShield soldiers reflect it, and you take 2000 damage; their shields are then down for 2 turns.",
@@ -225,6 +235,8 @@ export const enUS: Messages = {
   'hud.hp': '{left} / {max}\u2003{share}%',
   'hud.broken': 'Broken down',
   'hud.brokenSelf': "Broken down: can't move",
+  'hud.paralysed': 'Paralysed',
+  'hud.paralysedSelf': 'Paralysed: you lose a turn',
   'hud.energy': 'Energy {energy}',
   'hud.speed': 'Speed {speed}',
   'hud.burn': 'Burning ×{stacks}',
@@ -292,6 +304,8 @@ export const enUS: Messages = {
   'toast.burn': '{who} vehicle is burning ×{stacks}',
   'toast.burnOut': '{who} fire is out',
   'toast.breakdown': "{who} {vehicle} broke down and can't move this turn",
+  'toast.paralysed': '{who} vehicle is paralysed',
+  'toast.turnSkipped': '{who} vehicle loses the turn',
   'toast.transform': '{who} {from} split off a {to}!',
   'toast.passed': 'Enemy passes the turn',
   'toast.shieldDown': '{who} shields: down {turns} turns',
@@ -299,7 +313,15 @@ export const enUS: Messages = {
   'toast.noShellChange': "Can't change shells",
   'toast.noFullscreen': "Can't switch full screen",
   'toast.suddenDeath': 'Sudden death: more HP wins',
-  'toast.updateReady': 'New version ready: it loads after this match',
+  'toast.updateReady': 'New version ready: it updates after this match',
+  'toast.updateReadyTwo': 'New version: “Update now” after the match',
+  'toast.updated': 'Updated to {version}',
+  'update.busy': 'Updating…',
+  'update.ready': 'New version ready: back to the title to update',
+  'update.countdown': 'Updating in {seconds} s',
+  'update.now': 'Update now',
+  'update.failed': 'Update did not finish',
+  'update.retry': 'Try again',
 
   'zone.plain': '{part}',
   'zone.side': '{side} {part}',
@@ -387,6 +409,10 @@ export const enUS: Messages = {
   'award.need.barrel': 'Barrel hits (1.5x damage): {goal}',
   'award.wheel': 'Track Breaker',
   'award.need.wheel': 'Track or wheel hits: {goal}',
+  'award.paralyse': 'Thunderstruck',
+  'award.need.paralyse': 'Enemy vehicles paralysed: {goal}',
+  'award.swordStood': 'Sword Array',
+  'award.need.swordStood': 'Swords you left standing: {goal}',
   'award.dodge': 'Nimble',
   'award.need.dodge': 'Shots dodged: {goal}',
   'award.damage': 'Firepower',

@@ -1,9 +1,11 @@
 // A Tiger II that has broken down: a burst of sparks, arcs and black smoke when it happens, then
 // arcs that crackle around the hull and a black column off the engine deck for as long as the rules
-// say it cannot move. Smoke, sparks and glow come from the effects' pools; only the arcs are here.
+// say it cannot move. A vehicle that Mjölnir has paralysed has the same arcs, without the rest.
+// Smoke, sparks and glow come from the effects' pools.
 import * as THREE from 'three';
 import type { Side, VehicleId, VehicleState } from '../contract';
 import { VEHICLES } from '../sim/data';
+import { Arcs } from './arcs';
 import type { Effects } from './effects';
 import type { Glow } from './glow';
 import type { Quality } from './quality';
@@ -36,10 +38,6 @@ export const CLEARED_AFTER = 2 * THIN;
 const SOOT_BLACK = 0x0e0d0d;
 const SPARK = [0xffffff, 0x9fd8ff, 0x5aa8ff, 0xffd27a];
 const GLOW = 0x3d86ff;
-const CORE = 0xeaf8ff;
-const HALO = 0x3f8dff;
-const CORE_WIDTH = 0.07;
-const HALO_WIDTH = 0.2;
 /** How far outside the hull the arcs run. */
 const OFF_HULL = 0.12;
 const LURCH = 0.22;
@@ -63,33 +61,18 @@ function hullOf(id: VehicleId): { x: number; z: number; top: number } {
 }
 
 const jitter = (width: number) => (Math.random() - 0.5) * width;
-const AHEAD = new THREE.Vector3(0, 0, 1);
 
 export class Breakdown {
   readonly root = new THREE.Group();
-  private core: THREE.InstancedMesh;
-  private halo: THREE.InstancedMesh;
+  private arcs: Arcs;
   private patients: Record<Side, Patient>;
   private hulls = new Map<VehicleId, ReturnType<typeof hullOf>>();
   private from = new THREE.Vector3();
   private to = new THREE.Vector3();
-  private middle = new THREE.Vector3();
-  private turn = new THREE.Quaternion();
-  private size = new THREE.Vector3();
-  private m = new THREE.Matrix4();
 
   constructor(res: Res, private fx: BreakdownFx, private quality: Quality) {
     const { burst, pieces } = ARCS[quality];
-    const make = (material: THREE.Material) => {
-      const mesh = res.own(new THREE.InstancedMesh(res.box, material, ARC_CAP[quality]));
-      mesh.frustumCulled = false; // instances change after the bounds are cached
-      mesh.count = 0;
-      this.root.add(mesh);
-      return mesh;
-    };
-    // Not additive: in daylight the blue would be lost.
-    this.halo = make(res.own(new THREE.MeshBasicMaterial({ color: HALO, transparent: true, opacity: 0.5, depthWrite: false })));
-    this.core = make(res.flat(CORE));
+    this.arcs = new Arcs(res, this.root, ARC_CAP[quality]);
     const patient = (): Patient => ({
       stuck: false, burst: Infinity, over: Infinity, smokeIn: 0, heading: 0,
       arcs: Array.from({ length: burst }, () => ({
@@ -101,7 +84,7 @@ export class Breakdown {
 
   /** Pieces of arc in the picture. */
   get live(): number {
-    return this.core.count;
+    return this.arcs.live;
   }
 
   /** True while anything new is still drawn for this side. */
@@ -116,7 +99,7 @@ export class Breakdown {
       p.burst = p.over = Infinity;
       for (const arc of p.arcs) arc.left = arc.wait = 0;
     }
-    this.core.count = this.halo.count = 0;
+    this.arcs.clear();
   }
 
   /** `v` has just broken down: sparks and a black cloud off the engine deck. */
@@ -151,20 +134,22 @@ export class Breakdown {
    * been seen; `zoom` widens the arcs for the view from high above.
    */
   update(player: VehicleState, computer: VehicleState, ended: boolean, dt: number, zoom: number): void {
-    this.core.count = this.halo.count = 0;
-    this.tend(player, player.brokenDown && !ended, dt, zoom);
-    this.tend(computer, computer.brokenDown && !ended, dt, zoom);
-    this.core.instanceMatrix.needsUpdate = this.halo.instanceMatrix.needsUpdate = true;
+    this.arcs.clear();
+    for (let i = 0; i < 2; i++) {
+      const v = i === 0 ? player : computer;
+      this.tend(v, v.brokenDown && !ended, v.paralysis === 'paralysed' && !ended, dt, zoom);
+    }
+    this.arcs.commit();
   }
 
-  private tend(v: VehicleState, stuck: boolean, dt: number, zoom: number): void {
+  private tend(v: VehicleState, stuck: boolean, numb: boolean, dt: number, zoom: number): void {
     const p = this.patients[v.side];
     p.burst += dt;
     p.over = stuck ? 0 : p.stuck ? dt : p.over + dt;
     p.stuck = stuck;
     p.heading = v.heading;
     if (p.over < THIN) this.smoke(p, v, dt);
-    if (!stuck) return;
+    if (!stuck && !numb) return;
     const { steady, burst } = ARCS[this.quality];
     const wild = p.burst < BURST_SECONDS;
     const { y } = v;
@@ -251,22 +236,9 @@ export class Breakdown {
       const x = p.x + jitter(shiver);
       const z = p.z + jitter(shiver);
       to.set(v.x + x * cos + z * sin, v.y + p.y + jitter(shiver), v.z - x * sin + z * cos);
-      if (i > 0) this.piece(from, to, zoom);
+      if (i > 0) this.arcs.piece(from, to, zoom);
       from.copy(to);
     });
     if (this.quality === 'high') this.fx.glow.sprite(to.x, to.y, to.z, 0.7 * zoom, GLOW, 0.8);
-  }
-
-  private piece(a: THREE.Vector3, b: THREE.Vector3, zoom: number): void {
-    const i = this.core.count;
-    if (i === ARC_CAP[this.quality]) return;
-    this.core.count = this.halo.count = i + 1;
-    const length = this.middle.copy(b).sub(a).length();
-    this.turn.setFromUnitVectors(AHEAD, this.middle.divideScalar(Math.max(length, 1e-6)));
-    this.middle.copy(a).add(b).multiplyScalar(0.5);
-    for (const [mesh, width] of [[this.core, CORE_WIDTH], [this.halo, HALO_WIDTH]] as const) {
-      this.size.set(width * zoom, width * zoom, length + width * 0.5);
-      mesh.setMatrixAt(i, this.m.compose(this.middle, this.turn, this.size));
-    }
   }
 }

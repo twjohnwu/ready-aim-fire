@@ -46,7 +46,7 @@ export class DodgeScene implements Scene {
   private landed = false;
 
   constructor(res: Res, private fx: SceneFx, private quality: Quality) {
-    this.shot = new FilmedShot(res, quality, ['lance', 'boulder', 'rooster', 'shell', 'molotov']);
+    this.shot = new FilmedShot(res, quality, ['lance', 'boulder', 'rooster', 'shell', 'molotov', 'mjolnir', 'sword']);
     this.group.add(this.shot.root);
     for (let i = 0; i < SHADOW_COUNT[quality]; i++) {
       this.paints.push(res.own(new THREE.MeshLambertMaterial({

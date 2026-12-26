@@ -3,7 +3,7 @@
 import type { ShellId } from '../contract';
 
 const PLACE: Record<ShellId, number> = {
-  lance: 0, rooster: 1, boulder: 2, shell: 3, beam: 4, bomb1910: 5, molotov: 6,
+  lance: 0, rooster: 1, boulder: 2, shell: 3, mjolnir: 4, sword: 5, beam: 6, bomb1910: 7, molotov: 8,
 };
 
 export const SHELL_ORDER: readonly ShellId[] = (Object.keys(PLACE) as ShellId[]).sort((a, b) => PLACE[a] - PLACE[b]);

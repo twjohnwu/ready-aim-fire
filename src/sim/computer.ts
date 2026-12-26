@@ -1,4 +1,4 @@
-import type { ShellId, Terrain, VehicleId, VehicleState } from '../contract';
+import type { Obstacle, ShellId, Terrain, VehicleId, VehicleState } from '../contract';
 import { MUZZLE_SPEED, PITCH_MAX, PITCH_MIN } from '../contract';
 import { direction, launchPoint, scale, solvePitch, traceShot } from './ballistics';
 import { VEHICLES } from './data';
@@ -7,7 +7,7 @@ import { BOMB_FUSE } from './projectile';
 import { randInt } from './rng';
 import type { Rng } from './rng';
 
-const OTHER_SHELLS: readonly ShellId[] = ['lance', 'boulder', 'rooster', 'beam', 'bomb1910', 'molotov'];
+const OTHER_SHELLS: readonly ShellId[] = ['lance', 'boulder', 'rooster', 'beam', 'bomb1910', 'molotov', 'mjolnir', 'sword'];
 const OTHER_VEHICLES: readonly VehicleId[] = [
   'ballista', 'mangonel', 'trebuchet', 'howitzer', 'mortar', 'abrams', 'runner', 'quarryback',
 ];
@@ -24,12 +24,12 @@ function draw<T>(rng: Rng, first: T, share: number, others: readonly T[]): T {
   return others[Math.min(index, others.length - 1)];
 }
 
-/** 40% Shell, 10% each other. */
+/** 40% Shell, 7.5% each other. */
 export function drawShell(rng: Rng): ShellId {
   return draw<ShellId>(rng, 'shell', 0.4, OTHER_SHELLS);
 }
 
-/** The same draw without the beam, for a turn on which it is cooling: 40% Shell, 12% each other. */
+/** The same draw without the beam, for a turn on which it is cooling: 40% Shell, 60% split evenly among the others. */
 export function drawShellButBeam(rng: Rng): ShellId {
   return draw<ShellId>(rng, 'shell', 0.4, OTHER_SHELLS.filter((id) => id !== 'beam'));
 }
@@ -41,19 +41,24 @@ export function drawVehicle(rng: Rng): VehicleId {
 
 export interface Aim { yaw: number; pitch: number }
 
-/** Whether a ballistic shot at these angles meets the target before anything else. */
+/** Whether a shot of this shell, any but the beam, at these angles meets the target before anything else. */
 export function reaches(
-  v: VehicleState, aim: Aim, target: VehicleState, terrain: Terrain, maxTime?: number,
+  v: VehicleState, aim: Aim, target: VehicleState, terrain: Terrain, obstacles: readonly Obstacle[],
+  shell: ShellId = 'shell',
 ): boolean {
-  const from = launchPoint({ ...v, ...aim }, target, terrain);
-  return traceShot(from, scale(direction(aim.yaw, aim.pitch), MUZZLE_SPEED), terrain, target, maxTime).hit === 'vehicle';
+  const from = launchPoint({ ...v, ...aim }, target, terrain, obstacles);
+  const vel = scale(direction(aim.yaw, aim.pitch), MUZZLE_SPEED);
+  const maxTime = shell === 'bomb1910' ? BOMB_FUSE : undefined;
+  return traceShot(from, vel, terrain, target, maxTime, obstacles, shell === 'sword').hit === 'vehicle';
 }
 
 /**
  * Angles that hit the target's body: the flat arc, or the high one when something is in the way.
  * When neither hits, the lowest pitch that hits any part; the flat arc again if there is none.
  */
-export function exactAim(v: VehicleState, target: VehicleState, shell: ShellId, terrain: Terrain): Aim {
+export function exactAim(
+  v: VehicleState, target: VehicleState, shell: ShellId, terrain: Terrain, obstacles: readonly Obstacle[] = [],
+): Aim {
   const goal = bodyCentre(target);
   const yaw = Math.atan2(goal.x - v.x, goal.z - v.z);
   const clamped = (pitch: number): Aim => ({ yaw, pitch: Math.min(PITCH_MAX, Math.max(PITCH_MIN, pitch)) });
@@ -62,8 +67,7 @@ export function exactAim(v: VehicleState, target: VehicleState, shell: ShellId, 
     return clamped(Math.atan2(rise, Math.hypot(goal.x - v.x, goal.z - v.z)));
   }
 
-  const maxTime = shell === 'bomb1910' ? BOMB_FUSE : undefined;
-  const hits = (aim: Aim) => reaches(v, aim, target, terrain, maxTime);
+  const hits = (aim: Aim) => reaches(v, aim, target, terrain, obstacles, shell);
   const flat = clamped(solvePitch(v, goal, false));
   if (hits(flat)) return flat;
   // The 1910 shell would burn its fuse in the air on a high arc.
@@ -82,8 +86,9 @@ export function exactAim(v: VehicleState, target: VehicleState, shell: ShellId, 
 /** Half of the shots are exact, the other half drift 1 to 20 whole degrees to either side. */
 export function computerAim(
   rng: Rng, v: VehicleState, target: VehicleState, shell: ShellId, terrain: Terrain,
+  obstacles: readonly Obstacle[] = [],
 ): Aim {
-  const aim = exactAim(v, target, shell, terrain);
+  const aim = exactAim(v, target, shell, terrain, obstacles);
   if (rng() < 0.5) return aim;
   const drift = (randInt(rng, 1, MAX_DRIFT_DEG) * Math.PI) / 180;
   return { yaw: aim.yaw + (rng() < 0.5 ? -drift : drift), pitch: aim.pitch };

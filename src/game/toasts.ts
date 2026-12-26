@@ -104,6 +104,10 @@ export function createAnnouncer(
       }
       case 'breakdown':
         return t('toast.breakdown', { who, vehicle: t('vehicle.tiger2.name') });
+      case 'paralysed':
+        return t('toast.paralysed', { who });
+      case 'turnSkipped':
+        return t('toast.turnSkipped', { who });
       case 'transform':
         burn[e.side] = 0; // the bike starts without fire, and no burn event says so
         return t('toast.transform', {

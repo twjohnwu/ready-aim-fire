@@ -115,6 +115,12 @@ export function createTally({ vehicle, computerVehicle, mode }: TallyConfig): Ta
           case 'procEffect':
             if (shooter === 'player') add(`kill.${e.shell}`);
             break;
+          case 'paralysed':
+            if (e.side === 'computer' && shooter === 'player') add('paralyse');
+            break;
+          case 'swordLanded':
+            if (shooter === 'player') add('swordStood');
+            break;
           case 'collapse':
             if (shooter === 'player') add('collapse');
             break;

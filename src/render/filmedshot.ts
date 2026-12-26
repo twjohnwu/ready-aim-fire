@@ -46,7 +46,7 @@ export class FilmedShot {
     this.stop.set(shot.pos.x, shot.pos.y, shot.pos.z);
     this.vel.set(shot.vel.x, shot.vel.y, shot.vel.z);
     this.flown = flownFor(shot, shooter);
-    this.tumbles = shot.shell === 'boulder' || shot.shell === 'molotov';
+    this.tumbles = shot.shell === 'boulder' || shot.shell === 'molotov' || shot.shell === 'mjolnir';
     this.models.forEach((obj, kind) => { obj.visible = kind === shot.shell; });
   }
 

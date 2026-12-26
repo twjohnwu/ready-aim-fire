@@ -11,6 +11,26 @@ const SIZE = 18;
 
 /** The shapes of each shell, after its model in src/render. A new shell needs an entry here. */
 export const SHELL_ART: Record<ShellId, string> = {
+  // A straight sword, point up and to the left: jade guard across it, dark grip, red tassel.
+  sword: pixels(
+    'kk................',
+    'khhk..............',
+    'khwck.............',
+    '.khwck............',
+    '..khwck...........',
+    '...khwck..........',
+    '....khwck.........',
+    '.....khwck....kk..',
+    '......khwck..kffk.',
+    '.......khwckkfek..',
+    '........khwkfek...',
+    '.........kkfek....',
+    '........kfekvtk...',
+    '.......kfek.kvtk..',
+    '.......kek...kvtk.',
+    '..............kfek',
+    '.............krkrk',
+    '.............kmkmk'),
   lance: pixels(
     '............kkkkk.',
     '...........kwwwwwk',
@@ -87,6 +107,25 @@ export const SHELL_ART: Record<ShellId, string> = {
     '...ktvvkk.........',
     '....kvk...........',
     '.....k............'),
+  mjolnir: pixels(
+    '..................',
+    '..kkkkkkkkkkkkkk..',
+    '.kuuuuuuuuuuuuttk.',
+    '.kuutttttttttttvk.',
+    '.kutttttttttttvvk.',
+    '.kutttttttttttvvk.',
+    '.kutttttttttttvvk.',
+    '.kttttttttttttvvk.',
+    '.ktvvvvvvvvvvvvvk.',
+    '..kkkkkknnkkkkkk..',
+    '.......knnk.......',
+    '.......kjnk.......',
+    '.......knnk.......',
+    '.......kjnk.......',
+    '.......knnk.......',
+    '.......kjnk.......',
+    '......kjjjjk......',
+    '.......kkkk.......'),
   beam: pixels(
     '............kqk...',
     '............kqk...',

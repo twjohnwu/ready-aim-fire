@@ -7,12 +7,13 @@ import { exactAim, reaches } from './computer';
 import type { Aim } from './computer';
 import {
   BASE_DAMAGE, blockChance, BLAST_RADIUS, BLAST_SHARE, BURN_TURNS, burnDamage, CRIT, HALVES_DIRECT,
-  killChance, MAX_BURN_STACKS, reflectsBeam,
+  killChance, MAX_BURN_STACKS, reflectsBeam, SHOCK_CHANCE, shockRadius,
 } from './damage';
 import { VEHICLES } from './data';
 import { bodyCentre, distanceToHull, hitPart, partCentre, sideReach } from './hit';
-import { predictBomb } from './projectile';
-import type { Forecast } from './projectile';
+import { hitBefore, trample } from './obstacles';
+import { predictBomb, swordsFrom, traceThrow } from './projectile';
+import type { Forecast, Pass } from './projectile';
 import type { Rng } from './rng';
 import { cellAt, isSolid } from './terrain';
 import * as trig from './trig';
@@ -57,9 +58,11 @@ const MIN_SLOPE = 40; // blocks per radian; near 45 degrees the pitch hardly cha
 
 // Shell choice.
 const MANGONEL_PELLETS = 5; // on average
+const MANGONEL_MOST_PELLETS = 6; // as a throw breaks up in projectile.ts
 const TURNS_AHEAD = 3; // own turns, this one included
 const LATER = 0.9; // what damage a turn later is worth
-const CHOICES: readonly ShellId[] = ['shell', 'lance', 'boulder', 'rooster', 'molotov', 'bomb1910'];
+const CHOICES: readonly ShellId[] = ['shell', 'lance', 'boulder', 'rooster', 'molotov', 'bomb1910', 'mjolnir', 'sword'];
+const LOST_TURN = 650; // HP that a lost turn is worth: a shot of 1000 that hits about two times in three
 
 // Driving: straight, in one of the directions, to one of the distances.
 const DIRECTIONS = 16;
@@ -73,6 +76,8 @@ const COVER = 2;
 const EXPOSED = -2; // in the open, where it was hit last turn
 const IN_CRATER = -1;
 const PER_BLOCK = -0.1;
+const WHEEL_ON_SWORD = 0.001; // less for a way that costs a wheel or track: decides between equals only
+const DRIVE_TICK = 1 / 60; // s; as often the match looks what a vehicle has run into
 
 // Expert only.
 const WHEEL_BONUS = 0.1; // of a shot's damage, for a wheel or track that still turns
@@ -108,7 +113,20 @@ interface Outlook {
   shields: number | null;
   burnStacks: number;
   burnTurnsLeft: number;
+  /** Chance that a shock can still paralyse the player: that it is not immune, nor paralysed already. */
+  open: number;
 }
+
+/** What a trial shot with each of these two shells came to, at the angles it would fire at. */
+interface Trials {
+  /** Who would stand in the shock of Mjölnir. */
+  inShock: { player: boolean; computer: boolean };
+  /** Damage of every piece of the flying sword that hits: the whole one, or some of those it splits into. */
+  pieces: number[];
+}
+
+/** The angles of a shot without errors, and the player as it reckons to hit it. */
+interface Intent { target: VehicleState; aim: Aim }
 
 export class Tactician {
   private readonly skill: Skill;
@@ -125,8 +143,15 @@ export class Tactician {
   /** Where the player was when the last shot was fired, and how far it drove during each flight so far. */
   private playerAtShot: { x: number; z: number } | null = null;
   private dodges: { x: number; z: number }[] = [];
+  private trials: Trials = { inShock: { player: false, computer: false }, pieces: [] };
+  /** What intended() said while it chose the shell, for the aim that follows; any shell on an arc but the 1910 shell. */
+  private onArc: Intent | null = null;
 
-  constructor(level: keyof typeof SKILLS, private readonly state: MatchState, private readonly rng: Rng) {
+  constructor(
+    level: keyof typeof SKILLS, private readonly state: MatchState, private readonly rng: Rng,
+    /** The map's ground, by which its trial throw of the flying sword stands swords and fells trees. */
+    private readonly ground: Uint8Array | null = null,
+  ) {
     this.skill = SKILLS[level];
   }
 
@@ -172,13 +197,14 @@ export class Tactician {
   /**
    * The shortest straight drive to a place where the shot does it no harm, or null when it does none where it
    * stands, or when there is no such place that it gets to in time. Whether the dodge skill or the machine gun
-   * would stop the shot, it cannot know.
+   * would stop the shot, it cannot know. Of two as short, the one that costs no wheel on a standing sword.
    */
   private dodge(shot: Forecast): Drive | null {
     const { computer, player, terrain } = this.state;
     if (computer.brokenDown || (isClear(computer, shot, 0, 0) && !firstHit(computer, shot, 0, 0))) return null;
     let best: Drive | null = null;
-    let last: Pass | null = null; // what hit it in the last place mostly does in the next one too, so that is tried first
+    let farthest = EVADE_FARTHEST; // that is still worth a look: shorter than the best, or as short when that costs a wheel
+    let last: Hit | null = null; // what hit it in the last place mostly does in the next one too, so that is tried first
     for (let i = 0; i < WAYS; i++) {
       const input = steerFor(computer, (i * 2 * Math.PI) / WAYS);
       // As the match drives: step by step, the last one cut short.
@@ -186,7 +212,7 @@ export class Tactician {
       let covered = 0;
       let step = 0;
       let open = true;
-      for (let stop = WAY_STEP; open && stop < Math.min(best?.distance ?? Infinity, EVADE_FARTHEST + WAY_STEP); stop += WAY_STEP) {
+      for (let stop = WAY_STEP; open && stop <= farthest; stop += WAY_STEP) {
         while (open && stop - covered > probe.speed * shot.dt) {
           const moved = drive(probe, player, terrain, input.x, input.z, shot.dt);
           covered += moved;
@@ -199,11 +225,12 @@ export class Tactician {
         const moved = drive(there, player, terrain, input.x, input.z, (stop - covered) / there.speed);
         if (there.energy < this.reserve()) break;
         if (covered + moved < stop - 1e-6 || !isClear(there, shot, step, EVADE_MARGIN)) continue;
-        if (last && last.step >= step && hitPart(there, last.pos, EVADE_MARGIN)) continue;
+        if (last && last.step >= step && hitBefore(last.met, there, last.pos, EVADE_MARGIN)) continue;
         const hit = firstHit(there, shot, step, EVADE_MARGIN);
         last = hit ?? last;
         if (hit) continue;
         best = { ...input, distance: stop, time: Infinity };
+        farthest = this.costsWheel(input, stop) ? stop : stop - WAY_STEP;
       }
     }
     return best;
@@ -232,7 +259,8 @@ export class Tactician {
       }
       const gap = Math.min(KEEP_AWAY + RETREAT_MARGIN, this.gap(end.v));
       // Of two ways as dear, the one that leads farther off.
-      const cost = computer.energy - end.v.energy - this.gap(end.v) - (this.inSight(end.v) ? 0 : COVER_DETOUR);
+      const cost = computer.energy - end.v.energy - this.gap(end.v) - (this.inSight(end.v) ? 0 : COVER_DETOUR)
+        + (this.costsWheel(input, end.covered) ? WHEEL_ON_SWORD : 0);
       if (gap < bestGap - 1e-9 || (gap < bestGap + 1e-9 && cost >= bestCost - 1e-9) || !this.canGoOn(end.v)) continue;
       bestGap = gap;
       bestCost = cost;
@@ -283,13 +311,32 @@ export class Tactician {
         }
         if (stop - covered > 1e-6 || time > DRIVE_TIME || probe.energy < this.reserve()) break;
         if (this.skill.expert && this.gap(probe) < nearest) continue;
-        const worth = this.worth(probe, wasHit) + covered * PER_BLOCK;
+        let worth = this.worth(probe, wasHit) + covered * PER_BLOCK;
+        if (worth <= bestWorth) continue; // before a look at the swords, which takes longer than the drive
+        if (this.costsWheel(input, covered)) worth -= WHEEL_ON_SWORD;
         if (worth <= bestWorth) continue;
         bestWorth = worth;
         best = { ...input, distance: covered, time: DRIVE_TIME + 1 };
       }
     }
     return best;
+  }
+
+  /** Whether a standing sword takes a wheel or track that still turns on this way, driven as the match drives it. */
+  private costsWheel({ x, z }: DriveInput, distance: number): boolean {
+    const { computer, player, terrain, obstacles } = this.state;
+    if (obstacles.length === 0) return false;
+    const probe = { ...computer, wheelsHit: [...computer.wheelsHit] };
+    // What it runs into breaks in a copy only.
+    const stage = { state: { ...this.state, obstacles: [...obstacles] }, emit: () => {} };
+    for (let left = distance; left > 1e-6;) {
+      const moved = drive(probe, player, terrain, x, z, Math.min(DRIVE_TICK, left / probe.speed));
+      if (moved === 0) break;
+      left -= moved;
+      trample(stage, probe);
+      if (probe.wheelsHit.some((hit, i) => hit && !computer.wheelsHit[i])) return true;
+    }
+    return false;
   }
 
   private worth(v: VehicleState, wasHit: boolean): number {
@@ -318,12 +365,12 @@ export class Tactician {
 
   /** The flat arc or the high one; the scan of every pitch is left to the shot itself. */
   private hasArc(v: VehicleState): boolean {
-    const { player, terrain } = this.state;
+    const { player, terrain, obstacles } = this.state;
     const goal = bodyCentre(player);
     const yaw = Math.atan2(goal.x - v.x, goal.z - v.z);
     return [false, true].some((high) => {
       const pitch = Math.min(PITCH_MAX, Math.max(PITCH_MIN, solvePitch(v, goal, high)));
-      return reaches(v, { yaw, pitch }, player, terrain);
+      return reaches(v, { yaw, pitch }, player, terrain, obstacles);
     });
   }
 
@@ -337,18 +384,21 @@ export class Tactician {
   // ---------- shell ----------
 
   chooseShell(): ShellId {
-    const { computer, player, terrain, beamCooldown } = this.state;
+    const { computer, player, terrain, obstacles, beamCooldown } = this.state;
     const beam = this.beamReaches(computer);
     const now: Outlook = {
       hp: player.hp, beamCooldown: beamCooldown.computer, shields: player.shieldTurns,
       burnStacks: player.burnStacks, burnTurnsLeft: player.burnTurnsLeft,
+      open: player.paralysis ? 0 : 1,
     };
-    const aim = exactAim(computer, player, 'shell', terrain);
-    if (!reaches(computer, aim, player, terrain)) {
+    const aim = exactAim(computer, player, 'shell', terrain, obstacles);
+    if (!reaches(computer, aim, player, terrain, obstacles)) {
       if (beam && this.beamReady(now)) return 'beam';
-      // Out of reach of every arc: the 1910 shell opens the way, unless it would go off next to itself.
-      return this.bombIsSafe() ? 'bomb1910' : 'shell';
+      // Out of reach of every arc: the 1910 shell opens the way, unless it would go off next to itself. The bombs
+      // of a Mangonel leave the structures, so they open none.
+      return computer.id !== 'mangonel' && this.bombIsSafe() ? 'bomb1910' : 'shell';
     }
+    this.trials = this.tryOut();
     if (this.skill.expert) return this.plan(now, beam, TURNS_AHEAD).shell;
     return beam && this.beamReady(now) ? 'beam' : this.plan(now, false, 1).shell;
   }
@@ -362,8 +412,11 @@ export class Tactician {
     let best: { shell: ShellId; worth: number } = { shell: 'shell', worth: -1 };
     if (turns === 0 || now.hp <= 0) return { ...best, worth: 0 };
     for (const shell of beam && this.beamReady(now) ? (['beam', ...CHOICES] as const) : CHOICES) {
+      if (shell === 'mjolnir' && !this.mayThrow(now)) continue;
       const damage = this.expected(shell, now);
+      const shocked = shell === 'mjolnir' ? this.shockChance(now) : 0;
       let worth = damage;
+      if (shell === 'mjolnir') worth += LOST_TURN * (shocked - this.ownShockChance(now));
       if (turns > 1) {
         const lit = shell === 'molotov';
         const left = Math.max(0, now.burnTurnsLeft - 2); // it burns on the turns of both sides
@@ -373,6 +426,7 @@ export class Tactician {
           shields: now.shields === null ? null : Math.max(0, now.shields - 1),
           burnStacks: lit ? Math.min(MAX_BURN_STACKS, now.burnStacks + 1) : left > 0 ? now.burnStacks : 0,
           burnTurnsLeft: lit ? BURN_TURNS - 2 : left,
+          open: 1 - shocked, // immune in the turn after the one it lost
         }, beam, turns - 1).worth;
       }
       if (worth > best.worth + 1e-9) best = { shell, worth };
@@ -380,11 +434,60 @@ export class Tactician {
     return best;
   }
 
+  /** The shots that tell what Mjölnir and the flying sword would do. */
+  private tryOut(): Trials {
+    const { computer, terrain, obstacles } = this.state;
+    const { target, aim } = this.onArc = this.intended('mjolnir');
+    const from = launchPoint({ ...computer, ...aim }, target, terrain, obstacles);
+    const vel = scale(direction(aim.yaw, aim.pitch), MUZZLE_SPEED);
+    const { pos } = traceShot(from, vel, terrain, target, undefined, obstacles);
+    const inShock = (v: VehicleState) => distanceToHull(v, pos) <= shockRadius(computer.id);
+
+    // A Mangonel's swords are reckoned with as one that carries the damage of all of them.
+    const swords = traceThrow(computer.id, from, vel, target, this.state, this.ground);
+    const pieces = swords.filter(({ hit }) => hit === 'vehicle').map(() => BASE_DAMAGE.sword / swords.length);
+    return { inShock: { player: inShock(target), computer: inShock(computer) }, pieces };
+  }
+
+  /** What the player makes of the damage of a direct hit, wherever it is hit. */
+  private directFactor(): number {
+    const { id } = this.state.player;
+    return (id === 'mortar' ? CRIT : 1) * (HALVES_DIRECT.has(id) ? 0.5 : 1);
+  }
+
+  /**
+   * Whether a hit with Mjölnir ends the match. The Kamikaze Tank goes on as a motorbike. A Mangonel's hammers
+   * share the damage, and only the least that one of them can carry is certain.
+   */
+  private mjolnirWins({ hp }: Outlook): boolean {
+    const certain = BASE_DAMAGE.mjolnir / (this.state.computer.id === 'mangonel' ? MANGONEL_MOST_PELLETS : 1);
+    return this.state.player.id !== 'runner' && certain * this.directFactor() >= hp;
+  }
+
+  /** The expert stays out of its own shock, unless there is no next turn to lose. */
+  private mayThrow(now: Outlook): boolean {
+    return !this.skill.expert || !this.trials.inShock.computer || this.mjolnirWins(now);
+  }
+
+  /** Chance that Mjölnir goes off where the trial shot did, on or beside the player, and has not won the match. */
+  private goesOff(now: Outlook): number {
+    const { hitShare, nearShare } = this.skill;
+    return (this.mjolnirWins(now) ? 0 : hitShare * (1 - blockChance(this.state.player.id, 'mjolnir'))) + nearShare;
+  }
+
+  private shockChance(now: Outlook): number {
+    return this.trials.inShock.player ? this.goesOff(now) * SHOCK_CHANCE * now.open : 0;
+  }
+
+  private ownShockChance(now: Outlook): number {
+    return this.trials.inShock.computer && !this.state.computer.paralysis ? this.goesOff(now) * SHOCK_CHANCE : 0;
+  }
+
   private bombIsSafe(): boolean {
-    const { computer, player, terrain } = this.state;
-    const aim = exactAim(computer, player, 'bomb1910', terrain);
-    const from = launchPoint({ ...computer, ...aim }, player, terrain);
-    const path = predictBomb(from, scale(direction(aim.yaw, aim.pitch), MUZZLE_SPEED), player, terrain);
+    const { computer, player, terrain, obstacles } = this.state;
+    const aim = exactAim(computer, player, 'bomb1910', terrain, obstacles);
+    const from = launchPoint({ ...computer, ...aim }, player, terrain, obstacles);
+    const path = predictBomb(from, scale(direction(aim.yaw, aim.pitch), MUZZLE_SPEED), player, terrain, obstacles);
     return distanceToHull(computer, path[path.length - 1]) > BLAST_RADIUS.bomb1910;
   }
 
@@ -394,10 +497,16 @@ export class Tactician {
     const { hitShare, nearShare } = this.skill;
     const { hp, burnStacks, burnTurnsLeft } = now;
     const blast = BLAST_RADIUS[shell] > 0 ? BASE_DAMAGE[shell] * BLAST_SHARE : 0;
+    // The bombs of a Mangonel share the damage: all of them together do as much as the single one.
     if (shell === 'bomb1910') return Math.min(hp, blast) * hitShare;
 
     const pellets = computer.id === 'mangonel' ? MANGONEL_PELLETS : 1;
-    const factor = (player.id === 'mortar' ? CRIT : 1) * (HALVES_DIRECT.has(player.id) ? 0.5 : 1);
+    const factor = this.directFactor();
+    if (shell === 'sword') {
+      const block = blockChance(player.id, shell);
+      const near = Math.min(hp, (BASE_DAMAGE.sword / swordsFrom(computer.id)) * factor) * (1 - block); // one of the outer swords
+      return hitShare * lossTo(this.trials.pieces.map((damage) => damage * factor), hp, block) + nearShare * near;
+    }
     const lands = hitShare * (shell === 'beam' ? 1 : 1 - blockChance(player.id, shell));
     const kill = 1 - (1 - killChance(computer.id, shell) * lands) ** pellets;
     let direct = BASE_DAMAGE[shell] * factor;
@@ -413,7 +522,7 @@ export class Tactician {
   // ---------- aim ----------
 
   aim(shell: ShellId): Aim {
-    const { computer, player, terrain } = this.state;
+    const { computer, player, terrain, obstacles } = this.state;
     const { skill } = this;
     this.learn();
     const offset = { x: player.x - computer.x, z: player.z - computer.z };
@@ -424,13 +533,13 @@ export class Tactician {
     this.error.pitch += this.wobble() * skill.pitchError * fresh;
     this.lastOffset = offset;
 
-    const target = skill.expert && shell !== 'beam' ? this.whereItWillBe() : player;
-    const aim = (skill.expert && this.bestZone(shell, target)) || exactAim(computer, target, shell, terrain);
+    const { target, aim } = (shell !== 'beam' && shell !== 'bomb1910' && this.onArc) || this.intended(shell);
+    this.onArc = null;
     // The 1910 shell rolls on after it lands, and a shot that cannot arrive tells nothing.
-    const telling = shell === 'beam' || (shell !== 'bomb1910' && reaches(computer, aim, target, terrain));
+    const telling = shell === 'beam' || (shell !== 'bomb1910' && reaches(computer, aim, target, terrain, obstacles, shell));
     this.meant = telling ? {
       aim, shell,
-      range: this.rangeOf(aim),
+      range: this.rangeOf(aim, shell),
       gun: { x: computer.x, y: computer.y + VEHICLES[computer.id].pivot[1], z: computer.z },
     } : null;
     this.seen.clear();
@@ -445,12 +554,20 @@ export class Tactician {
     };
   }
 
+  private intended(shell: ShellId): Intent {
+    const { computer, player, terrain, obstacles } = this.state;
+    const { expert } = this.skill;
+    const target = expert && shell !== 'beam' ? this.whereItWillBe() : player;
+    return { target, aim: (expert && this.bestZone(shell, target)) || exactAim(computer, target, shell, terrain, obstacles) };
+  }
+
   /** How far off a shot at these angles comes down when it hits no vehicle. */
-  private rangeOf(aim: Aim): number {
-    const { computer, player, terrain } = this.state;
+  private rangeOf(aim: Aim, shell: ShellId): number {
+    const { computer, player, terrain, obstacles } = this.state;
     const gone = { ...player, x: -1000 };
-    const from = launchPoint({ ...computer, ...aim }, gone, terrain);
-    const { pos } = traceShot(from, scale(direction(aim.yaw, aim.pitch), MUZZLE_SPEED), terrain, gone);
+    const from = launchPoint({ ...computer, ...aim }, gone, terrain, obstacles);
+    const vel = scale(direction(aim.yaw, aim.pitch), MUZZLE_SPEED);
+    const { pos } = traceShot(from, vel, terrain, gone, undefined, obstacles, shell === 'sword');
     return Math.hypot(pos.x - computer.x, pos.z - computer.z);
   }
 
@@ -498,12 +615,12 @@ export class Tactician {
   }
 
   private zoneWorth(shell: ShellId, aim: Aim, target: VehicleState): number {
-    const { computer, terrain } = this.state;
-    const from = launchPoint({ ...computer, ...aim }, target, terrain);
+    const { computer, terrain, obstacles } = this.state;
+    const from = launchPoint({ ...computer, ...aim }, target, terrain, shell === 'beam' ? [] : obstacles);
     const dir = direction(aim.yaw, aim.pitch);
     const end = shell === 'beam'
       ? traceBeam(from, dir, terrain, target)
-      : traceShot(from, scale(dir, MUZZLE_SPEED), terrain, target);
+      : traceShot(from, scale(dir, MUZZLE_SPEED), terrain, target, undefined, obstacles, shell === 'sword');
     const part = end.hit === 'vehicle' ? hitPart(target, end.pos) : null;
     if (!part) return 0;
     if (part.role === 'barrel' && target.id !== 'mortar') return CRIT; // every hit on a mortar pays that
@@ -533,7 +650,14 @@ export class Tactician {
   }
 }
 
-type Pass = { step: number; pos: Vec3 };
+/** Expected loss of HP to pieces that are each stopped with the chance `block`. */
+function lossTo([first, ...rest]: number[], hp: number, block: number): number {
+  if (first === undefined || hp <= 0) return 0;
+  const hit = Math.min(hp, first) + lossTo(rest, hp - first, block);
+  return block === 0 ? hit : (1 - block) * hit + block * lossTo(rest, hp, block);
+}
+
+type Hit = Pass & { step: number };
 
 /** Whether a vehicle that stands here is out of the blasts by `margin` blocks, from step `from` to step `to`. */
 function isClear(v: VehicleState, { impacts }: Forecast, from: number, margin: number, to = Infinity): boolean {
@@ -543,12 +667,13 @@ function isClear(v: VehicleState, { impacts }: Forecast, from: number, margin: n
 }
 
 /** Where a shot comes within `margin` blocks of a vehicle that stands here in those steps, or null. */
-function firstHit(v: VehicleState, { passes }: Forecast, from: number, margin: number, to = Infinity): Pass | null {
+function firstHit(v: VehicleState, { passes }: Forecast, from: number, margin: number, to = Infinity): Hit | null {
   const reach = sideReach(v.id) + 2 * margin;
   for (let step = from; step <= to && step < passes.length; step++) {
-    for (const pos of passes[step]) {
+    for (const pass of passes[step]) {
+      const { pos, met } = pass;
       const [dx, dz] = [pos.x - v.x, pos.z - v.z];
-      if (dx * dx + dz * dz < reach * reach && hitPart(v, pos, margin)) return { step, pos };
+      if (dx * dx + dz * dz < reach * reach && hitBefore(met, v, pos, margin)) return { ...pass, step };
     }
   }
   return null;

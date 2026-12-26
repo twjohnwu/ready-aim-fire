@@ -268,6 +268,11 @@ const SOUNDS: [string, number, (sound: Sound) => void][] = [
   ['deflect', SCENE_CAP, (s) => s.effect('deflect')],
   ['shotDown', SCENE_CAP, (s) => s.effect('shotDown')],
   ['breakdown', SCENE_CAP, (s) => s.play([{ type: 'breakdown', side: 'computer' }])],
+  ['thunder', SCENE_CAP, (s) => s.play([{ type: 'shock', pos: { x: 0, y: 3, z: 0 }, radius: 5 }])],
+  ['paralysed buzz', 0.6, (s) => s.play([{ type: 'paralysed', side: 'computer' }])],
+  ['sword split', 0.6, (s) => s.play([{ type: 'split', pos: { x: 0, y: 9, z: 0 } }])],
+  ['sword thunk', 0.9, (s) => s.play(Array.from({ length: 5 }, (_, cell) => ({ type: 'swordLanded' as const, cell })))],
+  ['sword ring', 0.6, (s) => s.play(Array.from({ length: 100 }, (_, cell) => ({ type: 'swordBroken' as const, cell, cause: 'blast' as const })))],
   ['crackle', 0.5, (s) => s.effect('crackle')],
   ['split rattle', 0.6, (s) => s.effect('splitStart')],
   ['split burst', 1.2, (s) => s.effect('splitBurst')],
@@ -285,6 +290,28 @@ const SOUNDS: [string, number, (sound: Sound) => void][] = [
   ['defeat with awards', 1, (s) => s.outcome('lost', 9)],
   ['no result', 0.25, (s) => s.outcome('none')],
 ];
+
+describe.each([
+  ['swordLanded', { type: 'swordLanded', cell: 1 }],
+  ['swordBroken', { type: 'swordBroken', cell: 1, cause: 'blast' }],
+] as [string, SimEvent][])('many %s events', (_name, event) => {
+  it('are heard once when they come close together, and again later', async () => {
+    const actual = await vi.importActual<typeof import('../src/game/sound')>('../src/game/sound');
+    const page = new EventTarget();
+    stubAudio(page);
+    const sound = actual.createSound();
+    page.dispatchEvent(new Event('click'));
+    const audio = FakeContext.made.at(-1)!;
+    const sources = () => audio.nodes.filter((n) => n.from >= 0).length;
+    sound.play([event]);
+    const once = sources();
+    for (let i = 0; i < 4; i++) sound.play([event]); // one in each step
+    expect(sources()).toBe(once);
+    audio.currentTime += 0.3;
+    sound.play([event]);
+    expect(sources()).toBeGreaterThan(once);
+  });
+});
 
 describe('impacts and collapses', () => {
   async function heard(events: SimEvent[], place?: Place): Promise<FakeContext> {

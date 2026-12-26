@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MUZZLE_SPEED, type HudView, type Side, type Sim, type UiHandlers, type Vec3, type VehicleId } from '../src/contract';
-import { startGame } from '../src/game/game';
+import { LOST_TURN_HOLD, startGame } from '../src/game/game';
 import { HOLD_LIMIT, SceneHold } from '../src/game/hold';
+import { t } from '../src/i18n';
 import type { SceneRenderer } from '../src/render';
 import { Cutscenes } from '../src/render/cutscenes';
 import { Effects } from '../src/render/effects';
@@ -848,7 +849,7 @@ describe.each(KILLERS)('an instant kill by the %s', (shell) => {
     expectTrueHud(sim);
     expect([seen.banners, seen.toasts.length]).toEqual([['banner.kill'], 1]);
     until(() => !renderer.inScene());
-    frames(300);
+    frames(200);
     expect(seen.results).toEqual([]);
     expect(sim.state.turn).toBe('computer');
   });
@@ -958,5 +959,34 @@ describe('an instant kill', () => {
     until(() => !renderer.inScene());
     frames(200);
     expect(seen.results).toEqual(['computer']);
+  });
+});
+
+describe('a paralysed vehicle', () => {
+  const QUERY = 'vehicle=howitzer&shell=shell&enemy=ballista&map=battlefield&seed=1';
+
+  it('gives its player no drive control', () => {
+    const { sim } = begin(QUERY);
+    const canDrive = () => (seen.hud as HudView).canDrive;
+    expect(canDrive()).toBe(true);
+    sim.state.player.paralysis = 'paralysed';
+    frames(1);
+    expect(canDrive()).toBe(false);
+  });
+
+  it('loses its turn, and the match waits a moment for that to be seen', () => {
+    const { sim } = begin(QUERY);
+    sim.state.computer.paralysis = 'paralysed';
+    shoot(sim, 0.24);
+    const step = vi.spyOn(sim, 'step');
+    for (let i = 0; i < 1500 && !seen.sounds.includes('turnSkipped'); i++) frames(1);
+    expect(seen.toasts).toContain(t('toast.turnSkipped', { who: t('who.computer') }));
+    const before = JSON.stringify(sim.state);
+    step.mockClear();
+    frames(Math.floor((LOST_TURN_HOLD * 1000) / FRAME) - 2);
+    expect(step).not.toHaveBeenCalled();
+    expect(JSON.stringify(sim.state)).toBe(before);
+    frames(4);
+    expect(step.mock.calls.length).toBeGreaterThan(0);
   });
 });

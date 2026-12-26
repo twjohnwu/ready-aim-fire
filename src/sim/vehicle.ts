@@ -58,7 +58,7 @@ export function createVehicle(side: Side, id: VehicleId, terrain: Terrain): Vehi
     hp: def.maxHp, maxHp: def.maxHp,
     energy: START_ENERGY, speed: def.speed,
     wheelsHit: new Array<boolean>(def.wheels).fill(false),
-    burnStacks: 0, burnTurnsLeft: 0, brokenDown: false,
+    burnStacks: 0, burnTurnsLeft: 0, brokenDown: false, paralysis: null,
     shieldTurns: HAS_SHIELD.has(id) ? 0 : null,
   };
 }
@@ -119,7 +119,7 @@ export function drive(
   v: VehicleState, other: VehicleState, terrain: Terrain, dx: number, dz: number, dt: number,
 ): number {
   const length = trig.hypot(dx, dz);
-  if (!Number.isFinite(length) || length < 1e-3 || v.brokenDown || v.energy <= 0) return 0;
+  if (!Number.isFinite(length) || length < 1e-3 || v.brokenDown || v.paralysis === 'paralysed' || v.energy <= 0) return 0;
 
   // A damaged side pulls the travel direction that way, and the hull follows it.
   const { drift, turnRate, energyPerBlock } = wheelEffects(v);

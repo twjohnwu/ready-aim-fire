@@ -1,12 +1,16 @@
 import { GRAVITY, MUZZLE_SPEED } from '../contract';
-import type { Terrain, Vec3, VehicleState } from '../contract';
+import type { Obstacle, ProjectileState, Terrain, Vec3, VehicleState } from '../contract';
 import { VEHICLES } from './data';
 import { hitPart } from './hit';
+import { firstMet, highestTop, hitBefore } from './obstacles';
+import type { Field, Met } from './obstacles';
 import { isSolid } from './terrain';
 import * as trig from './trig';
 
 export const MAX_STEP = 0.15; // blocks between collision checks
+export const TICK = 1 / 60; // s, the longest step of a match; every tick starts a collision step of its own
 export const BEAM_RANGE = 50;
+const MAX_TIME = 30; // s, longer than any shot is in the air
 
 export function direction(yaw: number, pitch: number): Vec3 {
   return {
@@ -24,27 +28,54 @@ export function scale(v: Vec3, factor: number): Vec3 {
   return { x: v.x * factor, y: v.y * factor, z: v.z * factor };
 }
 
+/** The point about which the gun turns. */
+export function gunPivot(v: VehicleState): Vec3 {
+  return { x: v.x, y: v.y + VEHICLES[v.id].pivot[1], z: v.z };
+}
+
 /**
  * Where a shot leaves the gun: the muzzle, or the last free point before it when
- * the barrel pokes into a wall or into the target.
+ * the barrel pokes into a wall, an obstacle or the target. A beam goes through obstacles, so it is not given any.
  */
-export function launchPoint(v: VehicleState, target: VehicleState, terrain: Terrain): Vec3 {
-  const def = VEHICLES[v.id];
+export function launchPoint(
+  v: VehicleState, target: VehicleState, terrain: Terrain, obstacles: readonly Obstacle[] = [],
+): Vec3 {
+  const { muzzleLen } = VEHICLES[v.id];
   const dir = direction(v.yaw, v.pitch);
-  const pivot = { x: v.x, y: v.y + def.pivot[1], z: v.z };
+  const pivot = gunPivot(v);
+  const field = { terrain, obstacles };
   let free = 0;
-  while (free < def.muzzleLen) {
-    const next = Math.min(def.muzzleLen, free + MAX_STEP);
-    const p = along(pivot, dir, next);
-    if (isSolid(terrain, p.x, p.y, p.z) || hitPart(target, p)) break;
-    free = next;
+  let from = along(pivot, dir, free);
+  while (free < muzzleLen) {
+    free = Math.min(muzzleLen, free + MAX_STEP);
+    const p = along(pivot, dir, free);
+    if (isSolid(terrain, p.x, p.y, p.z) || firstMet(field, from, p) || hitPart(target, p)) break;
+    from = p;
   }
-  return along(pivot, dir, free);
+  return from;
 }
 
 /** Exact parabola, usable for any step length. */
 export function flightAt(from: Vec3, vel: Vec3, t: number): Vec3 {
   return { x: from.x + vel.x * t, y: from.y + vel.y * t - (GRAVITY * t * t) / 2, z: from.z + vel.z * t };
+}
+
+export type Moving = Pick<ProjectileState, 'pos' | 'vel'>;
+
+/** Whether a flying sword splits here. */
+export const isAtTop = ({ vel }: Moving): boolean => vel.y <= 1e-9;
+
+/** Moves one collision step along the parabola and returns the time used. `whole`: a step ends at the top of the arc. */
+export function moveInAir(p: Moving, limit: number, whole = false): number {
+  const speed = trig.hypot(p.vel.x, p.vel.y, p.vel.z);
+  const h = Math.min(limit, whole ? p.vel.y / GRAVITY : Infinity, MAX_STEP / (speed + 1));
+  p.pos = {
+    x: p.pos.x + p.vel.x * h,
+    y: p.pos.y + p.vel.y * h - (GRAVITY * h * h) / 2,
+    z: p.pos.z + p.vel.z * h,
+  };
+  p.vel = { x: p.vel.x, y: p.vel.y - GRAVITY * h, z: p.vel.z };
+  return h;
 }
 
 export interface TraceResult {
@@ -53,36 +84,136 @@ export interface TraceResult {
   hit: 'vehicle' | 'terrain' | 'none';
 }
 
-function touching(p: Vec3, terrain: Terrain, target: VehicleState): 'vehicle' | 'terrain' | 'none' {
-  if (hitPart(target, p)) return 'vehicle';
-  return isSolid(terrain, p.x, p.y, p.z) ? 'terrain' : 'none';
-}
+/** `split`: where the sword was at the top of its arc and how it moved; none when something ended it before. */
+export interface SwordTrace extends TraceResult { split?: Moving }
 
-/** Follows a ballistic shot until it touches something, falls off the map or runs out of time. */
+/**
+ * Follows a ballistic shot until it touches something, falls off the map or runs out of time. An obstacle ends it
+ * as the ground does, one around `from` at once. With no target, only the ground and obstacles are met.
+ * `whole`: it is a flying sword that has yet to split; the middle one of those it splits into is followed.
+ */
 export function traceShot(
-  from: Vec3, vel: Vec3, terrain: Terrain, target: VehicleState, maxTime = 30,
+  from: Vec3, vel: Vec3, terrain: Terrain, target: VehicleState | null, maxTime = MAX_TIME,
+  obstacles: readonly Obstacle[] = [], whole = false,
 ): TraceResult {
+  if (obstacles.length > 0) return traceTicks(from, vel, target, maxTime, { terrain, obstacles }, whole);
   let time = 0;
   let pos = from;
   while (time < maxTime) {
     const speed = trig.hypot(vel.x, vel.y - GRAVITY * time, vel.z);
     time = Math.min(maxTime, time + MAX_STEP / Math.max(1, speed + 1));
     pos = flightAt(from, vel, time);
-    const hit = touching(pos, terrain, target);
-    if (hit !== 'none') return { time, pos, hit };
+    if (target && hitPart(target, pos)) return { time, pos, hit: 'vehicle' };
+    if (isSolid(terrain, pos.x, pos.y, pos.z)) return { time, pos, hit: 'terrain' };
     if (pos.y < 0) break;
   }
   return { time, pos, hit: 'none' };
 }
 
+/** What the rules make of a throw of swords, for a trial of all of them. It may change the field that is flown through. */
+export interface SwordRules {
+  /** The velocities of those that leave the one that splits here. */
+  arms(split: Moving): Vec3[];
+  /** One came down here: on the obstacle it met, or on the ground. */
+  down(pos: Vec3, met: Met | null): void;
+}
+
+/** One shot of a trial. `end`: null while it is in the air. */
+interface Flight { body: Moving; time: number; end: TraceResult['hit'] | null; split?: Moving }
+
+/**
+ * The same among obstacles, by the very steps of a shot in the air. A shot can fly along the face of one, and there
+ * the last digit decides: a place reckoned in any other way may be on the other side.
+ */
+function traceTicks(
+  from: Vec3, vel: Vec3, target: VehicleState | null, maxTime: number, field: Field, whole: boolean,
+): SwordTrace {
+  const shot: Flight = { body: { pos: from, vel }, time: 0, end: null };
+  const clear = clearOf(field);
+  while (!shot.end) flyTick(shot, target, maxTime, field, clear, whole);
+  return traceOf(shot);
+}
+
+const traceOf = ({ body, time, end, split }: Flight): SwordTrace => ({ time, pos: body.pos, hit: end ?? 'none', split });
+
+/** Over this height no obstacle is looked for: most of a high arc. */
+const clearOf = (field: Field): number => highestTop(field) + 1e-6;
+
+/** Moves a shot on by one tick and returns the obstacle that it met, if that ended it. */
+function flyTick(
+  shot: Flight, target: VehicleState | null, maxTime: number, field: Field, clear: number, whole: boolean,
+): Met | null {
+  const { body } = shot;
+  for (let left = TICK; left > 1e-9;) {
+    if (shot.time >= maxTime) {
+      shot.end = 'none';
+      return null;
+    }
+    if (whole && !shot.split && isAtTop(body)) shot.split = { ...body };
+    const before = body.pos;
+    const used = moveInAir(body, Math.min(left, maxTime - shot.time), whole && !shot.split);
+    const { pos } = body;
+    left -= used;
+    const met = before.y > clear && pos.y > clear ? null : firstMet(field, before, pos);
+    const hit = target && hitBefore(met, target, pos);
+    shot.time += met && !hit ? used * met.share : used;
+    if (hit) shot.end = 'vehicle';
+    else if (met) {
+      body.pos = met.pos;
+      shot.end = 'terrain';
+      return met;
+    } else if (isSolid(field.terrain, pos.x, pos.y, pos.z)) shot.end = 'terrain';
+    else if (pos.y < 0) shot.end = 'none';
+    if (shot.end) return null;
+  }
+  return null;
+}
+
+/** Follows a flying sword, and the middle one of those it splits into, and tells where it splits. */
+export function traceSword(
+  from: Vec3, vel: Vec3, terrain: Terrain, target: VehicleState, obstacles: readonly Obstacle[],
+): SwordTrace {
+  if (obstacles.length > 0) return traceTicks(from, vel, target, MAX_TIME, { terrain, obstacles }, true);
+  const climb = traceShot(from, vel, terrain, target, Math.max(0, vel.y) / GRAVITY);
+  if (climb.hit !== 'none') return climb;
+  const split = { pos: climb.pos, vel: { ...vel, y: Math.min(0, vel.y) } };
+  const fall = traceShot(split.pos, split.vel, terrain, target);
+  return { ...fall, time: climb.time + fall.time, split };
+}
+
+/**
+ * The same among obstacles, with all the swords it splits into, the middle one first. They fly side by side as in a
+ * match, tick by tick and in the order of their numbers, for one can clear the way of another or block it.
+ */
+export function traceSwords(from: Vec3, vel: Vec3, target: VehicleState, field: Field, rules: SwordRules): SwordTrace[] {
+  const middle: Flight = { body: { pos: from, vel }, time: 0, end: null };
+  const flights = [middle];
+  let clear = clearOf(field);
+  while (flights.some(({ end }) => !end)) {
+    for (const shot of [...flights]) { // those that a split adds start with the next tick
+      if (shot.end) continue;
+      const met = flyTick(shot, target, MAX_TIME, field, clear, shot === middle);
+      const { split } = middle;
+      if (split && flights.length === 1) {
+        flights.push(...rules.arms(split).map((arm) => ({ body: { pos: split.pos, vel: arm }, time: 0, end: null })));
+      }
+      if (shot.end !== 'terrain') continue;
+      rules.down(shot.body.pos, met);
+      clear = clearOf(field);
+    }
+  }
+  return flights.map(traceOf);
+}
+
+/** Obstacles do not count: the beam goes through them. */
 export function traceBeam(from: Vec3, dir: Vec3, terrain: Terrain, target: VehicleState): TraceResult {
   let distance = 0;
   let pos = from;
   while (distance < BEAM_RANGE) {
     distance = Math.min(BEAM_RANGE, distance + MAX_STEP);
     pos = along(from, dir, distance);
-    const hit = touching(pos, terrain, target);
-    if (hit !== 'none') return { time: 0, pos, hit };
+    if (hitPart(target, pos)) return { time: 0, pos, hit: 'vehicle' };
+    if (isSolid(terrain, pos.x, pos.y, pos.z)) return { time: 0, pos, hit: 'terrain' };
     if (pos.y < 0) break;
   }
   return { time: 0, pos, hit: 'none' };

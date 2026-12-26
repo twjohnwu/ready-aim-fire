@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PITCH_MAX, PITCH_MIN, type MatchState, type SimEvent } from '../src/contract';
+import { PITCH_MAX, PITCH_MIN, type MatchState, type ShellId, type SimEvent, type VehicleId } from '../src/contract';
 import { createLoopback, type LoopbackOptions } from '../src/net/loopback';
 import { Lockstep, REPAIR_PAUSE, REPAIRS_MAX } from '../src/net/lockstep';
 import { isCopyOf, PROTOCOL, readMessage, type MatchSetup, type SyncMessage } from '../src/net/protocol';
-import { createDuel, createSim, type Snapshot } from '../src/sim';
+import { createDuel, createSim, SHELLS, VEHICLES, type Snapshot } from '../src/sim';
+import { exactAim } from '../src/sim/computer';
 import { otherSide } from '../src/sim/damage';
 import { hitPart } from '../src/sim/hit';
 import * as trig from '../src/sim/trig';
@@ -629,6 +630,138 @@ describe('what the other device sends', () => {
     expect(isTaken(s)).toBe(false);
   });
 
+  /** Copies of a match with this shot in the air, one for each tick until it is over. */
+  function copies(vehicle: VehicleId, shell: ShellId, seed: number, pitch = 0.6): Snapshot[] {
+    const duel = createDuel({
+      seed, map: 'battlefield', playerVehicle: vehicle, playerShell: shell, computerVehicle: 'runner', pvp: { computerShell: 'shell' },
+    });
+    duel.endMove('player');
+    duel.setAim('player', 1.5, pitch);
+    duel.fire('player');
+    const all: Snapshot[] = [];
+    while (duel.state.phase === 'flight') {
+      all.push(JSON.parse(JSON.stringify(duel.save())) as Snapshot);
+      duel.step(1 / 60, { player: { x: 0, z: 0 }, computer: { x: 0, z: 0 } });
+    }
+    return all;
+  }
+  const NEAR = 0.1;
+  const inAir = (vehicle: VehicleId, shell: ShellId, seed = 12) => copies(vehicle, shell, seed)[0];
+
+  it('is taken as a copy with any shot of any vehicle, all the way', () => {
+    const counts = new Set<number>();
+    let [procs, fireballs] = [0, 0];
+    for (const { id } of Object.values(VEHICLES).filter((v) => v.selectable)) {
+      for (const shell of Object.keys(SHELLS) as ShellId[]) {
+        // The three counts of a Mangonel, and a throw or two with an instant kill.
+        for (const seed of id === 'mangonel' ? [1, 2, 3, 4, 5, 6] : [1]) {
+          const all = copies(id, shell, seed);
+          // The far shot may leave the field; the near one comes down on it.
+          for (const s of [...all, ...copies(id, shell, seed, NEAR)]) {
+            expect(isTaken(s), `${id} ${shell} ${seed}`).toBe(true);
+            fireballs = Math.max(fireballs, s.state.projectiles.filter((p) => p.fragment).length);
+          }
+          if (id === 'mangonel' && shell !== 'beam') counts.add(all[0].state.projectiles.length);
+          if (all[0].state.projectiles.some((p) => p.proc)) procs++;
+        }
+      }
+    }
+    expect([...counts].sort()).toEqual([4, 5, 6]);
+    expect(procs).toBeGreaterThan(0);
+    expect(fireballs).toBeGreaterThan(4);
+  }, 60_000);
+
+  it.each<[string, () => Snapshot, (s: Snapshot) => void]>([
+    ['a hammer that kills at once', () => inAir('ballista', 'mjolnir'), ({ state }) => (state.projectiles[0].proc = true)],
+    ['a flying sword that kills at once', () => inAir('ballista', 'sword'), ({ state }) => (state.projectiles[0].proc = true)],
+    ['a bomb that kills at once', () => inAir('ballista', 'bomb1910'), ({ state }) => (state.projectiles[0].proc = true)],
+    ['a bomb that does nothing', () => inAir('ballista', 'bomb1910'), ({ shots }) => (shots.payloads[0].damage = 0)],
+    ['a lance that does less', () => inAir('ballista', 'lance'), ({ shots }) => (shots.payloads[0].damage = 250)],
+    ['a pellet that does as much as a whole shell', () => inAir('mangonel', 'shell'), ({ shots }) => (shots.payloads[0].damage = 1000)],
+    ['a pellet of a throw of three', () => inAir('mangonel', 'shell'), ({ shots }) => (shots.payloads[0].damage = 1000 / 3)],
+    ['a whole sword that does what one of five does', () => inAir('ballista', 'sword'), ({ shots }) => (shots.payloads[0].damage = 200)],
+    ['a split sword that does what the whole one does', () => copies('ballista', 'sword', 12).find((s) => s.state.projectiles.length === 5)!,
+      ({ shots }) => (shots.payloads[0].damage = 1000)],
+    ['a split sword that is whole again', () => copies('ballista', 'sword', 12).find((s) => s.state.projectiles.length === 5)!,
+      ({ shots }) => (shots.payloads[0].whole = true)],
+    ['a beam in the air', () => inAir('ballista', 'lance'), (s) => {
+      s.state.projectiles[0].shell = 'beam';
+      s.shots.payloads[0].damage = 3000;
+    }],
+  ])('is refused as a copy with %s', (_name, make, change) => {
+    const s = make();
+    expect(isTaken(s)).toBe(true);
+    change(s);
+    expect(isTaken(s)).toBe(false);
+  });
+
+  /** Puts another shot like the first one in the air: in its throw, or in one of its own. */
+  const another = ({ state, shots }: Snapshot, ownThrow = false, change: Partial<Snapshot['state']['projectiles'][number]> = {}) => {
+    const id = shots.nextId++;
+    state.projectiles.push({ ...state.projectiles[0], ...change, id });
+    if (ownThrow) shots.throws.push([]);
+    shots.payloads.push({ ...shots.payloads[0], id, throw: ownThrow ? shots.throws.length - 1 : 0 });
+  };
+  const pieces = (vehicle: VehicleId, shell: ShellId, count: number, seed = 12) => (
+    () => copies(vehicle, shell, seed, NEAR).find((s) => s.state.projectiles.length === count)!);
+
+  it.each<[string, () => Snapshot, (s: Snapshot) => void]>([
+    ['two whole hammers, each its own throw', () => inAir('trebuchet', 'mjolnir'), (s) => another(s, true)],
+    ['two whole hammers in one throw', () => inAir('trebuchet', 'mjolnir'), (s) => another(s)],
+    ['a hammer of either side', () => inAir('trebuchet', 'mjolnir'), (s) => another(s, true, { owner: 'computer' })],
+    ['a hammer of either side in one throw', () => inAir('mangonel', 'mjolnir'), ({ state }) => (state.projectiles[1].owner = 'computer')],
+    ['a shot of the side whose turn it is not', () => inAir('trebuchet', 'mjolnir'), ({ state }) => (state.projectiles[0].owner = 'computer')],
+    ['two kinds of shell in one throw', () => inAir('mangonel', 'mjolnir'), ({ state }) => (state.projectiles[1].shell = 'shell')],
+    ['a throw of nothing beside the real one', () => inAir('trebuchet', 'mjolnir'), ({ shots }) => shots.throws.push([])],
+    ['something kept of a shot that is not there', () => inAir('mangonel', 'mjolnir'), ({ state }) => state.projectiles.pop()],
+    ['a pellet too many', pieces('mangonel', 'mjolnir', 4, 1), (s) => another(s)],
+    ['pellets of throws of different counts', () => inAir('mangonel', 'mjolnir'), ({ shots: { payloads } }) => {
+      payloads[0].damage = payloads[0].damage === 200 ? 250 : 200;
+    }],
+    ['the pellets shared out over two throws', () => inAir('mangonel', 'mjolnir'), ({ shots }) => {
+      shots.throws.push([]);
+      shots.payloads[0].throw = 1;
+    }],
+    ['a sixth sword of one', pieces('ballista', 'sword', 5), (s) => another(s)],
+    ['a whole sword beside those of another', pieces('ballista', 'sword', 5), ({ shots: { payloads } }) => (
+      Object.assign(payloads[0], { whole: true, damage: 1000 }))],
+    ['a fifth fireball of one bottle', pieces('ballista', 'molotov', 4), (s) => another(s)],
+    ['the bottle beside its fireballs', pieces('ballista', 'molotov', 4), ({ state }) => (state.projectiles[0].fragment = false)],
+    ['as many bottles as were thrown beside fireballs', () => copies('mangonel', 'molotov', 1, NEAR).find(({ state }) => (
+      state.projectiles.some((p) => p.fragment) && !state.projectiles[0].fragment))!, (s) => {
+      while (s.state.projectiles.filter((p) => !p.fragment).length < 6) another(s);
+    }],
+  ])('is refused as a copy with %s', (_name, make, change) => {
+    const s = make();
+    expect(isTaken(s)).toBe(true);
+    change(s);
+    expect(isTaken(s)).toBe(false);
+  });
+
+  it('is taken with what a shot that ended the match left behind', () => {
+    let left = 0;
+    for (const shell of ['shell', 'mjolnir', 'sword', 'molotov'] as const) {
+      for (let seed = 1; seed <= 8; seed++) {
+        const duel = createDuel({
+          seed, map: 'battlefield', playerVehicle: 'mangonel', playerShell: shell, computerVehicle: 'tiger2', pvp: { computerShell: 'shell' },
+        });
+        const { player, computer, terrain } = duel.state;
+        terrain.height.fill(3);
+        player.y = computer.y = 3;
+        computer.hp = 1;
+        const { yaw, pitch } = exactAim(player, computer, shell, terrain);
+        duel.endMove('player');
+        duel.setAim('player', yaw, pitch);
+        duel.fire('player');
+        while (duel.state.phase === 'flight') duel.step(1 / 60, { player: { x: 0, z: 0 }, computer: { x: 0, z: 0 } });
+        const s = JSON.parse(JSON.stringify(duel.save())) as Snapshot;
+        expect(isTaken(s), `${shell} ${seed}`).toBe(true);
+        if (s.state.phase === 'over' && s.shots.payloads.length > 0) left++;
+      }
+    }
+    expect(left).toBeGreaterThan(5);
+  });
+
   it('is a copy of this match only with what its rules can make of the picks', () => {
     const setup: MatchSetup = {
       seed: 3, host: 'player', delay: 6, player: { vehicle: 'runner', shell: 'shell' }, computer: { vehicle: 'abrams', shell: 'lance' },
@@ -676,5 +809,7 @@ describe('what the other device sends', () => {
 
   it('tells another protocol from rubbish', () => {
     expect(readMessage({ v: PROTOCOL + 1, t: 'whatever' })).toBe('version');
+    // A build from before the copy of the match changed its shape.
+    expect(readMessage({ v: 1, t: 'hello', build: 'x' })).toBe('version');
   });
 });

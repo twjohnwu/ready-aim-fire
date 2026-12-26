@@ -7,6 +7,7 @@ import { Effects } from '../src/render/effects';
 import { Glow } from '../src/render/glow';
 import type { Quality } from '../src/render/quality';
 import { Res } from '../src/render/res';
+import { Shock, SHOCK_CAP, SHOCK_SECONDS, type ShockFx } from '../src/render/shock';
 import { rig } from './helpers';
 
 const FRAME = 1 / 60;
@@ -46,6 +47,67 @@ describe.each(['high', 'low'] as Quality[])('a breakdown, %s quality', (quality)
     };
     return { fx, broken, state, run };
   }
+
+  it.each(SIDES)('shows arcs and no smoke on the %s while it is paralysed', (side) => {
+    const { fx, broken, state, run } = stage();
+    state[side].paralysis = 'paralysed';
+    run(3, () => expect(broken.live).toBeGreaterThan(0));
+    expect([fx.haze.mock.calls.length, broken.shows(side)]).toEqual([0, false]);
+    state[side].paralysis = 'immune';
+    run(1, () => expect(broken.live).toBe(0));
+  });
+
+  it('draws a shock out to its radius and no farther, for a moment', () => {
+    const fx = { glow: { ember: vi.fn(), sprite: vi.fn() } };
+    const shock = new Shock(new Res(), fx as unknown as ShockFx, quality);
+    for (let i = 0; i < 9; i++) shock.strike({ x: 10, y: 3, z: 10 }, 5, () => 3); // a split shot, and more
+    let farthest = 0;
+    const halo = shock.root.children[0] as THREE.InstancedMesh;
+    const m = new THREE.Matrix4();
+    for (let t = 0; t < SHOCK_SECONDS - FRAME; t += FRAME) {
+      shock.update(FRAME, 1);
+      expect(shock.live).toBeGreaterThan(0);
+      expect(shock.live).toBeLessThanOrEqual(SHOCK_CAP[quality]);
+      for (let i = 0; i < shock.live; i++) {
+        halo.getMatrixAt(i, m);
+        farthest = Math.max(farthest, Math.hypot(m.elements[12] - 10, m.elements[14] - 10));
+      }
+    }
+    expect(farthest).toBeGreaterThan(4.5);
+    expect(farthest).toBeLessThan(5.5);
+    shock.update(2 * FRAME, 1);
+    expect(shock.live).toBe(0);
+  });
+
+  /** Where the shocks now in the picture are, by their flashes. */
+  function shocks() {
+    const fx = { glow: { ember: vi.fn(), sprite: vi.fn() } };
+    const shock = new Shock(new Res(), fx as unknown as ShockFx, quality);
+    const strike = (...at: number[]) => at.forEach((x) => shock.strike({ x, y: 3, z: 10 }, 3, () => 3));
+    const drawnAt = (dt = FRAME) => {
+      fx.glow.sprite.mockClear();
+      shock.update(dt, 1);
+      return fx.glow.sprite.mock.calls.map(([x]) => x as number).sort((a, b) => a - b);
+    };
+    return { shock, strike, drawnAt };
+  }
+
+  it('keeps a ring for every shock of a throw, as many as the quality has room for', () => {
+    const { shock, strike, drawnAt } = shocks();
+    strike(1, 2, 3, 4, 5, 6);
+    expect(drawnAt()).toEqual(quality === 'high' ? [1, 2, 3, 4, 5, 6] : [1, 2, 3]); // none just begun gives way
+    if (quality === 'high') expect(shock.live).toBe(SHOCK_CAP.high);
+  });
+
+  it('gives up the ring that is furthest on for a new one', () => {
+    const { strike, drawnAt } = shocks();
+    strike(1);
+    drawnAt(0.1);
+    strike(2, 3, 4, 5, 6);
+    drawnAt(0.2); // the first is out to its radius by now, the others are not
+    strike(7);
+    expect(drawnAt(0.1)).toEqual(quality === 'high' ? [2, 3, 4, 5, 6, 7] : [2, 3, 7]);
+  });
 
   it.each(SIDES)('shows arcs and smoke on the %s in every frame until it is over', (side) => {
     const { fx, broken, state, run } = stage();

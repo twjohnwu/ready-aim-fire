@@ -167,6 +167,32 @@ describe('counting', () => {
     expect(sum).toEqual(EXPECTED);
   });
 
+  it('counts the enemy vehicles that the player\'s shot paralysed, and no others', () => {
+    const paralysed = (side: 'player' | 'computer'): SimEvent => ({ type: 'paralysed', side });
+    const { add } = tally().count([
+      turn('player'), { type: 'fired', side: 'player', shell: 'mjolnir', proc: false }, paralysed('computer'), paralysed('player'),
+      turn('computer'), { type: 'fired', side: 'computer', shell: 'mjolnir', proc: false }, paralysed('computer'), paralysed('player'),
+    ], FACTS);
+    expect(add).toEqual({ 'shell.mjolnir': 1, paralyse: 1 });
+  });
+
+  it('counts the swords that the player\'s throw left standing, and no others', () => {
+    const landed: SimEvent = { type: 'swordLanded', cell: 3 };
+    const { add } = tally().count([
+      turn('player'), { type: 'fired', side: 'player', shell: 'sword', proc: false }, landed, landed,
+      turn('computer'), { type: 'fired', side: 'computer', shell: 'sword', proc: false }, landed,
+    ], FACTS);
+    expect(add).toEqual({ 'shell.sword': 1, swordStood: 2 });
+  });
+
+  it('gives no wheel hit for a vehicle that runs its own wheel into a sword during the player\'s shot', () => {
+    const { add } = tally().count([
+      turn('player'), { type: 'fired', side: 'player', shell: 'shell', proc: false },
+      { type: 'swordBroken', cell: 3, cause: 'vehicle' }, { type: 'wheelHit', side: 'computer', wheel: 0 },
+    ], FACTS);
+    expect(add).toEqual({ 'shell.shell': 1 });
+  });
+
   it('counts the runner bike as driven, and no healthy win after it split off', () => {
     const counter = createTally({ vehicle: 'runner', computerVehicle: 'abrams', mode: 'easy' });
     const { add } = counter.count(
