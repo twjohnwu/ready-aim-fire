@@ -1,8 +1,9 @@
 // Every award, one row each. Levels are derived from the counts, so nothing but counts is stored.
-import type { Difficulty, ShellId, VehicleId } from '../contract';
+import type { Difficulty, VehicleId } from '../contract';
 import { t, type MessageKey } from '../i18n';
-import { SHELLS, VEHICLES } from '../sim/data';
+import { VEHICLES } from '../sim/data';
 import { DIFFICULTIES } from '../ui/difficulty';
+import { SHELL_ORDER } from '../ui/shell-order';
 
 export type Counts = Readonly<Record<string, number>>;
 
@@ -33,7 +34,6 @@ export interface AwardDef {
 }
 
 const VEHICLE_IDS = Object.keys(VEHICLES) as VehicleId[];
-const SHELL_IDS = Object.keys(SHELLS) as ShellId[];
 const SELECTABLE = VEHICLE_IDS.filter((id) => VEHICLES[id].selectable);
 const KILL_COUNTERS = ['kill.lance', 'kill.boulder', 'kill.rooster'];
 
@@ -76,18 +76,18 @@ const COMMON: readonly AwardDef[] = [
     need: 'award.need.useVehicle', params: () => ({ name: t(`vehicle.${id}.name`) }),
     of: `vehicle.${id}`, levels: USE_VEHICLE,
   })),
-  ...SHELL_IDS.map((id): AwardDef => ({
+  ...SHELL_ORDER.map((id): AwardDef => ({
     id: `use.shell.${id}`, section: 'shells', icon: 'shell', name: 'award.useShell',
     need: 'award.need.useShell', params: () => ({ name: t(`shell.${id}.name`) }),
     of: `shell.${id}`, levels: USE_SHELL,
   })),
   {
     id: 'combo.shells', section: 'shells', icon: 'star', name: 'award.allShells', need: 'award.need.allShells',
-    of: reached(SHELL_IDS.map((id) => `shell.${id}`)), levels: [SHELL_IDS.length],
+    of: reached(SHELL_ORDER.map((id) => `shell.${id}`)), levels: [SHELL_ORDER.length],
   },
   effect('kill.lance', 'lance', 'award.killLance', 'award.need.killLance', RARE),
-  effect('kill.boulder', 'boulder', 'award.killBoulder', 'award.need.killBoulder', RARE),
   effect('kill.rooster', 'rooster', 'award.killRooster', 'award.need.killRooster', RARE),
+  effect('kill.boulder', 'boulder', 'award.killBoulder', 'award.need.killBoulder', RARE),
   {
     id: 'combo.kills', section: 'effects', icon: 'star', name: 'award.allKills', need: 'award.need.allKills',
     of: reached(KILL_COUNTERS), levels: [KILL_COUNTERS.length],

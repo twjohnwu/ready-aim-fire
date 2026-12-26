@@ -1,0 +1,201 @@
+/* ---------- HUD ---------- */
+
+.raf-hud {
+  position: absolute;
+  inset: 0;
+}
+
+.raf-aim-surface {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.raf-fighter {
+  position: absolute;
+  top: calc(var(--safe-t) + 6px);
+  width: min(32%, 280px);
+}
+
+.raf-fighter.raf-player {
+  left: calc(var(--safe-l) + 8px);
+}
+
+.raf-fighter.raf-computer {
+  right: calc(var(--safe-r) + 8px);
+  text-align: right;
+}
+
+.raf-fighter-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.raf-fighter-title span {
+  margin-right: 6px;
+  color: #ffd84a;
+}
+
+.raf-mode-tag {
+  margin-right: 6px;
+  padding: 0 4px;
+  background: rgba(0, 0, 0, 0.6);
+  font-size: 11px;
+}
+
+.raf-mode-tag.raf-pvp {
+  color: #7ff3ff;
+}
+
+.raf-mode-tag.raf-hard {
+  color: #ffb02e;
+}
+
+.raf-mode-tag.raf-hell {
+  background: #a8261e;
+}
+
+.raf-fighter > small {
+  display: block;
+  font-size: 11px;
+  color: #c6cbe0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.raf-bar {
+  position: relative;
+  height: 20px;
+  border: 3px solid #000;
+  background: #33363f;
+}
+
+.raf-bar i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.3), inset 0 -3px 0 rgba(0, 0, 0, 0.3);
+}
+
+.raf-computer .raf-hp i {
+  left: auto;
+  right: 0;
+}
+
+.raf-bar b {
+  position: relative;
+  display: block;
+  font-size: 12px;
+  line-height: 14px;
+  text-align: center;
+}
+
+.raf-hp i {
+  background: #d63c32;
+}
+
+/* the white segment of recent damage, shrinking behind the fill */
+.raf-hp i.raf-recent {
+  background: #fff;
+  transition: width 0.6s ease-in;
+}
+
+.raf-energy {
+  flex: 1 0 100%;
+}
+
+.raf-energy i {
+  background: #2f9bd6;
+}
+
+/* the computer's own, mirrored like its HP; the player's line in that block is not */
+.raf-computer > .raf-energy {
+  margin-top: 4px;
+}
+
+.raf-computer > .raf-energy i {
+  left: auto;
+  right: 0;
+}
+
+.raf-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin-top: 4px;
+}
+
+.raf-burn {
+  color: #ff9d2e;
+}
+
+.raf-shield {
+  color: #9fe27f;
+}
+
+.raf-shield.raf-down {
+  color: #ffb02e;
+}
+
+.raf-broken {
+  display: block;
+  color: #ff6b5a;
+  font-weight: bold;
+}
+
+/* a row of its own, so it stays clear of the centre column */
+.raf-status .raf-broken {
+  flex: 1 0 100%;
+}
+
+.raf-centre {
+  position: absolute;
+  top: calc(var(--safe-t) + 60px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.raf-banner,
+.raf-countdown,
+.raf-range {
+  padding: 3px 10px;
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.raf-range {
+  font-size: 12px;
+}
+
+.raf-banner {
+  font-size: 16px;
+  font-weight: bold;
+}
+
+.raf-countdown {
+  color: #ffb02e;
+  font-weight: bold;
+}
+
+.raf-banner.raf-urgent {
+  padding: 4px 24px;
+  border: 3px solid #000;
+  background: #d63c32;
+  font-size: 30px;
+  animation: raf-blink 0.4s steps(2, start) infinite;
+}
+
+@keyframes raf-blink {
+  to {
+    background: #ff9d2e;
+  }
+}
+

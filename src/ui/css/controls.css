@@ -1,0 +1,206 @@
+.raf-stick {
+  position: absolute;
+  left: calc(var(--safe-l) + 18px);
+  bottom: calc(var(--safe-b) + 14px);
+  width: 136px;
+  height: 136px;
+  border: 4px solid rgba(0, 0, 0, 0.7);
+  background: rgba(255, 255, 255, 0.18);
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.raf-knob {
+  position: absolute;
+  top: 36px;
+  left: 36px;
+  width: 56px;
+  height: 56px;
+  border: 3px solid #000;
+  background: #8a8a8a;
+  box-shadow: inset 4px 4px 0 #c4c4c4, inset -4px -4px 0 #555;
+  pointer-events: none;
+}
+
+.raf-actions {
+  position: absolute;
+  right: calc(var(--safe-r) + 10px);
+  bottom: calc(var(--safe-b) + 12px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+/* The words lie over the pictures. */
+.raf-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  width: 108px; /* narrow enough to stay clear of the fine-adjust pad */
+  height: 72px;
+  padding: 0;
+}
+
+/* a dark patch behind each line, from edge to edge */
+.raf-shell small {
+  position: relative;
+  width: 100%;
+  background: rgba(0, 0, 0, 0.62);
+  font-weight: normal;
+  line-height: 18px;
+}
+
+.raf-art-arms {
+  position: absolute;
+  top: 1px;
+  left: 14px;
+  width: 45px;
+}
+
+/* the loaded shell, in a dark corner of its own */
+.raf-art-shell {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 34px;
+  padding: 3px;
+  box-sizing: border-box;
+  background: rgba(0, 0, 0, 0.62);
+}
+
+.raf .raf-cooling {
+  color: #ffb02e;
+  font-size: 11px;
+  font-weight: bold;
+}
+
+.raf-main {
+  width: 96px;
+  height: 96px;
+  font-size: 24px;
+}
+
+/* Aim and Fire: the circle is the picture's. As wide as the shell button, to stay clear of the pad too. */
+.raf-round {
+  position: relative;
+  width: 108px;
+  height: 108px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+/* The finger has the whole square, no less than on a button with corners. */
+.raf-round::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.raf-round:active:not(:disabled) .raf-art {
+  filter: brightness(0.75);
+}
+
+/* low in the circle, so that the picture is seen above it */
+.raf-round .raf-art-text {
+  inset: 64px 0 12px;
+  text-shadow: 2px 0 #000, -2px 0 #000, 0 2px #000, 0 -2px #000, 2px 2px #000, -2px 2px #000, 2px -2px #000, -2px -2px #000;
+}
+
+.raf-pass {
+  background: #8a6a1f;
+  box-shadow: inset 4px 4px 0 #c79c3a, inset -4px -4px 0 #574213;
+}
+
+.raf-pad {
+  position: absolute;
+  right: calc(var(--safe-r) + 122px);
+  bottom: calc(var(--safe-b) + 12px);
+  display: grid;
+  grid-template-columns: repeat(3, 50px);
+  grid-template-rows: repeat(3, 50px);
+  gap: 3px;
+}
+
+.raf-fine {
+  padding: 0;
+  font-size: 18px;
+}
+
+.raf-up {
+  grid-area: 1 / 2;
+}
+
+.raf-left {
+  grid-area: 2 / 1;
+}
+
+.raf-right {
+  grid-area: 2 / 3;
+}
+
+.raf-down {
+  grid-area: 3 / 2;
+}
+
+/* short screens (phones in landscape): a smaller, see-through pad covers less of the view */
+@media (max-height: 419px) {
+  .raf-title {
+    gap: 6px;
+  }
+
+  .raf-title > h1 {
+    font-size: min(7vw, 40px);
+  }
+
+  .raf-pad {
+    grid-template-columns: repeat(3, 44px);
+    grid-template-rows: repeat(3, 44px);
+  }
+
+  .raf-fine {
+    min-width: 44px;
+    min-height: 44px;
+    opacity: 0.6;
+  }
+
+  /* below the enemy's block with every line it can have */
+  .raf-shell {
+    height: 60px;
+  }
+
+  .raf-art-arms {
+    width: 34px;
+  }
+}
+
+.raf-picker {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-picker); /* above the tools */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(var(--safe-t) + 8px) calc(var(--safe-r) + 8px) calc(var(--safe-b) + 8px)
+    calc(var(--safe-l) + 8px);
+  background: rgba(0, 0, 0, 0.6);
+  pointer-events: auto;
+}
+
+.raf-picker-panel {
+  width: min(100%, 720px);
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px;
+  border: 3px solid #000;
+  background: #23273a;
+  touch-action: pan-y;
+}
+
+.raf-picker-panel .raf-btn {
+  touch-action: pan-y;
+}
+

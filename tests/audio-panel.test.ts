@@ -2,121 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLang, t } from '../src/i18n';
 import { createUi } from '../src/ui';
 import type { AudioHandlers } from '../src/ui/audio';
+import { install, type FakeElement } from './fakedom';
 
-// ---------- as much of a DOM as the overlay needs, with events that bubble ----------
+let page: ReturnType<typeof install>;
+let root: FakeElement;
 
-class Element {
-  children: Element[] = [];
-  parent: Element | null = null;
-  className = '';
-  hidden = false;
-  disabled = false;
-  value = '';
-  type = '';
-  own = '';
-  attributes: Record<string, string> = {};
-  style = { setProperty() {}, removeProperty() {} };
-  dataset = {};
-  scrollHeight = 0;
-  clientHeight = 0;
-  clientWidth = 800;
-  listeners: [string, (e: unknown) => void, unknown][] = [];
-  constructor(readonly tag: string) {}
-  classList = {
-    add: (name: string) => void (this.className += ` ${name}`), remove() {},
-    toggle: (name: string, on: boolean) => {
-      const names = this.className.split(' ').filter((n) => n && n !== name);
-      this.className = [...names, ...(on ? [name] : [])].join(' ');
-    },
-    contains: (name: string) => this.className.split(' ').includes(name),
-  };
-  get textContent(): string {
-    return this.own + this.children.map((c) => c.textContent).join('');
-  }
-  set textContent(text: string) {
-    this.children = [];
-    this.own = text;
-  }
-  appendChild(child: Element) {
-    child.parent = this;
-    this.children.push(child);
-    return child;
-  }
-  append(...nodes: Element[]) {
-    for (const node of nodes) this.appendChild(node);
-  }
-  prepend(node: Element) {
-    this.appendChild(node);
-  }
-  replaceChildren(...nodes: Element[]) {
-    this.children = [];
-    this.append(...nodes);
-  }
-  remove() {
-    if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this);
-  }
-  setAttribute(name: string, value: string) {
-    this.attributes[name] = value;
-  }
-  removeAttribute(name: string) {
-    delete this.attributes[name];
-  }
-  addEventListener(type: string, run: (e: unknown) => void, options?: unknown) {
-    // As in a browser, the same listener is not held twice.
-    if (this.listeners.some(([t, r, o]) => t === type && r === run && captures(o) === captures(options))) return;
-    this.listeners.push([type, run, options]);
-  }
-  removeEventListener(type: string, run: (e: unknown) => void, options?: unknown) {
-    const at = this.listeners.findIndex(([t, r, o]) => t === type && r === run && captures(o) === captures(options));
-    if (at >= 0) this.listeners.splice(at, 1);
-  }
-  setPointerCapture() {}
-  getBoundingClientRect = () => ({ left: 0, top: 0, right: 100, bottom: 50, width: 100, height: 50 });
-  getContext = () => null;
-  closest = () => null;
-  matches = () => true;
-  focus() {
-    focused = this;
-  }
-  all(): Element[] {
-    return [this, ...this.children.flatMap((c) => c.all())];
-  }
-}
-
-const captures = (options: unknown) => options === true || !!(options as { capture?: boolean } | undefined)?.capture;
-
-let focused: Element | null;
-let documentNode: Element;
-let windowNode: Element;
-let root: Element;
-
-/** Sends an event down from the window to `target`, for the listeners that capture, and up again for the others. */
-function send(target: Element, type: string, fields: object = {}) {
-  let stopped = false;
-  const event = {
-    type, target, button: 0, pointerId: 1, clientX: 10, clientY: 10, detail: 1, code: '', defaultPrevented: false,
-    preventDefault: () => (event.defaultPrevented = true), stopPropagation: () => (stopped = true), ...fields,
-  };
-  const path: Element[] = [];
-  for (let at: Element | null = target; at; at = at.parent) path.push(at);
-  const up = [...path, documentNode, windowNode];
-  for (const [nodes, capture] of [[[...up].reverse(), true], [up, false]] as const) {
-    for (const node of nodes) {
-      if (stopped) break;
-      for (const [wanted, run, options] of [...node.listeners]) if (wanted === type && captures(options) === capture) run(event);
-    }
-  }
-  return event;
-}
-function press(target: Element): void {
-  for (const type of ['pointerdown', 'pointerup', 'click']) send(target, type);
-}
+const send = (target: FakeElement, type: string, fields: object = {}) => page.send(target, type, { ...fields });
+const press = (target: FakeElement) => page.press(target);
 /** A finger: its click comes after the release, and goes to what is on top under it by then. */
-function touch(target: Element, under: () => Element): void {
-  for (const type of ['pointerdown', 'pointerup']) send(target, type, { pointerType: 'touch' });
-  send(under(), 'click', { pointerType: 'touch' });
-}
-const key = (target: Element, code: string, fields = {}) => send(target, 'keydown', { code, ...fields });
+const touch = (target: FakeElement, under: () => FakeElement) => page.touch(target, under);
+const key = (target: FakeElement, code: string, fields = {}) => page.key(code, fields, target);
 
 function setup(state = { sound: 100, music: 60, on: true, muted: false }) {
   const did: unknown[] = [];
@@ -143,30 +38,19 @@ function setup(state = { sound: 100, music: 60, on: true, muted: false }) {
   const [soundSlider, musicSlider] = panel.all().filter((n) => n.tag === 'input');
   return { ui, did, other, tools, opener, panel, heading, backdrop: panel.parent!, soundSwitch, musicSwitch, close, soundSlider, musicSlider };
 }
-function drag(slider: Element, value: number): void {
+function drag(slider: FakeElement, value: number): void {
   slider.value = String(value);
   send(slider, 'input');
 }
 
 beforeEach(() => {
-  focused = null;
-  documentNode = new Element('#document');
-  windowNode = new Element('#window');
-  root = new Element('div');
-  vi.stubGlobal('window', Object.assign(windowNode, {
-    matchMedia: (query: string) => ({ matches: query.includes('reduced-motion'), addEventListener() {} }), setTimeout, clearTimeout, location: { search: '' },
-  }));
-  vi.stubGlobal('document', Object.assign(documentNode, {
-    createElement: (tag: string) => new Element(tag), createElementNS: (_ns: string, tag: string) => new Element(tag),
-    createTextNode: (text: string) => Object.assign(new Element('#text'), { own: text }),
-    documentElement: new Element('html'), fullscreenEnabled: true, body: new Element('body'),
-  }));
-  vi.stubGlobal('navigator', { userAgent: '', maxTouchPoints: 0, language: 'en-US' });
-  vi.stubGlobal('localStorage', { getItem: () => null, setItem() {} });
+  page = install();
+  root = page.root;
   setLang('en-US');
 });
 afterEach(() => {
   setLang('zh-TW');
+  page.reset();
   vi.unstubAllGlobals();
 });
 
@@ -184,9 +68,9 @@ describe('the sound group of the settings', () => {
     ];
     for (const leave of ways) {
       press(opener);
-      expect([backdrop.hidden, focused]).toEqual([false, soundSwitch]);
+      expect([backdrop.hidden, page.focused]).toEqual([false, soundSwitch]);
       leave();
-      expect([backdrop.hidden, focused]).toEqual([true, opener]);
+      expect([backdrop.hidden, page.focused]).toEqual([true, opener]);
     }
     send(opener, 'click', { detail: 0 }); // with the keyboard
     expect(backdrop.hidden).toBe(false);
@@ -236,17 +120,17 @@ describe('the sound group of the settings', () => {
   describe('the click after a tap that closes a dialog', () => {
     /** A button or a link of the screen under a dialog. */
     function behind() {
-      const node = root.appendChild(new Element('a'));
+      const node = root.appendChild(page.document.createElement('a'));
       const activated = vi.fn();
       node.addEventListener('click', activated);
       return { node, activated };
     }
     const dialog = (name: string) => root.all().find((n) => n.attributes['aria-label'] === name && n.attributes.role)!;
-    const buttonsOf = (panel: Element) => panel.all().filter((n) => n.tag === 'button');
+    const buttonsOf = (panel: FakeElement) => panel.all().filter((n) => n.tag === 'button');
 
     type Panel = ReturnType<typeof setup>;
     /** Each dialog with the number of its buttons that close it, and how it is opened. */
-    const DIALOGS: [string, number, (panel: Panel) => { backdrop: Element; buttons: Element[] }][] = [
+    const DIALOGS: [string, number, (panel: Panel) => { backdrop: FakeElement; buttons: FakeElement[] }][] = [
       ['Settings', 1, ({ opener, backdrop, close }) => {
         touch(opener, () => backdrop);
         return { backdrop, buttons: [close] };
@@ -305,7 +189,12 @@ describe('the sound group of the settings', () => {
     it('leaves each dialog button acting once', () => {
       const { ui, tools, other } = setup();
       ui.showHud();
-      for (const leave of [press, (node: Element) => void send(node, 'click', { detail: 0 })]) {
+      // press() sends no click to a button whose dialog the release has hidden; one that comes all the same
+      // must not act again.
+      const clickAnyway = (node: FakeElement) => {
+        for (const type of ['pointerdown', 'pointerup', 'click']) send(node, type);
+      };
+      for (const leave of [press, clickAnyway, (node: FakeElement) => void send(node, 'click', { detail: 0 })]) {
         other.mockClear();
         press(tools.children[1]);
         leave(buttonsOf(dialog(t('confirm.quit')))[0]);
@@ -332,15 +221,26 @@ describe('the sound group of the settings', () => {
     expect(backdrop.hidden).toBe(false);
   });
 
+  it('forgets a press beside it as it closes: a click there with no press of its own leaves it open', () => {
+    const { opener, backdrop } = setup();
+    press(opener);
+    press(backdrop);
+    expect(backdrop.hidden).toBe(true);
+    send(opener, 'click', { detail: 0 }); // open again, with the keyboard
+    send(backdrop, 'click');
+    expect(backdrop.hidden).toBe(false);
+  });
+
   it('keeps the focus inside, and the keys away from the match, which goes on', () => {
     const { ui, opener, soundSwitch, close, other } = setup();
     ui.showHud();
     press(opener);
     expect(ui.paused()).toBe(false);
-    expect(key(close, 'Tab').defaultPrevented).toBe(true);
-    expect(focused).toBe(soundSwitch);
+    expect(page.focused).toBe(soundSwitch); // where it starts, so the way back below is a real move
     key(soundSwitch, 'Tab', { shiftKey: true });
-    expect(focused).toBe(close);
+    expect(page.focused).toBe(close);
+    expect(key(close, 'Tab').defaultPrevented).toBe(true);
+    expect(page.focused).toBe(soundSwitch);
     for (const code of ['Space', 'Enter', 'ArrowLeft', 'KeyW']) {
       expect(key(soundSwitch, code).defaultPrevented, code).toBe(false);
       expect(send(soundSwitch, 'keyup', { code }).defaultPrevented, code).toBe(false);
@@ -352,7 +252,9 @@ describe('the sound group of the settings', () => {
   });
 
   it('hands on each switch and slider at once, with one sample as the effects slider is let go', () => {
-    const { did, soundSwitch, musicSwitch, soundSlider, musicSlider } = setup();
+    const { did, opener, backdrop, soundSwitch, musicSwitch, soundSlider, musicSlider } = setup();
+    press(opener);
+    expect(backdrop.hidden).toBe(false);
     press(soundSwitch);
     press(soundSwitch);
     press(musicSwitch);
@@ -372,6 +274,8 @@ describe('the sound group of the settings', () => {
     expect([first.soundSlider.value, first.musicSlider.value]).toEqual(['35', '80']);
     expect([first.soundSwitch.textContent, first.musicSwitch.textContent]).toEqual(['Sound off', 'Music off']);
     expect(first.heading.textContent).toBe('Audio off');
+    press(first.opener);
+    expect(first.backdrop.hidden).toBe(false);
     press(first.musicSwitch);
     expect([first.musicSwitch.textContent, first.heading.textContent]).toEqual(['Music on', 'Audio']);
     drag(first.musicSlider, 0);

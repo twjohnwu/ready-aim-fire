@@ -4,6 +4,7 @@ import { startGame } from '../src/game/game';
 import { t } from '../src/i18n';
 import type { SceneRenderer } from '../src/render';
 import { fireArt } from '../src/ui/arms';
+import { install, type FakeElement } from './fakedom';
 
 /** The game with its own HUD, on stand-ins for the GPU and the page. */
 const seen = vi.hoisted(() => ({ toasts: [] as string[], handlers: null as unknown }));
@@ -39,44 +40,10 @@ vi.mock('../src/ui', async () => {
   };
 });
 
-/** As much of an element as the HUD touches. */
-class Node extends EventTarget {
-  children: Node[] = [];
-  className = '';
-  textContent = '';
-  innerHTML = '';
-  hidden = false;
-  disabled = false;
-  style = { setProperty: () => {} };
-  classList = {
-    toggle: (name: string, on: boolean) => {
-      const names = this.className.split(' ').filter((n) => n !== name);
-      this.className = [...names, ...(on ? [name] : [])].join(' ');
-    },
-  };
-  appendChild(child: Node): void {
-    this.children.push(child);
-  }
-  setAttribute(): void {}
-  setPointerCapture(): void {}
-  getBoundingClientRect() {
-    return { left: 0, top: 0, right: 10, bottom: 10, width: 10, height: 10 };
-  }
-  all(name: string): Node[] {
-    const own = this.className.split(' ').includes(name) ? [this] : [];
-    return [...own, ...this.children.flatMap((c) => c.all(name))];
-  }
-}
+let page: ReturnType<typeof install>;
+let root: FakeElement;
 
-const FRAME = 1000 / 60; // ms
-let nextFrame: (time: number) => void;
-let now: number;
-let root: Node;
-let page: EventTarget;
-
-function frames(n: number): void {
-  for (let i = 0; i < n; i++) nextFrame((now += FRAME));
-}
+const frames = (n: number) => page.frames(n);
 
 function until(done: () => boolean): void {
   for (let i = 0; i < 4000 && !done(); i++) frames(1);
@@ -86,22 +53,15 @@ function until(done: () => boolean): void {
 const node = (name: string) => root.all(name)[0];
 const shown = (name: string) => !node(name).hidden;
 
-function touch(name: string): void {
-  for (const type of ['pointerdown', 'pointerup']) {
-    node(name).dispatchEvent(Object.assign(new Event(type), { button: 0, pointerId: 1, clientX: 5, clientY: 5 }));
-  }
-}
+const touch = (name: string) => page.release(node(name));
 
-const key = (code: string) =>
-  void page.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { code, repeat: false }));
+const key = (code: string) => void page.key(code);
 
 function begin(query: string) {
-  page = Object.assign(new EventTarget(), { setTimeout, clearTimeout, location: { search: `?${query}&map=battlefield&seed=1&q=low` } });
-  vi.stubGlobal('window', page);
-  vi.stubGlobal('location', (page as unknown as Window).location);
-  root = new Node();
+  page = install({ search: `?${query}&map=battlefield&seed=1&q=low`, rect: { width: 10, height: 10 } });
+  root = page.root;
   startGame({ clientWidth: 800, clientHeight: 400 } as HTMLCanvasElement, root as unknown as HTMLElement);
-  const { sim, renderer } = (page as unknown as { __raf: { sim: Sim; renderer: SceneRenderer } }).__raf;
+  const { sim, renderer } = (page.window as unknown as { __raf: { sim: Sim; renderer: SceneRenderer } }).__raf;
   frames(5);
   return { sim, renderer };
 }
@@ -124,12 +84,10 @@ function cooled(query = 'vehicle=howitzer&shell=beam&enemy=tiger2', pitch = 1) {
 }
 
 beforeEach(() => {
-  now = 0;
   seen.toasts = [];
-  vi.stubGlobal('document', Object.assign(new EventTarget(), { hidden: false, createElement: () => new Node() }));
-  vi.stubGlobal('requestAnimationFrame', (run: (time: number) => void) => void (nextFrame = run));
 });
 afterEach(() => {
+  page.reset();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -218,7 +176,7 @@ describe('the elevation scale', () => {
   it('is let go as the gauges are hidden mid-drag', () => {
     const { sim } = begin('vehicle=howitzer&shell=lance&enemy=tiger2');
     const scale = (type: string, pointerId: number, clientY: number) =>
-      void node('raf-elevation').dispatchEvent(Object.assign(new Event(type), { button: 0, pointerId, clientY }));
+      void page.send(node('raf-elevation'), type, { pointerId, clientY });
     const angle = () => node('raf-elevation').all('raf-pointer')[0].textContent;
     sim.endMove();
     frames(1);

@@ -1,0 +1,119 @@
+/* ---------- settings panel ---------- */
+
+/* The backdrop at the height of the other dialogs, the panel over it, and the gear over both. The panel
+   starts below the tools (6px, the gear's 48px, and 10px for the ends of its crossed tools), so that the gear
+   covers none of it. */
+.raf-settings-dialog {
+  padding-top: calc(var(--safe-t) + 64px);
+  z-index: auto;
+  background: none;
+}
+
+.raf-settings-dialog::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-confirm);
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.raf-settings.raf-open {
+  position: relative;
+  z-index: var(--z-open-gear);
+}
+
+.raf-settings-panel {
+  position: relative;
+  z-index: var(--z-settings-panel);
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
+}
+
+.raf-settings-groups {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+.raf-settings-groups .raf-btn {
+  touch-action: pan-y;
+}
+
+.raf-settings-groups section + section {
+  margin-top: 16px;
+}
+
+.raf-settings-groups h3 {
+  margin-bottom: 8px;
+  font-size: 16px;
+  color: #ffd84a;
+}
+
+.raf-settings-groups .raf-modes {
+  margin: 10px 0 4px; /* the outline of the chosen one is outside of it */
+}
+
+.raf-settings-groups .raf-direction {
+  font-size: 14px;
+}
+
+.raf-audio-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(440px, 80vw);
+  margin-bottom: 10px;
+}
+
+.raf-audio-row .raf-btn {
+  width: 118px;
+  padding: 6px 4px;
+}
+
+.raf-audio-row input {
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+  margin: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: linear-gradient(#000, #000) center / 100% 12px no-repeat;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.raf-audio-row input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 32px;
+  height: 44px;
+  border: 3px solid #000;
+  border-radius: 0;
+  background: #4c8a34;
+  box-shadow: inset 3px 3px 0 #7fbf5f, inset -3px -3px 0 #2d5a1e;
+}
+
+.raf-audio-row input::-moz-range-thumb {
+  box-sizing: border-box;
+  width: 32px;
+  height: 44px;
+  border: 3px solid #000;
+  border-radius: 0;
+  background: #4c8a34;
+  box-shadow: inset 3px 3px 0 #7fbf5f, inset -3px -3px 0 #2d5a1e;
+}
+
+.raf-audio-row output {
+  width: 3ch;
+  text-align: right;
+}
+
+/* The source, the licence and the notices, in one line at the foot of the title screen. */
+.raf-source {
+  font-size: 11px;
+  color: #8f97ad;
+  text-decoration: underline;
+}
+

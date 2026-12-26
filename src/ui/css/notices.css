@@ -1,0 +1,136 @@
+/* ---------- toasts, tools, rotate, error ---------- */
+
+.raf-toasts {
+  position: absolute;
+  top: calc(var(--safe-t) + 200px); /* below the hit banner */
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: 90%;
+  pointer-events: none;
+}
+
+.raf-toast {
+  padding: 6px 16px;
+  border: 3px solid #000;
+  background: rgba(30, 30, 40, 0.88);
+  font-size: 20px;
+  font-weight: bold;
+  text-align: center;
+  animation: raf-fade 1.2s ease-in forwards;
+}
+
+@keyframes raf-fade {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  10%,
+  70% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-14px);
+  }
+}
+
+/* ---------- hit banner ---------- */
+
+/* below the turn banner and above the aim arrows and fire button; takes no touches */
+.raf-hit-slot {
+  position: absolute;
+  top: calc(var(--safe-t) + 118px);
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.raf-hit {
+  --tone: #2f7fd0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  white-space: nowrap;
+  animation: raf-pop 1.4s ease-out forwards;
+}
+
+.raf-hit-blast {
+  --tone: #7d828c;
+}
+
+.raf-hit-gold {
+  --tone: #e0a81c;
+}
+
+.raf-hit-kill {
+  --tone: #d63c32;
+}
+
+.raf-hit-guard {
+  --tone: #3f9a4a;
+}
+
+/* a hexagon: white rim on the element, colour on its inner face */
+.raf-hit-badge {
+  display: flex;
+  width: 46px;
+  height: 46px;
+  padding: 3px;
+  background: #fff;
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+}
+
+.raf-hit-badge i {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--tone);
+  clip-path: inherit;
+  font-size: 20px;
+  font-style: normal;
+  font-weight: bold;
+}
+
+.raf-hit strong {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: -4px;
+  padding: 2px 14px;
+  border: 3px solid #000;
+  border-bottom: 5px solid var(--tone);
+  background: rgba(20, 22, 32, 0.9);
+  font-size: 22px;
+}
+
+.raf-hit small {
+  font-size: 13px;
+  color: #c6cbe0;
+}
+
+@keyframes raf-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  12% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+  20%,
+  85% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+

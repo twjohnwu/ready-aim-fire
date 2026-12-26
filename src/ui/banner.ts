@@ -2,7 +2,7 @@
 import { onLangChange, t, type MessageKey } from '../i18n';
 import { el } from './dom';
 
-export const BANNER_MS = 1400; // same as the raf-pop animation in ui.css
+export const BANNER_MS = 1400; // same as the raf-pop animation in css/notices.css
 
 /** Severity colour: grey blast, blue hull, gold turret and barrel, red kill, green for a shot stopped. */
 export type HitTone = 'blast' | 'hull' | 'gold' | 'kill' | 'guard';

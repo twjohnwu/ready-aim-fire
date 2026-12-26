@@ -33,7 +33,7 @@ export function createSettings(
   draw('gear', opener);
   localized(() => opener.setAttribute('aria-label', t('tool.settings')));
   opener.setAttribute('aria-haspopup', 'dialog');
-  opener.style.setProperty('--show', `${SHOW_MS}ms`); // for the transitions in ui.css
+  opener.style.setProperty('--show', `${SHOW_MS}ms`); // for the transitions in css/art.css
   const root = el('div', 'raf-confirm raf-settings-dialog', '', parent);
   root.hidden = true;
   const panel = el('div', 'raf-confirm-panel raf-settings-panel', '', root);

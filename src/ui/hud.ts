@@ -8,6 +8,7 @@ import { place } from './art';
 import { button, el, localized, onChange, shownOf, tap, textOf, translated } from './dom';
 import { createGauges } from './gauges';
 import { createPictures, type AddPicture } from './pictures';
+import { SHELL_ORDER } from './shell-order';
 import { createStick } from './stick';
 
 export interface Hud {
@@ -99,7 +100,7 @@ export function createHud(
     const main = el('strong', '', '', title);
     const second = el('small', '', '', box);
     const bar = el('div', 'raf-bar raf-hp', '', box);
-    // Under the fill: it follows more slowly (ui.css), which leaves the recent damage showing white.
+    // Under the fill: it follows more slowly (css/hud.css), which leaves the recent damage showing white.
     const recent = el('i', 'raf-recent', '', bar);
     const fill = el('i', '', '', bar);
     const hp = el('b', '', '', bar);
@@ -218,7 +219,7 @@ export function createHud(
   const closeButton = translated(button('raf-back', '', pickerHead), 'picker.close');
   translated(el('h2', '', '', pickerHead), 'picker.title');
   const list = el('div', 'raf-cards', '', panel);
-  const options = Object.values(SHELLS).map((s) => {
+  const options = SHELL_ORDER.map((id) => SHELLS[id]).map((s) => {
     const node = button('raf-card', '', list);
     node.style.setProperty('--shell', `#${s.color.toString(16).padStart(6, '0')}`);
     const main = el('strong', 'raf-shell-name', '', node);

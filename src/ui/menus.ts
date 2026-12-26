@@ -15,6 +15,7 @@ import { createLevels } from './levels';
 import { createPairing, type Pairing } from './pairing';
 import { createPictures, type AddPicture } from './pictures';
 import { addResult, loadRecord, type MatchRecord } from './record';
+import { SHELL_ORDER } from './shell-order';
 
 /** What the title screen reports about two players looking for each other. */
 export interface PairingHandlers {
@@ -280,7 +281,7 @@ export function createMenus(
     const root = open('raf-select');
     header(root, 'menu.pickShell', () => showVehicles(on));
     const grid = el('div', 'raf-cards', '', root);
-    for (const s of Object.values(SHELLS)) {
+    for (const s of SHELL_ORDER.map((id) => SHELLS[id])) {
       const card = button('raf-card', '', grid);
       card.style.setProperty('--shell', `#${s.color.toString(16).padStart(6, '0')}`);
       const name = t(`shell.${s.id}.name`);

@@ -1,60 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HudView, VehicleState } from '../src/contract';
 import type { OverlayUi } from '../src/ui';
+import { install, type FakeElement } from './fakedom';
 import { rig } from './helpers';
 
-/** As much of an element as the overlay touches. */
-class Node extends EventTarget {
-  children: Node[] = [];
-  className = '';
-  hidden = false;
-  disabled = false;
-  value = '';
-  scrollTop = 0;
-  style = { setProperty: () => {} };
-  attributes: Record<string, string> = {};
-  private text = '';
-  classList = {
-    toggle: (name: string, on: boolean) => {
-      const names = this.className.split(' ').filter((n) => n !== name);
-      this.className = [...names, ...(on ? [name] : [])].join(' ');
-    },
-  };
-  get textContent(): string {
-    return this.text + this.children.map((c) => c.textContent).join('');
-  }
-  set textContent(text: string) {
-    this.text = text;
-    this.children = [];
-  }
-  appendChild(child: Node): void {
-    this.children.push(child);
-  }
-  setAttribute(name: string, value: string): void {
-    this.attributes[name] = value;
-  }
-  setPointerCapture(): void {}
-  getBoundingClientRect() {
-    return { left: 0, top: 0, right: 10, bottom: 10, width: 10, height: 10 };
-  }
-  focus(): void {}
-  all(name: string): Node[] {
-    const own = this.className.split(' ').includes(name) ? [this] : [];
-    return [...own, ...this.children.flatMap((c) => c.all(name))];
-  }
-}
+let page: ReturnType<typeof install>;
+let root: FakeElement;
+const touch = (node: FakeElement) => page.release(node);
+const click = (node: FakeElement) => void page.click(node);
 
-function touch(node: Node, types = ['pointerdown', 'pointerup']): void {
-  for (const type of types) {
-    node.dispatchEvent(Object.assign(new Event(type), { button: 0, pointerId: 1, clientX: 5, clientY: 5 }));
-  }
-}
-
-let root: Node;
 let ui: OverlayUi;
 let store: Map<string, string>;
 let phone: EventTarget & { matches: boolean };
-let page: Node & { documentElement: Node & { requestFullscreen: ReturnType<typeof vi.fn> }; fullscreenElement?: Node };
+let requestFullscreen: ReturnType<typeof vi.fn>;
 let orientation: { lock: ReturnType<typeof vi.fn>; unlock: ReturnType<typeof vi.fn> };
 const onQuit = vi.fn();
 
@@ -63,6 +21,19 @@ const settings = () => one('raf-settings');
 const dialog = () => root.all('raf-confirm').find((n) => n.all('raf-settings-panel').length > 0)!;
 const choice = (name: string) => root.all('raf-direction').find((n) => n.textContent === name)!;
 const chosen = () => root.all('raf-direction').filter((n) => n.attributes['aria-pressed'] === 'true').map((n) => n.textContent);
+// A user chooses a screen direction in the panel of Settings, and closes it again with the gear. Upright, the
+// choice of Landscape only brings the rotate prompt over both, so the gear cannot be reached then. The
+// stand-in has no layout and does not refuse a press on what is covered: a test must not call close() there.
+function select(name: string): void {
+  touch(settings());
+  expect(dialog().hidden).toBe(false);
+  touch(choice(name));
+}
+const close = () => touch(settings());
+function choose(name: string): void {
+  select(name);
+  close();
+}
 const upright = () => one('raf').className.split(' ').includes('raf-upright');
 /** What a phone held this way shows and does. */
 const state = () => ({ prompt: !one('raf-rotate').hidden, paused: ui.paused(), upright: upright() });
@@ -76,19 +47,19 @@ const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Version/1
 /** A fresh page load, on the title; what is stored stays. */
 async function load({ userAgent = '', api = true, motion = false } = {}): Promise<void> {
   vi.resetModules();
-  vi.stubGlobal('window', Object.assign(new EventTarget(), {
+  page = install({
     // With motion the timers are the test's to run.
     setTimeout: motion ? setTimeout : () => 0, clearTimeout: motion ? clearTimeout : () => {},
     matchMedia: (query: string) => (
       query.includes('orientation') ? phone : { matches: !motion && query.includes('reduced-motion') } // reduced motion: a press acts at once
     ),
-  }));
-  page = Object.assign(new Node(), {
-    createElement: () => new Node(), documentElement: Object.assign(new Node(), { requestFullscreen: vi.fn() }), fullscreenEnabled: api,
+    userAgent, touchPoints: 5, rect: { width: 10, height: 10 },
+    storage: { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => void store.set(key, value) },
   });
-  vi.stubGlobal('document', page);
-  vi.stubGlobal('navigator', { language: 'en-US', userAgent, maxTouchPoints: 5 });
-  root = new Node();
+  requestFullscreen = vi.fn();
+  Object.assign(document.documentElement, { requestFullscreen });
+  Object.assign(document, { fullscreenEnabled: api });
+  root = page.root;
   const { createUi } = await import('../src/ui');
   const nothing = () => {};
   ui = createUi(root as unknown as HTMLElement, {
@@ -107,12 +78,10 @@ beforeEach(() => {
   phone = Object.assign(new EventTarget(), { matches: false });
   orientation = { lock: vi.fn(async () => {}), unlock: vi.fn() };
   vi.stubGlobal('screen', { orientation });
-  vi.stubGlobal('localStorage', {
-    getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => void store.set(key, value),
-  });
 });
 afterEach(() => {
   vi.useRealTimers();
+  page.reset();
   vi.unstubAllGlobals();
   vi.resetModules();
 });
@@ -162,7 +131,7 @@ describe('the Settings button', () => {
   it('does nothing while Start is on its way to the next screen', async () => {
     vi.useFakeTimers();
     await load({ motion: true });
-    one('raf-start').dispatchEvent(Object.assign(new Event('click'), { detail: 0 }));
+    click(one('raf-start'));
     touch(settings());
     expect(dialog().hidden).toBe(true);
     expect(settings().className.split(' ')).not.toContain('raf-open');
@@ -217,15 +186,19 @@ describe('the screen direction', () => {
     expect(state()).toEqual({ prompt: false, paused: false, upright: true });
     touch(choice('Landscape only'));
     expect(state()).toEqual({ prompt: true, paused: true, upright: false });
+    turn('sideways'); // the prompt goes, and the panel under it can be reached again
+    expect(state()).toEqual({ prompt: false, paused: false, upright: false });
+    expect(dialog().hidden).toBe(false);
     touch(choice('Follow the phone'));
+    expect(chosen()).toEqual(['Follow the phone']);
+    turn('upright');
     expect(state()).toEqual({ prompt: false, paused: false, upright: true });
     turn('sideways');
     expect(state()).toEqual({ prompt: false, paused: false, upright: false });
   });
 
   it('can be changed from the prompt itself, with a finger or a key', async () => {
-    const byKey = (node: Node) => void node.dispatchEvent(Object.assign(new Event('click'), { detail: 0 }));
-    for (const press of [touch, byKey]) {
+    for (const press of [touch, click]) {
       store.clear();
       phone.matches = true;
       await load();
@@ -242,14 +215,15 @@ describe('the screen direction', () => {
 
   it('is stored, and there again after a reload; anything else stored counts as landscape only', async () => {
     await load();
-    touch(choice('Follow the phone'));
+    choose('Follow the phone');
     expect(store.get('raf-direction')).toBe('follow');
     phone.matches = true;
     await load();
     expect(chosen()).toEqual(['Follow the phone']);
     expect(state()).toEqual({ prompt: false, paused: false, upright: true });
-    touch(choice('Landscape only'));
-    await load();
+    select('Landscape only');
+    expect(state().prompt).toBe(true);
+    await load(); // the gear is under the prompt
     expect([chosen(), state().prompt]).toEqual([['Landscape only'], true]);
     store.set('raf-direction', 'sideways');
     await load();
@@ -258,12 +232,12 @@ describe('the screen direction', () => {
 
   it('drops the stick when the phone is turned', async () => {
     await load();
-    touch(choice('Follow the phone'));
+    choose('Follow the phone');
     ui.showHud();
-    touch(one('raf-stick'), ['pointerdown']);
-    touch(one('raf-stick'), ['pointermove']);
     const stick = one('raf-stick');
-    stick.dispatchEvent(Object.assign(new Event('pointermove'), { pointerId: 1, clientX: 90, clientY: 5 }));
+    page.send(stick, 'pointerdown');
+    page.send(stick, 'pointermove');
+    page.send(stick, 'pointermove', { clientX: 90 });
     expect(ui.stick().x).toBeGreaterThan(0.9);
     turn('upright');
     expect(ui.stick()).toEqual({ x: 0, y: 0 });
@@ -287,6 +261,7 @@ describe('the screen itself', () => {
   it('is let go at once with Follow the phone, and held sideways again with Landscape only', async () => {
     await load();
     held();
+    touch(settings());
     touch(choice('Follow the phone'));
     expect(held()).toEqual(['any']);
     touch(choice('Landscape only'));
@@ -309,11 +284,11 @@ describe('the screen itself', () => {
     store.set('raf-direction', 'follow');
     await load();
     held();
-    page.hidden = true;
-    page.dispatchEvent(new Event('visibilitychange'));
+    Object.assign(document, { hidden: true });
+    page.send(page.document, 'visibilitychange');
     expect(held()).toEqual([]);
-    page.hidden = false;
-    page.dispatchEvent(new Event('visibilitychange'));
+    Object.assign(document, { hidden: false });
+    page.send(page.document, 'visibilitychange');
     expect(held()).toEqual(['any']);
   });
 
@@ -326,7 +301,7 @@ describe('the screen itself', () => {
     vi.stubGlobal('screen', { orientation: make() });
     phone.matches = true;
     await load();
-    page.dispatchEvent(new Event('visibilitychange'));
+    page.send(page.document, 'visibilitychange');
     touch(one('raf-play-upright'));
     await settle();
     expect(store.get('raf-direction')).toBe('follow');
@@ -339,11 +314,10 @@ describe('the screen itself', () => {
     touch(settings());
     touch(choice(name));
     held();
-    const { requestFullscreen } = page.documentElement;
     let before: string[] = [];
     requestFullscreen.mockImplementation(async () => {
       before = held();
-      page.fullscreenElement = root;
+      Object.assign(document, { fullscreenElement: root });
     });
     touch(one('raf-full'));
     await settle();
@@ -377,7 +351,7 @@ describe('the vehicles at the top of the match', () => {
     vi.useFakeTimers();
     await load();
     Object.assign(window, { setTimeout, clearTimeout });
-    touch(choice('Follow the phone'));
+    choose('Follow the phone');
     turn(held);
     ui.showHud();
     view = {
@@ -447,7 +421,7 @@ describe('the vehicles at the top of the match', () => {
 
   /** The text of each energy bar that is on the screen, with who it belongs to. */
   const energy = () => {
-    const bars = (n: Node): Node[] => (n.hidden ? [] : [...(n.className.includes('raf-energy') ? [n] : []), ...n.children.flatMap(bars)]);
+    const bars = (n: FakeElement): FakeElement[] => (n.hidden ? [] : [...(n.className.includes('raf-energy') ? [n] : []), ...n.children.flatMap(bars)]);
     return bars(one('raf-hud')).map((n) => n.textContent);
   };
 

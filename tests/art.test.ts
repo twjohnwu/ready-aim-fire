@@ -1,66 +1,18 @@
-// @ts-expect-error: this project has no types for Node
-import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLang, TABLES, type Lang, type MessageKey } from '../src/i18n';
 import { SHOW_MS } from '../src/ui/art';
 import { button } from '../src/ui/dom';
 import { createMenus, type Menus } from '../src/ui/menus';
 import { createSettings } from '../src/ui/settings';
+import { install, type FakeElement } from './fakedom';
+import { sheet as readSheet } from './sheet';
 
 vi.mock('../src/ui/pairing', () => ({ createPairing: () => ({ render: () => {}, stop: () => {} }) }));
 
-/** As much of an element as the title screen and the panels touch. */
-class Node extends EventTarget {
-  children: Node[] = [];
-  className = '';
-  innerHTML = '';
-  hidden = false;
-  disabled = false;
-  value = '';
-  scrollTop = 0;
-  style = { setProperty: () => {} };
-  attributes: Record<string, string> = {};
-  private text = '';
-  constructor(readonly tag: string) {
-    super();
-  }
-  classList = {
-    toggle: (name: string, on: boolean) => {
-      this.className = [...this.classes().filter((n) => n !== name), ...(on ? [name] : [])].join(' ');
-    },
-  };
-  classes = () => this.className.split(' ');
-  get textContent(): string {
-    return this.text + this.children.map((c) => c.textContent).join('');
-  }
-  set textContent(text: string) {
-    this.text = text;
-    this.children = [];
-  }
-  appendChild(child: Node): void {
-    this.children.push(child);
-  }
-  setAttribute(name: string, value: string): void {
-    this.attributes[name] = value;
-  }
-  setPointerCapture(): void {}
-  getBoundingClientRect() {
-    return { left: 0, top: 0, right: 10, bottom: 10, width: 10, height: 10 };
-  }
-  matches = () => true;
-  focus(): void {
-    focused = this;
-  }
-  all(name: string): Node[] {
-    const own = this.classes().includes(name) ? [this] : [];
-    return [...own, ...this.children.flatMap((c) => c.all(name))];
-  }
-}
-
-let focused: Node | null;
+let page: ReturnType<typeof install>;
 let still: boolean; // prefers-reduced-motion
 let installMode: string;
-let root: Node;
+let root: FakeElement;
 let menus: Menus;
 const onPairing = vi.fn();
 const onToggle = vi.fn();
@@ -68,9 +20,10 @@ const onInstall = vi.fn();
 
 const one = (name: string) => root.all(name)[0];
 /** As the keyboard and a finger both end on a button. */
-const click = (node: Node) => void node.dispatchEvent(Object.assign(new Event('click'), { detail: 0 }));
+const click = (node: FakeElement) => void page.click(node);
+const escape = () => void page.key('Escape');
 const text = (key: MessageKey, lang: Lang = 'en-US') => TABLES[lang][key];
-const nameOf = (node: Node) => node.attributes['aria-label'] ?? node.textContent;
+const nameOf = (node: FakeElement) => node.attributes['aria-label'] ?? node.textContent;
 const screen = () => one('raf-screen');
 const dialog = () => one('raf-levels');
 const open = () => root.all('raf-confirm').filter((n) => !n.hidden);
@@ -78,18 +31,13 @@ const open = () => root.all('raf-confirm').filter((n) => !n.hidden);
 beforeEach(() => {
   vi.useFakeTimers();
   still = false;
-  focused = null;
   installMode = 'none';
-  vi.stubGlobal('window', Object.assign(new EventTarget(), {
-    setTimeout, clearTimeout, matchMedia: (query: string) => ({ matches: query.includes('reduced-motion') && still }),
-  }));
-  vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} });
-  vi.stubGlobal('document', { createElement: (tag: string) => new Node(tag) });
+  page = install({ reducedMotion: () => still, rect: { width: 10, height: 10 } });
   setLang('en-US');
   onPairing.mockClear();
   onToggle.mockClear();
   onInstall.mockClear();
-  root = new Node('div');
+  root = page.root;
   const parent = root as unknown as HTMLElement;
   const installer = { mode: () => installMode, install: onInstall } as never;
   menus = createMenus(parent, () => {}, () => {}, installer, { onPairing, onLink: () => {} });
@@ -105,11 +53,12 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.useRealTimers();
+  page.reset();
   vi.unstubAllGlobals();
 });
 
 // Not through Vite, which gives tests an empty stylesheet.
-const sheet: string = readFileSync(new URL('../src/ui/ui.css', import.meta.url), 'utf8');
+const sheet: string = readSheet();
 
 /** The rules of the stylesheet, also those for some screens only, as selectors and declarations. */
 const RULES = [...sheet.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{};]+)\{([^{}]*)\}/g)].flatMap(([, selectors, body]) => {
@@ -202,7 +151,9 @@ describe('the drawn buttons', () => {
   });
 
   it('keep the open gear over the backdrop and the panel of Settings', () => {
-    const height = (selector: string) => Number(styleOf(selector)['z-index']);
+    const layers = styleOf('.raf'); // where the --z- names are given their numbers
+    const height = (selector: string) =>
+      Number(styleOf(selector)['z-index'].replace(/^var\((--z-[\w-]+)\)$/, (_, name: string) => layers[name]));
     expect(height('.raf-settings-dialog::before')).toBeGreaterThanOrEqual(height('.raf-confirm'));
     expect(height('.raf-settings.raf-open')).toBeGreaterThan(height('.raf-settings-dialog::before'));
     expect(height('.raf-settings-panel')).toBeGreaterThan(height('.raf-settings-dialog::before'));
@@ -337,10 +288,13 @@ describe('the drawn buttons', () => {
     );
 
     it('a link is not followed', () => {
-      const follow = () => root.all('raf-source').map((link) => link.dispatchEvent(new Event('click', { cancelable: true })));
-      expect(follow()).toEqual([true, true, true]);
+      // With the keyboard (detail 0) and with the pointer (detail 1).
+      const follow = () => [page.click, page.press].map(
+        (act) => root.all('raf-source').map((link) => !act(link)!.defaultPrevented),
+      );
+      expect(follow()).toEqual([[true, true, true], [true, true, true]]);
       click(one(name));
-      expect(follow()).toEqual([false, false, false]);
+      expect(follow()).toEqual([[false, false, false], [false, false, false]]);
     });
   });
 
@@ -363,10 +317,10 @@ describe('the drawn buttons', () => {
       menus.showTitle();
       click(one('raf-info'));
       expect(open()).toHaveLength(1);
-      window.dispatchEvent(Object.assign(new Event('keydown'), { code: 'Escape' }));
+      escape();
       click(one('raf-settings'));
       expect(open()).toHaveLength(1);
-      window.dispatchEvent(Object.assign(new Event('keydown'), { code: 'Escape' }));
+      escape();
     }
     expect([onToggle.mock.calls.filter(([on]) => on).length, acted()]).toEqual([3, 0]);
     click(one(name));
@@ -418,14 +372,14 @@ describe('the dialog about the difficulties', () => {
     const close = () => dialog().all('raf-btn').find((n) => n.textContent === 'Close')!;
     for (const leave of [
       () => click(close()),
-      () => window.dispatchEvent(Object.assign(new Event('keydown'), { code: 'Escape' })),
+      escape,
     ]) {
       click(one('raf-info'));
-      expect(focused).toBe(close());
+      expect(page.focused).toBe(close());
       menus.redraw(); // the button is another one now
       leave();
       expect(open()).toEqual([]);
-      expect(focused).toBe(one('raf-info'));
+      expect(page.focused).toBe(one('raf-info'));
     }
     click(one('raf-info'));
     menus.close();

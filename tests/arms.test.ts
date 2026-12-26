@@ -1,57 +1,19 @@
-// @ts-expect-error: this project has no types for Node
-import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HudView, ShellId, UiHandlers } from '../src/contract';
 import { setLang, t, TABLES, type Lang } from '../src/i18n';
 import { SHELLS } from '../src/sim/data';
 import { AIM_ART, ARMS_ART, fireArt, SHELL_ART, shellArt } from '../src/ui/arms';
 import { createHud, type Hud } from '../src/ui/hud';
-
-/** As much of an element as the HUD touches. */
-class Node extends EventTarget {
-  children: Node[] = [];
-  className = '';
-  innerHTML = '';
-  hidden = false;
-  disabled = false;
-  style = { setProperty: () => {} };
-  attributes: Record<string, string> = {};
-  private text = '';
-  classList = {
-    toggle: (name: string, on: boolean) => {
-      this.className = [...this.classes().filter((n) => n !== name), ...(on ? [name] : [])].join(' ');
-    },
-  };
-  classes = () => this.className.split(' ');
-  get textContent(): string {
-    return this.text + this.children.map((c) => c.textContent).join('');
-  }
-  set textContent(text: string) {
-    this.text = text;
-    this.children = []; // as on a page: what was drawn inside is gone
-  }
-  appendChild(child: Node): void {
-    this.children.push(child);
-  }
-  setAttribute(name: string, value: string): void {
-    this.attributes[name] = value;
-  }
-  setPointerCapture(): void {}
-  getBoundingClientRect() {
-    return { left: 0, top: 0, right: 10, bottom: 10, width: 10, height: 10 };
-  }
-  all(name: string): Node[] {
-    const own = this.classes().includes(name) ? [this] : [];
-    return [...own, ...this.children.flatMap((c) => c.all(name))];
-  }
-}
+import { install, type FakeElement } from './fakedom';
+import { sheet as readSheet } from './sheet';
 
 const IDS = Object.keys(SHELLS) as ShellId[];
 const LANGS: Lang[] = ['en-US', 'zh-TW'];
 const side = { id: 'howitzer', hp: 5000, maxHp: 5000, burnStacks: 0, brokenDown: false, energy: 50, speed: 3, shieldTurns: null, x: 0, z: 0 };
 const handlers = { onEndMove: vi.fn(), onFire: vi.fn(), onChangeShell: vi.fn(), onPass: vi.fn(), onAimDelta: vi.fn() };
 
-let root: Node;
+let page: ReturnType<typeof install>;
+let root: FakeElement;
 let hud: Hud;
 let view: HudView;
 
@@ -66,20 +28,18 @@ function show(change: Partial<HudView>): void {
 const move = () => show({ phase: 'move', canAim: false, canDrive: true });
 const aim = () => show({ phase: 'aim', canAim: true, canDrive: false });
 
-/** A press by one finger; without `up` it stays down. */
+/** A press by one finger; without `up` it stays down. Raw events: also on a button that is off. */
 function finger(name: string, pointerId = 1, up = true): void {
   for (const type of up ? ['pointerdown', 'pointerup'] : ['pointerdown']) {
-    one(name).dispatchEvent(Object.assign(new Event(type), { button: 0, pointerId, clientX: 5, clientY: 5 }));
+    page.send(one(name), type, { pointerId });
   }
 }
 
 beforeEach(() => {
-  vi.stubGlobal('window', Object.assign(new EventTarget(), { setTimeout, clearTimeout }));
-  vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} });
-  vi.stubGlobal('document', Object.assign(new EventTarget(), { createElement: () => new Node() }));
+  page = install({ rect: { width: 10, height: 10 } });
   setLang('en-US');
   for (const handler of Object.values(handlers)) handler.mockClear();
-  root = new Node();
+  root = page.root;
   hud = createHud(root as unknown as HTMLElement, handlers as unknown as UiHandlers);
   hud.show();
   view = {
@@ -90,6 +50,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   setLang('en-US');
+  page.reset();
   vi.unstubAllGlobals();
 });
 
@@ -218,7 +179,7 @@ describe('the swap button', () => {
 
 describe('the size of these buttons', () => {
   // Not through Vite, which gives tests an empty stylesheet.
-  const sheet: string = readFileSync(new URL('../src/ui/ui.css', import.meta.url), 'utf8');
+  const sheet: string = readSheet();
   const px = (selector: string, property: string) =>
     Number(new RegExp(`\\n\\${selector} \\{[^}]*\\n  ${property}: (\\d+)px`).exec(sheet)![1]);
 

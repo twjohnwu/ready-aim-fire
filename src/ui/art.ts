@@ -1,4 +1,4 @@
-// The drawn buttons: their pictures, in blocks on a coarse grid, and the show a press of some puts on. ui.css moves the groups.
+// The drawn buttons: their pictures, in blocks on a coarse grid, and the show a press of some puts on. css/art.css moves the groups.
 import type { Difficulty } from '../contract';
 import { el } from './dom';
 
@@ -25,7 +25,7 @@ function createShow(node: HTMLElement): Show {
     play(then) {
       if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
       if (timer !== null) window.clearTimeout(timer);
-      node.style.setProperty('--show', `${SHOW_MS}ms`); // for the animations in ui.css
+      node.style.setProperty('--show', `${SHOW_MS}ms`); // for the animations in css/art.css
       node.classList.toggle('raf-showing', true);
       timer = window.setTimeout(() => {
         drop();

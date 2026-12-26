@@ -3,39 +3,35 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PITCH_MAX, PITCH_MIN, type HudView } from '../src/contract';
 import { createGauges } from '../src/ui/gauges';
+import { install } from './fakedom';
+import { sheet as readSheet } from './sheet';
 
-/** As much of an element as the gauges touch. The scale is 100px high, from y = 100 to y = 200. */
-class Node extends EventTarget {
-  children: Node[] = [];
-  className = '';
-  textContent = '';
-  hidden = false;
-  style: Record<string, string> = {};
-  appendChild(child: Node): void {
-    this.children.push(child);
-  }
-  setAttribute(): void {}
-  setPointerCapture(): void {}
-  getBoundingClientRect() {
-    return { left: 0, top: 100, right: 48, bottom: 200, width: 48, height: 100 };
-  }
-}
+let page: ReturnType<typeof install>;
 
+/** The scale is 100px high, from y = 100 to y = 200. */
 function setup() {
-  const edge = new Node();
+  const edge = page.document.createElement('div');
+  page.root.appendChild(edge);
+  const pad = page.document.createElement('div');
+  page.root.appendChild(pad);
   const turn = vi.fn();
-  const gauges = createGauges(edge as unknown as HTMLElement, new Node() as unknown as HTMLElement, turn);
+  const gauges = createGauges(edge as unknown as HTMLElement, pad as unknown as HTMLElement, turn);
   const elevation = edge.children[0];
   const scale = elevation.children[1];
   const tag = scale.children.at(-1)!;
   const send = (type: string, clientY = 150, pointerId = 1) =>
-    void elevation.dispatchEvent(Object.assign(new Event(type), { button: 0, pointerId, clientY }));
+    void page.send(elevation, type, { pointerId, clientY });
   return { gauges, turn, tag, send };
 }
 const view = (pitchDeg: number) => ({ player: { x: 0, z: 0 }, computer: { x: 0, z: 10 }, yawDeg: 0, pitchDeg }) as HudView;
 
-beforeEach(() => vi.stubGlobal('document', { createElement: () => new Node() }));
-afterEach(() => vi.unstubAllGlobals());
+beforeEach(() => {
+  page = install({ rect: { width: 48, height: 100, top: 100 } });
+});
+afterEach(() => {
+  page.reset();
+  vi.unstubAllGlobals();
+});
 
 describe('the number of the elevation scale', () => {
   it('shows the same value, and the drag turns by the same', () => {
@@ -51,7 +47,7 @@ describe('the number of the elevation scale', () => {
 });
 
 // Not through Vite, which gives tests an empty stylesheet.
-const sheet: string = readFileSync(new URL('../src/ui/ui.css', import.meta.url), 'utf8');
+const sheet: string = readSheet();
 /** Every rule that reaches the number of the elevation scale, also one for some screens only. */
 const TAG = [...sheet.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{};]+)\{([^{}]*)\}/g)].flatMap(([, selectors, body]) =>
   selectors.split(',').map((s) => ({ selector: s.trim(), body }))

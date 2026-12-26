@@ -1,0 +1,124 @@
+.raf-modes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 8px;
+}
+
+/* the word over the row, on a line of its own */
+.raf-modes > span {
+  flex-basis: 100%;
+  font-size: 0.7rem;
+  opacity: 0.6;
+}
+
+.raf-modes > .raf-modes-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 1;
+}
+
+.raf-modes-label > span {
+  opacity: 0.6;
+}
+
+.raf-modes .raf-btn {
+  min-width: 84px;
+  opacity: 0.6;
+}
+
+.raf-modes .raf-hell {
+  background: #6b120d;
+  box-shadow: inset 3px 3px 0 #a8261e, inset -3px -3px 0 #3a0906;
+}
+
+.raf-modes .raf-chosen {
+  outline: 3px solid #ffd84a;
+  opacity: 1;
+  background: #4c8a34;
+  box-shadow: inset 3px 3px 0 #7fbf5f, inset -3px -3px 0 #2d5a1e;
+}
+
+.raf-modes .raf-chosen.raf-hell {
+  background: #a8261e;
+  box-shadow: inset 3px 3px 0 #e2594f, inset -3px -3px 0 #6b120d;
+}
+
+.raf-result h1 {
+  font-size: clamp(48px, 14vw, 96px);
+  text-shadow: 5px 5px 0 #000;
+}
+
+.raf-won h1 {
+  color: #ffd84a;
+}
+
+.raf-lost h1 {
+  color: #ff6b5a;
+}
+
+.raf-menu-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+/* The heading in the middle of the screen, with the same room on both sides for the buttons in the corners;
+   it wraps where that is too little. As high as Back, so that what follows
+   starts below the corners. */
+.raf-screen .raf-menu-head {
+  justify-content: center;
+  min-height: 48px;
+  padding: 0 188px;
+  text-align: center;
+}
+
+.raf-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px;
+}
+
+.raf-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 3px;
+  padding: 10px 12px;
+  text-align: left;
+  font-weight: normal;
+  background: #3d4358;
+  box-shadow: inset 3px 3px 0 #646c8c, inset -3px -3px 0 #262a39;
+}
+
+.raf-card strong {
+  font-size: 17px;
+}
+
+.raf-card small {
+  color: #b9c0d8;
+}
+
+.raf-card em {
+  color: #ffe9a0;
+  font-style: normal;
+}
+
+.raf-stats {
+  color: #9fe27f;
+}
+
+.raf-shell-name::before {
+  content: '';
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 6px;
+  border: 2px solid #000;
+  background: var(--shell);
+}
+

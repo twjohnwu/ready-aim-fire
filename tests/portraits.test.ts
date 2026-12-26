@@ -2,12 +2,13 @@ import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPortraits, type PortraitRenderer } from '../src/render/portraits';
 import { isAmmo } from '../src/render/voxmodels/ammo';
-import { SHELLS, VEHICLES } from '../src/sim/data';
+import { VEHICLES } from '../src/sim/data';
 import { createMenus } from '../src/ui/menus';
 import { createPictures, type Picture } from '../src/ui/pictures';
+import { SHELL_ORDER } from '../src/ui/shell-order';
 
 const vehicles = Object.values(VEHICLES).filter((v) => v.selectable).map((v) => v.id);
-const shells = Object.values(SHELLS).map((s) => s.id);
+const shells = [...SHELL_ORDER]; // as the cards show them
 
 /** As much of an element as the menus touch. */
 class Node extends EventTarget {

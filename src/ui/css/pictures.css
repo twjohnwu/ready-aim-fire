@@ -1,0 +1,72 @@
+/* ---------- pictures on the vehicle and shell cards ---------- */
+
+/* The place is held while the picture is drawn. */
+.raf-picture {
+  display: block;
+  flex: none;
+}
+
+.raf-picture[hidden] {
+  display: none;
+}
+
+.raf-picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.raf-picture-vehicle {
+  align-self: stretch;
+  height: 120px;
+}
+
+.raf-picture-shell {
+  width: 56px;
+  height: 56px;
+}
+
+/* A shell's picture stands left of its names; the rest stays across the card. */
+.raf-card:has(> .raf-picture-shell:not([hidden])) {
+  display: grid;
+  grid-template-columns: 56px 1fr;
+  align-content: start;
+  column-gap: 8px;
+}
+
+.raf-card:has(> .raf-picture-shell:not([hidden])) > * {
+  grid-column: 1 / -1;
+}
+
+.raf-card > .raf-picture-shell {
+  grid-row: 1 / span 2;
+}
+
+.raf-card:has(> .raf-picture-shell:not([hidden])) > .raf-picture-shell {
+  grid-column: 1;
+}
+
+.raf-card:has(> .raf-picture-shell:not([hidden])) > strong {
+  grid-column: 2;
+  align-self: end;
+}
+
+.raf-card:has(> .raf-picture-shell:not([hidden])) > small {
+  grid-column: 2;
+  align-self: start;
+}
+
+/* small and narrow: the title starts below the buttons in both top corners */
+@media (max-height: 419px) and (max-width: 600px) {
+  .raf-title:not(.raf-versus) > h1 {
+    padding-top: 48px;
+  }
+}
+
+@media (max-height: 419px) {
+  .raf-picture-vehicle {
+    height: 88px;
+  }
+}
+

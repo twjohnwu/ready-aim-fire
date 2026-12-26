@@ -1,0 +1,99 @@
+/* ---------- the difficulties compared ---------- */
+
+.raf-levels {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 720px);
+  max-height: 100%;
+  padding: 12px;
+  font-size: 13px;
+}
+
+.raf-levels-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+/* The lines of the three columns are level with each other. */
+.raf-levels-columns {
+  display: grid;
+  grid-template: repeat(6, auto) / repeat(3, minmax(0, 1fr));
+  gap: 6px 8px;
+}
+
+.raf-level {
+  display: grid;
+  grid-row: span 6;
+  grid-template-rows: subgrid;
+  padding: 8px;
+  border: 3px solid #000;
+  background: #3d4358;
+  font-weight: normal;
+  text-align: left;
+}
+
+.raf-level h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 16px;
+}
+
+.raf-level-hell {
+  background: #6b120d;
+}
+
+.raf-level small,
+.raf-level p > span {
+  display: block;
+}
+
+.raf-level small {
+  color: #ffe9a0;
+  font-size: 11px;
+}
+
+.raf-levels-same {
+  margin-top: 10px;
+}
+
+.raf-levels .raf-confirm-row {
+  margin-top: 10px;
+}
+
+.raf-levels .raf-confirm-row .raf-btn {
+  font-size: 16px;
+}
+
+/* upright phones: narrow columns, and on the narrowest one under the other */
+@media (max-width: 479px) {
+  .raf-levels {
+    padding: 8px;
+    font-size: 12px;
+  }
+
+  .raf-levels-columns {
+    column-gap: 4px;
+  }
+
+  .raf-level {
+    padding: 6px 5px;
+  }
+}
+
+@media (max-width: 359px) {
+  .raf-levels-columns {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .raf-level {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+}
+

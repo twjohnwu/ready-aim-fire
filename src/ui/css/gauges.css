@@ -1,0 +1,130 @@
+/* ---------- aim gauges ---------- */
+
+/* runs down to the bottom edge: the stick is never shown while aiming */
+.raf-elevation {
+  position: absolute;
+  top: calc(var(--safe-t) + 128px);
+  bottom: calc(var(--safe-b) + 14px);
+  left: calc(var(--safe-l) + 8px);
+  width: 48px;
+  border: 3px solid #000;
+  background: rgba(0, 0, 0, 0.45);
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.raf-elevation > b {
+  display: block;
+  font-size: 12px;
+  text-align: center;
+}
+
+.raf-scale {
+  position: absolute;
+  top: 26px;
+  right: 0;
+  bottom: 10px;
+  left: 0;
+}
+
+.raf-scale i {
+  position: absolute;
+  right: 0;
+  width: 8px;
+  height: 2px;
+  margin-bottom: -1px;
+  background: #fff;
+}
+
+.raf-scale i.raf-major {
+  width: 14px;
+}
+
+.raf-scale small {
+  position: absolute;
+  right: 17px;
+  top: -7px;
+  font-size: 10px;
+  font-style: normal;
+}
+
+.raf-pointer {
+  position: absolute;
+  padding: 1px 5px;
+  border: 2px solid #000;
+  background: #ffd84a;
+  color: #000;
+  font-size: 13px;
+  font-weight: bold;
+  white-space: nowrap;
+  text-shadow: none;
+}
+
+.raf-pointer::before {
+  content: '';
+  position: absolute;
+  border: 6px solid transparent;
+}
+
+/* The number is inside the bar, at the height of the angle. */
+.raf-scale .raf-pointer {
+  right: 0;
+  left: 0;
+  padding: 1px 0;
+  font-size: 11px;
+  text-align: center;
+  transform: translateY(50%);
+}
+
+.raf-scale .raf-pointer::before {
+  content: none;
+}
+
+/* narrow enough to pass between the two HP blocks */
+.raf-bearing {
+  width: 200px;
+  height: 46px;
+  padding: 0 10px;
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.raf-strip {
+  position: relative;
+  height: 100%;
+}
+
+.raf-strip i {
+  position: absolute;
+  top: 0;
+  width: 2px;
+  height: 6px;
+  margin-left: -1px;
+  background: #fff;
+}
+
+.raf-strip i.raf-major {
+  height: 10px;
+}
+
+.raf-strip small {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 10px;
+  font-style: normal;
+}
+
+.raf-strip .raf-pointer {
+  bottom: 1px;
+  transform: translateX(-50%);
+  line-height: 1.1;
+}
+
+.raf-strip .raf-pointer::before {
+  bottom: 100%;
+  left: 50%;
+  margin: 0 0 2px -6px;
+  border-bottom-color: #ffd84a;
+}
+

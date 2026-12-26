@@ -1,0 +1,85 @@
+/* ---------- menus ---------- */
+
+.raf-screen {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: calc(var(--safe-t) + 10px) calc(var(--safe-r) + 12px) calc(var(--safe-b) + 16px)
+    calc(var(--safe-l) + 12px);
+  background: rgba(20, 22, 32, 0.92);
+  pointer-events: auto;
+  touch-action: pan-y;
+}
+
+.raf-screen .raf-btn {
+  touch-action: pan-y;
+}
+
+.raf-title,
+.raf-result {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: 18px;
+  text-align: center;
+}
+
+.raf-title h1 {
+  font-size: clamp(30px, 7vw, 56px);
+  color: #ffd84a;
+  text-shadow: 4px 4px 0 #000;
+}
+
+/* the column stays centred and the links go to the bottom */
+.raf-title > h1,
+.raf-links {
+  margin-top: auto;
+}
+
+.raf-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px 24px;
+}
+
+/* Awards and Back: in the top left corner, level with the Settings button on the right.
+   Above what scrolls under it, which may be see-through and so painted over what comes before it. */
+.raf-corner {
+  position: fixed;
+  z-index: var(--z-corner);
+  top: calc(var(--safe-t) + 6px);
+  left: calc(var(--safe-l) + 8px);
+}
+
+.raf-record {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px 28px;
+  font-size: 18px;
+}
+
+.raf-notice {
+  max-width: 560px;
+  padding: 6px 14px;
+  border: 3px solid #000;
+  background: #23273a;
+  color: #ffe9a0;
+  font-size: 16px;
+}
+
+.raf-result-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+}
+
+.raf-versus .raf-menu-head {
+  align-self: stretch;
+}
+

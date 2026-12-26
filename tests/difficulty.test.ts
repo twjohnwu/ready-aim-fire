@@ -10,7 +10,10 @@ import { Tactician } from '../src/sim/tactics';
 import { MAP_IDS } from '../src/sim/terrain';
 import { drive, refreshVehicle, steerFor } from '../src/sim/vehicle';
 import { IDLE, msLimit, ofType, rig, runUntil } from './helpers';
+import { recordedIn } from './digests';
 import { digest, playScript, portably, SELECTABLE } from './script';
+
+const expectRecorded = recordedIn('difficulty');
 
 /** Every call of drive(), for the referee to repeat. */
 const drives = vi.hoisted(() => ({ log: null as null | { v: unknown; x: number; z: number; dt: number }[] }));
@@ -29,7 +32,8 @@ const SMART = ['hard', 'hell'] as const;
 
 describe('the easy computer', () => {
   /**
-   * [seed, events, digest of the event log] under the rules before the modes and the unlimited swaps
+   * Events and digest of the event log for each seed (fixtures/difficulty.json) under the rules before the
+   * modes and the unlimited swaps
    * (commit f4e87d0), in matches in which the computer never held a cooling beam.
    * Seeds 1, 2, 11, 14, 19, 20, 28 and 29 were recorded again for the owner's instant-kill change of
    * 2026-12-25 (Mangonel rooster 10%, Trebuchet boulder 20%); with the old chances all of them matched.
@@ -40,49 +44,30 @@ describe('the easy computer', () => {
    * Seeds 6, 15 and 24, the ones on the highway, were recorded again when it got its traffic.
    * Seeds 11, 20 and 29 (forest) and 31 (city, with its park) were recorded again when shots began to fell trees.
    */
-  const BEFORE: readonly [number, number, string][] = [
-  [1, 255, '105b5e4f'], [2, 9, '13446d0c'], [3, 267, '75de377d'], [4, 290, 'c78b4acb'],
-  [5, 315, '2d05e17e'], [6, 176, '05bb8eb2'], [7, 269, '6083e9bd'], [8, 281, 'd3b83ee2'],
-  [9, 93, '942b1e56'], [10, 9, '45451571'], [11, 177, 'dd8c69bc'], [12, 278, '8f57122e'],
-  [13, 232, '7889d000'], [14, 257, 'b7b504c7'], [15, 191, 'b051b53d'], [16, 317, '177f0d51'],
-  [18, 49, '628408b4'], [19, 177, '294b0716'], [20, 253, 'bd15b11f'], [21, 248, '8d6099cd'],
-  [22, 317, 'c1dd0693'], [23, 318, 'f9e94692'], [24, 317, '5eba4c8c'], [25, 291, '2fe40e12'],
-  [26, 363, '47d08d90'], [27, 171, 'fbb3e1a7'], [28, 43, 'a5cbf3b4'], [29, 22, 'af054e3f'],
-  [30, 335, '338b3462'], [31, 298, '824f6b76'],
-  ];
+  const SEEDS = Array.from({ length: 31 }, (_, i) => i + 1).filter((seed) => seed !== 17);
 
   it('plays the same matches as before there were modes', () => {
-    for (const [seed, count, log] of BEFORE) {
+    for (const seed of SEEDS) {
       const { sim, events } = portably(() => playScript(
         { playerVehicle: SELECTABLE[seed % 9], map: MAP_IDS[(seed * 2 + 1) % 9], seed }, { x: Math.sin(seed), z: Math.cos(seed) },
       ));
       expect(sim.state.difficulty).toBe('easy');
-      expect([events.length, digest(events)], `seed ${seed}`).toEqual([count, log]);
+      expectRecorded(`easy ${seed}`, [events.length, digest(events)], `seed ${seed}`);
     }
   });
 });
 
 describe('the hard computer', () => {
   /** As above, recorded before the hell computer learned to look where a shot comes down and to keep its distance. */
-  const BEFORE: readonly [number, number, string][] = [
-    [1, 323, '6e0023b3'], [2, 144, '26292ced'], [3, 384, '8a89a052'], [4, 332, '658f4905'],
-    [5, 299, 'ab125594'], [6, 275, 'c322acfd'], [7, 330, '3d3a816f'], [8, 301, '03b808db'],
-    [9, 23, 'fb5a7e61'], [10, 9, '3ea16651'], [11, 176, '00666ad0'], [12, 72, '1b8bf769'],
-    [13, 343, '716151da'], [14, 287, '4ce1d51b'], [15, 171, 'bf8e12d0'], [16, 331, '97cc41c8'],
-    [17, 383, '6f347dab'], [18, 173, '8ed68745'], [19, 14, 'afc0058e'], [20, 227, '3cad3705'],
-    [21, 122, '2b3799b8'], [22, 364, '8e1db4d6'], [23, 293, '304efc81'], [24, 74, '9d06a20b'],
-    [25, 372, '40526324'], [26, 305, 'ca33fd77'], [27, 22, 'c1f6907c'], [28, 107, '1ee353a1'],
-    [29, 29, 'c4cf2be8'], [30, 160, 'fc9d8f10'], [31, 411, '69b99f6a'], [32, 40, 'b7420baf'],
-    [33, 174, 'd6ded948'], [34, 334, 'a84fe6e3'], [35, 414, 'a4918941'], [36, 65, '3795c04e'],
-  ];
+  const SEEDS = Array.from({ length: 36 }, (_, i) => i + 1);
 
   it('plays the same matches as before that', () => {
-    for (const [seed, count, log] of BEFORE) {
+    for (const seed of SEEDS) {
       const { events } = portably(() => playScript(
         { playerVehicle: SELECTABLE[seed % 9], map: MAP_IDS[(seed * 5 + 1) % 18], seed, difficulty: 'hard' },
         { x: Math.sin(seed), z: Math.cos(seed) },
       ));
-      expect([events.length, digest(events)], `seed ${seed}`).toEqual([count, log]);
+      expectRecorded(`hard ${seed}`, [events.length, digest(events)], `seed ${seed}`);
     }
   });
 });

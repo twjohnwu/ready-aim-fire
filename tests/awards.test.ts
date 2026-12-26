@@ -7,6 +7,7 @@ import { setLang, TABLES, type Lang } from '../src/i18n';
 import type { SceneRenderer } from '../src/render';
 import { exactAim } from '../src/sim/computer';
 import { SHELLS, VEHICLES } from '../src/sim/data';
+import { SHELL_ORDER } from '../src/ui/shell-order';
 import { ofType, rig, shoot } from './helpers';
 
 /** The game with its whole overlay, on stand-ins for the GPU and the page. */
@@ -479,7 +480,7 @@ describe('the shell picker', () => {
     open();
     await settle();
     expect(alts()).toEqual(names());
-    expect(picture.mock.calls).toEqual(Object.keys(SHELLS).map((id) => ['shell', id]));
+    expect(picture.mock.calls).toEqual(SHELL_ORDER.map((id) => ['shell', id]));
 
     const before = names();
     touch(one('raf-lang')); // in the settings
