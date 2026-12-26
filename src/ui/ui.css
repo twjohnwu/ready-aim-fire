@@ -734,16 +734,18 @@
   border: 6px solid transparent;
 }
 
+/* The number is inside the bar, at the height of the angle. */
 .raf-scale .raf-pointer {
-  left: calc(100% + 9px);
+  right: 0;
+  left: 0;
+  padding: 1px 0;
+  font-size: 11px;
+  text-align: center;
   transform: translateY(50%);
 }
 
 .raf-scale .raf-pointer::before {
-  top: 50%;
-  right: 100%;
-  margin-top: -6px;
-  border-right-color: #ffd84a;
+  content: none;
 }
 
 /* narrow enough to pass between the two HP blocks */
@@ -828,16 +830,43 @@
   gap: 10px;
 }
 
+/* The words lie over the pictures. */
 .raf-shell {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: flex-end;
   width: 108px; /* narrow enough to stay clear of the fine-adjust pad */
-  padding: 4px;
+  height: 72px;
+  padding: 0;
 }
 
+/* a dark patch behind each line, from edge to edge */
 .raf-shell small {
+  position: relative;
+  width: 100%;
+  background: rgba(0, 0, 0, 0.62);
   font-weight: normal;
+  line-height: 18px;
+}
+
+.raf-art-arms {
+  position: absolute;
+  top: 1px;
+  left: 14px;
+  width: 45px;
+}
+
+/* the loaded shell, in a dark corner of its own */
+.raf-art-shell {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 34px;
+  padding: 3px;
+  box-sizing: border-box;
+  background: rgba(0, 0, 0, 0.62);
 }
 
 .raf .raf-cooling {
@@ -852,14 +881,30 @@
   font-size: 24px;
 }
 
-.raf-end-move {
-  background: #2f6f9f;
-  box-shadow: inset 4px 4px 0 #5ea7d8, inset -4px -4px 0 #1d4666;
+/* Aim and Fire: the circle is the picture's. As wide as the shell button, to stay clear of the pad too. */
+.raf-round {
+  position: relative;
+  width: 108px;
+  height: 108px;
+  padding: 0;
+  border-radius: 50%;
 }
 
-.raf-fire {
-  background: #b8332a;
-  box-shadow: inset 4px 4px 0 #e8685c, inset -4px -4px 0 #74201a;
+/* The finger has the whole square, no less than on a button with corners. */
+.raf-round::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.raf-round:active:not(:disabled) .raf-art {
+  filter: brightness(0.75);
+}
+
+/* low in the circle, so that the picture is seen above it */
+.raf-round .raf-art-text {
+  inset: 64px 0 12px;
+  text-shadow: 2px 0 #000, -2px 0 #000, 0 2px #000, 0 -2px #000, 2px 2px #000, -2px 2px #000, 2px -2px #000, -2px -2px #000;
 }
 
 .raf-pass {
@@ -917,6 +962,15 @@
     min-width: 44px;
     min-height: 44px;
     opacity: 0.6;
+  }
+
+  /* below the enemy's block with every line it can have */
+  .raf-shell {
+    height: 60px;
+  }
+
+  .raf-art-arms {
+    width: 34px;
   }
 }
 
@@ -1144,11 +1198,12 @@
 .raf-tools {
   position: absolute;
   top: calc(var(--safe-t) + 6px);
-  left: 50%;
-  transform: translateX(-50%);
+  left: 0;
+  right: 0;
   display: flex;
   gap: 4px;
   width: max-content;
+  margin: 0 auto; /* not a transform, which would keep the open gear under the backdrop of its panel */
 }
 
 /* narrow, long labels on two lines: they fit between the HP bars on a phone */
@@ -1167,7 +1222,6 @@
 .raf-screen:not([hidden]) ~ .raf-tools {
   left: auto;
   right: calc(var(--safe-r) + 8px);
-  transform: none;
 }
 
 .raf-rotate {
@@ -1462,7 +1516,31 @@
 
 /* ---------- settings panel ---------- */
 
+/* The backdrop at the height of the other dialogs, the panel over it, and the gear over both. The panel
+   starts below the tools (6px, the gear's 48px, and 10px for the ends of its crossed tools), so that the gear
+   covers none of it. */
+.raf-settings-dialog {
+  padding-top: calc(var(--safe-t) + 64px);
+  z-index: auto;
+  background: none;
+}
+
+.raf-settings-dialog::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.raf-settings.raf-open {
+  position: relative;
+  z-index: 5;
+}
+
 .raf-settings-panel {
+  position: relative;
+  z-index: 4;
   display: flex;
   flex-direction: column;
   max-height: 100%;
@@ -1664,11 +1742,6 @@
   overflow: visible; /* the ends of the tools */
 }
 
-.raf-settings.raf-showing {
-  position: relative;
-  z-index: 1; /* the tools over the button beside it */
-}
-
 /* 44px for the finger, which reach into the empty gaps above and below the line */
 .raf-modes .raf-info {
   min-width: 44px;
@@ -1707,9 +1780,7 @@
 .raf-flash,
 .raf-smoke,
 .raf-bomb,
-.raf-landing,
-.raf-wrench,
-.raf-screwdriver {
+.raf-landing {
   opacity: 0;
 }
 
@@ -1717,9 +1788,27 @@
   transform-origin: 10px 10px;
 }
 
+/* Behind the gear, and crossed for as long as its panel is open. */
 .raf-wrench,
 .raf-screwdriver {
+  --lean: -45deg;
+  transform: rotate(0deg) scale(0.4);
   transform-origin: 6px 16px;
+  opacity: 0;
+}
+
+.raf-screwdriver {
+  --lean: 45deg;
+}
+
+.raf-open .raf-wrench,
+.raf-open .raf-screwdriver {
+  transform: rotate(var(--lean)) scale(1);
+  opacity: 1;
+}
+
+.raf-open .raf-gear {
+  transform: rotate(135deg) scale(0.6);
 }
 
 .raf-rays {
@@ -1745,6 +1834,21 @@
 
   .raf-chosen .raf-flames {
     animation: raf-flicker 0.9s steps(1) infinite;
+  }
+
+  .raf-gear {
+    transition: transform var(--show) ease-out;
+  }
+
+  /* On the way back they are seen until they are behind the gear. */
+  .raf-wrench,
+  .raf-screwdriver {
+    transition: transform var(--show) ease-out, opacity calc(var(--show) * 0.3) calc(var(--show) * 0.7);
+  }
+
+  .raf-open .raf-wrench,
+  .raf-open .raf-screwdriver {
+    transition-delay: 0s;
   }
 }
 
@@ -1776,20 +1880,6 @@
 
 .raf-showing .raf-smoke {
   animation: raf-smoke var(--show) ease-out both;
-}
-
-.raf-showing .raf-gear {
-  animation: raf-gear var(--show) ease-out both;
-}
-
-.raf-showing .raf-wrench,
-.raf-showing .raf-screwdriver {
-  --lean: -45deg;
-  animation: raf-cross var(--show) ease-out both;
-}
-
-.raf-showing .raf-screwdriver {
-  --lean: 45deg;
 }
 
 @keyframes raf-breathe {
@@ -1910,27 +2000,6 @@
   100% {
     opacity: 0.6;
     transform: translateY(-2px);
-  }
-}
-
-@keyframes raf-gear {
-  to {
-    transform: rotate(135deg) scale(0.6);
-  }
-}
-
-@keyframes raf-cross {
-  0% {
-    opacity: 0;
-    transform: scale(0.4);
-  }
-  30% {
-    opacity: 1;
-  }
-  80%,
-  100% {
-    opacity: 1;
-    transform: rotate(var(--lean));
   }
 }
 
@@ -2197,21 +2266,9 @@
   flex: 1;
 }
 
-/* No higher than a thumb reaches. The number is inside, as the pad is right beside it. */
+/* No higher than a thumb reaches. */
 .raf-upright .raf-elevation {
   top: max(var(--safe-t) + 240px, 100% - var(--safe-b) - 374px);
-}
-
-.raf-upright .raf-scale .raf-pointer {
-  right: 0;
-  left: 0;
-  padding: 1px 0;
-  font-size: 11px;
-  text-align: center;
-}
-
-.raf-upright .raf-scale .raf-pointer::before {
-  content: none;
 }
 
 /* between the gauge and the fire button: 44px keys on the narrowest phones */

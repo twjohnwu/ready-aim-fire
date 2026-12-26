@@ -3,6 +3,8 @@ import { SUDDEN_DEATH_TURNS, type Difficulty, type HudView, type ShellId, type S
 import { onLangChange, t } from '../i18n';
 import { SHELLS, VEHICLES } from '../sim/data';
 import { createAimControls, FINE_STEP, type Turn } from './aim';
+import { AIM_ART, ARMS_ART, fireArt, pictureButton, shellArt } from './arms';
+import { place } from './art';
 import { button, el, localized, onChange, shownOf, tap, textOf, translated } from './dom';
 import { createGauges } from './gauges';
 import { createPictures, type AddPicture } from './pictures';
@@ -184,16 +186,17 @@ export function createHud(
 
   const actions = el('div', 'raf-actions', '', root);
   const shellButton = button('raf-shell', '', actions);
-  const shellName = el('strong', '', '', shellButton);
-  const shellLeft = el('small', '', '', shellButton);
+  place('arms', ARMS_ART, shellButton);
+  const setLoaded = onChange<string>(place('shell', '', shellButton)); // in a corner
   const cooling = el('small', 'raf-cooling', '', shellButton);
+  const shellLeft = el('small', 'raf-swaps', '', shellButton);
   const setCooling = textOf(cooling);
   const showCooling = shownOf(cooling);
-  const setShellName = textOf(shellName);
+  const setShellLabel = onChange<string>((v) => shellButton.setAttribute('aria-label', v));
   const setShellLeft = textOf(shellLeft);
   const setShellEnabled = onChange<boolean>((v) => (shellButton.disabled = !v));
-  const endMove = translated(button('raf-main raf-end-move', '', actions), 'action.aim');
-  const fire = translated(button('raf-main raf-fire', '', actions), 'action.fire');
+  const { node: endMove } = pictureButton('raf-main raf-end-move', AIM_ART, 'action.aim', actions);
+  const { node: fire, setArt: setFireArt } = pictureButton('raf-main raf-fire', fireArt('shell'), 'action.fire', actions);
   const pass = translated(button('raf-main raf-pass', '', actions), 'action.pass');
   const showEndMove = shownOf(endMove);
   const showFire = shownOf(fire);
@@ -249,6 +252,8 @@ export function createHud(
   const canEndMove = () => !!view && view.turn === 'player' && view.phase === 'move';
 
   const markCurrent = onChange<ShellId>((current) => {
+    setFireArt(fireArt(current));
+    setLoaded(shellArt(current));
     for (const o of options) o.node.disabled = o.id === current; // no change spent on the same shell
   });
 
@@ -374,12 +379,16 @@ export function createHud(
     showFire(canFire());
     showPass(next.canPass);
 
-    setShellName(t(`shell.${next.playerShell}.name`));
-    setShellLeft(t('picker.left', { count: next.shellChangesLeft }));
+    const swaps = t('picker.left', { count: next.shellChangesLeft });
+    setShellLeft(swaps);
     const coolingFor = (id: ShellId) => (id === 'beam' ? next.beamCooldown : 0);
     const wait = coolingFor(next.playerShell);
     showCooling(wait > 0);
-    setCooling(t('hud.cooling', { turns: wait }));
+    const cools = t('hud.cooling', { turns: wait });
+    setCooling(cools);
+    // The shell is only a picture on the button, so its name is said here.
+    const label = [t('picker.title'), t(`shell.${next.playerShell}.name`), swaps, ...(wait > 0 ? [cools] : [])];
+    setShellLabel(label.join(', '));
     for (const o of options) {
       const turns = coolingFor(o.id);
       o.showWait(turns > 0);

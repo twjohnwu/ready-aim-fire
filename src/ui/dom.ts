@@ -20,10 +20,29 @@ export function button(className: string, text: string, parent: Element): HTMLBu
   return node;
 }
 
+// After a release the browser sends the click to whatever is under the pointer by then. Where the release has
+// closed a dialog, that is a button or a link behind it, which nobody pressed: that one click is eaten.
+function eatClick(e: MouseEvent): void {
+  if (e.detail === 0) return; // from the keyboard
+  e.preventDefault();
+  e.stopPropagation();
+  keepClicks();
+}
+/** No click is owed any more: it has come, or another press has begun (a second finger never gets one). */
+function keepClicks(): void {
+  window.removeEventListener('click', eatClick, true);
+  window.removeEventListener('pointerdown', keepClicks, true);
+}
+function eatNextClick(): void {
+  window.addEventListener('click', eatClick, true);
+  window.addEventListener('pointerdown', keepClicks, true);
+}
+
 /**
  * Press-and-release on a HUD button. Browsers send `click` for the first finger only,
  * so this uses pointer events: the button works while another finger holds the stick.
  * The first finger owns the press; the returned function drops it without acting.
+ * The click that follows a release which acted reaches nothing.
  */
 export function tap(node: HTMLButtonElement, action: () => void): () => void {
   let pressed: number | null = null;
@@ -38,7 +57,9 @@ export function tap(node: HTMLButtonElement, action: () => void): () => void {
     const r = node.getBoundingClientRect();
     const inside =
       e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-    if (inside && !node.disabled) action();
+    if (!inside || node.disabled) return;
+    eatNextClick();
+    action();
   });
   for (const type of ['pointercancel', 'lostpointercapture'] as const) {
     node.addEventListener(type, (e) => {

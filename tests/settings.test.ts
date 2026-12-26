@@ -135,7 +135,28 @@ describe('the Settings button', () => {
     ui.showHud();
     touch(settings());
     expect(dialog().hidden).toBe(false);
-    expect(settings().className.split(' ')).toContain('raf-showing');
+    expect(settings().className.split(' ')).toContain('raf-open');
+  });
+
+  it('has its tools out exactly while the panel is open, whatever screen comes or goes', async () => {
+    await load();
+    const both = () => [!dialog().hidden, settings().className.split(' ').includes('raf-open')];
+    const screens: [string, () => void][] = [
+      ['a match', () => ui.showHud()], ['its result', () => ui.showResult('player')], ['the title', () => ui.showTitle()],
+      ['a match between two', () => ui.showHud(true)], ['the two-player screen', () => ui.showTwoPlayers([])],
+    ];
+    for (const [name, go] of screens) {
+      touch(settings());
+      go();
+      const [open, out] = both();
+      expect(out, name).toBe(open);
+      if (open) touch(settings());
+      expect(both(), name).toEqual([false, false]);
+      touch(settings());
+      expect(both(), name).toEqual([true, true]);
+      touch(one('raf-full')); // closes the panel too
+      expect(both(), name).toEqual([false, false]);
+    }
   });
 
   it('does nothing while Start is on its way to the next screen', async () => {
@@ -144,7 +165,7 @@ describe('the Settings button', () => {
     one('raf-start').dispatchEvent(Object.assign(new Event('click'), { detail: 0 }));
     touch(settings());
     expect(dialog().hidden).toBe(true);
-    expect(settings().className.split(' ')).not.toContain('raf-showing');
+    expect(settings().className.split(' ')).not.toContain('raf-open');
     vi.runAllTimers();
     expect(one('raf-screen').className.split(' ')).toContain('raf-select');
     touch(settings());

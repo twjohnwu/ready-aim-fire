@@ -1,6 +1,6 @@
 // The Settings button of the tools and its panel: sound, screen and language.
 import { nextLang, setLang, switchLabel, t } from '../i18n';
-import { createShow, draw } from './art';
+import { draw, SHOW_MS } from './art';
 import { createAudioRows, type AudioHandlers } from './audio';
 import { DIRECTIONS, getDirection, setDirection, type Direction } from './direction';
 import { button, el, localized, tap, translated } from './dom';
@@ -13,7 +13,7 @@ export interface SettingsHandlers {
   /** Another screen direction was chosen, and is stored. */
   onDirection(): void;
   onToggle(open: boolean): void;
-  /** While true a press of the Settings button does nothing: the screen under it is about to go. */
+  /** While true the Settings button does not open the panel: the screen under it is about to go. */
   busy?(): boolean;
 }
 
@@ -23,7 +23,7 @@ export interface Settings {
   chooseDirection(id: Direction): void;
 }
 
-/** Pressing `opener` opens the panel, over a match that goes on. */
+/** Pressing `opener` opens the panel, over a match that goes on, or closes it. Its tools are out while the panel is open. */
 export function createSettings(
   parent: HTMLElement,
   opener: HTMLButtonElement,
@@ -33,7 +33,8 @@ export function createSettings(
   draw('gear', opener);
   localized(() => opener.setAttribute('aria-label', t('tool.settings')));
   opener.setAttribute('aria-haspopup', 'dialog');
-  const root = el('div', 'raf-confirm', '', parent);
+  opener.style.setProperty('--show', `${SHOW_MS}ms`); // for the transitions in ui.css
+  const root = el('div', 'raf-confirm raf-settings-dialog', '', parent);
   root.hidden = true;
   const panel = el('div', 'raf-confirm-panel raf-settings-panel', '', root);
   panel.setAttribute('role', 'dialog');
@@ -89,16 +90,16 @@ export function createSettings(
   function set(open: boolean): void {
     if (root.hidden !== open) return;
     root.hidden = !open;
+    opener.classList.toggle('raf-open', open);
     for (const release of releases) release();
     onToggle(open);
     (open ? sound.first : opener).focus();
   }
 
-  const show = createShow(opener);
   releases.push(tap(opener, () => {
-    if (busy?.()) return;
-    show.play(); // beside the panel, which does not wait for it
-    set(true);
+    const open = root.hidden !== false;
+    if (open && busy?.()) return;
+    set(open);
   }));
   // During a match the keys belong to the game, unless this button was reached with the keyboard.
   for (const type of ['keydown', 'keyup'] as const) {
@@ -107,8 +108,10 @@ export function createSettings(
     });
   }
 
-  // Beside the panel, pressed and released: not where a drag of a slider ends.
+  // Beside the panel, pressed and released: not where a drag of a slider ends. Forgotten with every opening and
+  // closing, so that a click without a press of its own here does not close it.
   let beside = false;
+  releases.push(() => (beside = false));
   root.addEventListener('pointerdown', (e) => (beside = e.target === root));
   root.addEventListener('click', (e) => {
     if (beside && e.target === root) set(false);

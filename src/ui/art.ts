@@ -1,11 +1,11 @@
-// The drawn buttons: their pictures, in blocks on a coarse grid, and the show a press puts on. ui.css moves the groups.
+// The drawn buttons: their pictures, in blocks on a coarse grid, and the show a press of some puts on. ui.css moves the groups.
 import type { Difficulty } from '../contract';
 import { el } from './dom';
 
-/** How long the show of a press runs before the button acts. */
+/** How long the show of a press runs before the button acts, and how long the tools of the gear swing. */
 export const SHOW_MS = 320;
 
-export interface Show {
+interface Show {
   /** Starts the show, over one that is running, and calls `then` at its end. False without motion: nothing happens. */
   play(then?: () => void): boolean;
   running(): boolean;
@@ -13,7 +13,7 @@ export interface Show {
   drop(): void;
 }
 
-export function createShow(node: HTMLElement): Show {
+function createShow(node: HTMLElement): Show {
   let timer: number | null = null;
   function drop(): void {
     if (timer === null) return;
@@ -58,8 +58,8 @@ export function createPress(node: HTMLElement, action: () => void): Press {
   };
 }
 
-const BLACK = '#000';
-const WHITE = '#fff';
+export const BLACK = '#000';
+export const WHITE = '#fff';
 const YELLOW = '#ffd84a';
 const ORANGE = '#ff9d2e';
 const LIGHT = '#c6cbe0';
@@ -68,29 +68,35 @@ const WOOD = '#8a6a1f';
 const WOOD_DARK = '#574213';
 const BRASS = '#d9a93a';
 
-const box = (x: number, y: number, w: number, h: number, colour: string) =>
+export const box = (x: number, y: number, w: number, h: number, colour: string) =>
   `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${colour}"/>`;
 /** Shapes that move together, by the class that moves them. */
 const group = (name: string, ...shapes: string[]) => `<g class="${name}">${shapes.join('')}</g>`;
 /** Shapes drawn from 0 0, put elsewhere; a group that moves goes inside, as its movement replaces its place. */
-const at = (x: number, y: number, ...shapes: string[]) => `<g transform="translate(${x} ${y})">${shapes.join('')}</g>`;
-const svg = (width: number, height: number, ...shapes: string[]) =>
+export const at = (x: number, y: number, ...shapes: string[]) => `<g transform="translate(${x} ${y})">${shapes.join('')}</g>`;
+export const svg = (width: number, height: number, ...shapes: string[]) =>
   `<svg viewBox="0 0 ${width} ${height}" shape-rendering="crispEdges" aria-hidden="true">${shapes.join('')}</svg>`;
 
 const PIXELS: Record<string, string> = {
   k: BLACK, y: YELLOW, a: '#ffe9a0', o: ORANGE, b: WOOD, g: BRASS,
   s: '#6f9ccc', h: '#c3dcf5', d: '#456a94', // blue steel, lit and in the shade
   r: '#e0452f', l: '#ff8a5c', m: '#9c2417', // the same of a red handle
+  t: '#4b525c', u: '#8793a0', v: '#2c3036', // iron
+  w: '#f4efe2', c: '#c9c3b4', // white paint, steel and cloth
+  e: '#3f8f5a', f: '#74c492', i: '#1f5f43', // green glass and feathers
+  n: '#8d8577', j: '#5f574c', // rock
+  x: '#8a5a2e', // a shaft
+  p: '#7a2fc4', q: '#c07bff', z: '#f6e6ff', // the beam
 };
 
 /** A string per row and a letter per pixel, which runs of one colour share a block of. */
-const pixels = (...rows: string[]) =>
+export const pixels = (...rows: string[]) =>
   rows.flatMap((row, y) => [...row.matchAll(/([a-z])\1*/g)].map((run) => box(run.index, y, run[0].length, 1, PIXELS[run[1]]))).join('');
 
 // ---------- Start: a round button, and a mortar that stands at its left ----------
 
 /** A filled circle about 22 22, a row of blocks at a time; a lit one ends at the diagonal from the bottom left to the top right. */
-const disc = (radius: number, colour: string, lit = false) =>
+export const disc = (radius: number, colour: string, lit = false) =>
   Array.from({ length: 2 * radius }, (_, row) => {
     const up = radius - row - 0.5;
     const half = Math.round(Math.sqrt(radius ** 2 - up ** 2));
@@ -278,9 +284,16 @@ const INFO = svg(12, 12,
   box(3, 0, 6, 12, LIGHT), box(0, 3, 12, 6, LIGHT), box(1, 1, 10, 10, LIGHT),
   box(5, 2, 2, 2, '#10203f'), box(5, 5, 2, 5, '#10203f'));
 
+/** Puts a picture of fixed shapes in; the returned function puts another in its place. */
+export function place(name: string, picture: string, parent: Element): (picture: string) => void {
+  const node = el('span', `raf-art raf-art-${name}`, '', parent);
+  node.innerHTML = picture;
+  return (next) => (node.innerHTML = next);
+}
+
 const ART = { start: START, duel: DUEL, trophy: TROPHY, gear: GEAR, info: INFO, ...LEVELS };
 
 /** Adds the picture to a button or a heading, which has its name as text or as a label. */
 export function draw(art: keyof typeof ART, parent: Element): void {
-  el('span', `raf-art raf-art-${art}`, '', parent).innerHTML = ART[art]; // fixed shapes only
+  place(art, ART[art], parent);
 }

@@ -3,6 +3,7 @@ import type { Sim, UiHandlers } from '../src/contract';
 import { startGame } from '../src/game/game';
 import { t } from '../src/i18n';
 import type { SceneRenderer } from '../src/render';
+import { fireArt } from '../src/ui/arms';
 
 /** The game with its own HUD, on stand-ins for the GPU and the page. */
 const seen = vi.hoisted(() => ({ toasts: [] as string[], handlers: null as unknown }));
@@ -43,6 +44,7 @@ class Node extends EventTarget {
   children: Node[] = [];
   className = '';
   textContent = '';
+  innerHTML = '';
   hidden = false;
   disabled = false;
   style = { setProperty: () => {} };
@@ -169,6 +171,7 @@ describe('the pass button', () => {
     (seen.handlers as UiHandlers).onChangeShell('lance');
     frames(1);
     expect([shown('raf-fire'), shown('raf-pass')]).toEqual([true, false]);
+    expect(node('raf-fire').all('raf-art').map((n) => n.innerHTML)).toEqual([fireArt('lance')]);
     touch('raf-fire');
     expect(sim.state.phase).toBe('flight');
   });
@@ -208,5 +211,30 @@ describe('the shield line', () => {
     until(() => renderer.sceneAwaits() === null);
     expect([line.textContent, told()]).toEqual([t('hud.shieldDown', { turns: 2 }), 1]);
     expect(line.className).toContain('raf-down');
+  });
+});
+
+describe('the elevation scale', () => {
+  it('is let go as the gauges are hidden mid-drag', () => {
+    const { sim } = begin('vehicle=howitzer&shell=lance&enemy=tiger2');
+    const scale = (type: string, pointerId: number, clientY: number) =>
+      void node('raf-elevation').dispatchEvent(Object.assign(new Event(type), { button: 0, pointerId, clientY }));
+    const angle = () => node('raf-elevation').all('raf-pointer')[0].textContent;
+    sim.endMove();
+    frames(1);
+    scale('pointerdown', 1, 5); // and held
+    frames(1);
+    touch('raf-fire');
+    until(() => sim.state.turn === 'computer');
+    until(() => sim.state.turn === 'player');
+    sim.endMove();
+    frames(1);
+    const before = angle();
+    scale('pointermove', 1, 10); // the finger of the old drag
+    frames(1);
+    expect(angle()).toBe(before);
+    scale('pointerdown', 2, 10); // another one takes hold
+    frames(1);
+    expect(angle()).not.toBe(before);
   });
 });

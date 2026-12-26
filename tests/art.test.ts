@@ -131,7 +131,14 @@ const LEAVING: [string, () => number][] = [
   ['raf-duel', () => onPairing.mock.calls.length],
 ];
 /** The gear stays where it is, and does not wait. */
-const SHOWS: [string, () => number][] = [...LEAVING, ['raf-settings', () => onToggle.mock.calls.length]];
+const DRAWN: [string, () => number][] = [...LEAVING, ['raf-settings', () => onToggle.mock.calls.length]];
+
+/** The stylesheet without what is only for those who do not mind motion, and that part of it. */
+const [CALM, MOTION] = (() => {
+  const start = sheet.indexOf('@media (prefers-reduced-motion: no-preference) {');
+  const end = sheet.indexOf('\n}\n', start);
+  return [sheet.slice(0, start) + sheet.slice(end), sheet.slice(start, end)];
+})();
 
 describe('the drawn buttons', () => {
   it.each([
@@ -178,8 +185,43 @@ describe('the drawn buttons', () => {
 
   it('cross a wrench and a screwdriver behind the gear', () => {
     expect(groups('raf-settings')).toEqual(['raf-wrench', 'raf-screwdriver', 'raf-gear']); // the last is in front
-    const lean = (tool: string) => styleOf(`.raf-showing ${tool}`)['--lean'];
+    const lean = (tool: string) => styleOf(tool)['--lean'];
     expect([lean('.raf-wrench'), lean('.raf-screwdriver')]).toEqual(['-45deg', '45deg']);
+    for (const tool of ['.raf-wrench', '.raf-screwdriver']) {
+      expect(CALM).toMatch(new RegExp(`\\${tool}[^{}]*\\{[^}]*opacity: 0;`)); // at rest only the gear
+      expect(styleOf(`.raf-open ${tool}`)).toMatchObject({ opacity: '1', transform: 'rotate(var(--lean)) scale(1)' });
+    }
+  });
+
+  it('swing the tools of the gear only where motion is welcome', () => {
+    for (const part of ['.raf-wrench', '.raf-screwdriver', '.raf-gear']) {
+      expect(MOTION).toMatch(new RegExp(`\\${part}[^{}]*\\{[^}]*transition: transform var\\(--show\\)`));
+      const moved = [...CALM.matchAll(/([^{};]+)\{([^{}]*)\}/g)].filter(([, selector]) => selector.includes(part));
+      for (const [, selector, body] of moved) expect(body, selector).not.toMatch(/transition|animation/);
+    }
+  });
+
+  it('keep the open gear over the backdrop and the panel of Settings', () => {
+    const height = (selector: string) => Number(styleOf(selector)['z-index']);
+    expect(height('.raf-settings-dialog::before')).toBeGreaterThanOrEqual(height('.raf-confirm'));
+    expect(height('.raf-settings.raf-open')).toBeGreaterThan(height('.raf-settings-dialog::before'));
+    expect(height('.raf-settings-panel')).toBeGreaterThan(height('.raf-settings-dialog::before'));
+    expect(height('.raf-settings.raf-open')).toBeGreaterThan(height('.raf-settings-panel'));
+    // The other tools have no height of their own: they stay under the backdrop.
+    for (const selector of ['.raf-tool', '.raf-btn', '.raf-bare']) expect(styleOf(selector)).not.toHaveProperty('z-index');
+    // Neither of the boxes around them holds them in a layer of its own.
+    expect(styleOf('.raf-settings-dialog')['z-index']).toBe('auto');
+    for (const selector of ['.raf-tools', '.raf-screen:not([hidden]) ~ .raf-tools']) {
+      for (const property of ['z-index', 'transform', 'opacity', 'filter', 'isolation']) expect(styleOf(selector)).not.toHaveProperty(property);
+    }
+  });
+
+  it('start the panel of Settings below the gear, which covers none of it', () => {
+    const px = (value: string) => Number(/(-?\d+)px\)?$/.exec(value)![1]);
+    const reserved = styleOf('.raf-settings-dialog')['padding-top'];
+    expect(reserved).toContain('var(--safe-t)');
+    expect(styleOf('.raf-tools').top).toContain('var(--safe-t)');
+    expect(px(reserved)).toBeGreaterThanOrEqual(px(styleOf('.raf-tools').top) + px(styleOf('.raf-btn')['min-height']));
   });
 
   it('let a Tiger II and an Abrams fire at each other', () => {
@@ -233,7 +275,7 @@ describe('the drawn buttons', () => {
     expect(acted()).toBe(1);
   });
 
-  it.each(SHOWS)('%s acts at once where motion is to be reduced', (name, acted) => {
+  it.each(DRAWN)('%s acts at once where motion is to be reduced', (name, acted) => {
     still = true;
     const node = one(name);
     click(node);
@@ -245,33 +287,30 @@ describe('the drawn buttons', () => {
 
   it('open the panel as the gear is pressed, while the gear and the tools move', () => {
     const gear = one('raf-settings');
-    click(gear);
-    expect(onToggle.mock.calls).toEqual([[true]]);
-    expect(open()).toHaveLength(1);
-    expect(gear.classes()).toContain('raf-showing');
-    for (const part of ['gear', 'wrench', 'screwdriver']) {
-      const moved = RULES.filter((r) => r.selector === `.raf-showing .raf-${part}`).map((r) => r.declared.animation);
-      expect(moved.join(), part).toContain('var(--show)');
+    for (const calm of [false, true]) {
+      still = calm;
+      onToggle.mockClear();
+      click(gear);
+      expect(onToggle.mock.calls).toEqual([[true]]);
+      expect(open()).toHaveLength(1);
+      expect(gear.classes()).toContain('raf-open');
+      vi.advanceTimersByTime(5000); // and stay out
+      expect(gear.classes()).toContain('raf-open');
+      click(gear);
+      expect(onToggle.mock.calls).toEqual([[true], [false]]);
+      expect(open()).toEqual([]);
+      expect(gear.classes()).not.toContain('raf-open');
     }
-    vi.advanceTimersByTime(SHOW_MS - 1);
-    expect(gear.classes()).toContain('raf-showing');
-    vi.advanceTimersByTime(1);
-    expect(gear.classes()).not.toContain('raf-showing');
-    vi.advanceTimersByTime(5000);
-    expect(onToggle).toHaveBeenCalledTimes(1);
   });
 
-  it('give the gear a whole show also when it is pressed again during one', () => {
+  it('follow every press of the gear, also in the middle of a swing', () => {
     const gear = one('raf-settings');
-    click(gear);
-    vi.advanceTimersByTime(SHOW_MS / 2);
-    window.dispatchEvent(Object.assign(new Event('keydown'), { code: 'Escape' }));
-    click(gear);
-    expect(open()).toHaveLength(1);
-    vi.advanceTimersByTime(SHOW_MS - 1);
-    expect(gear.classes()).toContain('raf-showing');
-    vi.advanceTimersByTime(1);
-    expect(gear.classes()).not.toContain('raf-showing');
+    for (let i = 0; i < 20; i++) {
+      click(gear);
+      vi.advanceTimersByTime((i * 70) % SHOW_MS);
+      const on = i % 2 === 0;
+      expect([open().length, gear.classes().includes('raf-open')]).toEqual([Number(on), on]);
+    }
   });
 
   describe.each(LEAVING)('while the show of %s runs', (name, acted) => {
