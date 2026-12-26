@@ -10,7 +10,7 @@ import { createBannerSlot, type HitBanner } from './banner';
 import { createConfirm } from './confirm';
 import { getDirection } from './direction';
 import { button, el, localized, shownOf, tap, textOf, translated } from './dom';
-import { fullscreenMode, readDevice, toggleFullscreen, turnFullscreen } from './fullscreen';
+import { fullscreenMode, keepScreenTurned, readDevice, toggleFullscreen, turnScreen } from './fullscreen';
 import { createHud } from './hud';
 import { createHomeHint, createInstaller, isIOS, isIOSSafari } from './install';
 import { createMenus, type Loadout, type PairingHandlers, type VersusMenus } from './menus';
@@ -111,6 +111,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
   };
   portrait.addEventListener('change', syncRotate);
   syncRotate();
+  keepScreenTurned();
 
   const fullMode = fullscreenMode(device);
   const onFullscreen = {
@@ -126,7 +127,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     onFullscreen,
     onDirection() {
       syncRotate();
-      void turnFullscreen();
+      void turnScreen();
     },
     onToggle(open) {
       adjusting = open;

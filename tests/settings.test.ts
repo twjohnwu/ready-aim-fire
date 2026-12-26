@@ -223,23 +223,86 @@ describe('the screen direction', () => {
   });
 });
 
-describe('full screen from the settings', () => {
+describe('the screen itself', () => {
   const settle = () => new Promise((done) => setTimeout(done, 0));
+  /** What the screen was held to since the last look. */
+  const held = () => orientation.lock.mock.calls.splice(0).map(([to]) => to as string);
+  /** Rejections that nobody caught, which a browser reports as errors. */
+  const loose: unknown[] = [];
+  const node = (globalThis as unknown as { process: Record<'on' | 'off', (type: string, run: (reason: unknown) => void) => void> }).process;
+  const note = (reason: unknown) => void loose.push(reason);
+  beforeEach(() => {
+    loose.length = 0;
+    node.on('unhandledRejection', note);
+  });
+  afterEach(() => void node.off('unhandledRejection', note));
 
-  it.each([['Landscape only', 1], ['Follow the phone', 0]])('with %s turns the page sideways %i times', async (name, locks) => {
+  it('is let go at once with Follow the phone, and held sideways again with Landscape only', async () => {
+    await load();
+    held();
+    touch(choice('Follow the phone'));
+    expect(held()).toEqual(['any']);
+    touch(choice('Landscape only'));
+    expect(held()).toEqual(['landscape']);
+    phone.matches = true;
+    await load();
+    held();
+    touch(one('raf-play-upright'));
+    expect(held()).toEqual(['any']);
+    expect(orientation.unlock).not.toHaveBeenCalled(); // back to the manifest an installed app came with
+  });
+
+  it.each([[null, 'landscape'], ['landscape', 'landscape'], ['follow', 'any']])('is held as stored (%s) from the start: %s', async (stored, to) => {
+    if (stored) store.set('raf-direction', stored);
+    await load();
+    expect(held()).toEqual([to]);
+  });
+
+  it('is held again when the page comes back, not when it goes', async () => {
+    store.set('raf-direction', 'follow');
+    await load();
+    held();
+    page.hidden = true;
+    page.dispatchEvent(new Event('visibilitychange'));
+    expect(held()).toEqual([]);
+    page.hidden = false;
+    page.dispatchEvent(new Event('visibilitychange'));
+    expect(held()).toEqual(['any']);
+  });
+
+  it.each([
+    ['refuses', () => ({ lock: vi.fn(async () => Promise.reject(new Error('no'))) })],
+    ['throws', () => ({ lock: vi.fn(() => { throw new Error('no'); }) })],
+    ['has no lock', () => ({})],
+    ['has no orientation', () => undefined],
+  ])('may be one that %s: the choice counts all the same, without an error', async (_, make) => {
+    vi.stubGlobal('screen', { orientation: make() });
+    phone.matches = true;
+    await load();
+    page.dispatchEvent(new Event('visibilitychange'));
+    touch(one('raf-play-upright'));
+    await settle();
+    expect(store.get('raf-direction')).toBe('follow');
+    expect(state()).toEqual({ prompt: false, paused: false, upright: true });
+    expect(loose).toEqual([]);
+  });
+
+  it.each([['Landscape only', 'landscape'], ['Follow the phone', 'any']])('with %s is held to %s after going full screen', async (name, to) => {
     await load();
     touch(settings());
     touch(choice(name));
+    held();
     const { requestFullscreen } = page.documentElement;
-    requestFullscreen.mockImplementation(async () => void (page.fullscreenElement = root));
+    let before: string[] = [];
+    requestFullscreen.mockImplementation(async () => {
+      before = held();
+      page.fullscreenElement = root;
+    });
     touch(one('raf-full'));
     await settle();
     expect(requestFullscreen).toHaveBeenCalledTimes(1);
-    expect(orientation.lock).toHaveBeenCalledTimes(locks);
+    expect([before, held()]).toEqual([[], [to]]);
     expect(dialog().hidden).toBe(true);
-    // Another choice counts at once.
-    touch(choice(locks ? 'Follow the phone' : 'Landscape only'));
-    expect([orientation.lock.mock.calls.length, orientation.unlock.mock.calls.length > 0]).toEqual([1, true]);
   });
 
   it('opens the steps for the home screen on an iPhone, in place of the panel', async () => {

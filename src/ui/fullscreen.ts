@@ -54,17 +54,30 @@ export async function toggleFullscreen(): Promise<void> {
   }
   const root = doc.documentElement as FsElement;
   await (root.requestFullscreen ?? root.webkitRequestFullscreen)?.call(root);
-  await turnFullscreen();
+  await turnScreen();
 }
 
-/** Holds a page in full screen sideways, or lets it turn with the phone: whichever is chosen. */
-export async function turnFullscreen(): Promise<void> {
-  if (!fullElement(document as FsDocument)) return;
-  // TypeScript's DOM types no longer list lock().
-  const orientation = screen.orientation as
-    | (ScreenOrientation & { lock?: (to: string) => Promise<void> })
-    | undefined;
-  if (getDirection() === 'follow') orientation?.unlock?.();
-  // Desktops and iPads refuse the lock; full screen still stands.
-  else await orientation?.lock?.('landscape').catch(() => {});
+/**
+ * Holds the screen sideways, or lets it turn with the phone: whichever is chosen. Browsers allow it in an
+ * installed app and in full screen; elsewhere, and on every iPhone, nothing happens.
+ */
+export async function turnScreen(): Promise<void> {
+  try {
+    // TypeScript's DOM types no longer list lock().
+    const orientation = screen.orientation as
+      | (ScreenOrientation & { lock?: (to: string) => Promise<void> })
+      | undefined;
+    // Not unlock(): that goes back to the manifest, which said landscape when older installs were made.
+    await orientation?.lock?.(getDirection() === 'follow' ? 'any' : 'landscape');
+  } catch {
+    // Refused: the screen turns as the system has it.
+  }
+}
+
+/** Does so now and whenever the page comes back, as the system may have dropped it meanwhile. */
+export function keepScreenTurned(): void {
+  void turnScreen();
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) void turnScreen();
+  });
 }
