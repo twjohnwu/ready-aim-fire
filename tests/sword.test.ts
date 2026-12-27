@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Block, MAP_D, MAP_W } from '../src/contract';
 import type { Obstacle, ShellId, Sim, SimEvent, Vec3, VehicleState } from '../src/contract';
-import { isCopyOf, PROTOCOL, readMessage } from '../src/net/protocol';
+import { isCopyOf, mapOf, PROTOCOL, readMessage } from '../src/net/protocol';
 import { createDuel, type Duel } from '../src/sim';
 import { direction, launchPoint, scale, traceShot } from '../src/sim/ballistics';
 import { drawShell, drawShellButBeam, reaches } from '../src/sim/computer';
@@ -688,7 +688,7 @@ describe('the swords between two devices', () => {
     pvp: { computerShell: 'shell' },
   } as const;
   const setup = {
-    seed: 3, host: 'player', delay: 6,
+    seed: 3, map: 'forest', host: 'player', delay: 6,
     player: { vehicle: 'ballista', shell: 'sword' }, computer: { vehicle: 'howitzer', shell: 'shell' },
   } as const;
   const none = { player: IDLE, computer: IDLE };
@@ -724,7 +724,10 @@ describe('the swords between two devices', () => {
     for (let i = 0; i < ticks; i++) duel.step(1 / 60, none);
     const copy = structuredClone(duel.save());
     expect(read(copy)).toMatchObject({ t: 'snap', s: { state: { obstacles: duel.state.obstacles } } });
-    expect(isCopyOf(copy, setup, 'forest')).toBe(true);
+    const world = mapOf(setup);
+    world.terrain.height.fill(3); // as fired() has it
+    world.terrain.kind.fill(Block.Grass);
+    expect(isCopyOf(copy, setup, 'forest', world)).toBe(true);
     const other = createDuel(config);
     other.load(copy);
     expect(other.hash()).toBe(duel.hash());

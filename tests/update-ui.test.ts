@@ -192,6 +192,48 @@ describe('the result screen with a new version waiting', () => {
   });
 });
 
+describe('the awards of a result', () => {
+  const EARNED = ['mode.easy.wins', 'use.shell.shell', 'use.shell.lance', 'use.shell.boulder', 'use.vehicle.howitzer']
+    .map((id) => ({ id, level: 1 }));
+
+  it.each(['single', 'two'] as const)('scroll in their own box, with the notice and the buttons outside it, for %s', (mode) => {
+    const { ui, updates, one } = load();
+    ui.showHud(mode === 'two');
+    updates.at('match');
+    updates.ready();
+    const on = { onRematch: vi.fn(), onChange: vi.fn(), onLeave: vi.fn() };
+    if (mode === 'two') ui.versus.showVersusResult({ won: true, record: { wins: 1, losses: 0 }, earned: EARNED }, on);
+    else ui.showResult('player', EARNED, { vehicle: 'howitzer', shell: 'shell' });
+    const awards = one('raf-result-awards');
+    const list = one('raf-result-list');
+    expect(list.parent).toBe(awards);
+    expect(list.all('raf-earned')).toHaveLength(EARNED.length);
+    // The heading stays over what scrolls; the notice and the buttons are beside the box, not in it.
+    expect(list.all().some((n) => n.tag === 'h3')).toBe(false);
+    for (const name of ['raf-update', 'raf-result-row']) {
+      expect(one(name).parent).toBe(one('raf-result'));
+      expect(awards.contains(one(name))).toBe(false);
+    }
+  });
+
+  it('give up their room first and show that there is more, as the stylesheet has it on every screen', () => {
+    const css = sheet().replace(/\/\*[\s\S]*?\*\//g, '');
+    /** The body of the first rule for just this selector, outside any media query. */
+    const rule = (selector: string) => {
+      const top = css.replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, '');
+      return [...top.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, s]) => s.trim() === selector).map((m) => m[2]).join('');
+    };
+    expect(rule('.raf-result-awards')).toMatch(/min-height: \d+px/);
+    const list = rule('.raf-result-list');
+    expect(list).toMatch(/min-height: 0;/);
+    expect(list).toMatch(/overflow-y: auto;/);
+    expect(list).toMatch(/overscroll-behavior: contain;/);
+    expect(list).toMatch(/touch-action: pan-y;/);
+    expect(list).toMatch(/[^-]mask-image: linear-gradient/);
+    expect(list).toMatch(/-webkit-mask-image: linear-gradient/);
+  });
+});
+
 describe('while the page is about to be loaded anew', () => {
   /** A vehicle or shell card, by the name on it. */
   const card = ({ one }: ReturnType<typeof load>, name: string) => (

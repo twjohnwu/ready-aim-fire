@@ -433,7 +433,7 @@ describe('the vehicles at the top of the match', () => {
     expect([shown(), energy()]).toEqual([['CPU'], ['Energy 45']]); // the computer's own
     show({ canDrive: true, me: { energy: 60 } });
     expect([shown(), energy()]).toEqual([['CPU'], ['Energy 45', 'Energy 60']]);
-    expect(one('raf-own-energy').textContent).toBe('YouEnergy 60');
+    expect(one('raf-own-energy').textContent).toMatch(/^YouEnergy 60/); // how they move follows
     show({ me: { hp: 4000 } }); // its own block comes up
     expect([shown(), energy()]).toEqual([['You'], ['Energy 60']]);
     vi.advanceTimersByTime(2100);

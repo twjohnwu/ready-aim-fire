@@ -2,7 +2,10 @@ import { MUZZLE_SPEED, PITCH_MAX, PITCH_MIN, SUDDEN_DEATH_TURNS } from '../contr
 import type {
   AimPreview, DriveInput, MatchConfig, MatchState, Phase, ShellId, Side, Sim, SimEvent, Vec3, VehicleState,
 } from '../contract';
-import { direction, flightAt, launchPoint, scale, TICK, traceBeam, traceShot } from './ballistics';
+import {
+  direction, flightAt, landingOf, launchPoint, MAX_TIME, scale, TICK, traceBeam, traceShot, traceTicks,
+} from './ballistics';
+import { crackedCells } from './collapse';
 import { computerAim, drawShell, drawShellButBeam, drawVehicle, evadeDirection } from './computer';
 import type { Aim } from './computer';
 import { damageBatch, endMatch, otherSide, reflectsBeam, tickBurn } from './damage';
@@ -20,7 +23,7 @@ import { createVehicle, drive } from './vehicle';
 
 export const SHELL_CHANGES = 5;
 export const BEAM_COOLDOWN = 1; // own turns, after the one of the shot
-const BREAKDOWN_CHANCE = 0.1;
+export const BREAKDOWN_CHANCE = 0.1;
 const COMPUTER_AIM_TIME = 1.5;
 const COMPUTER_TURN_TIME = 1.2; // the barrel is on target a moment before the shot
 export const SETTLE_TIME = 1; // pause after the last impact, so the explosion is seen before the next turn
@@ -69,11 +72,16 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
   };
 }
 
-/** The rules engine. With `config.pvp` the 'computer' side is a human and decides nothing itself. */
-export function createRules(config: MatchConfig, rng: SeededRng): Duel {
+/** What a match draws before it begins, by the first rolls of its generator. */
+export function drawStart(config: MatchConfig, rng: Rng) {
   const map = config.map ?? MAP_IDS[Math.floor(rng() * MAP_IDS.length)];
   const computerVehicle = config.computerVehicle ?? drawVehicle(rng);
-  const world = generateMap(map, rng);
+  return { map, computerVehicle, world: generateMap(map, rng) };
+}
+
+/** The rules engine. With `config.pvp` the 'computer' side is a human and decides nothing itself. */
+export function createRules(config: MatchConfig, rng: SeededRng): Duel {
+  const { map, computerVehicle, world } = drawStart(config, rng);
   const state: MatchState = {
     map,
     terrain: world.terrain,
@@ -84,6 +92,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     turnNumber: 0,
     projectiles: [],
     obstacles: [],
+    cracked: [],
     playerShell: config.playerShell,
     shellChangesLeft: SHELL_CHANGES,
     computerShell: config.pvp?.computerShell ?? 'shell',
@@ -99,6 +108,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
   // A cooldown that began this turn starts to count with the side's next one.
   let beamFired = false;
   let beamReflected = false;
+  let lostBefore: number[] = []; // the points taken off each building, as the turn began
   const tactician = config.pvp || state.difficulty === 'easy' ? null : new Tactician(state.difficulty, state, rng, world.ground);
   const arena: Arena = {
     state, world, rng,
@@ -127,12 +137,15 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     arena.emit({ type: 'phase', turn: state.turn, phase });
   }
 
+  const pointsLost = (): number[] => world.buildings.map(({ lost = 0 }) => lost);
+
   function beginTurn(side: Side): void {
     state.turn = side;
     state.turnNumber += 1;
     hpLost = false;
     beamFired = false;
     beamReflected = false;
+    lostBefore = pointsLost();
     setPhase('move');
     damageBatch(arena, () => {
       tickBurn(arena, state.computer);
@@ -321,25 +334,29 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
       return { points: path, landing: path[path.length - 1] };
     }
     const maxTime = shell === 'bomb1910' ? BOMB_FUSE : undefined;
-    // The other swords of a throw can break one in the way of the middle one. Not of a Mangonel's: they scatter by
-    // rolls that are yet to be made, so only the one it would throw without them is followed.
-    const end = shell === 'sword' && obstacles.length > 0 && me.id !== 'mangonel'
+    // The other swords of a throw can break one in the way of the middle one, or stand in it themselves. Not of a
+    // Mangonel's: they scatter by rolls that are yet to be made, so only the one it would throw without them is followed.
+    const end = shell === 'sword' && (full || obstacles.length > 0) && me.id !== 'mangonel'
       ? traceThrow(me.id, from, vel, foe, state, world.ground)[0]
-      : traceShot(from, vel, terrain, foe, maxTime, obstacles, shell === 'sword');
+      : full
+        ? traceTicks(from, vel, foe, MAX_TIME, { terrain, obstacles }, false) // the marker is to be exact
+        : traceShot(from, vel, terrain, foe, maxTime, obstacles, shell === 'sword');
+    const landing = landingOf(end);
     const time = full ? end.time : end.time / 2;
     const points: Vec3[] = [];
     for (let i = 0; i <= PREVIEW_POINTS; i++) points.push(flightAt(from, vel, (time * i) / PREVIEW_POINTS));
-    if (full) points[PREVIEW_POINTS] = end.pos; // the same place, but to the last digit
-    return { points, landing: full ? end.pos : null };
+    if (full) points[PREVIEW_POINTS] = landing; // the same place, but for less than a step
+    return { points, landing: full ? landing : null };
   }
 
-  /** All of the match but its terrain. */
+  /** All of the match but its terrain, and the cracks that follow from the damage to the buildings. */
   function outline(): Omit<Snapshot, 'terrain'> {
-    const { terrain: _, ...rest } = state;
+    const { terrain: _, cracked: __, ...rest } = state;
     return {
       state: rest, rng: rng.state ?? 0, hpLost, beamFired, beamReflected, settleLeft,
       shots: projectiles.save(),
       collapsed: world.buildings.flatMap(({ collapsed }, i) => (collapsed ? [i] : [])),
+      lost: pointsLost(), lostBefore,
     };
   }
 
@@ -395,10 +412,14 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     load(snapshot) {
       unpackTerrain(snapshot.terrain, state.terrain);
       Object.assign(state, snapshot.state);
-      ({ hpLost, beamFired, beamReflected, settleLeft } = snapshot);
+      ({ hpLost, beamFired, beamReflected, settleLeft, lostBefore } = snapshot);
       rng.state = snapshot.rng;
       projectiles.load(snapshot.shots);
-      world.buildings.forEach((building, i) => (building.collapsed = snapshot.collapsed.includes(i)));
+      world.buildings.forEach((building, i) => {
+        building.collapsed = snapshot.collapsed.includes(i);
+        building.lost = snapshot.lost[i] ?? 0;
+      });
+      state.cracked = crackedCells(world, world.buildings);
       events = [];
     },
     hash: () => fingerprint(state.terrain, outline()),

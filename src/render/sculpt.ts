@@ -139,6 +139,7 @@ const STAVES = material(0xa0744a, 3);
 const HOOP = material(0x3c3430, 0);
 const CAP = material(0x5a4a42, 2);
 const STOOP = material(0xa98d78, 1);
+const CRACK = material(0x17120f, 0);
 const BEACON = material(0xff4a3a, 0, Tile.Plain, GLOW);
 const LANTERN = material(0xffe0a0, 0, Tile.Plain, GLOW);
 const STEEL = material(0xb9c2cc, 0);
@@ -173,6 +174,7 @@ export class Sculptor {
 
   constructor(
     private v: Volume, private buildings: Buildings, private lane: Uint8Array, private cut: Uint8Array,
+    private cracked: Uint8Array,
   ) {}
 
   load(t: Terrain): void {
@@ -215,6 +217,7 @@ export class Sculptor {
     else if (natural(kind)) this.natural(i, h, kind);
     else if (kind === Block.Water) this.bed(i, h * PER);
     else this.made(i, h, kind);
+    if (this.cracked[i] === 1) this.crack(i, top);
   }
 
   /** What hangs over the cell's edge or stands on its roof; nothing for a cut column. */
@@ -747,6 +750,23 @@ export class Sculptor {
         if (Math.min(a, b) > 0.5 && Math.abs(a - b) > 0.5) continue;
         v.crown(x0 + x, z0 + z, h - PER, PER);
         v.set(x0 + x, h - (out > 3 ? 3 : out > 2 ? 2 : 1), z0 + z, PALM_LEAF[(x + z) & 1]);
+      }
+    }
+  }
+
+  /** A jagged dark line down every face of a column and across its roof, the same each time the cell is drawn. */
+  private crack(i: number, top: number): void {
+    const { v } = this;
+    const x0 = (i % MAP_W) * PER;
+    const z0 = Math.floor(i / MAP_W) * PER;
+    let at = hash(i + 501) % PER;
+    for (let y = top - 1; y >= GROUND; y--) {
+      const n = hash(i * 97 + y);
+      if (y < top - 1 && hash(i * 31 + (y >> 2)) % 4 === 0) continue; // it breaks off here and there
+      at = Math.max(0, Math.min(PER - 1, at + (n % 3) - 1));
+      for (let k = 0; k < PER; k++) {
+        v.paint(x0 + at, y, z0 + k, CRACK);
+        v.paint(x0 + k, y, z0 + at, CRACK);
       }
     }
   }

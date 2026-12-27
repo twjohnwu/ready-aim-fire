@@ -2,7 +2,7 @@
 import {
   Block, MAP_D, MAP_W, SUDDEN_DEATH_TURNS,
   type DriveInput, type HudView, type MatchState, type Phase, type Renderer,
-  type ShellId, type Side, type Sim, type SimEvent, type Ui, type Vec3, type VehicleId, type ViewMode,
+  type ShellId, type Side, type Sim, type SimEvent, type Ui, type Vec3, type VehicleId, type VehicleState, type ViewMode,
 } from '../contract';
 import { addCounts, forPvp, loadCounts, type Earned } from '../awards/store';
 import { AWARDS, metalOf } from '../awards/table';
@@ -14,6 +14,7 @@ import { takeInvitation } from '../net/signal';
 import { createRenderer, heldUntil, type FireCue, type SceneCue, type SceneRenderer } from '../render';
 import { createPortraits } from '../render/portraits';
 import { createSim } from '../sim';
+import { movementOf } from '../sim/vehicle';
 import { createUi } from '../ui';
 import { createAwake } from '../ui/awake';
 import { BANNER_MS } from '../ui/banner';
@@ -103,12 +104,14 @@ function hudView(state: MatchState): HudView {
   const dodging =
     state.turn === 'computer' && state.phase === 'flight' && state.projectiles.length > 0;
   const degrees = (radians: number) => (radians * 180) / Math.PI;
+  // A copy, with how it moves on the ground as it now is.
+  const watched = (v: VehicleState) => ({ ...v, movement: movementOf(v, state.terrain) });
   return {
     turn: state.turn,
     phase: state.phase,
     // Copies: the view stays as it was while the rules move on.
-    player: { ...me },
-    computer: { ...state.computer },
+    player: watched(me),
+    computer: watched(state.computer),
     playerShell: state.playerShell,
     shellChangesLeft: state.shellChangesLeft,
     computerShell: state.computerShell,

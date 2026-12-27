@@ -2,14 +2,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Block, MAP_D, MAP_W } from '../src/contract';
 import type { MapId, ShellId, SimEvent, VehicleId, VehicleState } from '../src/contract';
 import { createSim } from '../src/sim';
-import { blastBuildings, RUBBLE_EDGE, RUBBLE_MAX, rubbleRng } from '../src/sim/collapse';
+import { RUBBLE_EDGE, RUBBLE_MAX, rubbleRng } from '../src/sim/collapse';
+import { BLAST_RADIUS } from '../src/sim/damage';
 import { VEHICLES } from '../src/sim/data';
+import { distanceToHull } from '../src/sim/hit';
 import { createMatch } from '../src/sim/match';
 import { mulberry32 } from '../src/sim/rng';
 import { cellAt, digCrater, generateMap, MAP_IDS, pathExists, startsConnected } from '../src/sim/terrain';
 import type { Building, GeneratedMap, World3 } from '../src/sim/terrain';
 import { createVehicle, distanceToCell, drive, refreshVehicle } from '../src/sim/vehicle';
-import { IDLE, msLimit, ofType, runUntil } from './helpers';
+import { IDLE, msLimit, ofType, runUntil, stepWhile } from './helpers';
+import { blastBuildings } from './town';
 
 /** Set to make every generated map one on which nothing can collapse. */
 const solid = vi.hoisted(() => ({ on: false }));
@@ -68,52 +71,23 @@ function expectRubble({ terrain, ground }: World3, cells: number[]): void {
 }
 
 describe('a building hit by the 1910 shell', () => {
-  it('stays up without the columns of the crater while 60% of it stands', () => {
-    const world = town(TOWER);
-    const plain = town(TOWER);
-    const { crater, fallen } = blast(world, 28, 16);
-    expect(fallen).toEqual([]);
-    expect(crater).toEqual(digCrater(plain, 28, 16, true));
-    expect(world.terrain).toEqual(plain.terrain);
-    expect(up(world, world.buildings[0].cells)).toBeGreaterThanOrEqual(60);
-  });
-
-  it.each([[59, 1], [60, 0]])('with %d of 100 cells left comes down %d times', (left, times) => {
-    const world = town([28, 16, 20, 5, 12]);
-    const building = world.buildings[0];
-    // The blast at the end takes whole columns; the rest of the loss is dug away beforehand.
-    const plain = town([28, 16, 20, 5, 12]);
-    digCrater(plain, 28, 18.5, true);
-    const standing = building.cells.filter((c) => plain.terrain.height[c] > 3);
-    for (const cell of standing.slice(left)) world.terrain.height[cell] = 2;
-    expect(blast(world, 28, 18.5).fallen).toHaveLength(times);
-    expect(building.collapsed).toBe(times === 1);
-  });
-
-  it('turns to low rubble as a whole when less is left', () => {
-    const world = town(TOWER);
-    const { crater, fallen } = blast(world, 31, 19);
-    expect(fallen).toHaveLength(1);
-    const { cells } = world.buildings[0];
-    expect([...fallen[0], ...crater.filter((c) => cells.includes(c))].sort()).toEqual([...cells].sort());
-    expectRubble(world, fallen[0]);
-    expect(up(world, fallen[0])).toBeGreaterThan(0);
-  });
-
-  it('comes down on the second of two hits that each leave most of what was there', () => {
+  it.each([['in the middle', 33, 21], ['by one cell at its corner', 25.2, 13]])('turns to low rubble as a whole, touched %s', (_name, x, z) => {
     const world = town(TOWER);
     const { cells } = world.buildings[0];
-    expect(blast(world, 28.4, 16.4).fallen).toEqual([]);
-    const first = up(world, cells);
-    expect(first).toBeGreaterThan(60);
-    const plain = structuredClone(world);
-    digCrater(plain, 37.6, 25.6, true);
-    const second = up(plain, cells);
-    expect(second / first).toBeGreaterThan(0.6);
-    expect(second).toBeLessThan(60);
-    const { fallen } = blast(world, 37.6, 25.6, [], 2);
-    expect(fallen.map((f) => f.length)).toEqual([second]);
-    expectRubble(world, fallen[0]);
+    const plain = town();
+    const { crater, fallen } = blast(world, x, z);
+    expect(fallen).toEqual([cells]);
+    expectRubble(world, cells);
+    expect(up(world, cells)).toBeGreaterThan(0);
+    // The open ground is dug as ever.
+    expect(crater).toEqual(digCrater(plain, x, z, true).filter((c) => !cells.includes(c)));
+    for (const c of crater) expect(world.terrain.height[c]).toBe(plain.terrain.height[c]);
+  });
+
+  it('stays as it is with every cell beyond the crater', () => {
+    const world = town(TOWER);
+    expect(blast(world, 23.4, 21.5).fallen).toEqual([]);
+    expect(up(world, world.buildings[0].cells)).toBe(100);
   });
 
   it('is not touched again once it is rubble, except by a new crater', () => {
@@ -124,11 +98,12 @@ describe('a building hit by the 1910 shell', () => {
     for (const cell of fallen[0]) if (again.crater.includes(cell)) expect(world.terrain.height[cell]).toBeLessThan(3);
   });
 
-  it('leaves its neighbours alone, wall to wall', () => {
+  it('leaves a neighbour that it does not reach alone, wall to wall', () => {
     const world = town([28, 16, 4, 4, 5], [28, 20, 4, 12, 6], [32, 16, 4, 4, 5]);
-    const { fallen } = blast(world, 26, 15);
+    const { fallen } = blast(world, 25, 15);
     expect(fallen).toHaveLength(1);
     expect(world.buildings.map((b) => b.collapsed)).toEqual([true, false, false]);
+    for (const { cells } of world.buildings.slice(1)) expect(up(world, cells)).toBe(cells.length);
   });
 
   it('downtown: the lower ring and the core are one building', () => {
@@ -214,19 +189,37 @@ const FALLS = [0, 0.2, 0.3].flatMap((pitch) => [...Array(20).keys()].map((seed) 
   .filter(([seed, pitch]) => ofType(bombard(bombMatch(seed), pitch), 'collapse').length > 0);
 
 describe('a collapse in a match', () => {
-  it('is told once, after the change of the terrain that holds its cells, and hurts nobody', () => {
+  it('is told once, after the change of the terrain that holds its cells, and hurts nobody beyond the blast', () => {
     expect(FALLS.length).toBeGreaterThan(2);
+    let hurtless = 0;
     for (const [seed, pitch] of FALLS) {
       const sim = bombMatch(seed);
-      const events = bombard(sim, pitch);
+      const { state } = sim;
+      sim.endMove();
+      sim.setAim(Math.PI / 2, pitch);
+      sim.fire();
+      const events: SimEvent[] = [];
+      let before = structuredClone([state.computer, state.player]);
+      stepWhile(() => state.projectiles.length > 0, () => {
+        before = structuredClone([state.computer, state.player]);
+        events.push(...sim.step(1 / 60, IDLE));
+      });
       const [changed] = ofType(events, 'terrainChanged');
       const falls = ofType(events, 'collapse');
       expect(events.indexOf(falls[0])).toBe(events.indexOf(changed) + 1);
       expect(new Set(changed.cells).size).toBe(changed.cells.length);
       for (const { cells } of falls) for (const c of cells) expect(changed.cells).toContain(c);
-      expect(ofType(events, 'damage')).toEqual([]); // both vehicles are far away
-      expect(sim.state.player.hp + sim.state.computer.hp).toBe(20000);
+      // The blast itself, by where they stood, and nothing on top of it.
+      const [{ pos }] = ofType(events, 'impact');
+      const blasted = before.filter((v) => distanceToHull(v, pos) <= BLAST_RADIUS.bomb1910).map(({ side }) => [side, 500, 'blast']);
+      if (seed === 0 && pitch === 0) expect(blasted).toEqual([['player', 500, 'blast']]);
+      if (blasted.length === 0) hurtless++;
+      expect(ofType(events, 'damage').map((e) => [e.side, e.amount, e.cause]), `seed ${seed}, pitch ${pitch}`).toEqual(blasted);
+      expect(state.player.hp + state.computer.hp).toBe(20000 - 500 * blasted.length);
     }
+    expect(FALLS).toContainEqual([0, 0]);
+    expect(hurtless).toBeGreaterThan(2);
+    expect(hurtless).toBeLessThan(FALLS.length);
   });
 
   it('is the same for the same seed, and the rubble differs from turn to turn', () => {
@@ -331,7 +324,9 @@ describe('matches full of 1910 shells', () => {
         expect(v.y).toBe(state.terrain.height[cellAt(v.x, v.z)]);
         for (const { cells } of down) for (const c of cells) {
           if (distanceToCell(v.x, v.z, c % MAP_W, Math.floor(c / MAP_W)) < VEHICLES[v.id].radius) {
-            expect(state.terrain.height[c]).toBe(ground[c]);
+            // A later bomb of the same step may have dug in the rubble.
+            if (state.terrain.crater[c]) expect(state.terrain.height[c]).toBeLessThan(ground[c]);
+            else expect(state.terrain.height[c]).toBe(ground[c]);
           }
         }
       }

@@ -78,6 +78,7 @@
 }
 
 .raf-to-awards,
+.raf-to-guide,
 .raf-settings,
 .raf-info {
   display: flex;
@@ -85,7 +86,8 @@
   justify-content: center;
 }
 
-.raf-art-trophy {
+.raf-art-trophy,
+.raf-art-book {
   width: 40px;
 }
 
@@ -99,6 +101,7 @@
 
 /* off the ground they stand on, dark or bright */
 .raf-art-trophy svg,
+.raf-art-book svg,
 .raf-art-gear svg {
   filter: drop-shadow(2px 2px 0 rgba(0, 0, 0, 0.6));
 }

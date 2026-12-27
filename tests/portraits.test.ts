@@ -34,6 +34,10 @@ class Node extends EventTarget {
     this.children.push(child);
   }
   setAttribute(): void {}
+  /** A class selector only, as the menus ask for their lists. */
+  querySelector(selector: string): Node | null {
+    return this.all((node) => node.className.split(' ').includes(selector.slice(1)))[0] ?? null;
+  }
   all(match: (node: Node) => boolean): Node[] {
     return [...(match(this) ? [this] : []), ...this.children.flatMap((c) => c.all(match))];
   }

@@ -1,7 +1,7 @@
 // Trees that an explosion or a shot has felled: each tips over away from it, lies there for a moment
 // and sinks into the ground. Drawing only; in the rules the tree is gone at once, and nothing waits.
 import * as THREE from 'three';
-import { Block, MAP_W, type Terrain, type Vec3 } from '../contract';
+import { Block, MAP_W, type SimEvent, type Terrain, type Vec3 } from '../contract';
 import { inMap, OPEN_GROUND } from '../sim/terrain';
 import { hash } from './buildings';
 import type { Effects } from './effects';
@@ -27,6 +27,7 @@ const CROWN = 0.8;
 const DUST = [0xb8aea0, 0x9c9388];
 const SNOW = [0xffffff, 0xe6edf4];
 
+type Change = Extract<SimEvent, { type: 'terrainChanged' }>;
 export type TimberFx = Pick<Effects, 'haze' | 'spray'>;
 
 interface Tree {
@@ -82,16 +83,19 @@ export class Timber {
    * These cells changed: the trees among them fall, away from the blast at `from`. `course` is the
    * way of the shot that ended in a cell, for a tree it struck itself.
    */
-  felled(t: Terrain, cells: number[], from: Vec3 | null, course: (cell: number) => { x: number; z: number } | null): void {
+  felled(change: Change, from: Vec3 | null, course: (cell: number) => { x: number; z: number } | null): void {
     const { shown } = this;
-    const trees = cells.filter((i) => shown.kind[i] === Block.Leaf && t.kind[i] !== Block.Leaf && shown.height[i] > t.height[i])
+    const { cells, height, kind } = change;
+    const trees = cells.filter((i, n) => shown.kind[i] === Block.Leaf && kind[n] !== Block.Leaf && shown.height[i] > height[n])
       .map((cell) => {
         const x = (cell % MAP_W) + 0.5;
         const z = Math.floor(cell / MAP_W) + 0.5;
         return { cell, x, z, top: shown.height[cell], far: from ? Math.hypot(x - from.x, z - from.z) : 0 };
       })
       .sort((a, b) => a.far - b.far || a.cell - b.cell);
-    for (const i of cells) for (const layer of ['height', 'kind', 'crater'] as const) shown[layer][i] = t[layer][i];
+    cells.forEach((i, n) => {
+      for (const layer of ['height', 'kind', 'crater'] as const) shown[layer][i] = change[layer][n];
+    });
     trees.forEach(({ cell, x, z, top }, n) => {
       const way = new THREE.Vector3();
       const struck = course(cell);
@@ -107,8 +111,8 @@ export class Timber {
       model.position.set(x, foot, z);
       this.root.add(model);
       this.trees.push({
-        model, foot, floor: t.height[cell], length, x: way.x, z: way.z, axis: new THREE.Vector3(way.z, 0, -way.x),
-        rest: this.restAt(x, z, t.height[cell], length, way),
+        model, foot, floor: shown.height[cell], length, x: way.x, z: way.z, axis: new THREE.Vector3(way.z, 0, -way.x),
+        rest: this.restAt(x, z, shown.height[cell], length, way),
         age: -Math.min(LAST_START, n * APART), fall: short + (long - short) * Math.min(1, length / TALLEST), down: false,
       });
     });

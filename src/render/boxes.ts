@@ -28,6 +28,9 @@ const STAR = 0xffe066;
 
 /** Brightness kept by the cells around a crater. */
 const SINGED = 0.68;
+/** Brightness kept by a column with cracks, the least and what the noise of its cell adds. */
+const CRACKED = [0.5, 0.3];
+const CRACK = 0x17120f;
 /** Share of the cells around a crater that carry loose rubble. */
 const RUBBLE = 0.45;
 
@@ -126,7 +129,7 @@ export class BoxTerrain extends TerrainView {
     this.dress(t);
   }
 
-  protected redraw(t: Terrain, cells: number[], dug: boolean): void {
+  protected redraw(t: Terrain, cells: readonly number[], dug: boolean): void {
     for (const i of cells) {
       if (i < 0 || i >= CELLS) continue;
       this.setCell(t, i);
@@ -206,6 +209,7 @@ export class BoxTerrain extends TerrainView {
       else if (this.buildings.intact(t, i)) this.buildings.decorate(t, i, this.addBox);
       else if (this.christmas(t, i)) this.baubles(t, i);
       this.rubble(t, i);
+      if (this.cracked[i] === 1) this.fissure(t, i);
     }
     this.decor.instanceMatrix.needsUpdate = true;
     this.decor.instanceColor!.needsUpdate = true;
@@ -221,6 +225,19 @@ export class BoxTerrain extends TerrainView {
     this.decor.setColorAt(k, this.color.setHex(color));
     this.decorTile.setXYZW(k, top, side, below, lit);
   };
+
+  /** Two dark lines down the sides of a column with cracks, one above the other and out of line. */
+  private fissure(t: Terrain, i: number): void {
+    const n = noise(i);
+    const [x, z] = [i % MAP_W, Math.floor(i / MAP_W)];
+    const foot = Math.min(OPEN_GROUND, t.height[i] - 1);
+    const half = (t.height[i] - foot) / 2;
+    for (const [part, at] of [[0, 0.2 + n * 0.5], [1, 0.3 + n * 0.5]]) {
+      const y = foot + half * (part + 0.5);
+      this.addBox(x + at, y, z + 0.5, 0.07, half, 1.02, CRACK, Tile.Plain, Tile.Plain, Tile.Plain, 0);
+      this.addBox(x + 0.5, y, z + at, 1.02, half, 0.07, CRACK, Tile.Plain, Tile.Plain, Tile.Plain, 0);
+    }
+  }
 
   /** A dark band around a car, just under its roof. */
   private windows(t: Terrain, i: number, color: number | null): void {
@@ -413,6 +430,7 @@ export class BoxTerrain extends TerrainView {
       else if (low) this.color.setHex(low.body);
       else if (own !== null) this.color.setHex(own).multiplyScalar(bed);
       else this.color.setScalar(bed);
+      if (this.cracked[i] === 1) this.color.multiplyScalar(CRACKED[0] + CRACKED[1] * n);
       this.put(this.ground, i, face[0], face[1], face[2], lit);
     }
   }

@@ -10,7 +10,7 @@ import * as trig from './trig';
 export const MAX_STEP = 0.15; // blocks between collision checks
 export const TICK = 1 / 60; // s, the longest step of a match; every tick starts a collision step of its own
 export const BEAM_RANGE = 50;
-const MAX_TIME = 30; // s, longer than any shot is in the air
+export const MAX_TIME = 30; // s, longer than any shot is in the air
 
 export function direction(yaw: number, pitch: number): Vec3 {
   return {
@@ -80,9 +80,15 @@ export function moveInAir(p: Moving, limit: number, whole = false): number {
 
 export interface TraceResult {
   time: number;
+  /** The last place: inside of what ended it, or on the edge of an obstacle. */
   pos: Vec3;
   hit: 'vehicle' | 'terrain' | 'none';
+  /** Where it comes down by the rules, when the ground ended it: the place before it was inside. */
+  down?: Vec3;
 }
+
+/** Where a traced shot tells to have come down, by the rules of a match. */
+export const landingOf = ({ pos, down }: TraceResult): Vec3 => down ?? pos;
 
 /** `split`: where the sword was at the top of its arc and how it moved; none when something ended it before. */
 export interface SwordTrace extends TraceResult { split?: Moving }
@@ -102,9 +108,10 @@ export function traceShot(
   while (time < maxTime) {
     const speed = trig.hypot(vel.x, vel.y - GRAVITY * time, vel.z);
     time = Math.min(maxTime, time + MAX_STEP / Math.max(1, speed + 1));
+    const before = pos;
     pos = flightAt(from, vel, time);
     if (target && hitPart(target, pos)) return { time, pos, hit: 'vehicle' };
-    if (isSolid(terrain, pos.x, pos.y, pos.z)) return { time, pos, hit: 'terrain' };
+    if (isSolid(terrain, pos.x, pos.y, pos.z)) return { time, pos, hit: 'terrain', down: before };
     if (pos.y < 0) break;
   }
   return { time, pos, hit: 'none' };
@@ -119,13 +126,13 @@ export interface SwordRules {
 }
 
 /** One shot of a trial. `end`: null while it is in the air. */
-interface Flight { body: Moving; time: number; end: TraceResult['hit'] | null; split?: Moving }
+interface Flight { body: Moving; time: number; end: TraceResult['hit'] | null; down?: Vec3; split?: Moving }
 
 /**
- * The same among obstacles, by the very steps of a shot in the air. A shot can fly along the face of one, and there
- * the last digit decides: a place reckoned in any other way may be on the other side.
+ * The same by the very steps of a shot in the air, for a place that has to be the same to the last digit: a shot can fly
+ * along the face of an obstacle, and one reckoned in any other way may be on the other side.
  */
-function traceTicks(
+export function traceTicks(
   from: Vec3, vel: Vec3, target: VehicleState | null, maxTime: number, field: Field, whole: boolean,
 ): SwordTrace {
   const shot: Flight = { body: { pos: from, vel }, time: 0, end: null };
@@ -134,7 +141,9 @@ function traceTicks(
   return traceOf(shot);
 }
 
-const traceOf = ({ body, time, end, split }: Flight): SwordTrace => ({ time, pos: body.pos, hit: end ?? 'none', split });
+const traceOf = ({ body, time, end, down, split }: Flight): SwordTrace => (
+  { time, pos: body.pos, hit: end ?? 'none', down, split }
+);
 
 /** Over this height no obstacle is looked for: most of a high arc. */
 const clearOf = (field: Field): number => highestTop(field) + 1e-6;
@@ -162,8 +171,10 @@ function flyTick(
       body.pos = met.pos;
       shot.end = 'terrain';
       return met;
-    } else if (isSolid(field.terrain, pos.x, pos.y, pos.z)) shot.end = 'terrain';
-    else if (pos.y < 0) shot.end = 'none';
+    } else if (isSolid(field.terrain, pos.x, pos.y, pos.z)) {
+      shot.end = 'terrain';
+      shot.down = before;
+    } else if (pos.y < 0) shot.end = 'none';
     if (shot.end) return null;
   }
   return null;

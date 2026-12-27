@@ -1,0 +1,379 @@
+// What a guest takes for the host's match when the two have come to differ: only what the rules make of the last moment
+// both had alike and of the inputs since.
+import { describe, expect, it } from 'vitest';
+import { MAP_W, type ShellId, type Side, type VehicleId } from '../src/contract';
+import { Lockstep } from '../src/net/lockstep';
+import { duelOf, isCopyOf, mapOf, PROTOCOL, readMessage, type MatchSetup, type SyncMessage } from '../src/net/protocol';
+import { createDuel, VEHICLES, type Snapshot } from '../src/sim';
+import { isBite, takenAt } from '../src/sim/bite';
+import { exactAim } from '../src/sim/computer';
+import { MEDIUM_CRATER_RADIUS, SMALL_CRATER_RADIUS } from '../src/sim/terrain';
+import { stepWhile } from './helpers';
+import { copyOf, flatten, goneOf, put, rebuild } from './tamper';
+
+const STILL = { x: 0, z: 0 };
+const NONE = { player: STILL, computer: STILL };
+const AWAY = Math.PI; // off the map, at no building
+
+const setupOf = (seed: number, map: MatchSetup['map'], player: [VehicleId, ShellId], computer: [VehicleId, ShellId]): MatchSetup => ({
+  seed, map, host: 'player', delay: 6,
+  player: { vehicle: player[0], shell: player[1] }, computer: { vehicle: computer[0], shell: computer[1] },
+});
+
+/** Both devices of one match, each told at once what the other one sends. */
+function pairOf(setup: MatchSetup) {
+  const waiting: [to: number, m: SyncMessage][] = [];
+  const [host, guest] = (['host', 'guest'] as const).map((role, i) => new Lockstep(role, 1, setup, (m) => void waiting.push([1 - i, m])));
+  const both = () => {
+    for (const match of [host, guest]) match.step(1 / 60, STILL);
+    for (const [to, m] of waiting.splice(0)) [host, guest][to].receive(structuredClone(m));
+  };
+  const until = (done: () => boolean, most = 3000) => {
+    for (let i = 0; !done(); i++) {
+      if (i > most) throw new Error('never comes');
+      both();
+    }
+  };
+  const shot = (match: Lockstep, yaw: number, pitch: number) => {
+    until(() => match.state.turn === 'player' && match.state.phase === 'move');
+    match.endMove();
+    match.setAim(yaw, pitch);
+    match.fire();
+  };
+  const copy = () => copyOf(host.rules);
+  /** Whether the guest takes this for the host's match, once it has heard that the two differ. */
+  const takes = (s: Snapshot) => {
+    guest.receive({ t: 'hash', m: 1, n: guest.ticks, h: 1, e: guest.repairs });
+    const message = readMessage({ v: PROTOCOL, t: 'snap', m: 1, n: host.ticks, e: guest.repairs + 1, s: structuredClone(s) });
+    return message !== null && guest.receive(message as SyncMessage);
+  };
+  return { setup, host, guest, both, until, shot, copy, takes };
+}
+
+const isRead = (s: Snapshot) => readMessage({ v: PROTOCOL, t: 'snap', m: 1, n: 1, e: 1, s: structuredClone(s) }) !== null;
+/** Whether nothing in it is wrong by itself. */
+const isPossible = (s: Snapshot, setup: MatchSetup) => isRead(s) && isCopyOf(s, setup, setup.map!);
+
+describe('a repair of a tower that has been bitten', () => {
+  const TOWER = 5;
+  const setup = setupOf(1, 'downtown', ['mangonel', 'shell'], ['howitzer', 'shell']);
+  const world = mapOf(setup);
+  const { cells } = world.buildings[TOWER];
+  const standing = (gone: number[]) => cells.filter((c) => !gone.includes(c));
+
+  /** Shoots so that the tower has lost this many points, and maybe only a small part. */
+  function hit({ host, guest, until, shot, copy }: ReturnType<typeof pairOf>, side: Side, points: number): void {
+    const match = side === 'player' ? host : guest;
+    until(() => match.state.turn === 'player' && match.state.phase === 'move');
+    const from = copy();
+    for (const pitch of [0.1, 0.3, 0.5, 0.7]) {
+      for (let turned = -0.5; turned <= 0.5; turned += 0.1) {
+        const yaw = (side === 'player' ? Math.PI / 2 : -Math.PI / 2) + turned;
+        const duel = createDuel(duelOf(setup));
+        duel.load(structuredClone(from));
+        duel.endMove(side);
+        duel.setAim(side, yaw, pitch);
+        duel.fire(side);
+        stepWhile(() => duel.state.projectiles.length > 0, () => duel.step(1 / 60, NONE));
+        if (duel.save().lost[TOWER] !== points) continue;
+        shot(match, yaw, pitch);
+        until(() => copy().lost[TOWER] === points);
+        return;
+      }
+    }
+    throw new Error('no such shot');
+  }
+
+  /** Cracked by the host, with the turn passed on. */
+  function cracked() {
+    const pair = pairOf(setup);
+    hit(pair, 'player', 1);
+    pair.until(() => pair.host.rules.state.turnNumber === 2);
+    return pair;
+  }
+
+  /** And bitten by a shell of the guest's Howitzer. */
+  function bitten() {
+    const pair = cracked();
+    hit(pair, 'computer', 2);
+    return pair;
+  }
+
+  it('is refused when it moves the bite to the other side', () => {
+    const { host, guest, until, copy, takes } = bitten();
+    until(() => host.rules.state.turnNumber === 3);
+    until(() => host.ticks % 60 === 30);
+    const honest = copy();
+    const gone = goneOf(honest, world, cells);
+    const [x, z] = [gone[0] % MAP_W, Math.floor(gone[0] / MAP_W)];
+    const far = [...cells].sort((a, b) => Math.hypot((b % MAP_W) - x, Math.floor(b / MAP_W) - z) - Math.hypot((a % MAP_W) - x, Math.floor(a / MAP_W) - z))[0];
+    const moved = takenAt([(far % MAP_W) + 0.5, Math.floor(far / MAP_W) + 0.5], SMALL_CRATER_RADIUS, cells);
+    expect(moved.filter((c) => gone.includes(c))).toEqual([]);
+    const forged = structuredClone(honest);
+    rebuild(forged, world, gone);
+    flatten(forged, world, moved);
+    expect(isPossible(forged, setup)).toBe(true); // it could have been bitten there
+    expect([takes(forged), guest.repairs]).toEqual([false, 0]);
+    expect(isCopyOf(forged, setup, 'downtown', world, honest)).toBe(false);
+    expect([takes(honest), guest.repairs]).toEqual([true, 1]);
+  });
+
+  it('is refused with a bite of radius 3 by a shell, though a Mangonel plays too', () => {
+    const { copy, takes } = bitten();
+    const honest = copy();
+    expect([honest.lostBefore[TOWER], honest.lost[TOWER], honest.state.turn]).toEqual([1, 2, 'computer']);
+    const gone = goneOf(honest, world, cells);
+    const wide = cells.map((c) => takenAt([(c % MAP_W) + 0.5, Math.floor(c / MAP_W) + 0.5], MEDIUM_CRATER_RADIUS, cells))
+      .find((some) => gone.every((c) => some.includes(c)) && !isBite(some, standing(some), [SMALL_CRATER_RADIUS]))!;
+    const forged = structuredClone(honest);
+    flatten(forged, world, wide);
+    expect(isBite(wide, standing(wide), [MEDIUM_CRATER_RADIUS])).toBe(true);
+    expect(isPossible(forged, setup)).toBe(false);
+    expect(takes(forged)).toBe(false);
+    // In a later turn, too, for one who knows that it had cracked by then.
+    const late = (s: Snapshot, turnNumber: number) => {
+      const t = structuredClone(s);
+      Object.assign(t.state, { turnNumber, phase: 'move', turn: 'player' });
+      t.lostBefore = [...t.lost];
+      return t;
+    };
+    const before = structuredClone(cracked().copy());
+    expect(isCopyOf(late(forged, 7), setup, 'downtown', world)).toBe(true); // it may have been a 1910
+    expect(isCopyOf(late(forged, 7), setup, 'downtown', world, before)).toBe(false);
+    expect(isCopyOf(late(honest, 7), setup, 'downtown', world, before)).toBe(true);
+    expect(isCopyOf(late(forged, 2), setup, 'downtown', world)).toBe(false); // two points off in the first turn, or none
+    expect(takes(honest)).toBe(true);
+  });
+
+  it('is refused with anything filled up, grown again or dug where nothing can be', () => {
+    const { copy } = bitten();
+    const honest = copy();
+    const { terrain, ground } = world;
+    const open = terrain.height.findIndex((h, c) => h === ground[c] && !honest.terrain.crater.startsWith('1', c) && !honest.terrain.crater.startsWith('1', c + 1) && h === terrain.height[c + 1] && ground[c + 1] === h);
+    const then = structuredClone(honest);
+    const crater = (s: Snapshot, cell: number, depth: number) => {
+      put(s, 'height', [cell], ground[cell] - depth);
+      put(s, 'kind', [cell], 12);
+      put(s, 'crater', [cell], 1);
+    };
+    crater(then, open, 2);
+    const since = (change: (s: Snapshot) => void, from = then) => {
+      const s = structuredClone(from);
+      change(s);
+      return isCopyOf(s, setup, 'downtown', world, from);
+    };
+    expect(since(() => {})).toBe(true);
+    expect(since((s) => crater(s, open, 1))).toBe(false); // raised
+    expect(since((s) => rebuild(s, world, [open]))).toBe(false); // filled up
+    expect(since((s) => rebuild(s, world, goneOf(s, world, cells).slice(0, 1)))).toBe(false); // a column rebuilt
+    expect(since((s) => crater(s, open + 1, 1))).toBe(true);
+    expect(since((s) => put(s, 'kind', [open + 1], terrain.kind[open + 1] + 1))).toBe(false); // other ground
+    expect(since((s) => put(s, 'height', [open + 1], ground[open + 1] + 1))).toBe(false);
+    const tree = terrain.kind.findIndex((kind, c) => kind === 7 && terrain.height[c] > ground[c]);
+    const fell = (s: Snapshot) => (put(s, 'height', [tree], ground[tree]), put(s, 'kind', [tree], 3));
+    expect(since(fell)).toBe(true);
+    expect(since((s) => put(s, 'height', [tree], ground[tree]))).toBe(false); // leaves on the ground
+    fell(then);
+    expect(since((s) => rebuild(s, world, [tree]))).toBe(false);
+  });
+
+  it('is refused with a sword that nobody can have thrown, or on a cell that holds none', () => {
+    const honest = bitten().copy();
+    const since = (cell: number, from = honest, change: (s: Snapshot) => void = () => {}) => {
+      const s = structuredClone(from);
+      s.state.obstacles = [{ kind: 'sword', cell }];
+      change(s);
+      return isCopyOf(s, setup, 'downtown', world, from);
+    };
+    const open = 20 * MAP_W + 3;
+    expect(since(open)).toBe(false);
+    expect(since(open, { ...honest, state: { ...honest.state, obstacles: [{ kind: 'sword', cell: open }] } })).toBe(true);
+    const later = (s: Snapshot) => void Object.assign(s, { state: { ...s.state, turnNumber: 9 }, lostBefore: s.lost });
+    expect(since(open, honest, later)).toBe(true); // both may have changed shells twice
+    expect(since(cells.find((c) => !goneOf(honest, world, cells).includes(c))!, honest, later)).toBe(false);
+  });
+});
+
+describe('a repair with a Molotov in the air', () => {
+  const setup = setupOf(4, 'battlefield', ['mangonel', 'molotov'], ['runner', 'shell']);
+  const { runnerBike } = VEHICLES;
+  const bike = { id: 'runnerBike', hp: runnerBike.maxHp, maxHp: runnerBike.maxHp, wheelsHit: new Array<boolean>(runnerBike.wheels).fill(false), speed: runnerBike.speed } as const;
+
+  it('is refused with a Runner lit by it that had split before', () => {
+    const { host, guest, both, until, shot, copy, takes } = pairOf(setup);
+    // The Runner has split on both devices, and they have compared their matches since.
+    for (const { rules } of [host, guest]) Object.assign(rules.state.computer, structuredClone(bike));
+    for (let i = 0; i < 90; i++) both();
+    shot(host, AWAY, 0.3);
+    shot(guest, AWAY, 0.3);
+    shot(host, Math.PI / 2, 0.8);
+    until(() => host.rules.state.projectiles.length > 0);
+    const honest = copy();
+    expect([honest.state.turnNumber, honest.state.computer.id, honest.shots.throws, honest.hpLost]).toEqual([3, 'runnerBike', [[]], false]);
+    const forged = structuredClone(honest);
+    forged.shots.throws = [['computer']];
+    expect(isRead(forged)).toBe(false);
+    expect(takes(forged)).toBe(false);
+    forged.hpLost = true; // as if by a fire of an earlier turn
+    expect(isRead(forged)).toBe(false); // every bottle is still in the air
+    expect([takes(forged), takes(honest)]).toEqual([false, true]);
+  });
+
+  /** A copy with a Runner that this very throw has lit and then split, and one from before the shot. */
+  function putOut() {
+    for (let seed = 1; seed < 60; seed++) {
+      const mine = { ...setup, seed };
+      const duel = createDuel(duelOf(mine));
+      const { player, computer, terrain } = duel.state;
+      terrain.height.fill(3);
+      player.y = computer.y = 3;
+      computer.hp = 200;
+      const world = mapOf(mine);
+      for (const layer of ['height', 'kind', 'crater'] as const) world.terrain[layer].set(terrain[layer]);
+      const { yaw, pitch } = exactAim(player, computer, 'molotov', terrain);
+      duel.endMove('player');
+      duel.setAim('player', yaw, pitch);
+      const before = copyOf(duel);
+      duel.fire('player');
+      for (let i = 0; duel.state.phase === 'flight'; i++) {
+        if (i > 2400) throw new Error('a shot does not come down');
+        duel.step(1 / 60, NONE);
+        const s = copyOf(duel);
+        if (s.state.computer.id === 'runnerBike' && s.state.computer.burnStacks === 0 && s.shots.throws[0]?.includes('computer')) return { s, before, mine, world };
+      }
+    }
+    throw new Error('no such throw');
+  }
+
+  it('is taken with one that it has lit and then split, and only with what that takes', () => {
+    const { s, before, mine, world } = putOut();
+    const fits = (t: Snapshot, then: Snapshot) => isRead(t) && isCopyOf(t, mine, 'battlefield', world, then);
+    expect([fits(s, before), fits(s, s)]).toEqual([true, true]);
+    const changed = (change: (t: Snapshot) => void) => {
+      const t = structuredClone(s);
+      change(t);
+      return isRead(t);
+    };
+    expect(changed((t) => (t.hpLost = false))).toBe(false);
+    expect(changed((t) => Object.assign(t.state.computer, { burnStacks: 1, burnTurnsLeft: 2 }))).toBe(false); // an older fire is out too
+    // It was a bike before the shot, or has not been lit by it although it was one in the middle of it.
+    const split = structuredClone(before);
+    Object.assign(split.state.computer, structuredClone(bike));
+    expect(fits(s, split)).toBe(false);
+    expect(fits({ ...s, state: { ...s.state, turnNumber: 3 }, lostBefore: s.lost }, s)).toBe(false);
+    // Nor does a bike become a Runner again.
+    expect(fits(before, split)).toBe(false);
+  });
+});
+
+/** Every single value of a copy, by its way there, with one or more others in place of it. */
+function* alterations(of: unknown, way: (string | number)[] = []): Generator<[way: (string | number)[], value: unknown]> {
+  if (typeof of === 'number') yield* [of + 1, of - 1, of + 1e-9].filter((n) => n !== of).map((n): [typeof way, unknown] => [way, n]);
+  else if (typeof of === 'boolean') yield [way, !of];
+  else if (of === null) yield* ['player', 'immune', 0].map((n): [typeof way, unknown] => [way, n]);
+  else if (typeof of === 'string') {
+    if (of.length > 100) yield* [0, 700, of.length - 1].map((i): [typeof way, unknown] => [way, of.slice(0, i) + String.fromCharCode(of.charCodeAt(i) ^ 1) + of.slice(i + 1)]);
+    else yield* ['player', 'computer', 'shell', 'lance', 'move', 'aim', 'flight', 'over', 'runner', 'downtown', 'hard', 'immune'].filter((other) => other !== of).map((other): [typeof way, unknown] => [way, other]);
+  } else {
+    if (Array.isArray(of)) {
+      if (of.length > 0) yield [way, of.slice(1)];
+      yield* [0, 'player', of.at(-1) ?? 1].map((more): [typeof way, unknown] => [way, [...of, more]]);
+    }
+    for (const [key, value] of Object.entries(of as object)) yield* alterations(value, [...way, key]);
+  }
+}
+
+const changedAt = (s: Snapshot, way: (string | number)[], value: unknown): Snapshot => {
+  const t = structuredClone(s);
+  const last = way.at(-1)!;
+  (way.slice(0, -1).reduce<unknown>((at, key) => (at as Record<string | number, unknown>)[key], t) as Record<string | number, unknown>)[last] = value;
+  return t;
+};
+
+describe('every record of a match', () => {
+  const setup = setupOf(1, 'downtown', ['mangonel', 'shell'], ['runner', 'molotov']);
+
+  it.each<[string, () => ReturnType<typeof pairOf>]>([
+    ['while a side drives', () => {
+      const pair = pairOf(setup);
+      for (let i = 0; i < 70; i++) pair.both();
+      return pair;
+    }],
+    ['in the middle of a throw of shells', () => {
+      const pair = pairOf(setup);
+      pair.shot(pair.host, 1, 0.2);
+      pair.until(() => pair.copy().shots.struck.flat().length > 0);
+      return pair;
+    }],
+    ['with a 1910 on its way', () => {
+      const pair = pairOf(setupOf(3, 'battlefield', ['ballista', 'bomb1910'], ['mortar', 'mjolnir']));
+      pair.shot(pair.host, Math.PI / 2, 0.4);
+      pair.until(() => pair.host.rules.state.projectiles.length > 0);
+      for (let i = 0; i < 80; i++) pair.both();
+      return pair;
+    }],
+    ['with a hammer on its way', () => {
+      const pair = pairOf(setupOf(3, 'battlefield', ['ballista', 'mjolnir'], ['mortar', 'mjolnir']));
+      pair.shot(pair.host, Math.PI / 2, 0.4);
+      pair.until(() => pair.host.rules.state.projectiles.length > 0);
+      return pair;
+    }],
+    ['after a beam', () => {
+      const pair = pairOf(setupOf(3, 'battlefield', ['ballista', 'beam'], ['mangonel', 'sword']));
+      pair.shot(pair.host, AWAY, 0.4);
+      pair.until(() => pair.host.rules.state.phase === 'flight');
+      return pair;
+    }],
+  ])('is checked: no other value of any is taken in a repair, %s', (_name, make) => {
+    const { guest, copy, takes } = make();
+    const honest = copy();
+    const taken: string[] = [];
+    let [all, possible] = [0, 0];
+    for (const [way, value] of alterations(honest)) {
+      const s = changedAt(honest, way, value);
+      all++;
+      if (isRead(s)) possible++;
+      if (takes(s)) taken.push(`${way.join('.')}: ${JSON.stringify(value).slice(0, 40)}`);
+      if (taken.length > 0) break;
+    }
+    expect(taken).toEqual([]);
+    expect(all).toBeGreaterThan(200);
+    expect(possible).toBeGreaterThan(30); // that many are nothing wrong by themselves
+    expect([guest.repairs, takes(honest), guest.repairs]).toEqual([0, true, 1]);
+  }, 60_000);
+
+  it('is in the list in the README', () => {
+    const [text] = Object.values(import.meta.glob<string>('../src/net/README.md', { query: '?raw', import: 'default', eager: true }));
+    const duel = createDuel(duelOf(setup));
+    duel.endMove('player');
+    duel.fire('player');
+    const s = duel.save();
+    const optional = ['missed', 'whole', 'track'];
+    const keys = [s, s.terrain, s.state, s.state.player, s.state.projectiles[0], s.state.beamCooldown, s.shots, s.shots.payloads[0]].flatMap((of) => Object.keys(of));
+    for (const key of [...keys, ...optional]) expect(text, key).toContain(`\`${key}\``);
+  });
+});
+
+describe('a repair and the inputs', () => {
+  const setup = setupOf(1, 'downtown', ['mangonel', 'shell'], ['howitzer', 'shell']);
+
+  it('is refused when it is of a tick for which not all inputs are there', () => {
+    const { host, guest, both } = pairOf(setup);
+    for (let i = 0; i < 100; i++) both();
+    const s = copyOf(host.rules);
+    guest.receive({ t: 'hash', m: 1, n: guest.ticks, h: 1, e: 0 });
+    const at = (n: number) => guest.receive({ t: 'snap', m: 1, n, e: 1, s: structuredClone(s) });
+    expect([at(host.ticks + 30), at(host.ticks + setup.delay + 2)]).toEqual([false, false]);
+    expect(at(host.ticks)).toBe(true);
+  });
+
+  it('is refused with what another input would have come to', () => {
+    const { host, both, copy, takes } = pairOf(setup);
+    for (let i = 0; i < 70; i++) both();
+    const other = createDuel(duelOf(setup));
+    for (let i = 0; i < host.ticks; i++) other.step(1 / 60, { player: { x: 0, z: i < 5 ? 1 : 0 }, computer: STILL });
+    const moved = copyOf(other);
+    expect(isPossible(moved, setup)).toBe(true);
+    expect([takes(moved), takes(copy())]).toEqual([false, true]);
+  });
+});

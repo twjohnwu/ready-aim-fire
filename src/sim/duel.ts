@@ -1,13 +1,19 @@
 // A match between two humans: the same rules, reckoned with the same digits on every device.
 import type { MatchConfig } from '../contract';
-import { createRules, type Duel } from './match';
+import { createRules, drawStart, type Duel } from './match';
 import { mulberry32 } from './rng';
+import type { GeneratedMap } from './terrain';
 import { exactly } from './trig';
 
 export type { Duel } from './match';
 export type { Snapshot } from './snapshot';
 
-export function createDuel(config: MatchConfig & Required<Pick<MatchConfig, 'pvp'>>): Duel {
+export type DuelConfig = MatchConfig & Required<Pick<MatchConfig, 'pvp'>>;
+
+/** The map of this match as it was before anything happened to it. */
+export const mapOfDuel = (config: DuelConfig): GeneratedMap => exactly(() => drawStart(config, mulberry32(config.seed)).world);
+
+export function createDuel(config: DuelConfig): Duel {
   const rules = exactly(() => createRules(config, mulberry32(config.seed)));
   return {
     ...rules,

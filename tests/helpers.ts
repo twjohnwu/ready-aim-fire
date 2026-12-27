@@ -1,5 +1,6 @@
 import { Block } from '../src/contract';
-import type { MatchConfig, ShellId, Sim, SimEvent, VehicleId, VehicleState } from '../src/contract';
+import type { MatchConfig, MatchState, ShellId, Side, Sim, SimEvent, Terrain, Vec3, VehicleId, VehicleState } from '../src/contract';
+import type { Duel } from '../src/sim';
 import { exactAim } from '../src/sim/computer';
 import { createMatch } from '../src/sim/match';
 import { mulberry32 } from '../src/sim/rng';
@@ -67,4 +68,75 @@ export function shoot(sim: Sim, target?: VehicleState): SimEvent[] {
 
 export function ofType<T extends SimEvent['type']>(events: SimEvent[], type: T): Extract<SimEvent, { type: T }>[] {
   return events.filter((e): e is Extract<SimEvent, { type: T }> => e.type === type);
+}
+
+/** What the rules tell once these cells have come to be as they are. */
+export function changed({ height, kind, crater }: Terrain, cells: number[]): Extract<SimEvent, { type: 'terrainChanged' }> {
+  const of = (layer: Uint8Array) => cells.map((cell) => layer[cell]);
+  return { type: 'terrainChanged', cells, height: of(height), kind: of(kind), crater: of(crater) };
+}
+
+/** Steps while `on` says so, and fails rather than hangs when that does not end. */
+export function stepWhile(on: () => boolean, step: () => void, failure = 'a shot does not come down', limit = 2400): void {
+  for (let i = 0; on(); i++) {
+    if (i >= limit) throw new Error(`${failure}: still so after ${limit} steps`);
+    step();
+  }
+}
+
+/**
+ * Steps until the first shot in the air has ended, and tells all events on the way and where it told to have come down:
+ * its own last place is inside of what it struck, less than a step farther. That one when it told nothing and left the map.
+ */
+export function flyFirst({ projectiles: list }: Pick<MatchState, 'projectiles'>, step: () => SimEvent[]): { events: SimEvent[]; place: Vec3 } {
+  const [shot] = list;
+  const events: SimEvent[] = [];
+  let last: SimEvent[] = [];
+  stepWhile(() => list.includes(shot), () => events.push(...(last = step())));
+  const { pos } = shot;
+  // It moves before the others in every step, which may strike right beside it.
+  const told = ofType(last, 'impact').at(0)?.pos;
+  return { events, place: told && Math.hypot(told.x - pos.x, told.y - pos.y, told.z - pos.z) < 0.16 ? told : pos };
+}
+
+/** A place that a shot is put at, and how it moves there; at rest when left out. */
+export type Spot = Vec3 & { vel?: Vec3 };
+const STILL = { player: IDLE, computer: IDLE };
+
+/**
+ * Waits for the turn of `side`, fires, and puts the pieces of the throw at these places, in this order: a 1910 bomb
+ * goes off there, each `gap` seconds after the one before, any other shell falls from there. The rest go off the map.
+ */
+export function throwAt(duel: Duel, side: Side, spots: readonly Spot[], gap = 0): void {
+  const { state } = duel;
+  for (let i = 0; state.turn !== side || (state.phase !== 'move' && state.phase !== 'aim'); i++) {
+    if (i > 600) throw new Error(`no turn of the ${side}`);
+    duel.step(1 / 60, STILL);
+  }
+  duel.endMove(side);
+  if (!duel.fire(side)) throw new Error(`the ${side} cannot fire`);
+  const copy = structuredClone(duel.save());
+  copy.state.projectiles.forEach((p, i) => {
+    const { vel = { x: 0, y: 0, z: 0 }, ...pos } = spots[i] ?? { x: -5, y: 20, z: 2.5 };
+    p.pos = { ...pos };
+    p.vel = { ...vel };
+    const { track } = copy.shots.payloads.find(({ id }) => id === p.id)!;
+    if (!track) return;
+    p.fuse = 0.05 + i * gap;
+    track.from = { ...pos };
+    track.body = { pos: { ...pos }, vel: { ...vel }, fuse: p.fuse, rolling: p.rolling };
+  });
+  duel.load(copy);
+}
+
+/** Steps until nothing is in the air. */
+export function land(duel: Duel): SimEvent[] {
+  const events: SimEvent[] = [];
+  stepWhile(() => duel.state.projectiles.length > 0, () => events.push(...duel.step(1 / 60, STILL)));
+  return events;
+}
+
+export function throwOnto(duel: Duel, side: Side, spots: readonly Spot[]): SimEvent[] {
+  throwAt(duel, side, spots);
+  return land(duel);
 }

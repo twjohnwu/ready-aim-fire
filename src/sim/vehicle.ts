@@ -11,11 +11,15 @@ const TURN_RATE = 8; // radians per second
 const DRIVE_STEP = 0.1; // blocks per collision check
 const START_PITCH = (15 * Math.PI) / 180;
 // Effects of damaged wheel or track zones, by where the zone sits on the hull.
-const DRIFT_PER_ZONE = (12 * Math.PI) / 180;
-const MAX_DRIFT = (24 * Math.PI) / 180;
-const FRONT_TURN_FACTOR = 0.6; // per damaged front zone
-const REAR_COST_FACTOR = 1.25; // per damaged rear zone
+export const DRIFT_PER_ZONE = (12 * Math.PI) / 180;
+export const MAX_DRIFT = (24 * Math.PI) / 180;
+export const FRONT_TURN_FACTOR = 0.6; // per damaged front zone
+export const REAR_COST_FACTOR = 1.25; // per damaged rear zone
+export const WHEEL_SLOWDOWN = 1; // speed lost per damaged zone
 const END_SPREAD = 0.5; // zones closer together than this in z have no front or rear
+/** Speed lost while the vehicle stands in a crater. */
+export const CRATER_SLOWDOWN = 2;
+export const MIN_SPEED = 1;
 
 export interface WheelZone {
   side: 'left' | 'right' | null;
@@ -36,9 +40,14 @@ export function wheelZone(id: VehicleId, index: number): WheelZone {
   };
 }
 
+/** The damaged zones, each with the index of its wheel. */
+function lostZones(v: VehicleState): (WheelZone & { wheel: number })[] {
+  return v.wheelsHit.flatMap((hit, wheel) => (hit ? [{ wheel, ...wheelZone(v.id, wheel) }] : []));
+}
+
 /** drift is added to the travel yaw (positive is to the left). */
 function wheelEffects(v: VehicleState): { drift: number; turnRate: number; energyPerBlock: number } {
-  const lost = v.wheelsHit.flatMap((hit, index) => (hit ? [wheelZone(v.id, index)] : []));
+  const lost = lostZones(v);
   const count = (test: (zone: WheelZone) => boolean) => lost.filter(test).length;
   const pull = count((zone) => zone.side === 'left') - count((zone) => zone.side === 'right');
   return {
@@ -69,12 +78,48 @@ export function steerFor(v: VehicleState, yaw: number): { x: number; z: number }
   return { x: trig.sin(yaw - drift), z: trig.cos(yaw - drift) };
 }
 
+function craterSlowdown(v: VehicleState, terrain: Terrain): number {
+  return terrain.crater[cellAt(v.x, v.z)] ? CRATER_SLOWDOWN : 0;
+}
+
+function speedOf(v: VehicleState, terrain: Terrain): number {
+  const lostWheels = v.wheelsHit.filter(Boolean).length;
+  return Math.max(MIN_SPEED, VEHICLES[v.id].speed - lostWheels * WHEEL_SLOWDOWN - craterSlowdown(v, terrain));
+}
+
 /** Brings height and speed in line with the ground, craters and wheel hits. */
 export function refreshVehicle(v: VehicleState, terrain: Terrain): void {
-  const cell = cellAt(v.x, v.z);
-  const lostWheels = v.wheelsHit.filter(Boolean).length;
-  v.y = terrain.height[cell];
-  v.speed = Math.max(1, VEHICLES[v.id].speed - lostWheels - (terrain.crater[cell] ? 2 : 0));
+  v.y = terrain.height[cellAt(v.x, v.z)];
+  v.speed = speedOf(v, terrain);
+}
+
+/** How a vehicle moves as it now stands, for what is shown of it. */
+export interface Movement {
+  speed: number;
+  /** The speed with nothing lost and on level ground. */
+  baseSpeed: number;
+  lost: (WheelZone & { wheel: number })[];
+  /** 1: pulls to the left, -1: to the right, 0: straight. */
+  pull: number;
+  /** Share of the full turn rate. */
+  turnFactor: number;
+  /** Energy spent per block. */
+  energyFactor: number;
+  /** What the crater it stands in takes off the speed (the floor of MIN_SPEED aside), 0 outside one. */
+  craterSlowdown: number;
+}
+
+export function movementOf(v: VehicleState, terrain: Terrain): Movement {
+  const { drift, turnRate, energyPerBlock } = wheelEffects(v);
+  return {
+    speed: speedOf(v, terrain),
+    baseSpeed: VEHICLES[v.id].speed,
+    lost: lostZones(v),
+    pull: Math.sign(drift),
+    turnFactor: turnRate / TURN_RATE,
+    energyFactor: energyPerBlock,
+    craterSlowdown: craterSlowdown(v, terrain),
+  };
 }
 
 export function distanceToCell(x: number, z: number, cx: number, cz: number): number {

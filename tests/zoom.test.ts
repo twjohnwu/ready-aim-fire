@@ -39,6 +39,21 @@ describe('zoom lock', () => {
     expect(over(null)).toBe(true);
   });
 
+  it.each(['.raf-result-list', '.raf-pair-side', '.raf-picker-panel', '.raf-settings-groups', '.raf-levels-body'])(
+    'lets one finger scroll %s inside a screen that does not scroll itself',
+    (name) => {
+      const target = Object.assign(new EventTarget(), {
+        closest: (selector: string) =>
+          selector.split(', ').includes(name) ? { scrollHeight: 900, clientHeight: 200 } : { scrollHeight: 200, clientHeight: 200 },
+      });
+      const event = Object.assign(new Event('touchmove', { cancelable: true }), { touches: [{}] });
+      Object.defineProperty(event, 'target', { value: target });
+      const doc = { addEventListener: (type: string, run: (e: Event) => void) => void (type === 'touchmove' && run(event)) };
+      lockZoom(doc as unknown as EventTarget);
+      expect(event.defaultPrevented).toBe(false);
+    },
+  );
+
   it('leaves taps, clicks and plain scrolling alone', () => {
     for (const type of ['touchstart', 'touchend', 'pointerdown', 'pointerup', 'click']) {
       expect(blocked(type), type).toBe(false);

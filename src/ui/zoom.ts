@@ -2,7 +2,7 @@
 // and a player who has zoomed in cannot zoom out again, because the game takes every touch.
 
 /** The overlay's lists, which one finger may still scroll. */
-const SCROLLERS = '.raf-pair-side, .raf-screen, .raf-picker-panel, .raf-hint, .raf-settings-groups, .raf-levels-body';
+const SCROLLERS = '.raf-result-list, .raf-pair-side, .raf-screen, .raf-picker-panel, .raf-hint, .raf-settings-groups, .raf-levels-body';
 
 function canScroll(target: EventTarget | null): boolean {
   const list = (target as Partial<Element> | null)?.closest?.(SCROLLERS);

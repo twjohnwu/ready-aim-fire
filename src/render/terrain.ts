@@ -71,6 +71,8 @@ export abstract class TerrainView {
   /** 1 where the column is drawn cut down to `cutLevel`; `want` is this frame's answer. */
   protected cut = new Uint8Array(CELLS);
   private want = new Uint8Array(CELLS);
+  /** 1 on a cell of a building with cracks. */
+  protected cracked = new Uint8Array(CELLS);
   protected cutLevel = 0;
   /** Cells whose cut state changed in this frame. */
   private changed: number[] = [];
@@ -89,10 +91,12 @@ export abstract class TerrainView {
     res.cube(this.group, res.solid(0x3b3028), MAP_W + 0.6, 1, MAP_D + 0.6, MAP_W / 2, -0.55, MAP_D / 2);
   }
 
-  load(t: Terrain, look?: Look): void {
+  load(t: Terrain, look?: Look, cracked: readonly number[] = []): void {
     this.buildings.load(t, look);
     this.markLanes(t);
     this.cut.fill(0);
+    this.cracked.fill(0);
+    for (const i of cracked) this.cracked[i] = 1;
     this.ghosts.count = 0;
     this.kinds.set(t.kind);
     this.build(t);
@@ -100,15 +104,22 @@ export abstract class TerrainView {
 
   /** The columns of these cells changed. */
   update(t: Terrain, cells: number[]): void {
+    for (const i of cells) this.cracked[i] = 0; // what stood there came down
     this.redraw(t, cells, true);
     if (cells.some((i) => this.cut[i] === 1)) this.drawGhosts(t);
+  }
+
+  /** The building on these cells was damaged: it is drawn with cracks from now on. */
+  crack(t: Terrain, cells: readonly number[]): void {
+    for (const i of cells) this.cracked[i] = 1;
+    this.redraw(t, cells, false);
   }
 
   /** Draws a new map, with nothing cut. */
   protected abstract build(t: Terrain): void;
 
-  /** Draws these cells again: their columns changed (`dug`), or whether they are cut did. */
-  protected abstract redraw(t: Terrain, cells: number[], dug: boolean): void;
+  /** Draws these cells again: their columns changed (`dug`), or only how they are drawn: cut or whole, with cracks. */
+  protected abstract redraw(t: Terrain, cells: readonly number[], dug: boolean): void;
 
   /** Moves the crowns in the wind, and does whatever drawing is still owed. */
   abstract animate(t: Terrain, dt: number): void;

@@ -922,8 +922,9 @@ export function createSound(
       for (const voice of wanted) VOICES[voice](audio);
       // The strike of a scene stands for the blast.
       if (!(scene && scene !== 'windUp' && scene.endsWith('Strike'))) impacts(audio, events, place);
-      const cells = events.reduce((sum, e) => sum + (e.type === 'collapse' ? e.cells.length : 0), 0);
-      if (cells > 0) collapse(audio, cells);
+      const cells = events.reduce((sum, e) => sum + (e.type === 'collapse' || e.type === 'buildingBitten' ? e.cells.length : 0), 0);
+      // One that only cracks sounds like the smallest of them.
+      if (cells > 0 || events.some((e) => e.type === 'buildingHit' || e.type === 'buildingBitten')) collapse(audio, Math.max(cells, 1));
     },
     effect(name) {
       if (name === 'hush') {

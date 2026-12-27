@@ -33,14 +33,16 @@ export const BLAST_SHARE = 0.5;
 export const SHOCK_RADIUS = 5; // Mjölnir, measured as a blast is
 const MANGONEL_SHOCK_RADIUS = 3; // of each of its hammers
 export const SHOCK_CHANCE = 0.3;
-const REFLECT_DAMAGE = 2000;
+export const REFLECT_DAMAGE = 2000;
 export const SHIELD_COOLDOWN = 2; // turns of the opponent, after the one of the reflection
-const DODGE_COST = 10;
+export const DODGE_COST = 10;
 export const CRIT = 1.5;
+/** What heavy armor lets through of a direct hit. */
+export const HALVED_SHARE = 0.5;
 export const BURN_TURNS = 4;
 export const MAX_BURN_STACKS = 3;
 
-const DODGE_CHANCE: Partial<Record<VehicleId, number>> = { howitzer: 0.1, mortar: 0.3 };
+export const DODGE_CHANCE: Partial<Record<VehicleId, number>> = { howitzer: 0.1, mortar: 0.3 };
 export const HALVES_DIRECT: ReadonlySet<VehicleId> = new Set<VehicleId>(['tiger2', 'quarryback']);
 
 /** Chance that the machine gun stops this shell. */
@@ -174,7 +176,7 @@ export function dealDirect(
   const crit = part.role === 'barrel' || v.id === 'mortar';
   const halved = HALVES_DIRECT.has(v.id);
   const target = v.id;
-  applyDamage(arena, v, shot.damage * (crit ? CRIT : 1) * (halved ? 0.5 : 1), 'direct', {
+  applyDamage(arena, v, shot.damage * (crit ? CRIT : 1) * (halved ? HALVED_SHARE : 1), 'direct', {
     part: part.role, crit, halved,
   });
 

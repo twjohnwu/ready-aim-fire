@@ -15,7 +15,7 @@ import { CHRISTMAS_TREE } from '../src/sim/maps/builder';
 import { mulberry32 } from '../src/sim/rng';
 import { cellAt, fellTrees, generateMap, isTree } from '../src/sim/terrain';
 import { drive } from '../src/sim/vehicle';
-import { IDLE, ofType, rig, runUntil, shoot } from './helpers';
+import { changed, IDLE, ofType, rig, runUntil, shoot } from './helpers';
 import { playScript } from './script';
 
 const seen = vi.hoisted(() => ({ handlers: null as unknown, scene: null as unknown }));
@@ -187,7 +187,7 @@ describe.each(QUALITIES)('falling trees, %s quality', (quality) => {
         terrain.kind[c] = Block.Grass;
       }
       view.update(terrain, cells);
-      timber.felled(terrain, cells, { x: 30.5, y: 3, z: 20.5 }, () => course);
+      timber.felled(changed(terrain, cells), { x: 30.5, y: 3, z: 20.5 }, () => course);
     };
     return { terrain, cells, timber, fx, fell, res };
   }
@@ -428,7 +428,7 @@ describe.each(QUALITIES)('the picture of a felled tree, %s quality', (quality) =
       expect(renderer.inScene()).toBe(true);
       sim.state.terrain.height[cell] = 3;
       sim.state.terrain.kind[cell] = Block.Grass;
-      renderer.handle([{ type: 'terrainChanged', cells: [cell] }], sim.state);
+      renderer.handle([changed(sim.state.terrain, [cell])], sim.state);
       renderer.frame(sim.state, FRAME);
       expect(standing()).toBe(1);
       if (cut) {

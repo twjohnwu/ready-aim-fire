@@ -1,18 +1,20 @@
 import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Block, MAP_W, type Sim, type UiHandlers } from '../src/contract';
+import { Block, MAP_W, type Sim, type SimEvent, type UiHandlers } from '../src/contract';
 import { startGame } from '../src/game/game';
 import { HOLD_LIMIT } from '../src/game/hold';
-import type { SceneRenderer } from '../src/render';
+import { createRenderer, type SceneRenderer } from '../src/render';
 import { BoxTerrain } from '../src/render/boxes';
 import { type FallFx, Falling, LARGE_COLLAPSE, PIECE_CAP } from '../src/render/collapse';
 import type { Quality } from '../src/render/quality';
 import { Res } from '../src/render/res';
 import type { TerrainView } from '../src/render/terrain';
 import { VoxelTerrain } from '../src/render/voxels';
-import { blastBuildings, rubbleRng } from '../src/sim/collapse';
+import { createDuel } from '../src/sim';
+import { rubbleRng } from '../src/sim/collapse';
 import { mulberry32 } from '../src/sim/rng';
 import { generateMap } from '../src/sim/terrain';
+import { blastBuildings } from './town';
 
 const seen = vi.hoisted(() => ({ handlers: null as unknown, sounds: [] as string[][] }));
 
@@ -54,6 +56,51 @@ function tower() {
   return { world, blast: () => blastBuildings(world, world.buildings, { x, y: 3, z }, [], rubbleRng(2, 1)) };
 }
 
+describe('a building that comes down, with later bombs of the same tick on its rubble', () => {
+  it('farm, seed 36: holds the match and shakes', () => {
+    const duel = createDuel({
+      seed: 36, map: 'farm', playerVehicle: 'mangonel', playerShell: 'bomb1910', computerVehicle: 'howitzer', pvp: { computerShell: 'shell' },
+    });
+    const still = { player: { x: 0, z: 0 }, computer: { x: 0, z: 0 } };
+    const { state } = duel;
+    const renderer = createRenderer({ clientWidth: 800, clientHeight: 400 } as HTMLCanvasElement);
+    renderer.loadMatch(state);
+    const show = (events: SimEvent[]) => {
+      renderer.handle(events, state);
+      renderer.frame(state, FRAME);
+    };
+    const shoot = (yaw: number, pitch: number) => {
+      const { turn } = state;
+      duel.endMove(turn);
+      duel.setAim(turn, yaw, pitch);
+      duel.fire(turn);
+    };
+    let fall: SimEvent[] = [];
+    const told = structuredClone(state.terrain);
+    for (const [yaw, pitch] of [[2.141273145552259, 0.25293176386505367], [Math.PI / 2, 1], [2.141273145552259, 0.25293176386505367]]) {
+      shoot(yaw, pitch);
+      const { turnNumber } = state;
+      for (let i = 0; i < 2000 && state.turnNumber === turnNumber && fall.length === 0; i++) {
+        const events = duel.step(FRAME, still);
+        for (const e of events) {
+          if (e.type === 'terrainChanged') e.cells.forEach((c, k) => [told.height[c], told.kind[c], told.crater[c]] = [e.height[k], e.kind[k], e.crater[k]]);
+        }
+        if (events.some((e) => e.type === 'collapse')) fall = events;
+        else show(events);
+      }
+    }
+    const cells = fall.flatMap((e) => (e.type === 'collapse' ? e.cells : []));
+    expect(cells.filter((c) => state.terrain.crater[c])).toHaveLength(8);
+    expect(told).toEqual(state.terrain); // the events tell all that comes to pass, one after the other
+    const at = fall.findIndex((e) => e.type === 'collapse') - 1;
+    const before = fall[at];
+    expect(before.type === 'terrainChanged' && cells.every((c) => before.crater[before.cells.indexOf(c)] === 0)).toBe(true);
+    renderer.handle(fall, state);
+    expect(renderer.collapsing()).toBe(true);
+    renderer.dispose();
+  });
+});
+
 describe.each(['high', 'low'] as Quality[])('Falling, %s quality', (quality) => {
   function stage() {
     const { world, blast } = tower();
@@ -68,13 +115,14 @@ describe.each(['high', 'low'] as Quality[])('Falling, %s quality', (quality) => 
       drop: () => falling.collapse(world.terrain, fallen[0]),
     };
   }
-  /** Plays to the end; seconds taken and most pieces seen. */
-  function play(falling: Falling): { seconds: number; most: number } {
+  /** Plays to the end; seconds taken and most pieces seen. `each` looks at every frame. */
+  function play(falling: Falling, each: () => void = () => {}): { seconds: number; most: number } {
     let seconds = 0;
     let most = 0;
     do {
       falling.update(FRAME);
       seconds += FRAME;
+      each();
       most = Math.max(most, falling.live);
     } while (falling.live > 0 && seconds < 5);
     return { seconds, most };
@@ -113,15 +161,29 @@ describe.each(['high', 'low'] as Quality[])('Falling, %s quality', (quality) => 
       last = now;
     }
     falling.update(FRAME * 4);
-    for (const y of heights()) expect(y).toBeLessThan(Math.max(...world.ground) + 3);
+    for (const y of heights()) expect(y).toBeLessThan(Math.max(...world.ground) + 3.5); // a lump on the highest rubble
   });
 
   it('the columns of a crater alone fall without a hold', () => {
-    const { fx, falling, dig } = stage();
-    dig();
+    const { fx, falling, world, fallen } = stage();
+    for (const c of fallen[0]) {
+      world.terrain.height[c] = 1;
+      world.terrain.crater[c] = 1;
+    }
+    falling.dug(world.terrain, fallen[0]);
     expect(play(falling).most).toBeGreaterThan(0);
     expect(falling.collapsing).toBe(false);
     expect(fx.jolt).not.toHaveBeenCalled();
+  });
+
+  it('a part that a building loses falls without a hold, however large', () => {
+    const { falling, world, fallen } = stage();
+    const free = () => expect(falling.collapsing).toBe(false);
+    falling.bite(world.terrain, fallen[0]);
+    free(); // before the first frame of it
+    expect(play(falling, free).most).toBe(PIECE_CAP[quality]);
+    falling.bite(world.terrain, fallen[0]); // it is gone already
+    expect([play(falling).most, falling.collapsing]).toEqual([0, false]);
   });
 
   it('a small collapse does not hold', () => {

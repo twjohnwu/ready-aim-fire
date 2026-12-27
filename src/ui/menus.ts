@@ -12,11 +12,16 @@ import { createConfirm } from './confirm';
 import { DIFFICULTIES, getDifficulty, setDifficulty } from './difficulty';
 import { button, el, translated } from './dom';
 import type { Installer } from './install';
+import { shortLine } from './facts';
+import { renderGuide, type GuideTab } from './guide';
 import { createLevels } from './levels';
 import { createPairing, type Pairing } from './pairing';
 import { createPictures, type AddPicture } from './pictures';
 import { addResult, loadRecord, type MatchRecord } from './record';
 import { SHELL_ORDER } from './shell-order';
+
+/** The lists inside a screen that scroll by themselves, and are made anew with it. */
+const INNER_SCROLLERS = ['.raf-result-list', '.raf-pair-side'];
 
 /** What the title screen reports about two players looking for each other. */
 export interface PairingHandlers {
@@ -65,6 +70,12 @@ export interface VersusMenus {
 }
 
 export interface Menus extends VersusMenus {
+  /** A menu is open, other than the guidebook: there the guidebook can be opened from. Never over a match. */
+  hasGuide(): boolean;
+  /** Opens the guidebook over the open menu, which its Back button brings back. */
+  openGuide(): void;
+  /** Whether the prompt to turn the phone is shown. */
+  setTurned(on: boolean): void;
   /** No press that leads on counts: a drawn button is about to take the screen away, or lock() is on. */
   busy(): boolean;
   /** notice: shown above the buttons until the title is left. */
@@ -82,8 +93,10 @@ export interface Menus extends VersusMenus {
   offerUpdate(offer: UpdateOffer | null): void;
   /** While on, the page is about to be loaded anew: no match is started or joined. */
   lock(on: boolean): void;
-  /** Draws the open screen again, keeping the scroll position. */
+  /** Draws the open screen again, keeping the scroll positions. */
   redraw(): void;
+  /** `listener` is called each time a menu has been drawn or closed. */
+  onScreen(listener: () => void): void;
 }
 
 export function createMenus(
@@ -170,18 +183,72 @@ export function createMenus(
     };
   }
 
+  /** The open screen is the result of a match against the computer. */
+  let soloResult = false;
+
+  const isOpen = (name: string) => screen.className.split(' ').includes(name);
+  const hasGuide = () => current !== null && !isOpen('raf-guide');
+
+  /**
+   * Drawn in place of the open screen without leaving it, so that a connection being made and the session of two
+   * players go on; a screen that they bring up takes the guidebook's place.
+   */
+  function openGuide(): void {
+    if (!hasGuide() || busy()) return;
+    unlessUpdating(() => {
+      const back = current!;
+      const restoreScroll = keepScroll();
+      const fromResult = soloResult;
+      let tab: GuideTab = 'vehicles';
+      resetDialog.close();
+      levelsDialog.close();
+      search?.suspend('guide');
+      const render = () => {
+        const root = open('raf-guide');
+        header(root, 'guide.title', () => {
+          current = back;
+          search?.resume('guide'); // before the screen is drawn, which then has the camera's picture
+          back();
+          restoreScroll();
+          if (fromResult) onResultMenu(false);
+        });
+        renderGuide(root, tab, (next) => {
+          tab = next;
+          render();
+          screen.scrollTop = 0;
+          screen.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus();
+        }, addPicture);
+      };
+      current = render;
+      render();
+      screen.scrollTop = 0;
+      if (fromResult) onResultMenu(true); // a menu, as the vehicle screen is: an update need not wait there
+    })();
+  }
+
   /** Draws the open screen again; a language change calls it. */
   let current: (() => void) | null = null;
   function redraw(): void {
-    const top = screen.scrollTop;
+    const restoreScroll = keepScroll();
     current?.();
-    screen.scrollTop = top;
+    restoreScroll();
+  }
+  /** Notes how far the open screen and its lists are scrolled; what it returns puts that on what is drawn then. */
+  function keepScroll(): () => void {
+    const scrollers = () => [screen, ...INNER_SCROLLERS.map((selector) => screen.querySelector<HTMLElement>(selector))];
+    const tops = scrollers().map((node) => node?.scrollTop ?? 0);
+    return () => scrollers().forEach((node, i) => {
+      if (node) node.scrollTop = tops[i];
+    });
   }
   onLangChange(redraw);
   const resetDialog = createConfirm(parent, 'confirm.resetAwards', () => {
     resetAwards();
     redraw();
   }, () => {}); // only on a menu, where nothing has to stand still
+
+  /** Told of every screen that is drawn or closed. */
+  let watcher = () => {};
 
   let levelsButton: HTMLElement | null = null;
   const levelsDialog = createLevels(parent, () => levelsButton);
@@ -211,6 +278,13 @@ export function createMenus(
 
   /** The open connection screen, as long as it has no link. */
   let search: Pairing | null = null;
+  /** The prompt to turn the phone lies over everything, also over a connection screen that opens meanwhile. */
+  let turned = false;
+  function setTurned(on: boolean): void {
+    turned = on;
+    if (on) search?.suspend('rotate');
+    else search?.resume('rotate');
+  }
   function stopPairing(): void {
     const left = search;
     search = null;
@@ -222,11 +296,13 @@ export function createMenus(
   function open(className: string): HTMLElement {
     dropShows();
     fillOffer = () => {};
+    soloResult = false;
     screen.className = `raf-screen ${className}`;
     screen.textContent = '';
     screen.hidden = false;
     syncBar();
     resetDock();
+    watcher();
     return screen;
   }
 
@@ -250,6 +326,7 @@ export function createMenus(
     screen.textContent = '';
     syncBar();
     syncDock();
+    watcher();
   }
 
   const recordLine = (id: Difficulty, r: MatchRecord) =>
@@ -301,6 +378,10 @@ export function createMenus(
     awards.setAttribute('aria-label', t('menu.awards'));
     draw('trophy', awards);
     onClick(awards, showAwards);
+    const guide = button('raf-to-guide raf-bare raf-tool raf-corner', '', root); // beside the awards
+    guide.setAttribute('aria-label', t('menu.guide'));
+    draw('book', guide);
+    onClick(guide, openGuide);
     if (installer.mode() !== 'none') {
       onClick(button('raf-install', t('menu.install'), root), installer.install);
     }
@@ -359,7 +440,7 @@ export function createMenus(
       el('strong', '', name, card);
       el('small', '', secondName(name, v.nameEn), card);
       el('span', 'raf-stats', t('menu.stats', { speed: v.speed, wheels: v.wheels }), card);
-      el('span', '', t(`vehicle.${v.id}.desc`), card);
+      el('span', 'raf-short', shortLine('vehicle', v.id), card);
       onClick(card, () => showShells(v.id, on));
     }
   }
@@ -375,8 +456,7 @@ export function createMenus(
       addPicture(card, 'shell', s.id, name);
       el('strong', 'raf-shell-name', name, card);
       el('small', '', secondName(name, s.nameEn), card);
-      el('em', '', t('menu.quote', { quote: t(`shell.${s.id}.quote`) }), card);
-      el('span', '', t(`shell.${s.id}.desc`), card);
+      el('span', 'raf-short', shortLine('shell', s.id, vehicle), card);
       onClick(card, () => {
         close();
         on.onPick(vehicle, s.id);
@@ -398,6 +478,7 @@ export function createMenus(
     back: () => void,
   ): void {
     const root = open(`raf-result ${won ? 'raf-won' : 'raf-lost'}`);
+    soloResult = true;
     el('h1', '', t(won ? 'result.won' : 'result.lost'), root);
     el('p', 'raf-record', recordLine(mode, record), root);
     listEarned(earned, root);
@@ -427,8 +508,10 @@ export function createMenus(
 
   function listEarned(earned: readonly Earned[], root: HTMLElement): void {
     if (earned.length === 0) return;
-    const list = el('div', 'raf-result-awards', '', root);
-    el('h3', '', t('result.awards'), list);
+    const box = el('div', 'raf-result-awards', '', root);
+    el('h3', '', t('result.awards'), box);
+    // The lines alone scroll (css/result.css), so the heading and the buttons stay where they are.
+    const list = el('div', 'raf-result-list', '', box);
     for (const item of earned) earnedLine(item, list);
   }
 
@@ -466,6 +549,7 @@ export function createMenus(
       pairing?.onPairing(false);
       showTitle();
     });
+    if (turned) next.suspend('rotate');
     show(() => {
       const root = open('raf-title raf-versus raf-pairing');
       const back = header(root, role === 'host' ? 'pvp.host' : 'pvp.join', () => showVersus());
@@ -509,7 +593,10 @@ export function createMenus(
   }
 
   return {
-    showTitle, showResult, showVersus, showPairing, close, redraw, busy,
+    showTitle, showResult, showVersus, showPairing, close, redraw, busy, hasGuide, openGuide, setTurned,
+    onScreen(listener) {
+      watcher = listener;
+    },
     setUpdating(on) {
       updating = on;
       syncBar();

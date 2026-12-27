@@ -44,6 +44,10 @@ describe('the easy computer', () => {
    * Seeds 6, 15 and 24, the ones on the highway, were recorded again when it got its traffic.
    * Seeds 11, 20 and 29 (forest) and 31 (city, with its park) were recorded again when shots began to fell trees.
    * 27 of the 30 were recorded again when the computer began to use Mjölnir and the flying sword.
+   * Seeds 1, 7, 8, 9, 20, 21, 24, 25, 27 and 28 were recorded again when buildings began to take damage from shells,
+   * boulders and the bombs of a Mangonel.
+   * Seeds 9, 13, 20, 21, 26 and 27 were recorded again when a shell that hits a vehicle began to damage the buildings
+   * in its reach too.
    */
   const SEEDS = Array.from({ length: 31 }, (_, i) => i + 1).filter((seed) => seed !== 17);
 
@@ -59,7 +63,11 @@ describe('the easy computer', () => {
 });
 
 describe('the hard computer', () => {
-  /** As above, recorded before the hell computer learned to look where a shot comes down and to keep its distance. */
+  /**
+   * As above, recorded before the hell computer learned to look where a shot comes down and to keep its distance.
+   * Seeds 14, 20 and 28 were recorded again when boulders began to damage buildings, and 14 and 21 when they began to
+   * do so where they hit a vehicle.
+   */
   const SEEDS = Array.from({ length: 36 }, (_, i) => i + 1);
 
   it('plays the same matches as before that', () => {

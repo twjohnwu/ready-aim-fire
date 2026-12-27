@@ -67,6 +67,10 @@ class Node extends EventTarget {
   getBoundingClientRect() {
     return { left: 0, top: 0, right: 10, bottom: 10, width: 10, height: 10 };
   }
+  /** A class selector only, as the menus ask for their lists. */
+  querySelector(selector: string): Node | null {
+    return this.all(selector.slice(1))[0] ?? null;
+  }
   all(name: string): Node[] {
     const own = this.className.split(' ').includes(name) ? [this] : [];
     return [...own, ...this.children.flatMap((c) => c.all(name))];
@@ -506,7 +510,7 @@ describe('the shell picker', () => {
     open();
     await settle();
     expect(alts()).toEqual(names());
-    expect(picture.mock.calls).toEqual(SHELL_ORDER.map((id) => ['shell', id]));
+    expect(picture.mock.calls).toEqual(SHELL_ORDER.map((id) => ['shell', id, expect.any(Function)]));
 
     const before = names();
     touch(one('raf-lang')); // in the settings

@@ -1,5 +1,6 @@
 // Still pictures of the vehicle and shell models, for the selection screens. They are drawn by a small
-// renderer of their own, one per frame, which is freed with its models as soon as none is waiting.
+// renderer of their own, one per frame, which is freed with its models as soon as none is waiting. One that
+// nobody waits for any more is not drawn.
 import * as THREE from 'three';
 import type { ShellId, VehicleId } from '../contract';
 import { voxelGeometry } from './projectiles';
@@ -40,7 +41,12 @@ const BROWSER: PortraitDeps = {
 
 interface Studio { gl: PortraitRenderer; res: Res; scene: THREE.Scene }
 
-interface Job { kind: PortraitKind; id: VehicleId | ShellId; done(url: string | null): void }
+interface Job {
+  kind: PortraitKind;
+  id: VehicleId | ShellId;
+  wanted?(): boolean;
+  done(url: string | null | undefined): void;
+}
 
 function voxelMesh(res: Res, data: VoxelMesh): THREE.Mesh {
   const mesh = new THREE.Mesh(res.own(voxelGeometry(data)), res.voxel());
@@ -91,7 +97,10 @@ function frame(model: THREE.Object3D, aspect: number): THREE.OrthographicCamera 
   return camera;
 }
 
-/** Returns the maker of pictures; null stands for a picture this device could not draw. */
+/**
+ * Returns the maker of pictures; null stands for a picture this device could not draw, and undefined for one
+ * that was not drawn, as `wanted` said no when its turn came.
+ */
 export function createPortraits(deps: PortraitDeps = BROWSER) {
   const queue: Job[] = [];
   let studio: Studio | null = null;
@@ -133,8 +142,7 @@ export function createPortraits(deps: PortraitDeps = BROWSER) {
     }
   }
 
-  function step(): void {
-    const job = queue.shift()!;
+  function draw(job: Job): void {
     let url: string | null = null;
     if (!broken) {
       try {
@@ -146,12 +154,21 @@ export function createPortraits(deps: PortraitDeps = BROWSER) {
       }
     }
     job.done(url);
+  }
+
+  function step(): void {
+    // Passed over at once, so that what is on screen does not wait behind what has left it.
+    while (queue[0]?.wanted?.() === false) queue.shift()!.done(undefined);
+    const job = queue.shift();
+    if (job) draw(job);
     if (queue.length > 0) deps.nextFrame(step);
     else closeStudio();
   }
 
-  return (kind: PortraitKind, id: VehicleId | ShellId): Promise<string | null> => new Promise((done) => {
-    queue.push({ kind, id, done });
+  return (
+    kind: PortraitKind, id: VehicleId | ShellId, wanted?: () => boolean,
+  ): Promise<string | null | undefined> => new Promise((done) => {
+    queue.push({ kind, id, wanted, done });
     if (queue.length === 1) deps.nextFrame(step);
   });
 }

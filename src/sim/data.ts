@@ -241,7 +241,7 @@ export const VEHICLES: Record<VehicleId, VehicleDef> = {
     id: 'howitzer',
     nameZh: '榴彈砲 M1918',
     nameEn: 'Howitzer M1918',
-    descZh: '受到直接攻擊時有 10% 機率閃避，消耗 10 點移動能量。',
+    descZh: '受到直接攻擊時有 10% 機率閃避（需有移動能量），最多消耗 10 點移動能量。',
     speed: 9,
     wheels: 2,
     maxHp: 10000,
@@ -530,7 +530,7 @@ export const SHELLS: Record<ShellId, ShellDef> = {
     nameZh: '薛西弗斯的巨石',
     nameEn: "Sisyphus's Boulder",
     quoteZh: '我們必須想像薛西弗斯是幸福的，尤其是他把巨石投向你的時候。',
-    descZh: '傷害 1000，爆炸半徑 2，1% 機率必殺（巨型投石機 20%）。',
+    descZh: '傷害 1000，爆炸半徑 2，1% 機率必殺（巨型投石機 20%）。\n建築物第一次裂痕、第二次缺口（最多打掉一半，僅一格者打不出）、第三次倒塌。',
     color: 0x8a8078,
   },
   rooster: {
@@ -546,7 +546,7 @@ export const SHELLS: Record<ShellId, ShellDef> = {
     nameZh: '普通砲彈',
     nameEn: 'Shell',
     quoteZh: '如題',
-    descZh: '傷害 1000，爆炸半徑 2，留下小坑洞。',
+    descZh: '傷害 1000，爆炸半徑 2，留下小坑洞。\n建築物第一次裂痕、第二次缺口（最多打掉一半，僅一格者打不出）、第三次倒塌。',
     color: 0x3c4048,
   },
   beam: {
@@ -562,7 +562,7 @@ export const SHELLS: Record<ShellId, ShellDef> = {
     nameZh: '美國製造，一九一零',
     nameEn: 'Made in the USA, 1910',
     quoteZh: '碰！一響，它就沒了。所以，不帶走幾條人命，那就是卑鄙的浪費！',
-    descZh: '落地後滾動，射出 6 秒後爆炸。\n半徑 5 內受 500 傷害，留下大坑洞。',
+    descZh: '落地後滾動，射出 6 秒後爆炸。\n半徑 5 內受 500 傷害，留下大坑洞。\n波及的建築物直接倒塌（投石車要兩次）。',
     color: 0x4f6b3a,
   },
   molotov: {

@@ -144,6 +144,8 @@ export interface MatchState {
   projectiles: ProjectileState[];
   /** At most one for each cell, in the order of the cells. */
   obstacles: Obstacle[];
+  /** The standing cells of the buildings that are damaged: they are drawn with cracks. */
+  cracked: number[];
   playerShell: ShellId;
   shellChangesLeft: number; // player only, starts at 5
   computerShell: ShellId; // what the computer will fire / fired this turn
@@ -188,9 +190,14 @@ export type SimEvent =
   | { type: 'turnSkipped'; side: Side } // the turn a paralysed vehicle loses
   | { type: 'transform'; side: Side; to: VehicleId } // runner -> runnerBike
   | { type: 'procEffect'; shell: ShellId; pos: Vec3 } // instant kill landed
-  | { type: 'terrainChanged'; cells: number[] }
+  /** What these cells are from now on, one value of each layer for each: by the end of a step later events may have changed them again. */
+  | { type: 'terrainChanged'; cells: number[]; height: number[]; kind: Block[]; crater: number[] }
   /** The rest of a damaged building came down; its cells, also in the terrainChanged just before. */
   | { type: 'collapse'; cells: number[] }
+  /** A building has cracks from now on, but is whole; its standing cells. */
+  | { type: 'buildingHit'; cells: number[] }
+  /** A building lost these cells, also in the terrainChanged just before; what is `left` stands, with cracks. */
+  | { type: 'buildingBitten'; cells: number[]; left: number[] }
   | { type: 'over'; winner: Side };
 
 export interface MatchConfig {

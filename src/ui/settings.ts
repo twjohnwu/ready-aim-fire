@@ -15,19 +15,23 @@ export interface SettingsHandlers {
   onToggle(open: boolean): void;
   /** While true the Settings button does not open the panel: the screen under it is about to go. */
   busy?(): boolean;
+  /** The guidebook, offered while `available`: never over a match. */
+  guide?: { available(): boolean; open(): void };
 }
 
 /** What is set from outside the panel, which then shows it. */
 export interface Settings {
   setMuted(muted: boolean): void;
   chooseDirection(id: Direction): void;
+  /** The screen under the panel has changed: what the panel offers only over some screens follows. */
+  refresh(): void;
 }
 
 /** Pressing `opener` opens the panel, over a match that goes on, or closes it. Its tools are out while the panel is open. */
 export function createSettings(
   parent: HTMLElement,
   opener: HTMLButtonElement,
-  { audio, onMute, onFullscreen, onDirection, onToggle, busy }: SettingsHandlers,
+  { audio, onMute, onFullscreen, onDirection, onToggle, busy, guide }: SettingsHandlers,
 ): Settings {
   opener.classList.toggle('raf-bare', true);
   draw('gear', opener);
@@ -84,12 +88,25 @@ export function createSettings(
   translated(el('h3', '', '', language), 'settings.language');
   releases.push(tap(button('raf-lang', switchLabel(), language), () => setLang(nextLang())));
 
-  const close = translated(button('', '', el('div', 'raf-confirm-row', '', panel)), 'settings.close');
+  const foot = el('div', 'raf-confirm-row', '', panel);
+  const toGuide = guide ? translated(button('raf-settings-guide', '', foot), 'menu.guide') : null;
+  if (toGuide) {
+    releases.push(tap(toGuide, () => {
+      set(false);
+      guide!.open();
+    }));
+  }
+  const close = translated(button('', '', foot), 'settings.close');
   releases.push(tap(close, () => set(false)));
+
+  function refresh(): void {
+    if (toGuide) toGuide.hidden = !guide!.available();
+  }
 
   function set(open: boolean): void {
     if (root.hidden !== open) return;
     root.hidden = !open;
+    refresh();
     opener.classList.toggle('raf-open', open);
     for (const release of releases) release();
     onToggle(open);
@@ -129,5 +146,5 @@ export function createSettings(
     if (e.code === 'Escape') set(false);
   });
 
-  return { setMuted: sound.setMuted, chooseDirection };
+  return { setMuted: sound.setMuted, chooseDirection, refresh };
 }

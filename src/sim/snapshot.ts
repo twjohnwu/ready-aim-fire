@@ -8,7 +8,8 @@ export interface PackedTerrain { height: string; kind: string; crater: string }
 /** The events of the last step have to be taken out before; the ground never changes. */
 export interface Snapshot {
   terrain: PackedTerrain;
-  state: Omit<MatchState, 'terrain'>;
+  /** Without the cracks, which follow from `lost`. */
+  state: Omit<MatchState, 'terrain' | 'cracked'>;
   rng: number;
   hpLost: boolean;
   beamFired: boolean;
@@ -17,6 +18,10 @@ export interface Snapshot {
   shots: ShotsRecord;
   /** The buildings that came down, by their place in the generated list. */
   collapsed: number[];
+  /** The points taken off each building in the generated list: all of them exactly when it came down. */
+  lost: number[];
+  /** The same as the turn began: all that came since was taken by the throw of this turn. */
+  lostBefore: number[];
 }
 
 const CELL_BASE = 48; // '0', the first of a run of printable characters

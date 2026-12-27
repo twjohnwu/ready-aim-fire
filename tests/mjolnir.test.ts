@@ -246,9 +246,6 @@ describe('the hammer between two devices', () => {
     } as const;
     const duel = createDuel(config);
     duel.state.computer.paralysis = 'immune';
-    const { player, computer, terrain } = duel.state;
-    terrain.height.fill(3);
-    player.y = computer.y = 3;
     duel.endMove('player');
     duel.fire('player');
     const copy = duel.save();
@@ -257,7 +254,7 @@ describe('the hammer between two devices', () => {
     const message = readMessage(JSON.parse(JSON.stringify({ v: PROTOCOL, t: 'snap', m: 1, n: 1, e: 0, s: copy })));
     expect(message).toMatchObject({ t: 'snap' });
     expect(isCopyOf(copy, {
-      seed: 3, host: 'player', delay: 6,
+      seed: 3, map: 'forest', host: 'player', delay: 6,
       player: { vehicle: 'ballista', shell: 'mjolnir' }, computer: { vehicle: 'howitzer', shell: 'shell' },
     }, 'forest')).toBe(true);
     const other = createDuel(config);
@@ -293,13 +290,14 @@ describe('a repair after a real dodge', () => {
 
   it('goes on the same in a second simulation: the same events and hashes', () => {
     let duel = null;
-    for (let seed = 1; !duel && seed < 200; seed++) duel = dodged(seed);
+    let seed = 0;
+    while (!duel && seed < 200) duel = dodged(++seed);
     expect(duel!.state.projectiles).toHaveLength(1);
     const copy = structuredClone(duel!.save());
     expect(copy.shots.payloads[0].missed).toBe(true);
     const message = readMessage(JSON.parse(JSON.stringify({ v: PROTOCOL, t: 'snap', m: 1, n: 1, e: 0, s: copy })));
     expect(message).toMatchObject({ t: 'snap' });
-    const other = createDuel(config(0));
+    const other = createDuel(config(seed));
     other.load(copy);
     expect(other.hash()).toBe(duel!.hash());
     const seen: SimEvent[] = [];

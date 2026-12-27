@@ -1,5 +1,6 @@
 // Three.js scene of one match. The game calls frame() every tick; rendering happens there.
 import * as THREE from 'three';
+import { MAP_W } from '../contract';
 import type {
   CreateRenderer, MatchState, Renderer, Side, SimEvent, VehicleId, VehicleState,
 } from '../contract';
@@ -66,6 +67,10 @@ const other = (side: Side): Side => (side === 'player' ? 'computer' : 'player');
 /** How long, and how far in blocks, a struck vehicle's model shakes. */
 const HIT_SECONDS = 0.3;
 const HIT_SHAKE = 0.12;
+
+/** Dust off a building that cracks: at most about so many puffs, and their colour. */
+const CRACK_CLOUDS = 12;
+const CRACK_DUST = 0x9c9388;
 
 /** Debris colours of each vehicle: its hull and turret boxes. */
 const VEHICLE_DEBRIS = new Map((Object.keys(VEHICLES) as VehicleId[]).map((id) => [
@@ -372,15 +377,30 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         break;
       case 'terrainChanged':
         terrain.update(state.terrain, e.cells);
-        after.crater(state.terrain, e.cells.filter((i) => state.terrain.crater[i] === 1));
-        falling.dug(state.terrain, e.cells);
         timber.felled(
-          state.terrain, e.cells, haveStrike ? strike : null,
-          (cell) => (cell === ray.cell ? ray : shots.course(state.projectiles, cell)),
+          e, haveStrike ? strike : null, (cell) => (cell === ray.cell ? ray : shots.course(state.projectiles, cell)),
         );
+        // As this event left it: the rules may be some craters ahead by now.
+        after.crater(timber.shown, e.cells.filter((i) => timber.shown.crater[i] === 1));
+        falling.dug(timber.shown, e.cells);
         break;
       case 'collapse':
-        falling.collapse(state.terrain, e.cells);
+        falling.collapse(timber.shown, e.cells);
+        break;
+      case 'buildingHit': {
+        terrain.crack(state.terrain, e.cells);
+        const stride = Math.ceil(e.cells.length / CRACK_CLOUDS);
+        for (let k = 0; k < e.cells.length; k += stride) {
+          const i = e.cells[k];
+          fx.haze((i % MAP_W) + 0.5, state.terrain.height[i] + 0.2, Math.floor(i / MAP_W) + 0.5, 0.7, CRACK_DUST, 1, 0.6, 0.7);
+        }
+        fx.jolt(0.06);
+        break;
+      }
+      case 'buildingBitten':
+        terrain.crack(state.terrain, e.left);
+        falling.bite(timber.shown, e.cells);
+        fx.jolt(0.06);
         break;
       case 'over': {
         // An instant kill ends the match in the middle of its own scene.
@@ -445,7 +465,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       sun.color.setHex(sunColor);
       sun.intensity = strength;
       hemi.groundColor.setHex(bounce);
-      terrain.load(state.terrain, theme.look);
+      terrain.load(state.terrain, theme.look, state.cracked);
       lights.load(state.terrain, terrain, theme.look?.lights);
       surround.load(state.map, state.terrain);
       ground.load(state.terrain);

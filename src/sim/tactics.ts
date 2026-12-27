@@ -1,8 +1,10 @@
 // The hard and the hell computer: their decisions only. They fire, drive and cool down under the same rules
 // as the player, and look at nothing the player cannot see.
-import { GRAVITY, MUZZLE_SPEED, PITCH_MAX, PITCH_MIN } from '../contract';
-import type { Difficulty, DriveInput, MatchState, ProjectileState, ShellId, SimEvent, Vec3, VehicleState } from '../contract';
-import { direction, launchPoint, scale, solvePitch, traceBeam, traceShot } from './ballistics';
+import { Block, GRAVITY, MUZZLE_SPEED, PITCH_MAX, PITCH_MIN } from '../contract';
+import type {
+  Difficulty, DriveInput, MatchState, ProjectileState, ShellId, SimEvent, Terrain, Vec3, VehicleState,
+} from '../contract';
+import { direction, landingOf, launchPoint, scale, solvePitch, traceBeam, traceShot } from './ballistics';
 import { exactAim, reaches } from './computer';
 import type { Aim } from './computer';
 import {
@@ -13,11 +15,11 @@ import { VEHICLES } from './data';
 import { bodyCentre, distanceToHull, hitPart, partCentre, sideReach } from './hit';
 import { hitBefore, trample } from './obstacles';
 import { predictBomb, swordsFrom, traceThrow } from './projectile';
-import type { Forecast, Pass } from './projectile';
+import type { Forecast, Foreseen, Pass } from './projectile';
 import type { Rng } from './rng';
 import { cellAt, isSolid } from './terrain';
 import * as trig from './trig';
-import { drive, START_ENERGY, steerFor } from './vehicle';
+import { drive, refreshVehicle, START_ENERGY, steerFor } from './vehicle';
 
 const DEG = Math.PI / 180;
 
@@ -198,9 +200,10 @@ export class Tactician {
    * The shortest straight drive to a place where the shot does it no harm, or null when it does none where it
    * stands, or when there is no such place that it gets to in time. Whether the dodge skill or the machine gun
    * would stop the shot, it cannot know. Of two as short, the one that costs no wheel on a standing sword.
+   * It drives and stands on what the shots before have left of the terrain at that moment.
    */
   private dodge(shot: Forecast): Drive | null {
-    const { computer, player, terrain } = this.state;
+    const { computer, player } = this.state;
     if (computer.brokenDown || (isClear(computer, shot, 0, 0) && !firstHit(computer, shot, 0, 0))) return null;
     let best: Drive | null = null;
     let farthest = EVADE_FARTHEST; // that is still worth a look: shorter than the best, or as short when that costs a wheel
@@ -214,18 +217,19 @@ export class Tactician {
       let open = true;
       for (let stop = WAY_STEP; open && stop <= farthest; stop += WAY_STEP) {
         while (open && stop - covered > probe.speed * shot.dt) {
-          const moved = drive(probe, player, terrain, input.x, input.z, shot.dt);
+          const moved = drive(probe, player, shot.lands[step], input.x, input.z, shot.dt);
           covered += moved;
           open = moved > 0 && isClear(probe, shot, step, EVADE_MARGIN, step) && !firstHit(probe, shot, step, EVADE_MARGIN, step);
           step += 1;
           open &&= step < shot.passes.length;
+          if (open && shot.lands[step] !== shot.lands[step - 1]) settle(probe, shot, step);
         }
         if (!open) break;
         const there = { ...probe };
-        const moved = drive(there, player, terrain, input.x, input.z, (stop - covered) / there.speed);
+        const moved = drive(there, player, shot.lands[step], input.x, input.z, (stop - covered) / there.speed);
         if (there.energy < this.reserve()) break;
         if (covered + moved < stop - 1e-6 || !isClear(there, shot, step, EVADE_MARGIN)) continue;
-        if (last && last.step >= step && hitBefore(last.met, there, last.pos, EVADE_MARGIN)) continue;
+        if (last && last.step >= step && hitBefore(last.met, standing(there, shot, step, last.land), last.pos, EVADE_MARGIN)) continue;
         const hit = firstHit(there, shot, step, EVADE_MARGIN);
         last = hit ?? last;
         if (hit) continue;
@@ -395,7 +399,7 @@ export class Tactician {
     if (!reaches(computer, aim, player, terrain, obstacles)) {
       if (beam && this.beamReady(now)) return 'beam';
       // Out of reach of every arc: the 1910 shell opens the way, unless it would go off next to itself. The bombs
-      // of a Mangonel leave the structures, so they open none.
+      // of a Mangonel need two throws for a structure, so they are not counted on.
       return computer.id !== 'mangonel' && this.bombIsSafe() ? 'bomb1910' : 'shell';
     }
     this.trials = this.tryOut();
@@ -440,7 +444,7 @@ export class Tactician {
     const { target, aim } = this.onArc = this.intended('mjolnir');
     const from = launchPoint({ ...computer, ...aim }, target, terrain, obstacles);
     const vel = scale(direction(aim.yaw, aim.pitch), MUZZLE_SPEED);
-    const { pos } = traceShot(from, vel, terrain, target, undefined, obstacles);
+    const pos = landingOf(traceShot(from, vel, terrain, target, undefined, obstacles));
     const inShock = (v: VehicleState) => distanceToHull(v, pos) <= shockRadius(computer.id);
 
     // A Mangonel's swords are reckoned with as one that carries the damage of all of them.
@@ -657,23 +661,49 @@ function lossTo([first, ...rest]: number[], hp: number, block: number): number {
   return block === 0 ? hit : (1 - block) * hit + block * lossTo(rest, hp, block);
 }
 
-type Hit = Pass & { step: number };
+type Hit = Pass & Foreseen & { step: number };
+
+/**
+ * The height of a vehicle once the terrain has become this `land`, if it has been in its place since the beginning of
+ * step `since`. A building that comes down leaves no rubble under a vehicle, of which the forecast cannot know.
+ */
+function heightOn(v: VehicleState, { lands, ground }: Forecast, since: number, land: Terrain): number {
+  const cell = cellAt(v.x, v.z);
+  const fell = land.kind[cell] === Block.Rubble && lands[since].kind[cell] !== Block.Rubble;
+  return fell ? ground[cell] : land.height[cell];
+}
+
+/** The vehicle in its place at a moment of the forecast. */
+function standing(v: VehicleState, shot: Forecast, since: number, land: Terrain): VehicleState {
+  if (land === shot.lands[since]) return v;
+  const y = heightOn(v, shot, since, land);
+  return y === v.y ? v : { ...v, y };
+}
+
+/** Brings a vehicle in line with what the step before `step` has made of the terrain. */
+function settle(v: VehicleState, shot: Forecast, step: number): void {
+  const land = shot.lands[step];
+  refreshVehicle(v, land);
+  v.y = heightOn(v, shot, step - 1, land);
+}
 
 /** Whether a vehicle that stands here is out of the blasts by `margin` blocks, from step `from` to step `to`. */
-function isClear(v: VehicleState, { impacts }: Forecast, from: number, margin: number, to = Infinity): boolean {
-  return !impacts.some(({ step, pos, radius }) => (
-    radius > 0 && step >= from && step <= to && distanceToHull(v, pos) <= radius + margin
+function isClear(v: VehicleState, shot: Forecast, from: number, margin: number, to = Infinity): boolean {
+  return !shot.impacts.some(({ step, pos, radius, land }) => (
+    radius > 0 && step >= from && step <= to && distanceToHull(standing(v, shot, from, land), pos) <= radius + margin
   ));
 }
 
 /** Where a shot comes within `margin` blocks of a vehicle that stands here in those steps, or null. */
-function firstHit(v: VehicleState, { passes }: Forecast, from: number, margin: number, to = Infinity): Hit | null {
+function firstHit(v: VehicleState, shot: Forecast, from: number, margin: number, to = Infinity): Hit | null {
+  const { passes } = shot;
   const reach = sideReach(v.id) + 2 * margin;
   for (let step = from; step <= to && step < passes.length; step++) {
     for (const pass of passes[step]) {
       const { pos, met } = pass;
       const [dx, dz] = [pos.x - v.x, pos.z - v.z];
-      if (dx * dx + dz * dz < reach * reach && hitBefore(met, v, pos, margin)) return { ...pass, step };
+      if (dx * dx + dz * dz >= reach * reach) continue;
+      if (hitBefore(met, standing(v, shot, from, pass.land), pos, margin)) return { ...pass, step };
     }
   }
   return null;

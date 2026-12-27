@@ -148,6 +148,9 @@ export class FakeElement extends FakeTarget {
   get parent(): FakeElement | null {
     return this.parentNode instanceof FakeElement ? this.parentNode : null;
   }
+  get parentElement(): FakeElement | null {
+    return this.parent;
+  }
   get isConnected(): boolean {
     return this.parent ? this.parent.isConnected : this.parentNode === this.page.document;
   }

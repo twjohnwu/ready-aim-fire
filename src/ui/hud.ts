@@ -6,8 +6,10 @@ import { createAimControls, FINE_STEP, type Turn } from './aim';
 import { AIM_ART, ARMS_ART, fireArt, pictureButton, shellArt } from './arms';
 import { place } from './art';
 import { button, el, localized, onChange, shownOf, tap, textOf, translated } from './dom';
+import { shortLine } from './facts';
 import { createGauges } from './gauges';
-import { createPictures, type AddPicture } from './pictures';
+import { createMovement } from './movement';
+import { createPictures, type AddPicture, type Placed } from './pictures';
 import { SHELL_ORDER } from './shell-order';
 import { createStick } from './stick';
 
@@ -150,6 +152,7 @@ export function createHud(
   const player = fighter('player');
   const computer = fighter('computer');
   const updateComputerEnergy = energyBar(computer.box); // first, to be right under its HP
+  const computerMovement = createMovement(computer.box);
   const setMode = textOf(computer.tag);
   const setModeStyle = onChange<Difficulty | 'pvp'>((id) => (computer.tag.className = `raf-mode-tag raf-${id}`));
   const showComputerBroken = shownOf(
@@ -162,13 +165,15 @@ export function createHud(
 
   const status = el('div', 'raf-status', '', player.box);
   const updateEnergy = energyBar(status);
-  // Upright, the player drives out of the way of a shot while the enemy's block is up: this goes under it.
+  // Upright, the player drives out of the way of a shot while the enemy's block is up: their energy and how
+  // they move go under it.
   const ownEnergy = el('div', 'raf-own-energy', '', computer.box);
   const setOwner = textOf(el('span', '', '', ownEnergy));
   const updateOwnEnergy = energyBar(ownEnergy);
+  const ownMovement = createMovement(ownEnergy);
   const showBroken = shownOf(translated(el('span', 'raf-broken', '', status), 'hud.brokenSelf'));
   const showParalysed = shownOf(translated(el('span', 'raf-paralysed', '', status), 'hud.paralysedSelf'));
-  const setSpeed = textOf(el('span', '', '', status));
+  const playerMovement = createMovement(status);
   const burn = el('span', 'raf-burn', '', status);
   const setBurn = textOf(burn);
   const showBurn = shownOf(burn);
@@ -229,23 +234,26 @@ export function createHud(
     node.style.setProperty('--shell', `#${s.color.toString(16).padStart(6, '0')}`);
     const main = el('strong', 'raf-shell-name', '', node);
     const second = el('small', '', '', node);
-    const desc = el('span', '', '', node);
+    const desc = el('span', 'raf-short', '', node);
     const wait = el('span', 'raf-cooling', '', node); // so no swap is spent on it unawares
-    let rename: ((name: string) => void) | null = null;
+    let placed: Placed | null = null;
     localized(() => {
       const name = t(`shell.${s.id}.name`);
       main.textContent = name;
-      rename?.(name);
+      placed?.rename(name);
       second.textContent = name === s.nameEn ? '' : s.nameEn;
-      desc.textContent = t(`shell.${s.id}.desc`);
     });
     node.addEventListener('click', () => {
       picker.hidden = true;
       if (live && canChangeShell()) handlers.onChangeShell(s.id);
     });
-    // Not before the picker is first opened: making a picture takes the graphics a moment.
-    const showPicture = () => void (rename ??= addPicture(node, 'shell', s.id, t(`shell.${s.id}.name`)));
-    return { id: s.id, node, showPicture, setWait: textOf(wait), showWait: shownOf(wait) };
+    // Not before the picker is first opened: making a picture takes the graphics a moment. Asked again each
+    // time it opens, as one that was left when it closed has not been made.
+    const showPicture = () => {
+      if (placed) placed.ask();
+      else placed = addPicture(node, 'shell', s.id, t(`shell.${s.id}.name`));
+    };
+    return { id: s.id, node, showPicture, setDesc: textOf(desc), setWait: textOf(wait), showWait: shownOf(wait) };
   });
   closeButton.addEventListener('click', () => (picker.hidden = true));
 
@@ -270,8 +278,8 @@ export function createHud(
     tap(shellButton, () => {
       if (!active() || !canChangeShell()) return;
       releaseAll();
-      for (const o of options) o.showPicture();
       picker.hidden = false;
+      for (const o of options) o.showPicture();
     }),
     tap(endMove, () => {
       if (active() && canEndMove()) handlers.onEndMove();
@@ -357,7 +365,10 @@ export function createHud(
     // On hell it is part of the difficulty that the computer's is not shown; another human's never is.
     updateComputerEnergy(next.pvp || next.difficulty === 'hell' ? null : next.computer.energy);
     setOwner(t(next.pvp ? 'hud.you' : 'hud.player'));
-    setSpeed(t('hud.speed', { speed: me.speed }));
+    playerMovement.update(me);
+    ownMovement.update(me);
+    // The computer's is not shown on hell, like its energy.
+    computerMovement.update(!next.pvp && next.difficulty === 'hell' ? null : next.computer);
     showBroken(me.brokenDown);
     showComputerBroken(next.computer.brokenDown);
     showParalysed(me.paralysis === 'paralysed');
@@ -398,6 +409,7 @@ export function createHud(
     const label = [t('picker.title'), t(`shell.${next.playerShell}.name`), swaps, ...(wait > 0 ? [cools] : [])];
     setShellLabel(label.join(', '));
     for (const o of options) {
+      o.setDesc(shortLine('shell', o.id, me.id)); // the figures of the vehicle that would throw it
       const turns = coolingFor(o.id);
       o.showWait(turns > 0);
       o.setWait(t('hud.cooling', { turns }));
@@ -421,6 +433,9 @@ export function createHud(
   return {
     show() {
       view = null; // a new match: nothing in it has changed yet
+      playerMovement.forget();
+      ownMovement.forget();
+      computerMovement.forget();
       endGlance();
       live = true;
       root.hidden = false;

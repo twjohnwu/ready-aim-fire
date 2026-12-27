@@ -15,7 +15,17 @@ export interface Pairing {
   render(root: HTMLElement): void;
   /** The player went back before there was a link. Not called once onLink() has been. */
   stop(): void;
+  /** The screen is covered for a while: a camera that is scanning rests, the rest goes on. */
+  suspend(cover: Cover): void;
+  /**
+   * That cover is gone. Once none is left, a scan that rested goes on, unless it has become pointless meanwhile,
+   * and the screen is drawn again.
+   */
+  resume(cover: Cover): void;
 }
+
+/** What hides the screen: the guidebook, drawn in its place, or the prompt to turn the phone, which lies over it. */
+export type Cover = 'guide' | 'rotate';
 
 /**
  * Calls onLink once, with an open link; the screen closes and the session begins.
@@ -85,6 +95,9 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
   /** Tells the camera's question that nobody waits for the answer any more. */
   let asking: AbortController | null = null;
   let scanner: Scanner | null = null;
+  /** What hides the screen now; a scan rests until there is nothing. */
+  const covers = new Set<Cover>();
+  let resting = false;
   /** Turns the camera off that is on for the sake of the connection. */
   let release: (() => void) | null = null;
   /** Whether the camera was allowed when the own code was made. */
@@ -138,6 +151,7 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     scanner?.stop();
     release?.();
     scanner = release = null;
+    resting = false;
   }
 
   function deadlineIn(ms: number): () => boolean {
@@ -340,6 +354,14 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
 
   function scan(): void {
     message = null;
+    startCamera();
+    draw();
+  }
+
+  /** Under a cover the scan only rests; resume() starts it. */
+  function startCamera(): void {
+    resting = covers.size > 0;
+    if (resting) return;
     scanner = startScanner({
       onText: use,
       onEnd(why, reload) {
@@ -348,7 +370,6 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
         draw();
       },
     });
-    draw();
   }
 
   async function share(): Promise<void> {
@@ -560,6 +581,19 @@ export const createPairing: CreatePairing = (role, onLink, redraw, opened, leave
     stop() {
       drawn = false;
       reset('enter');
+    },
+    suspend(cover) {
+      covers.add(cover);
+      if (!scanner) return;
+      scanner.stop();
+      scanner = null;
+      resting = true;
+    },
+    resume(cover) {
+      covers.delete(cover);
+      if (covers.size > 0 || !resting) return;
+      startCamera();
+      draw();
     },
   };
 };

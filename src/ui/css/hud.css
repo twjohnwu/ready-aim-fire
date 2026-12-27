@@ -159,6 +159,77 @@
   flex: 1 0 100%;
 }
 
+/* the speed and the wheels; the tags that do not fit go below */
+.raf-movement {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 6px;
+  max-width: 100%;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.raf-movement-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+/* on a dark plate: red letters straight on the ground cannot be read */
+.raf-tag {
+  padding: 0 4px;
+  border-radius: 2px;
+  background: rgb(0 0 0 / 70%);
+  color: #ffb4a8;
+  white-space: nowrap;
+}
+
+.raf-computer > .raf-movement {
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+
+.raf-wheels svg {
+  display: block;
+  width: 15px;
+  height: 18px;
+  fill: currentColor;
+}
+
+/* nothing to draw for a vehicle without wheels or tracks */
+.raf-wheels[hidden] {
+  display: none;
+}
+
+.raf-hull {
+  opacity: 0.35;
+}
+
+.raf-wheel.raf-lost {
+  fill: none;
+  stroke: #ff6b5a;
+  stroke-width: 1.5;
+}
+
+.raf-movement.raf-wheel-flash {
+  animation: raf-wheel-flash 0.8s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .raf-movement.raf-wheel-flash {
+    animation: none;
+  }
+}
+
+@keyframes raf-wheel-flash {
+  from,
+  40% {
+    background: #d63c32;
+  }
+}
+
 .raf-centre {
   position: absolute;
   top: calc(var(--safe-t) + 60px);

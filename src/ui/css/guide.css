@@ -1,0 +1,82 @@
+/* ---------- the guidebook ---------- */
+
+/* beside the awards, in the top left corner */
+.raf-to-guide.raf-corner {
+  left: calc(var(--safe-l) + 60px);
+}
+
+.raf-guide-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.raf-guide-tab {
+  opacity: 0.6;
+}
+
+.raf-guide-tab[aria-selected='true'] {
+  outline: 3px solid #ffd84a;
+  opacity: 1;
+  background: #4c8a34;
+  box-shadow: inset 3px 3px 0 #7fbf5f, inset -3px -3px 0 #2d5a1e;
+}
+
+.raf-guide-vehicles-tab,
+.raf-guide-shells-tab,
+.raf-guide-cases-tab {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+  gap: 8px;
+}
+
+.raf-guide-difficulty-tab {
+  max-width: 720px;
+  margin: 0 auto;
+  font-size: 13px;
+}
+
+.raf-guide-entry {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 3px solid #000;
+  background: #3d4358;
+}
+
+.raf-guide-entry h3 {
+  font-size: 17px;
+  color: #ffd84a;
+}
+
+.raf-guide-entry > small {
+  color: #b9c0d8;
+}
+
+.raf-guide-entry em {
+  color: #ffe9a0;
+  font-style: normal;
+}
+
+/* descriptions carry their own line breaks */
+.raf-guide-desc {
+  white-space: pre-line;
+}
+
+.raf-guide-entry dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+}
+
+.raf-guide-entry dt {
+  color: #9fe27f;
+}
+
+.raf-guide-entry ul {
+  padding-left: 18px;
+}

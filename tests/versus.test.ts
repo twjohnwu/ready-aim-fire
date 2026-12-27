@@ -76,6 +76,10 @@ class Node extends EventTarget {
   getBoundingClientRect() {
     return { left: 0, top: 0, right: 10, bottom: 10, width: 10, height: 10 };
   }
+  /** A class selector only, as the menus ask for their lists. */
+  querySelector(selector: string): Node | null {
+    return this.all(selector.slice(1))[0] ?? null;
+  }
   all(name: string): Node[] {
     const own = this.className.split(' ').includes(name) ? [this] : [];
     return [...own, ...this.children.flatMap((c) => c.all(name))];
@@ -316,7 +320,13 @@ function start(hp?: number, picks: [string, string][] = [['Howitzer', 'Shell'], 
   const sims = phones.map((p) => p.sim);
   // The same change on both sides, before the first tick with it is compared.
   if (hp) for (const { rules } of sims) rules.state.player.hp = rules.state.computer.hp = hp;
+  agreeOn(sims[1]);
   return sims;
+}
+
+/** The guest takes the match as it is now, with what the test has changed on both devices, for what both have alike. */
+function agreeOn(guest: Lockstep): void {
+  Object.assign(guest, { agreed: { tick: guest.ticks, match: structuredClone(guest.rules.save()) } });
 }
 
 const finished = () => phones.every((p) => /Victory|Defeat/.test(p.screen));
@@ -1214,6 +1224,18 @@ function ignite(
   }
 }
 
+/**
+ * A fire that catches at tick `at`, and that only the host's match still has: the guest's lost it after the two had
+ * compared their matches, without a word of it to the player.
+ */
+function loseFire([host, guest]: Lockstep[], at: number, side: Side): void {
+  ignite([host], at, { side });
+  run(() => host.ticks > at, 5);
+  agreeOn(guest);
+  const { agreed } = guest as unknown as { agreed: { match: Snapshot } };
+  Object.assign(agreed.match.state[side], { burnStacks: 1, burnTurnsLeft: 4 });
+}
+
 const HIT = { type: 'damage', side: 'player' as Side, amount: 1, cause: 'direct', part: 'body', crit: false, halved: false, hpAfter: 1 } as const;
 
 describe('the fire messages of a match that was repaired', () => {
@@ -1262,7 +1284,7 @@ describe('the fire messages of a match that was repaired', () => {
   it('say that a fire went out, though only the repair had brought it', async () => {
     const sims = await begin();
     const [host, guest] = sims;
-    ignite([host], host.ticks + 5);
+    loseFire(sims, host.ticks + 5, 'player');
     run(() => guest.repairs === 1, 10);
     expect(guest.rules.state.player.burnStacks).toBe(1);
     expect(told(phones[1], CAUGHT)).toBe(0); // the repair itself tells of no fire
@@ -1276,7 +1298,7 @@ describe('the fire messages of a match that was repaired', () => {
   it('say that the fire on its own vehicle went out, though only the repair had brought it', async () => {
     const sims = await begin();
     const [host, guest] = sims;
-    ignite([host], host.ticks + 5, { side: 'computer' }); // the guest drives it
+    loseFire(sims, host.ticks + 5, 'computer'); // the guest drives it
     run(() => guest.repairs === 1, 10);
     expect(guest.state.player.burnStacks).toBe(1);
     const announced = from(phones[1]);
@@ -1329,6 +1351,7 @@ describe('the fire messages of a match that was repaired', () => {
     const [, phone] = phones;
     // The last quiet turn, with a shell that is cooling, so that it can be passed.
     for (const { rules } of sims) Object.assign(rules.state, { beamCooldown: { player: 1, computer: 0 }, quietTurns: 29 });
+    agreeOn(guest);
     // The guest's match differs from the moment it ends.
     const pass = guest.rules.passTurn.bind(guest.rules);
     guest.rules.passTurn = (side) => {

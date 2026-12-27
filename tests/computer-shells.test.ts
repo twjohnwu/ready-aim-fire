@@ -17,7 +17,7 @@ import { Tactician } from '../src/sim/tactics';
 import type { Drive } from '../src/sim/tactics';
 import { generateMap, MAP_IDS } from '../src/sim/terrain';
 import { createVehicle, drive, refreshVehicle } from '../src/sim/vehicle';
-import { IDLE, msLimit, NEVER, ofType, rig, runUntil } from './helpers';
+import { flyFirst, IDLE, msLimit, NEVER, ofType, rig, runUntil } from './helpers';
 import { SELECTABLE } from './script';
 
 afterEach(() => vi.restoreAllMocks());
@@ -675,7 +675,7 @@ describe('the aim preview and standing swords', () => {
     expect(wrong).toBe(0);
   });
 
-  /** Where the marker is, and the last place of the shot itself: a place inside the ground, where `compare` sees the one before. */
+  /** Where the marker is, and the place that the shot tells to have come down in. */
   function ends(shell: ShellId, x: number, z: number, yaw: number, pitch: number, plan: (sim: Sim) => void) {
     const { sim } = rig('trebuchet', 'howitzer', shell);
     Object.assign(sim.state.player, { x, z });
@@ -684,9 +684,8 @@ describe('the aim preview and standing swords', () => {
     sim.setAim(yaw, pitch);
     const { points, landing } = sim.preview();
     sim.fire();
-    const [shot] = sim.state.projectiles;
-    const events = runUntil(sim, () => !sim.state.projectiles.includes(shot));
-    return { landing, last: points.at(-1), shot: shot.pos, broken: ofType(events, 'swordBroken').length };
+    const { events, place } = flyFirst(sim.state, () => sim.step(1 / 60, IDLE));
+    return { landing, last: points.at(-1), shot: place, broken: ofType(events, 'swordBroken').length };
   }
 
   it('meets a sword whose face the shot flies along', () => {
@@ -732,10 +731,9 @@ describe('the aim preview and standing swords', () => {
       duel.setAim(side, yaw, pitch);
       const seen = duel.preview(side);
       duel.fire(side);
-      const [shot] = state.projectiles;
-      const events = [];
+      const { events, place } = flyFirst(state, () => duel.step(1 / 60, none));
       while (state.phase === 'flight') events.push(...duel.step(1 / 60, none));
-      return { landing: seen.landing, end: shot.pos, damage: ofType(events, 'damage').map(({ amount }) => amount) };
+      return { landing: seen.landing, end: place, damage: ofType(events, 'damage').map(({ amount }) => amount) };
     };
     shoot('player', EAST, 0.124);
     shoot('computer', 0, 1.3); // to the side
@@ -776,14 +774,14 @@ describe('the aim preview and standing swords', () => {
       expect(state).toEqual(before);
       sim.fire();
       const [shot] = state.projectiles;
-      runUntil(sim, () => !state.projectiles.includes(shot));
+      const { place: told } = flyFirst(state, () => sim.step(1 / 60, IDLE));
       const end = shot.pos;
       if (Math.hypot(end.x - alone.x, end.y - alone.y, end.z - alone.z) > 0.1) changed += 1;
       // The other vehicles see the first half of the way, by its time.
       const half = flightAt(from, vel, (end.x - from.x) / vel.x / 2);
       const last = points.at(-1)!;
       const right = id === 'trebuchet'
-        ? [landing!, last].every((p) => p.x === end.x && p.y === end.y && p.z === end.z)
+        ? [landing!, last].every((p) => p.x === told.x && p.y === told.y && p.z === told.z)
         : landing === null && Math.hypot(last.x - half.x, last.y - half.y, last.z - half.z) < 1e-9;
       if (!right) wrong.push(`${seed} ${id}`);
     }

@@ -80,7 +80,7 @@ export class VoxelTerrain extends TerrainView {
   readonly fine = true;
   private volume = new Volume();
   private quads = new Quads(24000);
-  private sculptor = new Sculptor(this.volume, this.buildings, this.lane, this.cut);
+  private sculptor = new Sculptor(this.volume, this.buildings, this.lane, this.cut, this.cracked);
   private chunks: Sheet[] = [];
   private water: Sheet;
   private solid: THREE.Material;
@@ -119,7 +119,7 @@ export class VoxelTerrain extends TerrainView {
     this.pour(t);
   }
 
-  protected redraw(t: Terrain, cells: number[], dug: boolean): void {
+  protected redraw(t: Terrain, cells: readonly number[], dug: boolean): void {
     const reach = dug ? DUG_REACH : CUT_REACH;
     for (const i of cells) {
       if (i < 0 || i >= CELLS) continue;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { voxelModel } from '../src/render/voxmodels';
 import { SHELLS, VEHICLES } from '../src/sim';
+import { DODGE_COST } from '../src/sim/damage';
 
 const WHEELS = {
   ballista: 2, mangonel: 4, trebuchet: 4, howitzer: 2, mortar: 0,
@@ -42,6 +43,10 @@ describe('vehicle data', () => {
     const wheels = voxelModel('mangonel').filter((m) => typeof m.key === 'number');
     expect(wheels.map((m) => m.key)).toEqual([0, 1, 2, 3]);
     for (const m of wheels) expect(m.positions.length).toBeGreaterThan(0);
+  });
+
+  it('says of the Howitzer what a dodge takes at most', () => {
+    expect(VEHICLES.howitzer.descZh).toContain(`最多消耗 ${DODGE_COST} 點移動能量`);
   });
 
   it('has nine shells', () => {

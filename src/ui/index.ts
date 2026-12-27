@@ -129,6 +129,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
   const syncBlock = () => hud.block(mustTurn() || confirming || hinting || adjusting);
   const syncRotate = () => {
     rotate.hidden = !mustTurn();
+    menus.setTurned(mustTurn()); // no code is read on a screen that the prompt hides
     const upright = portrait.matches && !mustTurn();
     wrap.classList.toggle('raf-upright', upright);
     hud.setUpright(upright);
@@ -160,7 +161,9 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
       syncBlock();
     },
     busy: () => menus.busy(),
+    guide: { available: menus.hasGuide, open: menus.openGuide },
   });
+  menus.onScreen(settings.refresh); // a match may begin or end under the open panel
 
   const homeHint = createHomeHint(wrap, isIOSSafari(device.userAgent), (open) => {
     hinting = open;

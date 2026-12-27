@@ -230,6 +230,25 @@ const TROPHY = svg(16, 16, pixels(
   '...kbbbbbbbbk...',
   '...kkkkkkkkkk...'));
 
+/** The guidebook: closed, with its pages below. */
+const BOOK = svg(16, 16, pixels(
+  '...kkkkkkkkkkkk.',
+  '..kmrrrrrrrrrrk.',
+  '..kmrrrrrrrrrrk.',
+  '..kmrryyyyyyrrk.',
+  '..kmrrrrrrrrrrk.',
+  '..kmrryyyyyyrrk.',
+  '..kmrrrrrrrrrrk.',
+  '..kmrrrrrrrrrrk.',
+  '..kmrrrrrrrrrrk.',
+  '..kmrrrrrrrrrrk.',
+  '..kmrrrrrrrrrrk.',
+  '..kmkkkkkkkkkkk.',
+  '..kmwwwwwwwwwwk.',
+  '..kmcccccccccck.',
+  '..kmwwwwwwwwwwk.',
+  '...kkkkkkkkkkkk.'));
+
 /** Both upright, with their middle at 6 16, and much longer than the gear is wide. */
 const WRENCH = pixels(
   '.kkk....kkk.',
@@ -291,7 +310,7 @@ export function place(name: string, picture: string, parent: Element): (picture:
   return (next) => (node.innerHTML = next);
 }
 
-const ART = { start: START, duel: DUEL, trophy: TROPHY, gear: GEAR, info: INFO, ...LEVELS };
+const ART = { start: START, duel: DUEL, trophy: TROPHY, book: BOOK, gear: GEAR, info: INFO, ...LEVELS };
 
 /** Adds the picture to a button or a heading, which has its name as text or as a label. */
 export function draw(art: keyof typeof ART, parent: Element): void {

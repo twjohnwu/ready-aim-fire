@@ -11,6 +11,10 @@ export { OPEN_GROUND };
 export const SMALL_CRATER_RADIUS = 2;
 export const MEDIUM_CRATER_RADIUS = 3; // of each 1910 bomb of a Mangonel
 export const LARGE_CRATER_RADIUS = 5;
+/** How deep a large crater is inside its outer ring. */
+export const LARGE_CRATER_DEPTH = 2;
+/** The depth of a smaller crater, and of the outer ring of a large one. */
+export const SHALLOW_CRATER_DEPTH = 1;
 export const SPAWN_Z = MAP_D / 2;
 export const PLAYER_SPAWN_X = 10;
 export const COMPUTER_SPAWN_X = 54; // 44 blocks from the player
@@ -314,6 +318,8 @@ export interface Building {
   /** Its cells as generated. */
   cells: number[];
   collapsed: boolean;
+  /** Points taken off it (see BUILDING_POINTS in collapse.ts); left out until there are any. */
+  lost?: number;
 }
 
 /** A generated map, the small cover objects scattered on it, and everything that can collapse. */
@@ -487,10 +493,11 @@ export function generateMap(map: MapId, rng: Rng): GeneratedMap {
  * Digs a crater and returns the changed cells. Depth counts from the original
  * ground, so repeated hits do not dig deeper, and the outer ring of a large
  * crater is one block deep: together this keeps every crater climbable.
- * Only a large one takes structures; a smaller one may be given another radius.
+ * Only a large one takes structures, but not the cells to `spare`; a smaller one may be given another radius.
  */
 export function digCrater(
   world: World3, x: number, z: number, large: boolean, radius = large ? LARGE_CRATER_RADIUS : SMALL_CRATER_RADIUS,
+  spare: ReadonlySet<number> = new Set(),
 ): number[] {
   const { terrain, ground } = world;
   const changed: number[] = [];
@@ -500,8 +507,8 @@ export function digCrater(
       const distance = trig.hypot(cx + 0.5 - x, cz + 0.5 - z);
       if (distance > radius || terrain.kind[cell] === Block.Water) continue;
       const structure = terrain.height[cell] > ground[cell];
-      if (structure && !large) continue;
-      const depth = large && distance <= radius - 1 ? 2 : 1;
+      if (structure && (!large || spare.has(cell))) continue;
+      const depth = large && distance <= radius - 1 ? LARGE_CRATER_DEPTH : SHALLOW_CRATER_DEPTH;
       const level = Math.max(1, ground[cell] - depth);
       terrain.height[cell] = Math.min(terrain.height[cell], level);
       terrain.kind[cell] = Block.Scorched;
@@ -518,7 +525,7 @@ export function isTree({ terrain, ground }: World3, cell: number): boolean {
 }
 
 /** What a felled tree may have stood on. */
-const PLAIN_GROUND = [Block.Grass, Block.Dirt, Block.Sand, Block.Stone, Block.Road, Block.Concrete];
+export const PLAIN_GROUND = [Block.Grass, Block.Dirt, Block.Sand, Block.Stone, Block.Road, Block.Concrete];
 
 /** The ground of a felled tree: that of most open cells around it, those beside it counting twice, or bare earth amid craters. */
 function groundUnder({ terrain, ground }: World3, cell: number): Block {

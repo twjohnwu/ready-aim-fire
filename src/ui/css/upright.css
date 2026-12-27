@@ -59,6 +59,7 @@
 /* the player's own, under the enemy's block */
 .raf-own-energy {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   margin-top: 4px;
@@ -70,6 +71,12 @@
 
 .raf-own-energy > .raf-bar {
   flex: 1;
+}
+
+/* on a line of its own, mirrored like the rest of that block */
+.raf-own-energy > .raf-movement {
+  flex: 1 0 100%;
+  justify-content: flex-end;
 }
 
 /* No higher than a thumb reaches. */

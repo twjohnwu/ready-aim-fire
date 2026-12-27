@@ -100,6 +100,11 @@ export class Falling {
     for (const i of cells) if (t.crater[i] === 1) this.lower(t, i, DUG);
   }
 
+  /** A building lost a part of itself, which nothing waits for. */
+  bite(t: Terrain, cells: number[]): void {
+    for (const i of cells) this.lower(t, i, 0);
+  }
+
   /** The rest of a building came down. */
   collapse(t: Terrain, cells: number[]): void {
     for (const i of cells) this.blocks += this.lower(t, i, 0);

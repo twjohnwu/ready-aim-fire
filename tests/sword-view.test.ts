@@ -5,7 +5,7 @@ import { createRenderer, type SceneRenderer } from '../src/render';
 import type { Quality } from '../src/render/quality';
 import { Res } from '../src/render/res';
 import { FLASH_SECONDS, SHATTERS, Swords, type SwordFx } from '../src/render/swords';
-import { aimAt, IDLE, ofType, rig, runUntil, type Rig } from './helpers';
+import { aimAt, changed, IDLE, ofType, rig, runUntil, type Rig } from './helpers';
 
 /** What the stand-in for the GPU was last asked to draw. */
 const drawn = vi.hoisted(() => ({ scene: null as unknown }));
@@ -60,7 +60,7 @@ describe.each(QUALITIES)('the swords, %s quality', (quality) => {
     expect(cellsOf(standing)).toEqual([5, 900]);
     expect(write).toHaveBeenCalledTimes(4);
     terrain.height[900] = 4;
-    swords.hear([{ type: 'terrainChanged', cells: [900] }]);
+    swords.hear([changed(terrain, [900])]);
     swords.stand({ terrain, obstacles: list(5, 900) });
     expect(write).toHaveBeenCalledTimes(5);
 
@@ -168,7 +168,7 @@ describe.each(QUALITIES)('the renderer, %s quality', (quality) => {
     const lift = () => (standing().getMatrixAt(0, m), m.elements[13]);
     const before = lift();
     sim.state.terrain.height[under] -= 1;
-    renderer.handle([{ type: 'terrainChanged', cells: [under] }], sim.state);
+    renderer.handle([changed(sim.state.terrain, [under])], sim.state);
     renderer.frame(sim.state, FRAME);
     expect(lift()).toBeCloseTo(before - 1);
 

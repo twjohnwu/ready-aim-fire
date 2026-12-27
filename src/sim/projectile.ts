@@ -7,12 +7,13 @@ import {
   traceSwords,
 } from './ballistics';
 import type { Moving, SwordTrace } from './ballistics';
-import { blastBuildings, rubbleRng } from './collapse';
+import { crackedCells, pointsTaken, rubbleRng, standingCells, strikeBuildings } from './collapse';
 import {
   applyDamage, BASE_DAMAGE, BLAST_RADIUS, BLAST_SHARE, blastVictims, damageBatch, dealDirect, igniteVehicle,
   isBlocked, isDodged, isStopped, killChance, otherSide, reflectBeam, reflectsBeam, shock,
 } from './damage';
 import type { Arena } from './damage';
+import { VEHICLES } from './data';
 import { hitPart } from './hit';
 import type { PartHit } from './hit';
 import {
@@ -31,8 +32,8 @@ import { refreshVehicle } from './vehicle';
 const DEG = Math.PI / 180;
 const PELLET_YAW_SPREAD = 3 * DEG;
 const PELLET_PITCH_SPREAD = 2 * DEG;
-const PELLETS_MIN = 4;
-const PELLETS_MAX = 6;
+export const PELLETS_MIN = 4;
+export const PELLETS_MAX = 6;
 
 export const BOMB_FUSE = 6;
 const LANDING_SPEED_KEPT = 0.35;
@@ -41,6 +42,7 @@ const HULL_BOUNCE = -0.15;
 const HULL_SLIDE = 3; // blocks / s, sideways off a vehicle it fell on
 const ROLL_FRICTION = 3; // blocks / s^2
 const BOMB_RADIUS = 0.3;
+const EDGE = 1e-6; // blocks to either side of a place on the edge of a cell, more than rounding can move it
 
 const SWORDS = 5;
 const MANGONEL_SWORDS = 3; // from each of its swords: the middle one, left and right
@@ -49,7 +51,7 @@ const CROSS_REACH = 2;
 /** The least fall reckoned with in aiming them, so that a low split does not fling them away. */
 const CROSS_DROP_MIN = 1;
 
-const FIREBALLS = 4;
+export const FIREBALLS = 4;
 /** In the air at once: every pellet of a throw can break up into fireballs, which are more than the swords of one. */
 export const SHOTS_MAX = PELLETS_MAX * FIREBALLS;
 const FIREBALL_SCATTER = 6;
@@ -64,6 +66,8 @@ interface Payload {
    * Mjölnir. Shared by all its pellets and fireballs.
    */
   affected: Set<Side>;
+  /** The buildings this throw has reached, by their place in the generated list. Shared by all its pellets. */
+  struck: Set<number>;
   /** Mjölnir only: it was dodged and flies on, past that vehicle. */
   missed?: boolean;
   /** Flying sword only: it has yet to split. */
@@ -86,19 +90,28 @@ export interface ShotsRecord {
   nextId: number;
   /** The sides each throw is done with, one list for each; a payload names its throw by index. */
   throws: Side[][];
+  /** The buildings each throw has reached, one list for each throw. */
+  struck: number[][];
   payloads: { id: number; damage: number; throw: number; missed?: boolean; whole?: boolean; track?: BombTrack }[];
 }
 
 /** One look for a vehicle at the end of a collision step, and the standing sword that was met on the way there. */
 export interface Pass { id: number; pos: Vec3; met: Met | null }
 
+/** The terrain at one moment of a forecast, after all that has come down before; the same object until it changes. */
+export interface Foreseen { land: Terrain }
+
 /** Where the shots in the air will be if they hit no vehicle, counted in steps of `dt` from now on. */
 export interface Forecast {
   dt: number;
+  /** The ground of the map, which stays. */
+  ground: Uint8Array;
+  /** For each step the terrain at its beginning, on which the vehicles drive in it. */
+  lands: Terrain[];
   /** For each step until the last one is down, the places at which a vehicle in the way would be hit. */
-  passes: Pass[][];
-  /** `radius` is that of the blast, 0 for a shell without one. */
-  impacts: { step: number; pos: Vec3; radius: number }[];
+  passes: (Pass & Foreseen)[][];
+  /** `radius` is that of the blast, 0 for a shell without one. It hurts those in reach before it changes the terrain. */
+  impacts: ({ step: number; pos: Vec3; radius: number } & Foreseen)[];
 }
 
 const FORECAST_STEPS = 1200; // 20 s; no shot is in the air for half as long
@@ -106,6 +119,8 @@ const FORECAST_STEPS = 1200; // 20 s; no shot is in the air for half as long
 export class Projectiles {
   private nextId = 1;
   private payloads = new Map<number, Payload>();
+  /** Set in a forecast, which takes the vehicles out of the way of the shots: where they are for the rubble. */
+  private parked: readonly VehicleState[] | null = null;
 
   /**
    * The seed of the match is for draws that must not use up rolls of its generator. `look` is told of every look for
@@ -132,9 +147,11 @@ export class Projectiles {
 
   save(): ShotsRecord {
     const throws = [...new Set([...this.payloads.values()].map((payload) => payload.affected))];
+    const struckBy = new Map([...this.payloads.values()].map((payload) => [payload.affected, payload.struck]));
     return {
       nextId: this.nextId,
       throws: throws.map((sides) => [...sides].sort()),
+      struck: throws.map((sides) => [...struckBy.get(sides)!].sort((a, b) => a - b)),
       payloads: [...this.payloads].map(([id, { damage, affected, missed, whole, track }]) => ({
         id, damage, throw: throws.indexOf(affected), ...(missed && { missed }), ...(whole && { whole }),
         ...(track && { track }),
@@ -143,11 +160,12 @@ export class Projectiles {
   }
 
   /** `record` must be a copy of its own: the shots go on in it. */
-  load({ nextId, throws, payloads }: ShotsRecord): void {
+  load({ nextId, throws, struck, payloads }: ShotsRecord): void {
     const affected = throws.map((sides) => new Set(sides));
+    const hit = struck.map((places) => new Set(places));
     this.nextId = nextId;
     this.payloads = new Map(payloads.map((p) => [p.id, {
-      damage: p.damage, affected: affected[p.throw], missed: p.missed, whole: p.whole, track: p.track,
+      damage: p.damage, affected: affected[p.throw], struck: hit[p.throw], missed: p.missed, whole: p.whole, track: p.track,
     }]));
   }
 
@@ -159,22 +177,26 @@ export class Projectiles {
    */
   forecast(dt: number): Forecast {
     const { state, world } = this.arena;
-    const { height, kind, crater } = state.terrain;
-    const terrain = { height: height.slice(), kind: kind.slice(), crater: crater.slice() };
+    const terrain = copyOf(state.terrain);
     const gone = { x: -1000, hp: Infinity };
     const copy: MatchState = {
       ...state, terrain, projectiles: state.projectiles.map((p) => ({ ...p })), obstacles: [...state.obstacles],
       player: { ...state.player, ...gone }, computer: { ...state.computer, ...gone },
     };
-    const result: Forecast = { dt, passes: [], impacts: [] };
+    const result: Forecast = { dt, ground: world.ground, lands: [], passes: [], impacts: [] };
+    let land: Terrain | null = state.terrain;
+    const now = (): Terrain => (land ??= copyOf(terrain));
     const emit = (event: SimEvent) => {
-      if (event.type === 'impact') result.impacts.push({ step: result.passes.length - 1, pos: event.pos, radius: BLAST_RADIUS[event.shell] });
+      if (event.type === 'terrainChanged') land = null;
+      if (event.type !== 'impact') return;
+      result.impacts.push({ step: result.passes.length - 1, pos: event.pos, radius: BLAST_RADIUS[event.shell], land: now() });
     };
-    // Without the buildings: only the single 1910 shell can bring them down, and nothing flies after it.
     const flight = new Projectiles(
-      { state: copy, world: { terrain, ground: world.ground }, rng: () => 0, emit }, [], this.seed,
-      (pass) => result.passes[result.passes.length - 1].push(pass),
+      { state: copy, world: { terrain, ground: world.ground }, rng: () => 0, emit },
+      this.buildings.map((building) => ({ ...building })), this.seed,
+      (pass) => result.passes[result.passes.length - 1].push({ ...pass, land: now() }),
     );
+    flight.parked = [state.player, state.computer];
     const shots = this.save();
     flight.load({
       ...shots,
@@ -182,6 +204,7 @@ export class Projectiles {
     });
     while (copy.projectiles.length > 0 && result.passes.length < FORECAST_STEPS) {
       result.passes.push([]);
+      result.lands.push(now());
       flight.step(dt);
       copy.projectiles = copy.projectiles.filter((p) => !p.fragment);
     }
@@ -212,6 +235,7 @@ export class Projectiles {
     const split = shooter.id === 'mangonel'; // every shell it throws; a sword splits again on its way
     const count = split ? randInt(rng, PELLETS_MIN, PELLETS_MAX) : 1;
     const affected = new Set<Side>();
+    const struck = new Set<number>();
     const chance = killChance(shooter.id, shell);
     const bomb = shell === 'bomb1910';
     let anyProc = false;
@@ -225,7 +249,7 @@ export class Projectiles {
         owner: shooter.side, shell, pos: { ...from }, vel,
         proc, fuse: bomb ? BOMB_FUSE : 0, rolling: false, fragment: false,
       }, {
-        damage: BASE_DAMAGE[shell] / count, affected, whole: shell === 'sword',
+        damage: BASE_DAMAGE[shell] / count, affected, struck, whole: shell === 'sword',
         track: bomb ? { body: newBomb(from, vel), from } : undefined,
       });
     }
@@ -288,7 +312,7 @@ export class Projectiles {
       this.add({
         owner: p.owner, shell: p.shell, pos: { ...p.pos }, vel,
         proc: false, fuse: 0, rolling: false, fragment: false,
-      }, { damage: payload.damage, affected: payload.affected });
+      }, { damage: payload.damage, affected: payload.affected, struck: payload.struck });
     }
   }
 
@@ -298,11 +322,13 @@ export class Projectiles {
     const stopped = p.shell === 'mjolnir' ? isBlocked : isStopped;
     if (stopped(this.arena, target, p.shell)) return;
     this.arena.emit({ type: 'impact', pos: p.pos, shell: p.shell, on: 'vehicle', radius: BLAST_RADIUS[p.shell] });
+    const victims = blastVictims(this.arena.state, p.owner, p.pos, BLAST_RADIUS[p.shell], target);
+    if (breaksBuildings(p.shell)) this.breakGround(p, p.pos, SMALL_CRATER_RADIUS, payload, false);
     this.fell(p.pos, BLAST_RADIUS[p.shell]);
     breakInBlast(this.arena, p.pos, BLAST_RADIUS[p.shell]);
     damageBatch(this.arena, () => {
       dealDirect(this.arena, target, part, { shell: p.shell, damage: payload.damage, proc: p.proc, pos: p.pos });
-      this.blast(p, payload.damage, target);
+      for (const v of victims) applyDamage(this.arena, v, payload.damage * BLAST_SHARE, 'blast');
       if (p.shell === 'mjolnir') shock(this.arena, p.owner, p.pos, payload.affected);
     });
     if (p.shell === 'molotov') {
@@ -322,44 +348,54 @@ export class Projectiles {
     else this.hitTerrain(p, before, struck);
   }
 
-  /** `struck`: the standing sword that ended it, not the ground. The place is then on the edge of its cell. */
-  private hitTerrain(p: ProjectileState, before: Vec3, struck: Obstacle | null): void {
+  /**
+   * It comes down at `at`, the last place before what stopped it: everything it does around it is reckoned from there.
+   * Only which cell it ran into is told by where it is now, inside of that. `struck`: the standing sword that ended it,
+   * not the ground. The place is then on the edge of its cell.
+   */
+  private hitTerrain(p: ProjectileState, at: Vec3, struck: Obstacle | null): void {
     const { state, world, emit } = this.arena;
     const payload = this.remove(p);
-    emit({ type: 'impact', pos: before, shell: p.shell, on: 'ground', radius: BLAST_RADIUS[p.shell] });
-    const victims = blastVictims(state, p.owner, before, BLAST_RADIUS[p.shell], null);
-    const digs = p.shell === 'shell' || p.shell === 'boulder';
+    emit({ type: 'impact', pos: at, shell: p.shell, on: 'ground', radius: BLAST_RADIUS[p.shell] });
+    const victims = blastVictims(state, p.owner, at, BLAST_RADIUS[p.shell], null);
     const under = struck ? middleOf(struck.cell) : p.pos;
-    if (digs && isOpenGround(world, under.x, under.z)) this.dig(p.pos, SMALL_CRATER_RADIUS);
+    if (breaksBuildings(p.shell) && !isWater(world, under.x, under.z)) {
+      this.breakGround(p, at, SMALL_CRATER_RADIUS, payload, isOpenGround(world, under.x, under.z));
+    }
     // A sword that breaks another is spent. Looked at before the tree that it struck is felled: a sword does not
     // stand where one was.
     const stands = p.shell === 'sword' && !struck && holdsSword(world, p.pos) ? cellAt(p.pos.x, p.pos.z) : null;
-    this.fell(before, BLAST_RADIUS[p.shell], struck ? null : p.pos);
-    breakInBlast(this.arena, before, BLAST_RADIUS[p.shell]);
+    this.fell(at, BLAST_RADIUS[p.shell], struck ? null : p.pos);
+    breakInBlast(this.arena, at, BLAST_RADIUS[p.shell]);
     damageBatch(this.arena, () => {
       for (const v of victims) applyDamage(this.arena, v, payload.damage * BLAST_SHARE, 'blast');
     });
-    if (p.shell === 'molotov') this.shatter(p, before, payload);
-    if (p.shell === 'mjolnir') shock(this.arena, p.owner, before, payload.affected);
+    if (p.shell === 'molotov') this.shatter(p, at, payload);
+    if (p.shell === 'mjolnir') shock(this.arena, p.owner, at, payload.affected);
     if (stands !== null) standObstacle(this.arena, 'sword', stands);
   }
 
-  private blast(p: ProjectileState, damage: number, directlyHit: VehicleState | null): void {
-    const { state } = this.arena;
-    for (const v of blastVictims(state, p.owner, p.pos, BLAST_RADIUS[p.shell], directlyHit)) {
-      applyDamage(this.arena, v, damage * BLAST_SHARE, 'blast');
-    }
+  /** Digs the open ground around an explosion at `at`, where it `digs`, and then damages the buildings in reach. */
+  private breakGround(p: ProjectileState, at: Vec3, radius: number, { struck }: Payload, digs = true): void {
+    const { state, world, emit } = this.arena;
+    const spare = new Set(standingCells(world, this.buildings));
+    const crater = digs ? digCrater(world, at.x, at.z, radius === LARGE_CRATER_RADIUS, radius, spare) : [];
+    const { cracked, bitten, fallen } = strikeBuildings(
+      world, this.buildings, at, radius, pointsTaken(state[p.owner].id, p.shell), struck, this.vehicles(),
+      rubbleRng(this.seed, state.turnNumber),
+    );
+    const gone = [...crater, ...bitten.flatMap(({ cells }) => cells)];
+    breakOnCells(this.arena, gone);
+    state.cracked = crackedCells(world, this.buildings);
+    this.changed([...gone, ...fallen.flat()]);
+    for (const cells of fallen) emit({ type: 'collapse', cells });
+    for (const { cells, left } of bitten) emit({ type: 'buildingBitten', cells, left });
+    for (const cells of cracked) emit({ type: 'buildingHit', cells });
   }
 
-  private dig(pos: Vec3, radius: number): void {
-    const { state, world, emit } = this.arena;
-    // Only the large crater takes structures away.
-    const { crater, fallen } = radius === LARGE_CRATER_RADIUS
-      ? blastBuildings(world, this.buildings, pos, [state.player, state.computer], rubbleRng(this.seed, state.turnNumber))
-      : { crater: digCrater(world, pos.x, pos.z, false, radius), fallen: [] };
-    breakOnCells(this.arena, crater);
-    this.changed([...crater, ...fallen.flat()]);
-    for (const cells of fallen) emit({ type: 'collapse', cells });
+  private vehicles(): readonly VehicleState[] {
+    const { player, computer } = this.arena.state;
+    return this.parked ?? [player, computer];
   }
 
   /** Brings down the trees in reach of an explosion, and one that the shot ended in at `struck`. */
@@ -372,7 +408,11 @@ export class Projectiles {
     if (cells.length === 0) return;
     refreshVehicle(state.player, state.terrain);
     refreshVehicle(state.computer, state.terrain);
-    emit({ type: 'terrainChanged', cells });
+    const { height, kind, crater } = state.terrain;
+    emit({
+      type: 'terrainChanged', cells,
+      height: cells.map((cell) => height[cell]), kind: cells.map((cell) => kind[cell]), crater: cells.map((cell) => crater[cell]),
+    });
   }
 
   private ignite(v: VehicleState, payload: Payload): void {
@@ -415,6 +455,7 @@ export class Projectiles {
     const track = this.payloads.get(p.id)?.track;
     if (!track) throw new Error(`projectile ${p.id} has no track`);
     const { body } = track;
+    if (body.rolling) settle(body, state.terrain);
     const look = (pos: Vec3, met: Met | null) => this.look({ id: p.id, pos, met });
     if (p.rolling) look(rollingCentre(p.pos), null); // so slow that once a step will do
     p.fuse = Math.max(0, p.fuse - dt);
@@ -437,16 +478,16 @@ export class Projectiles {
   private explodeBomb(p: ProjectileState): void {
     const { state, emit } = this.arena;
     const radius = BLAST_RADIUS.bomb1910;
-    // The bombs of a Mangonel hurt as far, but dig less and leave the structures.
+    // The bombs of a Mangonel hurt as far, but dig less.
     const crater = state[p.owner].id === 'mangonel' ? MEDIUM_CRATER_RADIUS : LARGE_CRATER_RADIUS;
-    const { damage } = this.remove(p);
+    const payload = this.remove(p);
     emit({ type: 'impact', pos: p.pos, shell: p.shell, on: 'ground', radius });
     const victims = blastVictims(state, p.owner, p.pos, radius, null);
-    if (p.pos.y - heightAt(state.terrain, p.pos.x, p.pos.z) <= crater) this.dig(p.pos, crater);
+    if (p.pos.y - heightAt(state.terrain, p.pos.x, p.pos.z) <= crater) this.breakGround(p, p.pos, crater, payload);
     this.fell(p.pos, crater); // off the ground there is no crater to take them
     breakInBlast(this.arena, p.pos, radius);
     damageBatch(this.arena, () => {
-      for (const v of victims) applyDamage(this.arena, v, damage * BLAST_SHARE, 'blast');
+      for (const v of victims) applyDamage(this.arena, v, payload.damage * BLAST_SHARE, 'blast');
     });
   }
 }
@@ -464,13 +505,52 @@ export function isOneThrow(id: VehicleId, shell: ShellId, pieces: readonly Piece
   const parts = shell === 'sword' ? swordsFrom(id) : shell === 'molotov' ? FIREBALLS : 1;
   const isPart = ({ fragment, whole }: Piece) => (shell === 'sword' ? !whole : fragment);
   const inAir = pieces.reduce((sum, piece) => sum + (isPart(piece) ? 1 : parts), 0);
-  const [least, most] = id === 'mangonel' ? [PELLETS_MIN, PELLETS_MAX] : [1, 1];
+  const [least, most] = countsOf(id);
   for (let count = least; count <= most; count++) {
     const share = BASE_DAMAGE[shell] / count;
     const split = shell === 'sword' ? share / parts : share; // divided in the order of the rules, so the same digits
     if (inAir <= count * parts && pieces.every((piece) => piece.damage === (isPart(piece) ? split : share))) return true;
   }
   return false;
+}
+
+/**
+ * How many a throw had of a shell that does not come apart, by the damage that each of them carries; 0 when no throw
+ * shares it out like that.
+ */
+export function thrownWith(id: VehicleId, shell: ShellId, damage: number): number {
+  const [least, most] = countsOf(id);
+  for (let count = least; count <= most; count++) if (damage === BASE_DAMAGE[shell] / count) return count;
+  return 0;
+}
+
+const countsOf = (id: VehicleId): readonly [least: number, most: number] => (
+  id === 'mangonel' ? [PELLETS_MIN, PELLETS_MAX] : [1, 1]
+);
+
+/**
+ * Whether a pellet of the shell or boulder that this Mangonel has thrown can have come down within `radius` of one of
+ * these cells. All fly straight on from the gun, spread to the sides, and none has flown for longer than those that are
+ * still in the air.
+ */
+export function mayHaveReached(
+  shooter: VehicleState, inAir: readonly ProjectileState[], cells: readonly number[], radius: number,
+): boolean {
+  const flown = Math.min(...inAir.map(({ pos, vel }) => trig.hypot(pos.x - shooter.x, pos.z - shooter.z) / trig.hypot(vel.x, vel.z)));
+  const fastest = MUZZLE_SPEED * trig.cos(Math.max(0, Math.abs(shooter.pitch) - PELLET_PITCH_SPREAD));
+  const farthest = VEHICLES[shooter.id].muzzleLen + fastest * flown + radius + EDGE;
+  const [ahead, aside] = [trig.cos(PELLET_YAW_SPREAD), trig.sin(PELLET_YAW_SPREAD)];
+  return cells.some((cell) => {
+    const { x, z } = middleOf(cell);
+    const [dx, dz] = [x - shooter.x, z - shooter.z];
+    const away = trig.hypot(dx, dz);
+    if (away > farthest) return false;
+    const along = dx * trig.sin(shooter.yaw) + dz * trig.cos(shooter.yaw);
+    const across = Math.abs(dx * trig.cos(shooter.yaw) - dz * trig.sin(shooter.yaw));
+    // From the nearer edge of the spread, or from the gun when that is nearer still.
+    const off = along * ahead + across * aside > 0 ? across * ahead - along * aside : away;
+    return off <= radius + EDGE;
+  });
 }
 
 /** How many swords one becomes as it splits. */
@@ -530,11 +610,23 @@ export function traceThrow(
   });
 }
 
+/** Whether this shell damages the buildings around the place where it explodes; the 1910 shell has rules of its own. */
+const breaksBuildings = (shell: ShellId): boolean => shell === 'shell' || shell === 'boulder';
+
+/** Water takes a shot that comes down in it: it digs nothing and damages no building. */
+function isWater({ terrain }: Arena['world'], x: number, z: number): boolean {
+  return inMap(x, z) && terrain.kind[cellAt(x, z)] === Block.Water;
+}
+
 /** Whether a sword that came down here stays: on open ground or rubble, not on a structure, a tree or water. */
-function holdsSword(world: Arena['world'], { x, z }: Vec3): boolean {
+export function holdsSword(world: Arena['world'], { x, z }: Pick<Vec3, 'x' | 'z'>): boolean {
   if (!inMap(x, z)) return false;
   return isOpenGround(world, x, z) || world.terrain.kind[cellAt(x, z)] === Block.Rubble;
 }
+
+const copyOf = ({ height, kind, crater }: Terrain): Terrain => (
+  { height: height.slice(), kind: kind.slice(), crater: crater.slice() }
+);
 
 const middleOf = (cell: number) => ({ x: (cell % MAP_W) + 0.5, z: Math.floor(cell / MAP_W) + 0.5 });
 
@@ -614,6 +706,16 @@ function comeDown(b: BombBody, top: number): void {
   b.pos = { ...b.pos, y: top };
   b.rolling = true;
   b.vel = { x: b.vel.x * LANDING_SPEED_KEPT, y: 0, z: b.vel.z * LANDING_SPEED_KEPT };
+}
+
+/**
+ * Lets a 1910 shell on the ground down to what is under it now: another one may have taken away what it lay on. Beside
+ * a standing sword it lies on the edge of two cells, and the higher one holds it.
+ */
+function settle(b: BombBody, terrain: Terrain): void {
+  const { x, y, z } = b.pos;
+  const top = Math.max(...[-EDGE, EDGE].flatMap((dx) => [-EDGE, EDGE].map((dz) => heightAt(terrain, x + dx, z + dz))));
+  if (top < y) b.pos = { x, y: top, z };
 }
 
 function rollBomb(b: BombBody, limit: number, target: VehicleState, terrain: Terrain): number {
