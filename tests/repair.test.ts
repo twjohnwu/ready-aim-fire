@@ -1,15 +1,20 @@
 // What a guest takes for the host's match when the two have come to differ: only what the rules make of the last moment
 // both had alike and of the inputs since.
-import { describe, expect, it } from 'vitest';
-import { MAP_W, type ShellId, type Side, type VehicleId } from '../src/contract';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Block, MAP_W, type DriveInput, type ShellId, type Side, type VehicleId } from '../src/contract';
 import { Lockstep } from '../src/net/lockstep';
 import { duelOf, isCopyOf, mapOf, PROTOCOL, readMessage, type MatchSetup, type SyncMessage } from '../src/net/protocol';
 import { createDuel, VEHICLES, type Snapshot } from '../src/sim';
 import { isBite, takenAt } from '../src/sim/bite';
+import { isBurning } from '../src/sim/burning';
 import { exactAim } from '../src/sim/computer';
-import { MEDIUM_CRATER_RADIUS, SMALL_CRATER_RADIUS } from '../src/sim/terrain';
+import { MEDIUM_CRATER_RADIUS, SMALL_CRATER_RADIUS, type Starts } from '../src/sim/terrain';
+import type { Track } from '../src/sim/train';
 import { stepWhile } from './helpers';
+import { cellOf, guns, HOUSE, line, RANGE, range } from './range';
 import { copyOf, flatten, goneOf, put, rebuild } from './tamper';
+
+afterEach(() => void vi.restoreAllMocks());
 
 const STILL = { x: 0, z: 0 };
 const NONE = { player: STILL, computer: STILL };
@@ -24,8 +29,9 @@ const setupOf = (seed: number, map: MatchSetup['map'], player: [VehicleId, Shell
 function pairOf(setup: MatchSetup) {
   const waiting: [to: number, m: SyncMessage][] = [];
   const [host, guest] = (['host', 'guest'] as const).map((role, i) => new Lockstep(role, 1, setup, (m) => void waiting.push([1 - i, m])));
-  const both = () => {
-    for (const match of [host, guest]) match.step(1 / 60, STILL);
+  const both = (steer: DriveInput = STILL) => {
+    host.step(1 / 60, steer);
+    guest.step(1 / 60, STILL);
     for (const [to, m] of waiting.splice(0)) [host, guest][to].receive(structuredClone(m));
   };
   const until = (done: () => boolean, most = 3000) => {
@@ -293,6 +299,20 @@ const changedAt = (s: Snapshot, way: (string | number)[], value: unknown): Snaps
 describe('every record of a match', () => {
   const setup = setupOf(1, 'downtown', ['mangonel', 'shell'], ['runner', 'molotov']);
 
+  /** On the range, with one battery at the house and another somewhere. */
+  function underFire(): MatchSetup {
+    range([
+      guns([cellOf(HOUSE.x0, HOUSE.z0), cellOf(HOUSE.x0 + 2, HOUSE.z0)]),
+      guns([], { id: 'coast', area: { rect: [20, 45, 4, 35] }, shells: 3, rounds: [1, 1], modes: { pvp: 'hidden' } }),
+    ]);
+    return setupOf(1, RANGE, ['abrams', 'lance'], ['abrams', 'lance']);
+  }
+
+  function onTheLine(tracks: Track[], starts?: Starts): MatchSetup {
+    range([], starts, [], tracks);
+    return setupOf(1, RANGE, ['abrams', 'lance'], ['abrams', 'lance']);
+  }
+
   it.each<[string, () => ReturnType<typeof pairOf>]>([
     ['while a side drives', () => {
       const pair = pairOf(setup);
@@ -324,6 +344,99 @@ describe('every record of a match', () => {
       pair.until(() => pair.host.rules.state.phase === 'flight');
       return pair;
     }],
+    ['with salvos of the map on their way', () => {
+      const pair = pairOf(underFire());
+      for (let i = 0; i < 70; i++) pair.both();
+      expect(pair.copy().state.salvos.length).toBe(2);
+      return pair;
+    }],
+    ['after a salvo has struck a building, compared last before it did', () => {
+      const pair = pairOf(underFire());
+      for (const seat of [pair.host, pair.guest]) pair.shot(seat, AWAY, 0.3);
+      pair.until(() => pair.host.rules.state.turnNumber === 3);
+      expect(pair.copy().lost).toEqual([1]);
+      return pair;
+    }],
+    ['with fireballs of a Molotov and of a fuel tank in the air', () => {
+      range([], undefined, [...Array(60).keys()].map((i) => cellOf(42 + (i % 10) * 2, 15 + 2 * Math.floor(i / 10))));
+      const pair = pairOf(setupOf(1, RANGE, ['mangonel', 'molotov'], ['abrams', 'lance']));
+      const { player, computer, terrain } = pair.host.rules.state;
+      const { yaw, pitch } = exactAim(player, computer, 'molotov', terrain);
+      pair.shot(pair.host, yaw, pitch);
+      pair.until(() => {
+        const { shots } = pair.copy();
+        return shots.fuel.length > 0 && shots.throws.length > 0;
+      });
+      return pair;
+    }],
+    ['with fireballs of a fuel tank that a salvo broke, while a side drives', () => {
+      range([guns([cellOf(24, 30)])], undefined, [cellOf(24, 29), cellOf(5, 5)]);
+      const pair = pairOf(setupOf(2, RANGE, ['abrams', 'lance'], ['abrams', 'lance']));
+      for (const seat of [pair.host, pair.guest]) pair.shot(seat, AWAY, 0.3);
+      pair.until(() => pair.copy().shots.fuel.length > 0);
+      for (let i = 0; i < 5; i++) pair.both();
+      expect(pair.copy().state.phase).toBe('move');
+      return pair;
+    }],
+    ['with ground alight since the turn before, and more fireballs in the air', () => {
+      range([], undefined, [cellOf(38, 6), cellOf(38, 34)], [], Block.Grass);
+      const pair = pairOf(setupOf(2, RANGE, ['mangonel', 'molotov'], ['abrams', 'molotov']));
+      pair.shot(pair.host, Math.PI / 2, 0.2);
+      pair.until(() => pair.host.rules.state.turnNumber === 2);
+      pair.shot(pair.guest, -Math.PI / 2, 0.2);
+      pair.until(() => pair.copy().state.projectiles.some((p) => p.fragment));
+      expect(pair.copy().state.burning.length).toBeGreaterThan(3);
+      return pair;
+    }],
+    ['after a side has stopped on burning ground', () => {
+      const tank = cellOf(16, 20);
+      range([guns([tank])], undefined, [tank], [], Block.Grass);
+      const pair = pairOf(setupOf(2, RANGE, ['abrams', 'lance'], ['abrams', 'lance']));
+      for (const seat of [pair.host, pair.guest]) pair.shot(seat, AWAY, 0.3);
+      const { state } = pair.host.rules;
+      pair.until(() => state.turnNumber === 3 && state.projectiles.length === 0);
+      const { player } = state;
+      const far = (cell: number) => ({ x: (cell % MAP_W) + 0.5 - player.x, z: Math.floor(cell / MAP_W) + 0.5 - player.z });
+      const goal = state.burning.map(({ cell }) => cell).sort((a, b) => Math.hypot(far(a).x, far(a).z) - Math.hypot(far(b).x, far(b).z))[0];
+      for (let i = 0; Math.hypot(far(goal).x, far(goal).z) > 0.2; i++) {
+        if (i > 1200) throw new Error('it does not get there');
+        const { x, z } = far(goal);
+        pair.both({ x: x / 4, z: z / 4 }); // slower as it comes nearer
+      }
+      pair.host.endMove();
+      pair.until(() => state.phase === 'aim');
+      expect([pair.copy().shots.groundLit, isBurning(state, player)]).toEqual([['player'], true]);
+      return pair;
+    }],
+    ['while a side drives through scenery, a big tree and a tank beside it', () => {
+      range([], undefined, [cellOf(25, 11)], [], Block.Wood, (b) => {
+        for (let x = 11; x < 20; x++) b.scenery.push({ kind: x % 2 ? 'umbrella' : 'bush', cell: cellOf(x, 20) });
+        b.bigTree = cellOf(24, 10);
+        b.landmarks.bell = cellOf(HOUSE.x0, HOUSE.z0);
+      });
+      const pair = pairOf(setupOf(1, RANGE, ['abrams', 'lance'], ['abrams', 'lance']));
+      for (let i = 0; i < 70; i++) pair.both(i < 40 ? { x: 1, z: 0 } : STILL);
+      expect(pair.copy().state.scenery.length).toBeGreaterThan(1);
+      expect(pair.copy().state.scenery.length).toBeLessThan(8);
+      return pair;
+    }],
+    ['with a train on its way to one of two tracks', () => {
+      const pair = pairOf(onTheLine([line(), line({ id: 'branch', along: 'z', lanes: [50, 52], rounds: [1, 3] })]));
+      for (const seat of [pair.host, pair.guest]) pair.shot(seat, AWAY, 0.3);
+      pair.until(() => pair.host.rules.state.turnNumber === 3);
+      for (let i = 0; i < 5; i++) pair.both();
+      expect(pair.copy().state.trains.length).toBe(1);
+      return pair;
+    }],
+    ['after a train has pushed both vehicles', () => {
+      const pair = pairOf(onTheLine([line()], { first: { x: 20, z: 34.5 }, second: { x: 44, z: 34.5 } }));
+      for (let i = 0; i < 2; i++) for (const seat of [pair.host, pair.guest]) pair.shot(seat, AWAY, 0.3);
+      pair.until(() => pair.host.rules.state.turnNumber === 5);
+      for (let i = 0; i < 5; i++) pair.both();
+      const { player, computer } = pair.copy().state;
+      expect([player.pushed, computer.pushed, pair.guest.ticks % 60 > 5]).toEqual([true, true, true]);
+      return pair;
+    }],
   ])('is checked: no other value of any is taken in a repair, %s', (_name, make) => {
     const { guest, copy, takes } = make();
     const honest = copy();
@@ -344,12 +457,16 @@ describe('every record of a match', () => {
 
   it('is in the list in the README', () => {
     const [text] = Object.values(import.meta.glob<string>('../src/net/README.md', { query: '?raw', import: 'default', eager: true }));
-    const duel = createDuel(duelOf(setup));
+    range([guns([1])], undefined, [], [line()]);
+    const duel = createDuel(duelOf({ ...setup, map: RANGE }));
     duel.endMove('player');
     duel.fire('player');
+    duel.state.trains = [{ track: 'line', direction: 1, arrives: 5, hidden: false }];
+    duel.state.burning = [{ cell: 1, until: 3, by: 'player' }];
+    duel.state.scenery = [{ kind: 'bush', cell: 2 }];
     const s = duel.save();
-    const optional = ['missed', 'whole', 'track'];
-    const keys = [s, s.terrain, s.state, s.state.player, s.state.projectiles[0], s.state.beamCooldown, s.shots, s.shots.payloads[0]].flatMap((of) => Object.keys(of));
+    const optional = ['by', 'missed', 'whole', 'track', 'cell', 'lit'];
+    const keys = [s, s.terrain, s.state, s.state.player, s.state.projectiles[0], s.state.salvos[0], s.state.trains[0], s.state.burning[0], s.state.scenery[0], s.state.harmed, s.state.beamCooldown, s.shots, s.shots.payloads[0]].flatMap((of) => Object.keys(of));
     for (const key of [...keys, ...optional]) expect(text, key).toContain(`\`${key}\``);
   });
 });

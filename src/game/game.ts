@@ -1,36 +1,41 @@
 // Wires the rules (src/sim), the scene (src/render) and the overlay (src/ui) into a playable loop.
 import {
   Block, MAP_D, MAP_W, SUDDEN_DEATH_TURNS,
-  type DriveInput, type HudView, type MatchState, type Phase, type Renderer,
+  type DriveInput, type HudView, type MapId, type MatchState, type Phase, type Renderer,
   type ShellId, type Side, type Sim, type SimEvent, type Ui, type Vec3, type VehicleId, type VehicleState, type ViewMode,
 } from '../contract';
 import { addCounts, forPvp, loadCounts, type Earned } from '../awards/store';
 import { AWARDS, metalOf } from '../awards/table';
 import { addTo, createLedger, createTally, type Delta, type Ledger, type MatchFacts, type Tally } from '../awards/tally';
 import { onLangChange, t, type MessageKey } from '../i18n';
-import { REPAIR_WINDOW, type Lockstep } from '../net/lockstep';
+import { type Chosen, drawPick, drawsOf } from '../net/draw';
+import { KEEP, type Lockstep } from '../net/lockstep';
 import type { Mode, Screen, UpdateOffer } from '../pwa/update';
 import { takeInvitation } from '../net/signal';
-import { createRenderer, heldUntil, type FireCue, type SceneCue, type SceneRenderer } from '../render';
+import { createRenderer, type FireCue, type SceneCue, type SceneRenderer } from '../render';
 import { createPortraits } from '../render/portraits';
-import { createSim } from '../sim';
+import { THEMES } from '../render/themes';
+import { createSim, landmarkStage } from '../sim';
+import { isHazard } from '../sim/kinds';
+import { hasAnimals } from '../sim/scenery';
 import { movementOf } from '../sim/vehicle';
 import { createUi } from '../ui';
 import { createAwake } from '../ui/awake';
 import { BANNER_MS } from '../ui/banner';
 import { forceDifficulty, getDifficulty } from '../ui/difficulty';
-import type { Loadout } from '../ui/menus';
+import { forceMap, type Loadout } from '../ui/menus';
 import { addResult, loadRecord } from '../ui/record';
 import { SceneHold } from './hold';
 import { createMusic } from './music';
 import { readParams } from './params';
 import { createSound, type Place, type SceneSound } from './sound';
+import { installTestRange, TEST_RANGE } from './testrange';
 import { createAnnouncer, type Announcer } from './toasts';
 import { runLoopback, runSession, type Stage, type Versus } from './versus';
 
 declare global {
   interface Window {
-    /** Debug handle, set when a match starts. */
+    /** Debug handle, set when a match starts; not in a build. */
     __raf?: { sim: Sim; renderer: Renderer; ui: Ui };
   }
 }
@@ -56,7 +61,7 @@ interface Match {
   announcer: Announcer;
   /** Counts the rules' events for the awards, as they come from the rules, shown or not. */
   tally: Tally;
-  /** The vehicle and shell it began with, before any change of shell. */
+  /** What it was begun with: the vehicle, the shell before any change of it, or that they were left to chance. */
   loadout: Loadout;
   /** Awards reached in this match. */
   earned: Earned[];
@@ -66,11 +71,11 @@ interface Match {
   notice: { item: Earned; left: number } | null;
   /** Seconds the last hit banner still shows. */
   bannerLeft: number;
-  /** Stops the rules while the renderer plays a scene, or a lost turn is being told. */
+  /** Stops the rules while the renderer plays a scene, moves what a turn began with to its place, or a lost turn is being told. */
   hold: SceneHold;
   /** Seconds left of the wait after a lost turn. */
   lostTurn: number;
-  /** Events the playing scene has not shown yet: announced and put on the HUD when it does. */
+  /** Events that the renderer has yet to show (its waits()), or the shot that is being loaded: told as they are seen. */
   held: SimEvent[];
   /** What the rules made of a beam that is still being loaded: shown once it is released. */
   later: SimEvent[];
@@ -80,6 +85,8 @@ interface Match {
   shown: HudView;
   /** What the aim line was last drawn for; null when there is none. */
   aimKey: string | null;
+  /** How often the terrain or the standing swords have changed. */
+  changes: number;
   /** Seconds left until the result screen, once the match is over. */
   resultIn: number;
   resultShown: boolean;
@@ -93,7 +100,11 @@ interface Wheels { x: number; z: number; still: number; speed: number }
 
 const parked = ({ x, z }: { x: number; z: number }): Wheels => ({ x, z, still: Infinity, speed: 0 });
 
-function viewMode(state: MatchState): ViewMode {
+/** What changes the way of a shot that is yet to be fired. */
+const AIM_MOVERS: ReadonlySet<SimEvent['type']> = new Set(['terrainChanged', 'swordLanded', 'swordBroken']);
+const movesAim = (e: SimEvent): boolean => AIM_MOVERS.has(e.type) || (e.type === 'sceneryBroken' && isHazard(e.kind));
+
+function viewMode(state: Pick<MatchState, 'turn' | 'phase'>): ViewMode {
   return state.turn === 'player' && state.phase === 'move' ? 'top' : 'barrel';
 }
 
@@ -117,7 +128,8 @@ function hudView(state: MatchState): HudView {
     computerShell: state.computerShell,
     yawDeg: ((degrees(me.yaw) % 360) + 360) % 360,
     pitchDeg: degrees(me.pitch),
-    canDrive: (moving || dodging) && me.energy > 0 && !me.brokenDown && me.paralysis !== 'paralysed',
+    // One that a train has pushed loses its next move, but may dodge before that.
+    canDrive: ((moving && !me.pushed) || dodging) && me.energy > 0 && !me.brokenDown && me.paralysis !== 'paralysed',
     canAim: state.turn === 'player' && state.phase === 'aim',
     quietTurns: state.quietTurns ?? 0,
     beamCooldown: state.beamCooldown.player,
@@ -183,6 +195,16 @@ export function startGame(
 ): GamePage {
   const params = readParams(window.location.search);
   if (params.difficulty) forceDifficulty(params.difficulty);
+  /** The test range is in: this page has another farm than any other device, so it is not linked to one. */
+  let ranged = false;
+  if (import.meta.env.DEV && params.testrange) { // in this order a build drops it
+    installTestRange(params.testrange);
+    params.map = TEST_RANGE;
+    ranged = true;
+  }
+  forceMap(params.map);
+  /** With the seed the URL names every draw: a match of it is not left to chance. Between two humans it is the host's that counts. */
+  const seeded = params.seed !== undefined;
   let renderer: SceneRenderer;
   const music = createMusic();
   // While a scene holds the match the controls that act on it are heard no more than obeyed.
@@ -216,6 +238,12 @@ export function startGame(
 
   /** The rules for the player's controls to act on; none while they wait for a scene or for the picture. */
   const live = (): Sim | null => (match && !match.hold.on && !renderer.contextLost() ? match.sim : null);
+
+  /**
+   * A drawbridge or its boat is not yet seen where the rules have it, while somebody is to move and aim by what is seen. Not during
+   * a shot, in which a boat may go down: that would stand still in the air.
+   */
+  const isShifting = ({ sim: { state: { phase } } }: Match): boolean => (phase === 'move' || phase === 'aim') && renderer.moving();
 
   /** Between two humans: the other device has yet to come to the end this one has come to, if any. */
   const unconfirmed = (): boolean => versus !== null && !versus.confirmed();
@@ -265,7 +293,7 @@ export function startGame(
     onMute: (muted) => sound.setMuted(muted),
     audio: { sound, music },
     picture: createPortraits(),
-    pairing: {
+    pairing: ranged ? undefined : {
       // The screens of two players count as a match: a new version must not reload the page under a link.
       onPairing: (open) => onScreen(open ? 'match' : 'title', open ? 'two' : 'single'),
       onSearch(on) {
@@ -275,7 +303,7 @@ export function startGame(
       onLink(link, role) {
         searching = false; // the screen closes, and the session takes over
         onScreen('match', 'two');
-        versus = runSession(ui, stage, link, role, { pickMatch });
+        versus = runSession(ui, stage, link, role, { pickMatch, map: params.map });
         versus.begin();
         away = false; // nothing was told yet; the page may still be behind the app that passed the code on
         tellAway();
@@ -311,20 +339,45 @@ export function startGame(
     return page;
   }
 
-  /** Puts the match on the HUD; a side with a result still held keeps what was last shown. */
+  /** Puts the match on the HUD, as far as it has been seen. */
   function updateHud(current: Match): void {
-    const view = hudView(current.sim.state);
+    const { later } = current;
+    // The rules have the result of a shot that is still being loaded: who is hit is as before, and so is the countdown.
+    const kept = SIDES.filter((side) => later.some((e) => (
+      'side' in e && e.side === side
+        && (e.type === 'damage' || e.type === 'transform' || e.type === 'shieldDown' || e.type === 'paralysed')
+    )));
+    const told = { ...renderer.pictured(current.sim.state) };
+    for (const side of kept) told[side] = current.shown[side];
+    if (kept.length > 0) told.quietTurns = current.shown.quietTurns;
+    if (later.some((e) => e.type === 'over')) told.phase = 'flight'; // the match goes on until that shot has left
+    const view = hudView(told);
+    for (const side of kept) view[side] = current.shown[side]; // on the ground as it was
     view.unconfirmed = unconfirmed();
-    const unseen = [...current.held, ...current.later];
-    // The match goes on until its last shot has left, or its last scene has shown the kill.
-    if (unseen.some((e) => e.type === 'over')) view.phase = 'flight';
-    for (const e of unseen) {
-      if (e.type !== 'damage' && e.type !== 'transform' && e.type !== 'shieldDown' && e.type !== 'paralysed') continue;
-      view[e.side] = current.shown[e.side];
-      view.quietTurns = current.shown.quietTurns; // the countdown would give the hit away
-    }
     current.shown = view;
-    ui.updateHud(view);
+    ui.updateHud(view, current.hold.on);
+  }
+
+  /**
+   * The bell tower tolls as each turn begins, higher for the first seat's, and clangs as it comes down. A clock tower
+   * of the theme stands outside the field: it strikes in the same way and never comes down.
+   */
+  function ringBell({ sim: { state } }: Match, events: SimEvent[]): void {
+    const cells = state.landmarks?.bell;
+    const isClock = THEMES[state.map].tolls === 'clock';
+    if (!cells && !isClock) return;
+    if (events.some((e) => e.type === 'collapse' && e.cells.some((cell) => cells?.includes(cell)))) sound.effect('clang');
+    // The first seat has the odd turns, on both devices of a match between two humans.
+    const first = state.turnNumber % 2 === 1 ? state.turn : state.turn === 'player' ? 'computer' : 'player';
+    for (const e of events) {
+      if (e.type !== 'phase' || e.phase !== 'move') continue;
+      if (isClock) {
+        sound.effect(e.turn === first ? 'strikeHigh' : 'strikeLow');
+        continue;
+      }
+      const stage = landmarkStage(renderer.pictured(state), 'bell');
+      if (stage !== null && stage !== 'fallen') sound.effect(e.turn === first ? 'tollHigh' : 'tollLow');
+    }
   }
 
   /** Banner, toast and sound of these events. */
@@ -332,29 +385,33 @@ export function startGame(
     current.announcer.announce(events);
     const shot = events.find((e) => e.type === 'fired');
     sound.play(events, scene, shot && current.sim.state[shot.side].id, placeOf(current.sim.state));
+    ringBell(current, events);
     // A tank that broke down earlier and still cannot move crackles as each turn begins.
     const { state } = current.sim;
     if (state.winner || !events.some((e) => e.type === 'phase' && e.phase === 'move')) return;
     for (const side of ['player', 'computer'] as const) {
       const now = events.some((e) => e.type === 'breakdown' && e.side === side);
-      if (state[side].brokenDown && !now) sound.effect('crackle');
+      const isDue = current.held.some((e) => e.type === 'breakdown' && e.side === side);
+      if (state[side].brokenDown && !now && !isDue) sound.effect('crackle');
     }
   }
 
   /** The visible moment of a scene has come or a loaded shot is released, or the scene has gone without reaching it. */
   function reveal(current: Match, cue: SceneCue | FireCue | null = null): void {
     if (current.held.length === 0) return;
-    let events = current.held.splice(0);
-    if (cue && cue !== 'split') {
-      // After the hit the runner still has to come apart.
-      current.held = heldUntil('split', events);
-      events = events.filter((e) => !current.held.includes(e));
-    }
+    const events = current.held.filter((e) => !renderer.waits(e));
+    current.held = current.held.filter((e) => renderer.waits(e));
     report(current, events, sceneSound(events, cue, 'Strike'));
     // Its squawk and feathers suit no other shell.
     const rooster = shellInPlay(current.sim.state) === 'rooster';
     if (rooster && events.some((e) => e.type === 'blocked')) sound.effect('shotDown');
+    burn(current);
     updateHud(current);
+  }
+
+  /** The fire loop, for the ground that is seen to burn. */
+  function burn(current: Match): void {
+    sound.burning?.(renderer.pictured(current.sim.state).burning.length > 0);
   }
 
   renderer.onSceneCue((cue) => {
@@ -369,6 +426,9 @@ export function startGame(
   });
   renderer.onSplitBegin(() => {
     if (match) sound.effect('splitStart');
+  });
+  renderer.onMapStage((stage) => {
+    if (match) sound.effect(stage === 'salvo' ? 'shellsFall' : 'trainRun');
   });
 
   /** Drops the current match, finished or not. */
@@ -390,39 +450,47 @@ export function startGame(
     onScreen('title');
   }
 
-  /** A match against the computer. Map and enemy are drawn by the rules from the seed, unless the URL names them. */
-  function start(vehicle: VehicleId, shell: ShellId): void {
+  /**
+   * A match against the computer. What is left to chance is drawn here from the seed of the match; map and enemy
+   * are drawn by the rules from it, unless the map was chosen or the URL names them.
+   */
+  function start(vehicle: Chosen<VehicleId>, shell: Chosen<ShellId>, map?: MapId): void {
     // Nothing of a match before is left in the picture: the next battle starts from its result screen.
     renderer.endScene();
     renderer.clearFalling();
-    open(createSim({
-      playerVehicle: vehicle,
-      playerShell: shell,
-      seed: params.seed ?? Date.now() >>> 0,
-      map: params.map,
+    const seed = params.seed ?? Date.now() >>> 0;
+    const pick = drawPick({ vehicle, shell }, drawsOf(seed));
+    const chosen = params.map ?? map;
+    const sim = createSim({
+      playerVehicle: pick.vehicle,
+      playerShell: pick.shell,
+      seed,
+      map: chosen,
       computerVehicle: params.enemy,
       difficulty: getDifficulty(),
-    }));
+    });
+    const luck = vehicle === 'random' && shell === 'random' && !chosen && !seeded;
+    open(sim, luck, { vehicle, shell, ...(map && { map }) });
   }
 
-  /** Puts a match on the screen, in place of the one before. */
-  function open(sim: Sim): Match {
+  /** Puts a match on the screen, in place of the one before. `luck`: a win of it is one of everything random. */
+  function open(sim: Sim, luck: boolean, loadout?: Loadout): Match {
     const { id: vehicle } = sim.state.player;
     const pvp = sim.state.pvp === true;
-    const tally = createTally({ vehicle, computerVehicle: sim.state.computer.id, mode: pvp ? 'pvp' : sim.state.difficulty });
+    const tally = createTally({ vehicle, computerVehicle: sim.state.computer.id, mode: pvp ? 'pvp' : sim.state.difficulty, animals: hasAnimals(sim.state), luck });
     const created: Match = {
       sim,
-      pvp: pvp ? createLedger(tally, REPAIR_WINDOW) : null,
+      pvp: pvp ? createLedger(tally, KEEP) : null,
       announcer: createAnnouncer(
         (text) => ui.toast(text),
-        (side) => sim.state[side].id,
+        (side) => renderer.pictured(sim.state)[side].id,
         (banner) => {
           created.bannerLeft = BANNER_MS / 1000;
           ui.hitBanner(banner);
         },
       ),
       tally,
-      loadout: { vehicle, shell: sim.state.playerShell },
+      loadout: loadout ?? { vehicle, shell: sim.state.playerShell },
       earned: [],
       notices: [],
       notice: null,
@@ -430,7 +498,7 @@ export function startGame(
       // Without a picture no scene gets on, so none is waited for.
       hold: new SceneHold(() => (
         !renderer.contextLost()
-          && (renderer.inScene() || renderer.windingUp() || renderer.collapsing() || created.lostTurn > 0)
+          && (renderer.inScene() || renderer.windingUp() || renderer.collapsing() || created.lostTurn > 0 || isShifting(created))
       )),
       lostTurn: 0,
       held: [],
@@ -438,6 +506,7 @@ export function startGame(
       phase: sim.state.phase,
       shown: hudView(sim.state),
       aimKey: null,
+      changes: 0,
       resultIn: RESULT_DELAY,
       resultShown: false,
       sinceFrame: 0,
@@ -453,12 +522,12 @@ export function startGame(
     onScreen('match', pvp ? 'two' : 'single');
     music.battle(sim.state.map);
     wake();
-    window.__raf = { sim, renderer, ui };
+    if (import.meta.env.DEV) window.__raf = { sim, renderer, ui };
     return created;
   }
 
-  /** The host's choice for a match between two humans. */
-  const pickMatch = () => ({ seed: (params.seed ?? Math.random() * 2 ** 32) >>> 0, map: params.map });
+  /** For a match between two humans, on the host. The map of the URL does not hold in an "All random" one. */
+  const pickMatch = () => ({ seed: (params.seed ?? Math.random() * 2 ** 32) >>> 0, map: params.map, seeded });
 
   /** A match between two humans that was cut off says that it has no result; after `drop`, which hushes. */
   const noResult = (notice?: readonly MessageKey[]) => {
@@ -466,12 +535,12 @@ export function startGame(
   };
 
   const stage: Stage = {
-    play(sim: Lockstep) {
+    play(sim: Lockstep, luck = false) {
       renderer.endScene();
       renderer.clearFalling();
       if (versus?.recorded) addCounts(forPvp({ add: { started: 1 }, min: {} }));
       ui.clearMessages('match', 'event'); // those of the seat or the match before, such as "your vehicle"
-      const opened = open(sim);
+      const opened = open(sim, luck);
       sim.onEvents = (tick, events) => count(opened, events, tick);
       sim.onRewind = (tick) => opened.pvp?.rewind(tick);
     },
@@ -511,7 +580,7 @@ export function startGame(
 
   /** Opens the connection screen when the page was opened with an invitation link. A match goes first. */
   function openInvitation(): void {
-    if (locked) return; // it stays in the address
+    if (locked || ranged) return; // it stays in the address
     const code = takeInvitation(window.location, window.history);
     if (code === null) return;
     if (match || versus) ui.toast(t('pair.busy'), 'page');
@@ -544,7 +613,7 @@ export function startGame(
     const { state } = current.sim;
     const me = state.player;
     const key = state.turn === 'player' && state.phase === 'aim'
-      ? [state.turnNumber, me.yaw, me.pitch, state.playerShell].join()
+      ? [state.turnNumber, me.yaw, me.pitch, state.playerShell, current.changes].join()
       : null;
     if (key === current.aimKey) return;
     current.aimKey = key;
@@ -575,8 +644,8 @@ export function startGame(
     return events;
   }
 
-  function factsOf({ sim: { state: { turnNumber, player } } }: Match): MatchFacts {
-    return { turnNumber, hp: player.hp, maxHp: player.maxHp };
+  function factsOf({ sim: { state: { turnNumber, player, harmed } } }: Match): MatchFacts {
+    return { turnNumber, hp: player.hp, maxHp: player.maxHp, harmed: harmed.player };
   }
 
   /** Adds these events, straight from the rules, to the counts behind the awards. `tick`: between two humans. */
@@ -677,23 +746,25 @@ export function startGame(
     if (current.hold.pass(real)) {
       stopDriving();
       renderer.frame(sim.state, dt);
+      ui.updateHud(current.shown, current.hold.on); // as it was, but for the controls
       announceAwards(current, real);
       return;
     }
     renderer.endScene(); // only one that has reached the limit is still playing
+    if (isShifting(current)) renderer.settle(); // as above
     if (current.held.length > 0) sound.effect('hush'); // cut off before its cue
     reveal(current); // what a scene that was cut off never showed
     const events = current.later.length > 0 ? current.later.splice(0) : advance(current, dt);
     const { state } = sim;
-    renderer.setView(viewMode(state));
+    for (const e of events) if (e.type === 'pushed') current.wheels[e.side] = parked(state[e.side]); // it has not driven there
     driving(current, dt);
     show(current, events);
+    renderer.setView(viewMode(renderer.pictured(state)));
+    burn(current);
     // What comes of the next turn waits; nothing but this device's own clock is held.
     if (events.some((e) => e.type === 'turnSkipped')) current.lostTurn = LOST_TURN_HOLD;
     const cue = renderer.sceneAwaits();
-    if (cue) current.held.push(...heldUntil(cue, events));
-    if (cue === 'returned') current.held.push(...events.filter((e) => e.type === 'shieldDown'));
-    if (cue === 'burst' || cue === 'downed' || cue === 'missed') current.held.push(...heldUntil('split', events));
+    current.held.push(...events.filter((e) => renderer.waits(e)));
     const visible = events.filter((e) => !current.held.includes(e));
     report(current, visible, sceneSound(events, cue, 'Rise'));
     if (state.projectiles.some((p) => p.shell === 'bomb1910' && p.rolling)) sound.effect('fuse');
@@ -705,6 +776,7 @@ export function startGame(
     ) {
       ui.toast(t('toast.suddenDeath'), 'match');
     }
+    if (events.some(movesAim)) current.changes += 1;
     updateAimLine(current);
     renderer.frame(state, dt);
     updateHud(current);
@@ -715,6 +787,7 @@ export function startGame(
     current.resultIn -= dt;
     if (current.resultIn <= 0) {
       current.resultShown = true;
+      sound.burning?.(false);
       // Between two humans the choice of the next vehicle follows without a new screen of the game.
       music.result(state.winner === 'player', current.pvp !== null);
       wake();
@@ -754,11 +827,13 @@ export function startGame(
     // Between two humans the match goes on: held up on one side only, the two would come apart.
     if (lost && !versus) {
       stopDriving();
+      sound.burning?.(false);
       if (match) ui.peerNotice('error.graphicsLost');
       return;
     }
     if (ui.paused()) {
       stopDriving();
+      sound.burning?.(false);
       // Without this device's ticks the match stands still on both; the other one has been told why.
       versus?.frame(real, true);
       return;
@@ -779,7 +854,7 @@ export function startGame(
   music.menu();
   if (params.pvp === 'loopback') {
     onScreen('match', 'two');
-    versus = runLoopback(ui, stage, { pickMatch });
+    versus = runLoopback(ui, stage, { pickMatch, map: params.map });
     versus.begin();
     wake();
   } else if (params.vehicle) start(params.vehicle, params.shell ?? 'shell');

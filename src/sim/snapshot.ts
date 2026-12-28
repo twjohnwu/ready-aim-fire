@@ -8,20 +8,40 @@ export interface PackedTerrain { height: string; kind: string; crater: string }
 /** The events of the last step have to be taken out before; the ground never changes. */
 export interface Snapshot {
   terrain: PackedTerrain;
-  /** Without the cracks, which follow from `lost`. */
-  state: Omit<MatchState, 'terrain' | 'cracked'>;
+  /**
+   * Without the cracks, which follow from `lost`, the landmarks, the spans, the deep water and the drawbridge, which are those
+   * of the map, and the `fuel` of the projectiles, which is in `shots`.
+   */
+  state: Omit<MatchState, 'terrain' | 'cracked' | 'landmarks' | 'spans' | 'deep' | 'drawbridge'>;
   rng: number;
   hpLost: boolean;
   beamFired: boolean;
   beamReflected: boolean;
   settleLeft: number;
+  /** Whether the side that may drive has moved since it began to, and has yet to stop. */
+  driven: boolean;
   shots: ShotsRecord;
   /** The buildings that came down, by their place in the generated list. */
   collapsed: number[];
   /** The points taken off each building in the generated list: all of them exactly when it came down. */
   lost: number[];
-  /** The same as the turn began: all that came since was taken by the throw of this turn. */
+  /** The same as the turn began, after the salvo that landed with it: all that came since was taken by the throw of this turn. */
   lostBefore: number[];
+  /** The points taken off each span of a bridge, in the order of the map, and the same as the turn began. */
+  spans: number[];
+  spansBefore: number[];
+  /** For each barrage that fires in this match the turn as which begins its next salvo is drawn. */
+  nextSalvos: number[];
+  /** The same for each track on which trains run in this match. */
+  nextTrains: number[];
+  /**
+   * Of a match with a drawbridge, and only of one: the turn as which begins the next opening is drawn, null when it opens no
+   * more, the points taken off its boat as the turn began, 0 without a boat, and the turn as which began the last opening that
+   * was skipped as somebody on the bridge had nowhere to go, null before there is one.
+   */
+  nextOpening?: number | null;
+  boatBefore?: number;
+  skipped?: number | null;
 }
 
 const CELL_BASE = 48; // '0', the first of a run of printable characters

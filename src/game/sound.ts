@@ -1,5 +1,5 @@
 // A tiny WebAudio synth: firing, explosion, hit, beam and the sequences' own, with no asset files.
-import type { ShellId, Side, SimEvent, Vec3, VehicleId } from '../contract';
+import type { SceneryCause, ShellId, Side, SimEvent, Vec3, VehicleId } from '../contract';
 import { gainOf, load, loadVolume, setAudible, store, type Music } from './music';
 
 const MUTE_KEY = 'raf-muted';
@@ -55,6 +55,22 @@ export const GAITS: Record<VehicleId, Gait> = {
 /** How loud the other side's driving is beside the local player's. */
 const THEIRS = 0.6;
 const FADE = 0.08; // s, so that stopping does not click
+const FIRE_LEVEL = 0.12;
+
+/** Scenery that breaks is heard by what broke it: run over, burnt, or else blown apart. */
+type Breaking = 'runOver' | 'blast' | 'fire';
+const breakingOf = (cause: SceneryCause): Breaking => (
+  cause === 'vehicle' || cause === 'train' ? 'runOver' : cause === 'fire' ? 'fire' : 'blast'
+);
+/** Seconds in which all that breaks the same way is one sound. */
+const BREAKING_GAP = 0.2;
+/** Seconds a toll of the bell rings, and the pitches of the first seat's turn and the other's. */
+const TOLL = 0.9;
+const TOLL_HIGH = 660;
+const TOLL_LOW = 440;
+/** The same for the great bell of a clock tower. */
+const STRIKE_HIGH = 220;
+const STRIKE_LOW = 165;
 
 /** The sounds of a press, by what the button is for; the fire button has the gun's. */
 function toneOf(button: HTMLElement): 'click' | 'confirm' | 'back' | 'tick' | 'sweep' | null {
@@ -99,9 +115,17 @@ export interface Sound {
   play(events: SimEvent[], scene?: SceneSound | 'windUp', shooter?: VehicleId, place?: Place): void;
   /**
    * A moment no event stands for: 'deflect' as the beam strikes the barrier, 'shotDown' as the
-   * rooster bursts, 'fuse' while a 1910 shell rolls. 'hush' cuts off what is still to sound.
+   * rooster bursts, 'fuse' while a 1910 shell rolls, 'shellsFall' and 'trainRun' as a salvo or a train of the
+   * map is seen to come, 'tollHigh' and 'tollLow' as a turn begins on a map with a bell tower ('strikeHigh' and
+   * 'strikeLow' where it is a clock tower outside the field), 'clang' as that
+   * comes down. 'hush' cuts off what is still to sound.
    */
-  effect(name: 'deflect' | 'shotDown' | 'fuse' | 'crackle' | 'splitStart' | 'splitBurst' | 'hush'): void;
+  effect(
+    name: 'deflect' | 'shotDown' | 'fuse' | 'crackle' | 'splitStart' | 'splitBurst' | 'shellsFall' | 'trainRun'
+      | 'tollHigh' | 'tollLow' | 'strikeHigh' | 'strikeLow' | 'clang' | 'hush',
+  ): void;
+  /** Once a frame: whether any ground burns, which crackles in a loop for as long. */
+  burning(on: boolean): void;
   /** Once a frame for each side: what it drives, a 'skid' as it dodges, or null while it stands. */
   drive(side: Side, motion: Motion | 'skid' | null): void;
   /** The chime of an award notice, by the metal it is shown in: 1 bronze to 4 legend. */
@@ -163,6 +187,9 @@ export function createSound(
   let ringUntil = 0;
   let nextPop = 0;
   let nextTick = 0;
+  /** When the next toll may begin, and until when each way of breaking is not heard again. */
+  let nextToll = 0;
+  const brokenUntil = new Map<Breaking, number>();
 
   /** A refusal leaves the game silent; the next gesture tries again. */
   function resume(audio: AudioContext): boolean {
@@ -198,7 +225,7 @@ export function createSound(
   // Capture: audio is unlocked before the button that was pressed acts.
   for (const type of GESTURES) window.addEventListener(type, unlock, true);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) for (const side of [...voices.keys()]) park(side);
+    if (document.hidden) quiet();
     else if (ctx) resume(ctx);
   });
 
@@ -276,6 +303,60 @@ export function createSound(
   function park(side: Side): void {
     voices.get(side)?.stop();
     voices.delete(side);
+  }
+
+  /** The fire on the ground, while it sounds: what takes it apart again. */
+  let fire: (() => void) | null = null;
+
+  /** Low noise that flickers, over the whole of the burning. */
+  function kindle(audio: AudioContext): () => void {
+    const now = audio.currentTime;
+    const level = audio.createGain();
+    level.gain.setValueAtTime(0.001, now);
+    level.gain.exponentialRampToValueAtTime(FIRE_LEVEL, now + 0.3);
+    level.connect(out!);
+    const flicker = audio.createGain();
+    flicker.gain.value = 0.6;
+    flicker.connect(level);
+    const filter = audio.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 700;
+    filter.connect(flicker);
+    const hiss = audio.createBufferSource();
+    hiss.buffer = noise;
+    hiss.loop = true;
+    hiss.connect(filter);
+    const depth = audio.createGain();
+    depth.gain.value = 0.4;
+    depth.connect(flicker.gain as unknown as AudioNode);
+    const beat = audio.createOscillator();
+    beat.type = 'square';
+    beat.frequency.value = 7.3;
+    beat.connect(depth);
+    hiss.start();
+    beat.start();
+    return () => {
+      const end = audio.currentTime;
+      level.gain.cancelScheduledValues(end);
+      level.gain.setValueAtTime(FIRE_LEVEL, end);
+      level.gain.exponentialRampToValueAtTime(0.001, end + FADE);
+      hiss.stop(end + FADE);
+      beat.stop(end + FADE);
+      hiss.onended = () => {
+        for (const node of [hiss, beat, filter, depth, flicker, level]) node.disconnect();
+      };
+    };
+  }
+
+  function douse(): void {
+    fire?.();
+    fire = null;
+  }
+
+  /** Stops all that runs on by itself. */
+  function quiet(): void {
+    for (const side of [...voices.keys()]) park(side);
+    douse();
   }
 
   /** Gain that falls from level to silence over the given seconds, or swells first. */
@@ -728,7 +809,7 @@ export function createSound(
         if (audio.currentTime < burningUntil) continue;
         burningUntil = audio.currentTime + 1.5;
         molotov(audio, from(audio, e.pos, place));
-      } else if (place?.pellets && e.shell !== 'bomb1910') {
+      } else if (place?.pellets && e.shell !== 'bomb1910' && e.barrage === undefined) {
         // Small pops one after another, not all at once.
         const at = Math.max(audio.currentTime, nextPop);
         nextPop = at + 0.07;
@@ -765,7 +846,133 @@ export function createSound(
     rumble(audio, 3000, 0.05 + 0.06 * size, 0.6, { into, at: crash, attack: 0.25 }, 'highpass');
   }
 
+  /** A train's horn, two long blasts of a chord. */
+  function horn(audio: AudioContext): void {
+    const into = bus(audio);
+    for (const at of [0, 0.5]) {
+      for (const hz of [311, 370]) {
+        tone(audio, 'sawtooth', hz, hz * 0.99, 0.14, at ? 0.7 : 0.4, { into, at, attack: 0.04, release: 0.1 });
+      }
+    }
+  }
+
+  /** A can emptied into the tank: three notes going up. */
+  function refill(audio: AudioContext): void {
+    const into = bus(audio);
+    [523, 784, 1047].forEach((hz, i) => {
+      tone(audio, 'triangle', hz, hz * 1.12, 0.2, 0.14, { into, at: i * 0.08 });
+    });
+    rumble(audio, 1800, 0.12, 0.25, { into, attack: 0.1 }, 'bandpass');
+  }
+
+  /** A fuel tank bursts: the clang of its sheet, and the fuel catching. */
+  function tankBurst(audio: AudioContext): void {
+    const into = bus(audio);
+    tone(audio, 'square', 520, 180, 0.18, 0.12, { into });
+    rumble(audio, 2600, 0.4, 0.06, { into }, 'highpass');
+    rumble(audio, 500, 0.6, 0.45, { into, at: 0.03, attack: 0.06 });
+    tone(audio, 'sine', 110, 40, 0.35, 0.4, { into, at: 0.03 });
+  }
+
+  /** Shells on their way down: a whistle that falls until they strike, when they are seen to. */
+  function shellsFall(audio: AudioContext, into: AudioNode): void {
+    tone(audio, 'sine', 2100, 420, 0.22, 1.2, { into, attack: 0.5, release: 0.08 });
+    tone(audio, 'sine', 1900, 380, 0.12, 1.15, { into, at: 0.05, attack: 0.5, release: 0.08 });
+    rumble(audio, 1600, 0.18, 1, { into, at: 0.2, attack: 0.9, release: 0.05 }, 'bandpass');
+  }
+
+  /** The train goes by: its weight on the rails, and the wheels over the joints. */
+  function trainRun(audio: AudioContext, into: AudioNode): void {
+    rumble(audio, 260, 0.6, 1, { into, attack: 0.3, release: 0.2 });
+    rumble(audio, 260, 0.55, 1, { into, at: 0.75, attack: 0.15 });
+    tone(audio, 'sawtooth', 58, 44, 0.2, 1.7, { into, attack: 0.3, release: 0.4 });
+    for (let i = 0; i < 9; i++) {
+      for (const at of [i * 0.18, i * 0.18 + 0.05]) rumble(audio, 1400, 0.22, 0.03, { into, at }, 'bandpass');
+    }
+  }
+
+  const BREAKS: Record<Breaking, (audio: AudioContext, into: AudioNode) => void> = {
+    /** A soft crunch underfoot. */
+    runOver(audio, into) {
+      rumble(audio, 900, 0.22, 0.1, { into });
+      tone(audio, 'triangle', 210, 90, 0.14, 0.08, { into });
+    },
+    /** A light puff apart. */
+    blast(audio, into) {
+      rumble(audio, 2200, 0.2, 0.14, { into, attack: 0.01 }, 'bandpass');
+    },
+    /** Dry leaves catching. */
+    fire(audio, into) {
+      [0, 0.05, 0.12].forEach((at) => rumble(audio, 3200, 0.14, 0.04, { into, at }, 'highpass'));
+    },
+  };
+
+  function breaking(audio: AudioContext, events: SimEvent[]): void {
+    for (const e of events) {
+      if (e.type !== 'sceneryBroken') continue;
+      const way = breakingOf(e.cause);
+      if (audio.currentTime < (brokenUntil.get(way) ?? 0)) continue;
+      brokenUntil.set(way, audio.currentTime + BREAKING_GAP);
+      BREAKS[way](audio, bus(audio));
+    }
+  }
+
+  /** One stroke of the bell; a second turn that begins at once tolls after it. */
+  function toll(audio: AudioContext, pitch: number): { into: AudioNode; at: number } {
+    const into = bus(audio);
+    const at = Math.max(0, nextToll - audio.currentTime);
+    nextToll = audio.currentTime + at + TOLL;
+    tone(audio, 'sine', pitch, pitch * 0.995, 0.3, TOLL, { into, at });
+    tone(audio, 'sine', pitch * 2.76, pitch * 2.75, 0.08, TOLL * 0.5, { into, at });
+    return { into, at };
+  }
+
+  /** A stroke of a clock tower: that of the bell, deeper, with a hum under it. */
+  function strike(audio: AudioContext, pitch: number): void {
+    const when = toll(audio, pitch);
+    tone(audio, 'triangle', pitch / 2, pitch / 2, 0.18, TOLL, when);
+  }
+
+  /** The bell strikes the ground, cracked: it no longer rings true. */
+  function clang(audio: AudioContext): void {
+    const into = bus(audio);
+    rumble(audio, 3000, 0.3, 0.08, { into }, 'highpass');
+    tone(audio, 'square', 311, 297, 0.16, 0.7, { into });
+    tone(audio, 'triangle', 447, 415, 0.2, 0.6, { into });
+    tone(audio, 'sine', 1193, 1150, 0.1, 0.35, { into });
+  }
+
+  /** A bridge or a vehicle goes into the water: the splash, and the gurgle after it. */
+  function plunge(audio: AudioContext): void {
+    const into = bus(audio);
+    splash(audio, into);
+    rumble(audio, 420, 0.5, 0.7, { into, at: 0.1, attack: 0.1 });
+    for (let i = 0; i < 5; i++) tone(audio, 'sine', 170 + (i % 3) * 60, 300 + (i % 3) * 70, 0.12, 0.09, { into, at: 0.5 + i * 0.13 });
+  }
+
+  /** The bell of a bridge that is to open: six quick strokes. */
+  function alarm(audio: AudioContext): void {
+    const into = bus(audio);
+    for (let i = 0; i < 6; i++) {
+      tone(audio, 'sine', 880, 876, 0.24, 0.32, { into, at: i * 0.24 });
+      tone(audio, 'sine', 2429, 2420, 0.07, 0.16, { into, at: i * 0.24 });
+    }
+  }
+
+  /** The halves of a bridge going up or down: a low motor, and the teeth of its gear. */
+  function winch(audio: AudioContext): void {
+    const into = bus(audio);
+    tone(audio, 'sawtooth', 62, 70, 0.14, 1.7, { into, attack: 0.2, release: 0.3 });
+    for (let i = 0; i < 11; i++) rumble(audio, 700, 0.16, 0.05, { into, at: 0.1 + i * 0.15 }, 'bandpass');
+  }
+
   const VOICES = {
+    plunge,
+    alarm,
+    winch,
+    horn,
+    refill,
+    tankBurst,
     fire(audio: AudioContext) {
       tone(audio, 'square', 180, 50, 0.5, 0.18);
       rumble(audio, 1800, 0.6, 0.2);
@@ -788,6 +995,8 @@ export function createSound(
     fired: 'fire', damage: 'hit', beam: 'beam', breakdown: 'breakdown',
     shock: 'thunder', paralysed: 'buzz',
     split: 'shing', swordLanded: 'thunk', swordBroken: 'ring',
+    trainAnnounced: 'horn', fuelTaken: 'refill', fuelBroken: 'tankBurst', spanFell: 'plunge',
+    bridgeAnnounced: 'alarm', bridgeOpened: 'winch', bridgeClosed: 'winch', boatSunk: 'plunge',
   };
 
   /** The context to play on, if anything may sound now. */
@@ -903,6 +1112,7 @@ export function createSound(
           voice = undefined;
           launch = undefined;
         }
+        if (e.type === 'damage' && e.cause === 'drowned') voice = 'plunge';
         // Burn ticks have no hit sound of their own.
         if (voice && !(e.type === 'damage' && e.cause === 'burn')) wanted.add(voice);
       }
@@ -920,17 +1130,19 @@ export function createSound(
         SCENES[scene](audio, sceneBus);
       }
       for (const voice of wanted) VOICES[voice](audio);
+      breaking(audio, events);
       // The strike of a scene stands for the blast.
       if (!(scene && scene !== 'windUp' && scene.endsWith('Strike'))) impacts(audio, events, place);
-      const cells = events.reduce((sum, e) => sum + (e.type === 'collapse' || e.type === 'buildingBitten' ? e.cells.length : 0), 0);
+      const cells = events.reduce((sum, e) => sum + (e.type === 'collapse' || e.type === 'buildingBitten' || e.type === 'spanFell' ? e.cells.length : 0), 0);
       // One that only cracks sounds like the smallest of them.
-      if (cells > 0 || events.some((e) => e.type === 'buildingHit' || e.type === 'buildingBitten')) collapse(audio, Math.max(cells, 1));
+      if (cells > 0 || events.some((e) => e.type === 'buildingHit' || e.type === 'buildingBitten' || e.type === 'spanHit')) collapse(audio, Math.max(cells, 1));
     },
     effect(name) {
       if (name === 'hush') {
-        for (const side of [...voices.keys()]) park(side);
+        quiet();
         for (const node of [...buses.keys()]) retire(node);
-        burningUntil = thunderUntil = thunkUntil = ringUntil = nextPop = nextTick = 0;
+        burningUntil = thunderUntil = thunkUntil = ringUntil = nextPop = nextTick = nextToll = 0;
+        brokenUntil.clear();
         return;
       }
       const audio = audible();
@@ -959,12 +1171,31 @@ export function createSound(
           return rattle(audio, wreckBus);
         case 'splitBurst':
           return burst(audio, (wreckBus ??= bus(audio)));
+        case 'shellsFall':
+          return shellsFall(audio, (sceneBus ??= bus(audio)));
+        case 'trainRun':
+          return trainRun(audio, (sceneBus ??= bus(audio)));
+        case 'tollHigh':
+          return void toll(audio, TOLL_HIGH);
+        case 'tollLow':
+          return void toll(audio, TOLL_LOW);
+        case 'strikeHigh':
+          return strike(audio, STRIKE_HIGH);
+        case 'strikeLow':
+          return strike(audio, STRIKE_LOW);
+        case 'clang':
+          return clang(audio);
       }
+    },
+    burning(on) {
+      const audio = audible();
+      if (!on || !audio || document.hidden) return douse();
+      fire ??= kindle(audio);
     },
     muted: () => muted,
     setMuted(value) {
       muted = value;
-      if (value) for (const side of [...voices.keys()]) park(side);
+      if (value) quiet();
       // What is already scheduled goes quiet with it, over some 30 ms so as not to click.
       if (ctx) out!.gain.setTargetAtTime(master(), ctx.currentTime, 0.01);
       setAudible('effects', !silent());
@@ -973,7 +1204,7 @@ export function createSound(
     volume: () => volume,
     setVolume(value) {
       volume = value;
-      if (value === 0) for (const side of [...voices.keys()]) park(side);
+      if (value === 0) quiet();
       if (ctx) out!.gain.setTargetAtTime(master(), ctx.currentTime, 0.02);
       setAudible('effects', !silent());
       store(VOLUME_KEY, String(value));

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { MAP_W, MUZZLE_SPEED, PITCH_MAX, PITCH_MIN, SUDDEN_DEATH_TURNS } from '../src/contract';
 import type { MapId, ShellId, Sim, SimEvent, Vec3, VehicleId } from '../src/contract';
 import { createSim, SHELLS, VEHICLES } from '../src/sim';
@@ -9,6 +9,9 @@ import { MAP_IDS } from '../src/sim/terrain';
 import { bodyCentre } from '../src/sim/hit';
 import { createMatch } from '../src/sim/match';
 import { aimAt, IDLE, ofType, rig, runUntil, shoot } from './helpers';
+import { oldForest } from './oldfield';
+
+beforeEach(() => void oldForest()); // rig() stood on the first Forest, which had no animals to stop a shot
 
 const NORTH = { x: 0, z: 1 };
 

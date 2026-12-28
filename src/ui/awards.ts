@@ -1,8 +1,8 @@
 // The awards screen, the earned-award line and its pixel icons.
-import { loadCounts, type Earned } from '../awards/store';
+import { loadAwards, type Earned, type Stored } from '../awards/store';
 import {
-  AWARDS, awardName, awardNeed, levelOf, metalOf, pvpCounts, valueOf,
-  type AwardDef, type Counts, type IconId, type Section,
+  AWARDS, awardName, awardNeed, heldLevel, levelOf, metalOf, pvpCounts, valueOf,
+  type AwardDef, type IconId, type Section,
 } from '../awards/table';
 import { t } from '../i18n';
 import { DIFFICULTIES } from './difficulty';
@@ -60,9 +60,9 @@ export function earnedLine({ id, level }: Earned, parent: Element): void {
   el('small', '', t(`award.level.${metalOf(award, level) as 1 | 2 | 3 | 4}`), text);
 }
 
-function awardRow(award: AwardDef, counts: Counts, parent: Element): void {
+function awardRow(award: AwardDef, { counts, floors }: Stored, parent: Element): void {
   const value = valueOf(award, counts);
-  const level = levelOf(award, counts);
+  const level = heldLevel(award, counts, floors);
   const top = level === award.levels.length;
   const goal = award.levels[Math.min(level, award.levels.length - 1)];
   const row = el('div', `raf-award${level === 0 ? ' raf-dimmed' : ''}`, '', parent);
@@ -70,7 +70,8 @@ function awardRow(award: AwardDef, counts: Counts, parent: Element): void {
   iconOf(award, level, row);
   const text = el('div', 'raf-award-text', '', row);
   el('strong', '', awardName(award), text);
-  el('span', 'raf-award-need', awardNeed(award, goal), text);
+  // The highest level by what it took before the levels were raised: there is nothing left to reach, and `goal` was not.
+  if (!top || levelOf(award, counts) === level) el('span', 'raf-award-need', awardNeed(award, goal), text);
   const reached = level === 0 ? t('award.level.0') : t(`award.level.${metalOf(award, level) as 1 | 2 | 3 | 4}`);
   const count = award.lower
     ? (value > 0 ? t('awards.best', { count: value }) : t('awards.noBest'))
@@ -85,12 +86,12 @@ const SECTIONS: readonly Section[] = ['modes', 'vehicles', 'shells', 'effects', 
 
 /** Every award under its section; the mode awards one series after another. */
 export function renderAwards(root: HTMLElement): void {
-  const counts = loadCounts();
+  const stored = loadAwards();
   for (const section of SECTIONS) {
     const box = el('section', `raf-awards-${section}`, '', root);
     el('h3', '', t(`awards.${section}`), box);
     if (section === 'pvp') {
-      const { started = 0 } = pvpCounts(counts);
+      const { started = 0 } = pvpCounts(stored.counts);
       el('p', '', t('awards.pvpStarted', { count: started }), box); // also those that had no result
     }
     const rows = AWARDS.filter((a) => a.section === section);
@@ -98,7 +99,7 @@ export function renderAwards(root: HTMLElement): void {
     groups.forEach((group, i) => {
       if (section === 'modes') el('h4', `raf-${DIFFICULTIES[i]}`, t(`difficulty.${DIFFICULTIES[i]}`), box);
       const grid = el('div', 'raf-award-grid', '', box);
-      for (const award of group) awardRow(award, counts, grid);
+      for (const award of group) awardRow(award, stored, grid);
     });
   }
 }

@@ -1,7 +1,7 @@
 import { GRAVITY, MUZZLE_SPEED } from '../contract';
 import type { Obstacle, ProjectileState, Terrain, Vec3, VehicleState } from '../contract';
 import { VEHICLES } from './data';
-import { hitPart } from './hit';
+import { hitPart, sideReach } from './hit';
 import { firstMet, highestTop, hitBefore } from './obstacles';
 import type { Field, Met } from './obstacles';
 import { isSolid } from './terrain';
@@ -11,6 +11,7 @@ export const MAX_STEP = 0.15; // blocks between collision checks
 export const TICK = 1 / 60; // s, the longest step of a match; every tick starts a collision step of its own
 export const BEAM_RANGE = 50;
 export const MAX_TIME = 30; // s, longer than any shot is in the air
+const ROUNDING = 1e-3; // blocks between a parabola and the steps of a shot along it, at most
 
 export function direction(yaw: number, pitch: number): Vec3 {
   return {
@@ -60,6 +61,27 @@ export function flightAt(from: Vec3, vel: Vec3, t: number): Vec3 {
   return { x: from.x + vel.x * t, y: from.y + vel.y * t - (GRAVITY * t * t) / 2, z: from.z + vel.z * t };
 }
 
+/**
+ * Whether a shot that starts within `spare` blocks of `from` can touch the vehicle at all, by its parabola alone and whatever is
+ * in the way: where it cannot, nothing has to be traced.
+ */
+export function comesNear(from: Vec3, vel: Vec3, target: VehicleState, spare: number): boolean {
+  const { x, y, z } = gunPivot(target);
+  const reach = sideReach(target.id) + spare + ROUNDING; // no part is farther from the pivot
+  const [dx, dz] = [x - from.x, z - from.z];
+  const pace = vel.x * vel.x + vel.z * vel.z;
+  // It is over the circle around the target from one time to the other.
+  const middle = (dx * vel.x + dz * vel.z) / pace;
+  const beside = dx * dx + dz * dz - middle * middle * pace;
+  if (beside > reach * reach) return false;
+  const half = Math.sqrt((reach * reach - beside) / pace);
+  const [enters, leaves] = [Math.max(0, middle - half), middle + half];
+  if (leaves < 0) return false;
+  const heightAt = (t: number) => vel.y * t - (GRAVITY * t * t) / 2 + from.y - y;
+  const top = heightAt(Math.min(leaves, Math.max(enters, vel.y / GRAVITY)));
+  return top >= -reach && Math.min(heightAt(enters), heightAt(leaves)) <= reach;
+}
+
 export type Moving = Pick<ProjectileState, 'pos' | 'vel'>;
 
 /** Whether a flying sword splits here. */
@@ -68,7 +90,7 @@ export const isAtTop = ({ vel }: Moving): boolean => vel.y <= 1e-9;
 /** Moves one collision step along the parabola and returns the time used. `whole`: a step ends at the top of the arc. */
 export function moveInAir(p: Moving, limit: number, whole = false): number {
   const speed = trig.hypot(p.vel.x, p.vel.y, p.vel.z);
-  const h = Math.min(limit, whole ? p.vel.y / GRAVITY : Infinity, MAX_STEP / (speed + 1));
+  const h = Math.min(limit, whole ? p.vel.y / GRAVITY : Infinity, MAX_STEP / Math.max(1, speed + 1));
   p.pos = {
     x: p.pos.x + p.vel.x * h,
     y: p.pos.y + p.vel.y * h - (GRAVITY * h * h) / 2,

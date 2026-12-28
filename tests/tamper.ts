@@ -92,11 +92,125 @@ export const TAMPERS: Record<string, Tamper> = {
     const i = Math.floor(dice() * world.buildings.length);
     s.lostBefore[i] = s.lostBefore[i] === s.lost[i] ? Math.abs(s.lost[i] - 1) : s.lost[i];
   },
+  'a boat that is not there among what was reached': (s) => {
+    const [struck] = s.shots.struck;
+    if (!struck || s.state.passage?.boat) return;
+    s.boatBefore = 1;
+    struck.push(s.lost.length + s.spans.length);
+  },
   'another cooldown': ({ state: { beamCooldown } }, _world, dice) => {
     const side = dice() < 0.5 ? 'player' : 'computer';
     beamCooldown[side] = 1 - beamCooldown[side];
   },
+  'a fuel tank less': (s, _world, dice) => {
+    const cell = pick(s.state.fuel, dice);
+    s.state.fuel = s.state.fuel.filter((of) => of !== cell);
+  },
+  'a fuel tank again': (s, { fuel }, dice) => {
+    const cell = pick(fuel.filter((of) => !s.state.fuel.includes(of)), dice);
+    if (cell !== undefined) s.state.fuel = [...s.state.fuel, cell].sort((a, b) => a - b);
+  },
+  'a fuel tank somewhere': (s, _world, dice) => {
+    const cell = Math.floor(dice() * MAP_W * MAP_D);
+    if (!s.state.fuel.includes(cell)) s.state.fuel = [...s.state.fuel, cell].sort((a, b) => a - b);
+  },
+  'a side more or less that a fuel tank has lit': ({ shots }, _world, dice) => {
+    shots.fuelLit = flip(shots.fuelLit, dice() < 0.5 ? 'player' : 'computer');
+  },
   'another place in the rolls': (s) => void (s.rng = (s.rng + 0x6d2b79f5) >>> 0),
   'HP lost or not': (s) => void (s.hpLost = !s.hpLost),
   'a hit point less': ({ state }) => void (state.player.hp = Math.max(1, state.player.hp - 1)),
+};
+
+/** The same for ground that is alight. */
+export const FIRE_TAMPERS: Record<string, Tamper> = {
+  'a burning cell less': ({ state }, _world, dice) => {
+    const lit = pick(state.burning, dice);
+    state.burning = state.burning.filter((of) => of !== lit);
+  },
+  'a burning cell somewhere': ({ state }, _world, dice) => {
+    const cell = Math.floor(dice() * MAP_W * MAP_D);
+    if (state.burning.some((lit) => lit.cell === cell)) return;
+    const until = state.turnNumber + 1 + Math.floor(dice() * 3);
+    state.burning = [...state.burning, { cell, until }].sort((a, b) => a.cell - b.cell);
+  },
+  'a cell that burns on': ({ state }, _world, dice) => {
+    const lit = pick(state.burning, dice);
+    if (lit) lit.until += 1;
+  },
+  'a cell that is out sooner': ({ state }, _world, dice) => {
+    const lit = pick(state.burning, dice);
+    if (lit) lit.until -= 1;
+  },
+  'a cell that another has lit': ({ state }, _world, dice) => {
+    const lit = pick(state.burning, dice);
+    if (!lit) return;
+    const others = ([undefined, 'player', 'computer'] as const).filter((of) => of !== lit.by);
+    const by = pick(others, dice);
+    if (by) lit.by = by;
+    else delete lit.by;
+  },
+  'a side more or less that the ground has lit': ({ shots }, _world, dice) => {
+    shots.groundLit = flip(shots.groundLit, dice() < 0.5 ? 'player' : 'computer');
+  },
+  'a fire that nothing has lit': ({ state }, _world, dice) => {
+    const v = state[dice() < 0.5 ? 'player' : 'computer'];
+    Object.assign(v, { burnStacks: Math.min(3, v.burnStacks + 1), burnTurnsLeft: 4 });
+  },
+  'a side that has driven, or not': (s) => void (s.driven = !s.driven),
+};
+
+/** The same for the scenery. */
+export const SCENERY_TAMPERS: Record<string, Tamper> = {
+  'another kind': ({ state }, _world, dice) => {
+    const one = pick(state.scenery, dice);
+    if (one) one.kind = one.kind === 'bush' ? 'umbrella' : 'bush';
+  },
+  'a piece on another cell': ({ state }, _world, dice) => {
+    const one = pick(state.scenery, dice);
+    const cell = Math.floor(dice() * MAP_W * MAP_D);
+    if (!one || state.scenery.some((of) => of.cell === cell)) return;
+    one.cell = cell;
+    state.scenery.sort((a, b) => a.cell - b.cell);
+  },
+  'a piece that is there again': ({ state }, { scenery = [] }, dice) => {
+    const one = pick(scenery.filter(({ cell }) => !state.scenery.some((of) => of.cell === cell)), dice);
+    if (one) state.scenery = [...state.scenery, { ...one }].sort((a, b) => a.cell - b.cell);
+  },
+  'a piece that has never been there': ({ state }, _world, dice) => {
+    const cell = Math.floor(dice() * MAP_W * MAP_D);
+    if (!state.scenery.some((of) => of.cell === cell)) state.scenery = [...state.scenery, { kind: 'bush' as const, cell }].sort((a, b) => a.cell - b.cell);
+  },
+  'a piece gone without a cause': ({ state }, _world, dice) => {
+    const one = pick(state.scenery, dice);
+    state.scenery = state.scenery.filter((of) => of !== one);
+  },
+};
+
+/** The same for what there is on a map with tracks alone; the first of its tracks is `line()` of range.ts. */
+export const TRAIN_TAMPERS: Record<string, Tamper> = {
+  'a train less, or one that nobody sent': ({ state }) => {
+    state.trains = state.trains.length > 0 ? [] : [{ track: 'line', direction: 1, arrives: state.turnNumber + 2, hidden: false }];
+  },
+  'a train the other way': ({ state: { trains: [run] } }) => {
+    if (run) run.direction = run.direction === 1 ? -1 : 1;
+  },
+  'a train at another time': ({ state: { trains: [run] } }) => {
+    if (run) run.arrives += 2;
+  },
+  'a train that is a secret, or no longer one': ({ state: { trains: [run] } }) => {
+    if (run) run.hidden = !run.hidden;
+  },
+  'another next train': (s, _world, dice) => {
+    const i = Math.floor(dice() * s.nextTrains.length);
+    if (i < s.nextTrains.length) s.nextTrains[i] += 2;
+  },
+  'a vehicle that can drive again, or no longer': ({ state }, _world, dice) => {
+    const v = state[dice() < 0.5 ? 'player' : 'computer'];
+    v.pushed = !v.pushed;
+  },
+  'a vehicle pushed farther': ({ state: { player, computer } }) => {
+    const v = [player, computer].find(({ pushed }) => pushed);
+    if (v) v.x += v.x < MAP_W / 2 ? 1 : -1;
+  },
 };

@@ -9,7 +9,7 @@ import type { Weathering } from './looks';
 import type { Land, Spot } from './outskirts';
 import { pickQuality, type Quality } from './quality';
 import type { Res } from './res';
-import { bump, groundSkins, natural, rnd, shade, type Skin, skin, waterSkin } from './skins';
+import { bump, DEEP_WATER, groundSkins, natural, rnd, shade, type Skin, skin, waterSkin } from './skins';
 import { COLORS, SWAY_REACH, WIND_X, WIND_Z } from './terrain';
 import { paintTiles, VERTEX_UNIT, voxelMaterial, type VoxelUniforms } from './textures';
 import { THEMES } from './themes';
@@ -184,6 +184,9 @@ export class Surround implements Beyond {
   private water: Float32Array;
   private solids = new Map<number, Solid[]>();
   private weathering: Weathering | undefined;
+  /** The deep water of the map, which goes on beyond its border, and its colour. */
+  private deep: ReadonlySet<number> = new Set();
+  private deepWater = DEEP_WATER;
 
   constructor(res: Res, quality: Quality = pickQuality()) {
     this.fine = quality === 'high';
@@ -202,8 +205,10 @@ export class Surround implements Beyond {
   }
 
   /** Builds the surroundings of a new match and frees those of the last one. */
-  load(map: MapId, t: Terrain): void {
+  load(map: MapId, t: Terrain, deep: readonly number[] = []): void {
     this.dispose();
+    this.deep = new Set(deep);
+    this.deepWater = THEMES[map].look?.deepWater ?? DEEP_WATER;
     this.weathering = THEMES[map].look?.weathering;
     const sectors = Array.from({ length: SECTORS }, () => new Quads(2000));
     const sheet = new Quads(500);
@@ -387,7 +392,8 @@ export class Surround implements Beyond {
         const dry = (px: number, pz: number) => offMap(px, pz) && water[this.cellAt(px, pz)] < 0;
         const bank = dry(xs[i] - 0.5, z) || dry(xs[i + 1] + 0.5, z) || dry(x, zs[j] - 0.5) || dry(x, zs[j + 1] + 0.5);
         sheet.h[c] = water[c];
-        sheet.top[c] = waterSkin(x, z, bank, fine);
+        const [ex, ez] = [Math.min(MAP_W - 1, Math.max(0, Math.floor(x))), Math.min(MAP_D - 1, Math.max(0, Math.floor(z)))];
+        sheet.top[c] = waterSkin(x, z, bank, fine, this.deep.has(ez * MAP_W + ex) ? this.deepWater : undefined);
       }
     }
     sheet.mesh(() => Infinity, add); // no sides

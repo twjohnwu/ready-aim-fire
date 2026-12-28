@@ -3,11 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HudView, Side, Sim, SimEvent, UiHandlers, VehicleId } from '../src/contract';
 import { startGame } from '../src/game/game';
 import { HOLD_LIMIT } from '../src/game/hold';
-import { heldUntil, type SceneRenderer } from '../src/render';
+import type { SceneRenderer } from '../src/render';
 import { Cutscenes } from '../src/render/cutscenes';
 import { Split } from '../src/render/split';
 import { VehicleView } from '../src/render/vehicle';
+import { Waiting } from '../src/render/waiting';
 import { aimAt } from './helpers';
+import { oldField } from './oldfield';
 
 /** What the stand-ins for the GPU and the overlay were last given. */
 const seen = vi.hoisted(() => ({
@@ -70,6 +72,7 @@ function objects(): Set<THREE.Object3D> {
 }
 
 beforeEach(() => {
+  oldField();
   now = 0;
   Object.assign(seen, { hud: null, told: [], results: [] });
   vi.stubGlobal('document', Object.assign(new EventTarget(), { hidden: false }));
@@ -108,7 +111,7 @@ function sufferKill(sim: Sim, shell: Kill): void {
 /** Starts a match and plays until a runner with one hit point left has been struck. */
 function strike(cause: Cause, quality = 'low', side: Side = cause === 'reflect' ? 'player' : 'computer', both = false) {
   const shell = isKill(cause) ? cause : { hit: 'lance', burn: 'shell', blast: 'bomb1910', reflect: 'beam' }[cause];
-  const seed = cause === 'rooster' ? 2 : 1; // with 1 the runner shoots the rooster down
+  const seed = cause === 'rooster' ? 3 : 1; // with 1 the runner shoots the rooster down
   const killer = isKill(cause) ? KILLERS[cause] : null;
   const [vehicle, enemy] = side === 'player' ? ['runner', killer ?? 'ballista'] : [killer ?? 'howitzer', 'runner'];
   const page = Object.assign(new EventTarget(), {
@@ -402,16 +405,31 @@ describe('what waits for the bike', () => {
   );
   const change = (side: Side): SimEvent => ({ type: 'transform', side, to: 'runnerBike' });
 
-  it('is the change and what then happens to that side, for both sides', () => {
+  /** All that is shown at once of these events, and what is once each of these cues has come. */
+  function shown(events: SimEvent[], ...cues: (readonly Side[])[]): SimEvent[][] {
+    const waiting = new Waiting();
+    const seen = (): SimEvent[] => {
+      const out: SimEvent[] = [];
+      for (let due = waiting.next(); due; due = waiting.next()) if (!due.begins) out.push(due.event);
+      return out;
+    };
+    const ends = events.some((e) => e.type === 'over');
+    for (const e of events) waiting.take(e, null, e.type === 'transform' && !ends);
+    return [seen(), ...cues.map((sides) => (waiting.open('split', sides), seen()))];
+  }
+
+  it('is the change and what then happens to that side, each side until its own bike is out', () => {
     const events = [
       damage('computer', 'burn'), change('computer'), damage('player', 'burn'), change('player'), damage('computer', 'direct'),
     ];
-    expect(heldUntil('split', events)).toEqual([events[1], events[3], events[4]]);
+    expect(shown(events, ['computer', 'player'])).toEqual([[events[0], events[2]], [events[1], events[3], events[4]]]);
+    expect(shown(events, ['player'], ['computer'])).toEqual([[events[0], events[2]], [events[3]], [events[1], events[4]]]);
   });
 
   it('is the change after an instant kill too, and nothing at the end of the match', () => {
     const kill = [damage('computer', 'kill'), change('computer')];
-    expect(heldUntil('split', kill)).toEqual([kill[1]]);
-    expect(heldUntil('split', [damage('computer', 'direct'), change('computer'), { type: 'over', winner: 'player' }])).toEqual([]);
+    expect(shown(kill, ['computer'])).toEqual([[kill[0]], [kill[1]]]);
+    const last: SimEvent[] = [damage('computer', 'direct'), change('computer'), { type: 'over', winner: 'player' }];
+    expect(shown(last)).toEqual([last]);
   });
 });

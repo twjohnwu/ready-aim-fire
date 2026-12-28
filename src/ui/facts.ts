@@ -4,7 +4,7 @@ import type { ShellId, VehicleId } from '../contract';
 import { t, type MessageKey } from '../i18n';
 import {
   BASE_DAMAGE, BLAST_RADIUS, BLAST_SHARE, blockChance, CRIT, DODGE_CHANCE, DODGE_COST, killChance, SHOCK_CHANCE,
-  shockRadius,
+  shockRadius, WOOD_BURN,
 } from '../sim/damage';
 import { VEHICLES } from '../sim/data';
 import { BREAKDOWN_CHANCE, BEAM_COOLDOWN } from '../sim/match';
@@ -76,4 +76,9 @@ export function shortLine(kind: 'shell', id: ShellId, thrower?: VehicleId): stri
 export function shortLine(kind: 'vehicle' | 'shell', id: VehicleId | ShellId, thrower?: VehicleId): string {
   const key = kind === 'vehicle' ? `vehicle.${id as VehicleId}.short` as const : shellKey(id as ShellId, thrower);
   return t(key, figures(kind, id, thrower));
+}
+
+/** The line of a wooden vehicle, on its card and in the guidebook; null for any other. */
+export function woodenLine(id: VehicleId): string | null {
+  return VEHICLES[id].wooden ? t('guide.ability.wooden', { extra: WOOD_BURN }) : null;
 }

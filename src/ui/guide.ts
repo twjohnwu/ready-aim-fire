@@ -3,12 +3,19 @@
 import type { ShellId, VehicleId } from '../contract';
 import { t, type MessageKey } from '../i18n';
 import {
-  BLAST_RADIUS, BLAST_SHARE, blockChance, BURN_TURNS, CRIT, DODGE_CHANCE, DODGE_COST, HALVED_SHARE, HALVES_DIRECT, killChance,
+  BASE_DAMAGE, BLAST_RADIUS, BLAST_SHARE, blockChance, BURN_TURNS, CRIT, DODGE_CHANCE, DODGE_COST, HALVED_SHARE, HALVES_DIRECT, killChance,
   MAX_BURN_STACKS, REFLECT_DAMAGE, SHIELD_COOLDOWN, SHOCK_CHANCE, shockRadius,
 } from '../sim/damage';
 import { BOMB_POINTS, BUILDING_POINTS, SHELL_POINTS, SPLIT_BOMB_POINTS } from '../sim/collapse';
 import { SHELLS, VEHICLES } from '../sim/data';
 import { BEAM_RANGE } from '../sim/ballistics';
+import { GUARDED_ROUNDS, SALVO_TURNS } from '../sim/barrage';
+import { OPEN_TURNS } from '../sim/bridgeplan';
+import { BURNING_TURNS } from '../sim/burning';
+import { BOATS_MAX, SLIDE_DAMAGE } from '../sim/drawbridge';
+import { FUEL_ENERGY } from '../sim/fuel';
+import { SPAN_POINTS } from '../sim/maps/builder';
+import { FIRST_TRAIN, PUSH_LEAST } from '../sim/train';
 import { BEAM_COOLDOWN, BREAKDOWN_CHANCE } from '../sim/match';
 import { FIREBALLS, PELLETS_MAX, PELLETS_MIN, swordsFrom } from '../sim/projectile';
 import {
@@ -19,7 +26,7 @@ import {
   WHEEL_SLOWDOWN,
 } from '../sim/vehicle';
 import { button, el } from './dom';
-import { killChances, percent, shellDamage } from './facts';
+import { killChances, percent, shellDamage, woodenLine } from './facts';
 import { levelColumns } from './levels';
 import type { AddPicture } from './pictures';
 import { SHELL_ORDER } from './shell-order';
@@ -58,6 +65,8 @@ function abilities(id: VehicleId): string[] {
   const rooster = blockChance(id, 'rooster');
   if (rooster > block) lines.push(t('guide.ability.blockRooster', { chance: percent(rooster) }));
   if (HALVES_DIRECT.has(id)) lines.push(t('guide.ability.halved', { factor: HALVED_SHARE }));
+  const wooden = woodenLine(id);
+  if (wooden) lines.push(wooden);
   if (HAS_SHIELD.has(id)) lines.push(t('guide.ability.shield'));
   for (const shell of SHELL_ORDER) {
     if (killChances(shell).better.some((v) => v.id === id)) {
@@ -170,8 +179,23 @@ function renderCases(body: HTMLElement): void {
     ['guide.case.buildings', 'guide.case.buildings.body', { points: BUILDING_POINTS }],
     ['guide.case.paralysis', 'guide.case.paralysis.body', {}],
     ['guide.case.sword', 'guide.case.sword.body', {}],
+    ['guide.case.animals', 'guide.case.animals.body', {}],
     ['guide.case.cooldown', 'guide.case.cooldown.body', {
       cool: BEAM_COOLDOWN, reflect: REFLECT_DAMAGE, shield: SHIELD_COOLDOWN,
+    }],
+    ['guide.case.fuel', 'guide.case.fuel.body', { energy: FUEL_ENERGY, balls: FIREBALLS }],
+    // The turn in which it is lit counts as one of its own.
+    ['guide.case.burning', 'guide.case.burning.body', { turns: BURNING_TURNS - 1 }],
+    ['guide.case.salvo', 'guide.case.salvo.body', {
+      turns: SALVO_TURNS, radius: BLAST_RADIUS.shell, damage: BASE_DAMAGE.shell * BLAST_SHARE, points: SHELL_POINTS,
+      rounds: GUARDED_ROUNDS,
+    }],
+    ['guide.case.train', 'guide.case.train.body', {
+      turns: SALVO_TURNS, damage: BASE_DAMAGE.shell, push: PUSH_LEAST, first: FIRST_TRAIN,
+    }],
+    ['guide.case.water', 'guide.case.water.body', { points: SPAN_POINTS }],
+    ['guide.case.drawbridge', 'guide.case.drawbridge.body', {
+      turns: SALVO_TURNS, open: OPEN_TURNS, damage: SLIDE_DAMAGE, points: SPAN_POINTS, most: BOATS_MAX,
     }],
     ['guide.case.crater', 'guide.case.crater.body', {
       radius: LARGE_CRATER_RADIUS, depth: LARGE_CRATER_DEPTH, rim: SHALLOW_CRATER_DEPTH, slow: CRATER_SLOWDOWN,

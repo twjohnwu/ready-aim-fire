@@ -4,7 +4,7 @@
 // to a slow-motion scene, or a machine being loaded, for as long as it is staged.
 import * as THREE from 'three';
 import {
-  MAP_D, MAP_W, PITCH_MAX, type MatchState, type ProjectileState, type Side, type SimEvent, type Vec3,
+  MAP_D, MAP_W, PITCH_MAX, type DamageCause, type MatchState, type ProjectileState, type Side, type SimEvent, type Vec3,
 } from '../contract';
 import type { ViewMode } from '../contract';
 import { VEHICLES } from '../sim/data';
@@ -49,18 +49,20 @@ const HIT_NEAR = 3;
 /** Angle of the close camera off the line from the shooter to the victim: a three-quarter view. */
 const HIT_ANGLE = 0.75;
 
+const NOT_OF_SHOT: ReadonlySet<DamageCause> = new Set(['burn', 'reflect', 'salvo', 'train', 'bridge']);
+
 /**
  * The vehicle to look at closely because of these events: the opponent of the turn owner, when the
- * shot struck it or landed within a few blocks. Fire that ticks and reflected shots do not count.
+ * shot struck it or landed within a few blocks. Fire that ticks, reflected shots, and the shells, trains and bridge of the map do not count.
  */
 export function hitVictim(events: SimEvent[], state: MatchState): Side | null {
   const victim: Side = state.turn === 'player' ? 'computer' : 'player';
   const v = state[victim];
   for (const e of events) {
     if (e.type === 'damage') {
-      if (e.side === victim && e.cause !== 'burn' && e.cause !== 'reflect') return victim;
+      if (e.side === victim && !NOT_OF_SHOT.has(e.cause)) return victim;
     } else if (e.type === 'impact') {
-      if (distanceToHull(v, e.pos) <= HIT_NEAR) return victim;
+      if (e.barrage === undefined && distanceToHull(v, e.pos) <= HIT_NEAR) return victim;
     } else if (e.type === 'beam' && e.result === 'terrain') {
       if (distanceToHull(v, e.to) <= HIT_NEAR) return victim;
     }
@@ -381,8 +383,9 @@ export class CameraRig {
 
   /** Picks the barrel view framing for this moment and moves the current pose towards it. */
   private frameBarrel(state: MatchState, dt: number): void {
-    const shots = state.projectiles;
-    const following = state.turn === 'player' && state.phase === 'flight' && shots.length > 0 && !this.loading;
+    const flight = state.turn === 'player' && state.phase === 'flight' && !this.loading;
+    const shots = state.projectiles.filter((p) => p.fuel === undefined); // those of a fuel tank are nobody's shot
+    const following = flight && shots.length > 0;
     if (following) {
       this.centre.set(0, 0, 0);
       for (const p of shots) {
@@ -394,7 +397,8 @@ export class CameraRig {
       if (this.hold === 0) this.focus.copy(this.centre);
       this.hold = HOLD_SECONDS;
       this.followYaw = state.player.yaw;
-    } else {
+    } else if (!flight || state.projectiles.length === 0) {
+      // While only what a tank threw is in the air, the view stays where the shot was last seen.
       this.hold = Math.max(0, this.hold - dt);
     }
     // Smoothed so that a pellet landing does not jerk the view; settles on the impact point.

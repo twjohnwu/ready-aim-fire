@@ -3,11 +3,10 @@ import { Block, MAP_D, MAP_W } from '../src/contract';
 import { createSim } from '../src/sim';
 import { MAPS } from '../src/sim/maps';
 import { mulberry32 } from '../src/sim/rng';
-import {
-  COMPUTER_SPAWN_X, digCrater, generateMap, MAP_IDS, PLAYER_SPAWN_X, SPAWN_Z,
-} from '../src/sim/terrain';
-import type { World3 } from '../src/sim/terrain';
+import { cellAt, digCrater, generateMap, MAP_IDS, startsOf } from '../src/sim/terrain';
+import type { Start, World3 } from '../src/sim/terrain';
 import { createVehicle, drive } from '../src/sim/vehicle';
+import { bestOf, msLimit } from './helpers';
 
 const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8];
 
@@ -46,16 +45,17 @@ describe('maps', () => {
     it(`${map}: both spawns are flat, clear and connected`, () => {
       for (const seed of SEEDS) {
         const world = generateMap(map, mulberry32(seed));
-        for (const sx of [PLAYER_SPAWN_X, COMPUTER_SPAWN_X]) {
-          for (let z = SPAWN_Z - 3; z < SPAWN_Z + 3; z++) {
-            for (let x = sx - 3; x < sx + 3; x++) {
-              expect(world.terrain.height[z * MAP_W + x]).toBe(3);
+        const { player, computer } = startsOf(world);
+        for (const { x: sx, z: sz, height = 3 } of [player, computer] as Start[]) {
+          for (let z = Math.floor(sz) - 3; z < Math.floor(sz) + 3; z++) {
+            for (let x = Math.floor(sx) - 3; x < Math.floor(sx) + 3; x++) {
+              expect(world.terrain.height[z * MAP_W + x]).toBe(height);
               expect(world.terrain.crater[z * MAP_W + x]).toBe(0);
             }
           }
         }
-        const cells = reachable(world, PLAYER_SPAWN_X, SPAWN_Z);
-        expect(cells.has(SPAWN_Z * MAP_W + COMPUTER_SPAWN_X)).toBe(true);
+        const cells = reachable(world, player.x, player.z);
+        expect(cells.has(cellAt(computer.x, computer.z))).toBe(true);
       }
     });
 
@@ -68,9 +68,12 @@ describe('maps', () => {
   for (const map of MAP_IDS) {
     it(`${map}: 6 to 12 cover objects, away from the starts`, () => {
       for (const seed of SEEDS) {
-        const { terrain, ground, cover } = generateMap(map, mulberry32(seed));
-        expect(cover.length).toBeGreaterThanOrEqual(6);
-        expect(cover.length).toBeLessThanOrEqual(12);
+        const world = generateMap(map, mulberry32(seed));
+        const { terrain, ground, cover } = world;
+        // The forest has no cover objects: its trees are all there is. London is water but for its bridge, which takes none.
+        const bare = map === 'forest' || map === 'london';
+        expect(cover.length).toBeGreaterThanOrEqual(bare ? 0 : 6);
+        expect(cover.length).toBeLessThanOrEqual(bare ? 0 : 12);
         for (const { shape, cells } of cover) {
           const [kind, sizes, rises] = {
             barrier: [Block.Concrete, [2, 3], [1]],
@@ -83,8 +86,8 @@ describe('maps', () => {
             expect(rises).toContain(terrain.height[cell] - ground[cell]);
             const x = (cell % MAP_W) + 0.5;
             const z = Math.floor(cell / MAP_W) + 0.5;
-            for (const sx of [PLAYER_SPAWN_X, COMPUTER_SPAWN_X]) {
-              expect(Math.hypot(x - sx, z - SPAWN_Z)).toBeGreaterThan(8);
+            for (const start of Object.values(startsOf(world))) {
+              expect(Math.hypot(x - start.x, z - start.z)).toBeGreaterThan(8);
             }
           }
         }
@@ -97,9 +100,26 @@ describe('maps', () => {
     });
   }
 
+  it('generates the rebuilt maps quickly on every seed, also one on which the cover finds few places', () => {
+    const limit = msLimit(1000);
+    for (const map of ['battlefield', 'beach', 'tokyo'] as const) {
+      let [slowest, slow] = [0, 0];
+      for (let seed = 1; seed <= 50; seed++) {
+        const taken = bestOf(limit, () => {
+          const from = performance.now();
+          generateMap(map, mulberry32(seed));
+          return performance.now() - from;
+        });
+        if (taken > slowest) [slowest, slow] = [taken, seed];
+      }
+      console.log(`${map}: the slowest of 50 seeds is ${slow}, ${Math.round(slowest)} ms`);
+      expect(slowest, `${map}, seed ${slow}`).toBeLessThan(limit);
+    }
+  }, 120_000);
+
   it('puts shipping containers on the maps that have them', () => {
     const maps = MAP_IDS.filter((map) => MAPS[map].containers);
-    expect(maps).toEqual(['railway', 'highway', 'warehouse', 'airport']);
+    expect(maps).toEqual(['highway', 'warehouse', 'airport']);
     for (const map of maps) {
       const shapes = SEEDS.flatMap((seed) => generateMap(map, mulberry32(seed)).cover.map((c) => c.shape));
       expect(shapes).toContain('container');
@@ -156,17 +176,20 @@ describe('maps', () => {
     expect([...seen].sort()).toEqual([...MAP_IDS].sort());
   });
 
-  it('grows about 40 trees, a river with bridges, and a sea', () => {
+  it('grows a forest thick with trees, a river with bridges, and a beach with a forest and its sea off the field', () => {
     // Crates are Wood too, so cover is left out of the count.
     const count = (map: 'forest' | 'river' | 'beach', kind: Block) => {
       const { terrain, cover } = generateMap(map, mulberry32(3));
       const covered = new Set(cover.flatMap((c) => c.cells));
       return terrain.kind.filter((k, i) => k === kind && !covered.has(i)).length;
     };
-    expect(count('forest', Block.Leaf)).toBe(40);
+    expect(count('forest', Block.Leaf)).toBeGreaterThanOrEqual(90);
+    expect(count('forest', Block.Leaf)).toBeLessThanOrEqual(130);
     expect(count('river', Block.Wood)).toBe(2 * 5 * 6);
     expect(count('river', Block.Water)).toBeGreaterThan(100);
-    expect(count('beach', Block.Water)).toBe(6 * MAP_W);
+    expect(count('beach', Block.Water)).toBe(0); // the sea is drawn outside the field
+    expect(count('beach', Block.Sand)).toBeGreaterThan(1000);
+    expect(count('beach', Block.Leaf)).toBeGreaterThanOrEqual(40);
   });
 });
 
@@ -207,6 +230,6 @@ describe('craters', () => {
       digCrater(world, 12.1, 20, false);
     }
     expect(Math.min(...world.terrain.height)).toBe(1);
-    expect(reachable(world, 10, 20).has(SPAWN_Z * MAP_W + COMPUTER_SPAWN_X)).toBe(true);
+    expect(reachable(world, 10, 20).has(cellAt(54, 20))).toBe(true);
   });
 });

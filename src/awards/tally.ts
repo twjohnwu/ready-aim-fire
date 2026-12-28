@@ -20,6 +20,8 @@ export interface MatchFacts {
   turnNumber: number;
   hp: number;
   maxHp: number;
+  /** The animals that the player has harmed in all of the match: MatchState.harmed, which two devices compare. */
+  harmed: number;
 }
 
 export interface TallyConfig {
@@ -27,6 +29,10 @@ export interface TallyConfig {
   computerVehicle: VehicleId;
   /** 'pvp' is a match between two humans: its result has counters of its own. */
   mode: RecordId;
+  /** The map had animals as the match began: a win without harming one counts. */
+  animals?: boolean;
+  /** Vehicle, shell and map were all left to chance; between two humans, the match was "All random". */
+  luck?: boolean;
 }
 
 export interface Tally {
@@ -78,12 +84,12 @@ export function createLedger(tally: Tally, reach: number): Ledger {
   };
 }
 
-export function createTally({ vehicle, computerVehicle, mode }: TallyConfig): Tally {
+export function createTally({ vehicle, computerVehicle, mode, animals = false, luck = false }: TallyConfig): Tally {
   /** Whose shot the events now come from; none between the start of a turn and its shot. */
   let shooter: Side | null = null;
   let enemyShell: string | null = null;
   let enemyHp = VEHICLES[computerVehicle].maxHp;
-  /** The fire on the computer's vehicle was fed by the player's shot. */
+  /** The fire on the computer's vehicle was fed by the player's shot or by ground that the player had lit, not only by others. */
   let myFire = false;
   /** Every vehicle the player drove: the chosen one, and what split off it. */
   const driven = new Set<VehicleId>([vehicle]);
@@ -127,7 +133,8 @@ export function createTally({ vehicle, computerVehicle, mode }: TallyConfig): Ta
           case 'burn':
             if (e.side !== 'computer') break;
             if (e.stacks === 0) myFire = false;
-            else if (shooter === 'player') myFire = true;
+            // Burning ground says who lit it, whenever the vehicle stops there; a fireball of a shot is the shooter's.
+            else if ((e.by === undefined ? shooter : e.by) === 'player') myFire = true;
             break;
           case 'transform':
             if (e.side === 'player') driven.add(e.to);
@@ -151,6 +158,8 @@ export function createTally({ vehicle, computerVehicle, mode }: TallyConfig): Ta
           }
           case 'over':
             for (const id of driven) add(`vehicle.${id}`);
+            if (animals && facts.harmed === 0 && e.winner === 'player') add('kindToAnimals');
+            if (luck && e.winner === 'player') add('luck');
             if (mode === 'pvp') {
               add('matches');
               add(e.winner === 'player' ? 'wins' : 'losses');

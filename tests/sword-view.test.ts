@@ -6,6 +6,7 @@ import type { Quality } from '../src/render/quality';
 import { Res } from '../src/render/res';
 import { FLASH_SECONDS, SHATTERS, Swords, type SwordFx } from '../src/render/swords';
 import { aimAt, changed, IDLE, ofType, rig, runUntil, type Rig } from './helpers';
+import { oldForest } from './oldfield';
 
 /** What the stand-in for the GPU was last asked to draw. */
 const drawn = vi.hoisted(() => ({ scene: null as unknown }));
@@ -26,6 +27,8 @@ vi.mock('three', async (original) => ({
 const FRAME = 1 / 60;
 const QUALITIES: Quality[] = ['high', 'low'];
 const EAST = Math.PI / 2;
+
+beforeEach(() => void oldForest()); // the stage that these were written on
 
 const m = new THREE.Matrix4();
 /** The cells the instances stand in. */
@@ -126,7 +129,7 @@ describe.each(QUALITIES)('the renderer, %s quality', (quality) => {
   function standing(): THREE.InstancedMesh {
     const found: THREE.InstancedMesh[] = [];
     (drawn.scene as THREE.Scene).traverse((o) => {
-      if (o instanceof THREE.InstancedMesh && o.parent?.children.length === 2 && o.geometry.attributes.color) found.push(o);
+      if (o instanceof THREE.InstancedMesh && o.parent?.children.length === 2 && o.parent.name !== 'scenery' && o.geometry.attributes.color) found.push(o);
     });
     expect(found).toHaveLength(1);
     return found[0];

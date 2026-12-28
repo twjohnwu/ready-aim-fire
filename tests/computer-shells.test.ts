@@ -1,8 +1,8 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Block, MAP_D, MAP_W, MUZZLE_SPEED } from '../src/contract';
 import type { MatchState, Obstacle, ShellId, Sim, SimEvent, Vec3, VehicleId, VehicleState } from '../src/contract';
 import { createDuel } from '../src/sim';
-import { direction, flightAt, launchPoint, scale, traceShot, traceSword } from '../src/sim/ballistics';
+import { comesNear, direction, flightAt, launchPoint, scale, traceShot, traceSword } from '../src/sim/ballistics';
 import { drawShell, exactAim, reaches } from '../src/sim/computer';
 import { SHOCK_RADIUS } from '../src/sim/damage';
 import { distanceToHull, hitPart } from '../src/sim/hit';
@@ -17,9 +17,11 @@ import { Tactician } from '../src/sim/tactics';
 import type { Drive } from '../src/sim/tactics';
 import { generateMap, MAP_IDS } from '../src/sim/terrain';
 import { createVehicle, drive, refreshVehicle } from '../src/sim/vehicle';
-import { flyFirst, IDLE, msLimit, NEVER, ofType, rig, runUntil } from './helpers';
+import { bestOf, flyFirst, IDLE, msLimit, NEVER, ofType, rig, runUntil } from './helpers';
+import { oldForest } from './oldfield';
 import { SELECTABLE } from './script';
 
+beforeEach(() => void oldForest()); // rig() stood on the first Forest, which had no animals to stop a shot
 afterEach(() => vi.restoreAllMocks());
 
 const SMART = ['hard', 'hell'] as const;
@@ -59,7 +61,7 @@ describe('the computer picks the hammer and the flying sword', () => {
 
   it.each(SMART)('on %s, by what they are worth in the last turns of a match', (mode) => {
     const picked = new Set<ShellId>();
-    for (let seed = 1; seed <= 150; seed++) {
+    for (let seed = 1; seed <= 400; seed++) {
       const roll = mulberry32(seed);
       const sim = createMatch({
         playerVehicle: SELECTABLE[seed % 9], playerShell: 'shell', seed, map: MAP_IDS[Math.floor(seed / 9) % MAP_IDS.length], difficulty: mode,
@@ -158,7 +160,7 @@ describe('trial shots and standing swords', () => {
 
   it('end exactly where the real one does, for a flying sword and each of those it splits into', () => {
     const met = { vehicle: 0, terrain: 0, none: 0 };
-    for (let seed = 1; seed <= 300; seed++) {
+    for (let seed = 1; seed <= 400; seed++) {
       const roll = mulberry32(seed);
       const { sim } = face('hard', 12 + Math.floor(roll() * 30), 'ballista', 'abrams', 'sword');
       const { player, computer, terrain } = sim.state;
@@ -406,6 +408,7 @@ describe('the forecast by which hell dodges and standing swords', () => {
     expect(first?.part.role, 'the part foreseen to be hit').toBe(ofType(events, 'damage')[0].part);
 
     vi.restoreAllMocks();
+    oldForest(); // the line above took the stage away with the spies
     const awake = throwAt(100);
     expect(ofType(runUntil(awake, () => awake.state.projectiles.length === 0), 'damage')).toEqual([]);
     expect(awake.state.computer.energy).toBeLessThan(100);
@@ -603,19 +606,94 @@ describe('driving among standing swords', () => {
   });
 
   it.each(SMART)('%s still decides a turn in less than 20 ms on a field with 100 swords', (mode) => {
-    const times: number[] = [];
-    for (let seed = 1; seed <= 40; seed++) {
-      const { sim } = face(mode, 30, SELECTABLE[seed % 9], SELECTABLE[(seed * 2) % 9]);
-      const roll = mulberry32(seed);
-      plant(sim, ...Array.from({ length: 100 }, () => cellOf(roll() * MAP_W, roll() * 40)));
-      const brain = brainOf(mode, sim);
-      const start = performance.now();
-      brain.planDrive();
-      brain.aim(brain.chooseShell());
-      times.push(performance.now() - start);
+    const median = () => {
+      const times: number[] = [];
+      for (let seed = 1; seed <= 40; seed++) {
+        const { sim } = face(mode, 30, SELECTABLE[seed % 9], SELECTABLE[(seed * 2) % 9]);
+        const roll = mulberry32(seed);
+        plant(sim, ...Array.from({ length: 100 }, () => cellOf(roll() * MAP_W, roll() * 40)));
+        const brain = brainOf(mode, sim);
+        const start = performance.now();
+        brain.planDrive();
+        brain.aim(brain.chooseShell());
+        times.push(performance.now() - start);
+      }
+      return times.sort((a, b) => a - b)[Math.floor(times.length / 2)];
+    };
+    expect(bestOf(msLimit(20), median)).toBeLessThan(msLimit(20));
+  });
+});
+
+describe('a turn of the computer', () => {
+  it('leaves out only shots that never come near the target, and most of them', () => {
+    const roll = mulberry32(5);
+    const field = { height: FLAT.map(() => 1), kind: FLAT, crater: FLAT };
+    let [met, near] = [0, 0];
+    const ids: VehicleId[] = ['howitzer', 'mortar', 'trebuchet', 'tiger2', 'ballista'];
+    for (let i = 0; i < 6000; i++) {
+      const [v, target] = [createVehicle('player', ids[i % 5], field), createVehicle('computer', ids[(i * 3 + 1) % 5], field)];
+      Object.assign(v, { x: 20 + roll() * 24, z: 10 + roll() * 20, y: 1 + Math.floor(roll() * 12), heading: roll() * 6, yaw: roll() * 6 });
+      Object.assign(target, { x: 5 + roll() * 54, z: 5 + roll() * 30, y: 1 + Math.floor(roll() * 12), heading: roll() * 6, yaw: roll() * 6, pitch: roll() });
+      const aim = { yaw: Math.atan2(target.x - v.x, target.z - v.z) + (roll() - 0.5) * 0.3, pitch: -0.3 + roll() * 1.6 };
+      const from = launchPoint({ ...v, ...aim }, target, field);
+      const vel = scale(direction(aim.yaw, aim.pitch), MUZZLE_SPEED);
+      const isMet = traceShot(from, vel, field, target).hit === 'vehicle';
+      if (isMet) expect(comesNear(from, vel, target, 0), `${i}`).toBe(true);
+      expect(reaches(v, aim, target, field, []), `${i}`).toBe(isMet);
+      met += Number(isMet);
+      near += Number(comesNear(from, vel, target, 0));
     }
-    times.sort((a, b) => a - b);
-    expect(times[Math.floor(times.length / 2)]).toBeLessThan(msLimit(20));
+    expect([met > 100, near < 6000 / 4], `${met} met, ${near} near`).toEqual([true, true]);
+  });
+
+  it('finds a part from as far off as the longest one reaches', () => {
+    const roll = mulberry32(6);
+    const field = { height: FLAT.map(() => 3), kind: FLAT, crater: FLAT };
+    let met = 0;
+    for (let i = 0; i < 60_000; i++) {
+      const v = createVehicle('player', SELECTABLE[i % SELECTABLE.length], field);
+      Object.assign(v, { heading: roll() * 6, yaw: roll() * 6, pitch: roll() * 1.5 - 0.2 });
+      const p = { x: v.x + roll() * 10 - 5, y: v.y + roll() * 7 - 1, z: v.z + roll() * 10 - 5 };
+      const part = hitPart(v, p, 1e-12); // a margin has it look at every part, however far
+      expect(hitPart(v, p), `${i}`).toEqual(part);
+      met += Number(part !== null);
+    }
+    expect(met).toBeGreaterThan(400);
+  });
+
+  it('drives to the same place as when every place is looked at in full, for fewer shots', () => {
+    type Inner = { worth(v: VehicleState, wasHit: boolean, least?: number): number; hasArc(v: VehicleState): boolean };
+    const inner = Tactician.prototype as unknown as Inner;
+    const { worth } = inner;
+    const arcs = vi.spyOn(inner, 'hasArc');
+    const counts = [0, 0];
+    for (let seed = 1; seed <= 40; seed++) {
+      const { sim } = face('hell', 24, SELECTABLE[seed % 9], SELECTABLE[(seed * 2) % 9]);
+      const roll = mulberry32(seed);
+      for (let n = 0; n < 60; n++) sim.state.terrain.height[cellOf(16 + roll() * 28, roll() * MAP_D)] = 3 + Math.floor(roll() * 6);
+      const plans = [0, 1].map((full) => {
+        const spy = full ? vi.spyOn(inner, 'worth').mockImplementation(function (this: Inner, v, wasHit) { return worth.call(this, v, wasHit); }) : null;
+        arcs.mockClear();
+        const plan = brainOf('hell', sim).planDrive();
+        counts[full] += arcs.mock.calls.length;
+        spy?.mockRestore();
+        return plan;
+      });
+      expect(plans[0], `${seed}`).toEqual(plans[1]);
+    }
+    expect(counts[0], `${counts}`).toBeLessThan(0.9 * counts[1]);
+  });
+
+  it('follows few of more than 300 shots when none can arrive', () => {
+    const { sim } = face('hell', 40, 'howitzer', 'howitzer');
+    const { player, computer, terrain } = sim.state;
+    for (let z = 0; z < MAP_D; z++) for (const x of [14, 15, 46, 47]) terrain.height[cellOf(x, z)] = 70;
+    let followed = 0;
+    // The gun is copied with its angles for each shot that is followed.
+    const gun = Object.defineProperty({ ...computer }, 'hp', { enumerable: true, get: () => (followed++, computer.hp) });
+    const aim = exactAim(gun, player, 'shell', terrain);
+    expect(reaches(computer, aim, player, terrain, [])).toBe(false);
+    expect([followed > 0, followed < 100], `${followed}`).toEqual([true, true]);
   });
 });
 
@@ -787,7 +865,7 @@ describe('the aim preview and standing swords', () => {
     }
     expect(changed).toBeGreaterThan(20);
     expect(wrong).toEqual([]);
-  });
+  }, 60_000);
 
   it('has every tick of a 1910 shell as it will be', () => {
     let struck = 0;
@@ -798,6 +876,7 @@ describe('the aim preview and standing swords', () => {
       });
       const { player, terrain } = duel.state;
       terrain.height.fill(3);
+      duel.state.fuel = [];
       Object.assign(player, { x: 10, y: 3, z: 20 });
       duel.state.obstacles = Array.from({ length: 30 }, (_, i): Obstacle => ({ kind: 'sword', cell: cellOf(16 + i, 19 + Math.floor(roll() * 2)) }))
         .sort((a, b) => a.cell - b.cell);

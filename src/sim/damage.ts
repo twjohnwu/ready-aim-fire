@@ -18,7 +18,7 @@ export interface Arena {
   batch?: boolean;
 }
 
-/** As much of it as breaking an obstacle takes. */
+/** As much of it as breaking what lies on the ground takes. */
 export type Stage = Pick<Arena, 'state' | 'emit'>;
 
 export const BASE_DAMAGE: Record<ShellId, number> = {
@@ -35,12 +35,14 @@ const MANGONEL_SHOCK_RADIUS = 3; // of each of its hammers
 export const SHOCK_CHANCE = 0.3;
 export const REFLECT_DAMAGE = 2000;
 export const SHIELD_COOLDOWN = 2; // turns of the opponent, after the one of the reflection
-export const DODGE_COST = 10;
+export const DODGE_COST = 5;
 export const CRIT = 1.5;
 /** What heavy armor lets through of a direct hit. */
 export const HALVED_SHARE = 0.5;
 export const BURN_TURNS = 4;
 export const MAX_BURN_STACKS = 3;
+/** What a fire takes more off a wooden vehicle each turn, however many stacks it has. */
+export const WOOD_BURN = 50;
 
 export const DODGE_CHANCE: Partial<Record<VehicleId, number>> = { howitzer: 0.1, mortar: 0.3 };
 export const HALVES_DIRECT: ReadonlySet<VehicleId> = new Set<VehicleId>(['tiger2', 'quarryback']);
@@ -91,12 +93,16 @@ function decideWinner(arena: Arena): void {
   else if (state[active].hp === 0) endMatch(arena, other);
 }
 
-/** Damage of one step, such as a blast or a burn tick: all of it is applied, then the winner is decided. */
+/**
+ * Damage of one step, such as a blast or a burn tick: all of it is applied, then the winner is decided. Of one batch within
+ * another that is done as the outer one ends.
+ */
 export function damageBatch(arena: Arena, deal: () => void): void {
+  const { batch: isWithin = false } = arena;
   arena.batch = true;
   deal();
-  arena.batch = false;
-  decideWinner(arena);
+  arena.batch = isWithin;
+  if (!isWithin) decideWinner(arena);
 }
 
 export function endMatch(arena: Arena, winner: Side): void {
@@ -131,6 +137,18 @@ export function applyDamage(
     crit: detail.crit ?? false, halved: detail.halved ?? false, hpAfter: v.hp,
   });
   if (v.hp === 0) defeat(arena, v);
+}
+
+/**
+ * It has come to be over deep water, or over water that it cannot leave: gone with all that it has left, and with the
+ * motorbike of a Kamikaze Tank, so this is no applyDamage(). Who has won is told as after any damage.
+ */
+export function drown(arena: Arena, v: VehicleState): void {
+  if (arena.state.phase === 'over' || v.hp === 0) return;
+  const amount = v.hp;
+  v.hp = 0;
+  arena.emit({ type: 'damage', side: v.side, amount, cause: 'drowned', part: null, crit: false, halved: false, hpAfter: 0 });
+  if (!arena.batch) decideWinner(arena);
 }
 
 /** The dodge skill. A paralysed vehicle does not use it. */
@@ -184,7 +202,7 @@ export function dealDirect(
 }
 
 /** A wheel or track zone that is hit for the first time stops doing its part. */
-export function hitWheel(arena: Stage, v: VehicleState, wheel: number): void {
+export function hitWheel(arena: Pick<Arena, 'emit'> & { state: Pick<MatchState, 'terrain'> }, v: VehicleState, wheel: number): void {
   if (v.wheelsHit[wheel] || v.hp === 0) return;
   v.wheelsHit[wheel] = true;
   refreshVehicle(v, arena.state.terrain);
@@ -239,13 +257,13 @@ export function igniteVehicle(arena: Arena, v: VehicleState): void {
   arena.emit({ type: 'burn', side: v.side, stacks: v.burnStacks });
 }
 
-export const burnDamage = (stacks: number): number => 100 + stacks * 100;
+export const burnDamage = (id: VehicleId, stacks: number): number => 100 + stacks * 100 + (VEHICLES[id].wooden ? WOOD_BURN : 0);
 
 /** One burn tick, run at the start of every turn of either side. */
 export function tickBurn(arena: Arena, v: VehicleState): void {
   if (v.burnStacks === 0 || arena.state.phase === 'over') return;
   const id = v.id;
-  applyDamage(arena, v, burnDamage(v.burnStacks), 'burn');
+  applyDamage(arena, v, burnDamage(id, v.burnStacks), 'burn');
   if (v.id !== id || v.hp === 0) return;
   v.burnTurnsLeft -= 1;
   if (v.burnTurnsLeft > 0) return;

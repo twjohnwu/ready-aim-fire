@@ -1,47 +1,91 @@
-import { Block, MAP_W } from '../../contract';
+import { Block, MAP_D, MAP_W } from '../../contract';
 import { randInt } from '../rng';
 import type { Rng } from '../rng';
-import { Builder, christmasTree, houses, OPEN_GROUND, strew } from './builder';
+import type { Track } from '../train';
+import { Builder, christmasTree, CHRISTMAS_TREE, houses, OPEN_GROUND } from './builder';
 
-const SHOPS = [Block.Brick, Block.Brick, Block.Concrete, Block.Metal];
+/** The rows of the two tracks, each from and to, with two clear rows between them. */
+export const TRACK_LANES: Record<'upper' | 'lower', Track['lanes']> = { upper: [16, 18], lower: [21, 23] };
+/** The columns of the road, from and to. */
+export const ROAD = [29, 34] as const;
 
-/** A wide crossing among narrow blocks, a shrine garden, and a raised railway along the south side. */
+const SCHEDULE: Pick<Track, 'along' | 'rounds' | 'modes'> = {
+  along: 'x', rounds: [3, 5], modes: { hard: 'marked', hell: 'hidden', pvp: 'marked' },
+};
+
+type Area = readonly [x0: number, x1: number, z0: number, z1: number];
+type Row = Parameters<typeof houses>[3];
+
+/** The same area seen from the other corner of the map: half a turn around its middle. */
+const turned = ([x0, x1, z0, z1]: Area): Area => [MAP_W - 1 - x1, MAP_W - 1 - x0, MAP_D - 1 - z1, MAP_D - 1 - z0];
+const cellOf = (x: number, z: number) => z * MAP_W + x;
+
+// The two northern blocks; each southern one is its neighbour across the middle, turned.
+const NORTH_WEST: readonly Area[] = [[2, 25, 0, 4], [2, 25, 7, 11]];
+/** A low block with an open yard to the street, x 51..58, where its fuel tank lies. */
+const NORTH_EAST: readonly Area[] = [[38, 61, 0, 4], [38, 50, 7, 11], [59, 61, 7, 11]];
+/** And the one of them with the shrine in its western half. */
+const BESIDE_SHRINE: readonly Area[] = [[50, 61, 0, 4], [59, 61, 7, 11]];
+const YARD_TANK = { x: 54, z: 8 };
+/** On the road, the nearest cell beside the great tree on which the widest vehicle gets its middle; it falls onto it. */
+const TREE_TANK = { x: 34, z: 5 };
+
+const TALL: Row = { kinds: [Block.Brick, Block.Concrete, Block.Metal], wide: [3, 6], high: [9, 12], gap: 0.25 };
+// Four blocks or more: brick of three is drawn in the red of the shrine, metal of two as a car.
+const LOW: Row = { kinds: [Block.Brick, Block.Brick, Block.Concrete], wide: [2, 4], high: [4, 5], gap: 0.25 };
+
+/** The shrine in its garden, 11 by 12, its hall at the edge of the map and its gate towards the tracks. */
+function shrine(b: Builder, rng: Rng, south: boolean): void {
+  const at = (area: Area) => (south ? turned(area) : area);
+  b.land(...at([38, 48, 0, 11]), OPEN_GROUND, Block.Grass);
+  b.land(...at([42, 44, 5, 11]), OPEN_GROUND, Block.Stone);
+  b.fill(...at([40, 46, 1, 4]), OPEN_GROUND + 3, Block.Brick); // the hall
+  for (const x of [41, 45]) b.fill(...at([x, x, 10, 10]), OPEN_GROUND + 3, Block.Brick); // posts of the gate
+  for (const [x, z] of [[38, 2], [48, 3], [39, 7], [47, 8]]) {
+    b.fill(...at([x, x, z, z]), OPEN_GROUND + randInt(rng, 3, 4), Block.Leaf);
+  }
+}
+
+/** Two tracks across the middle, a road over them from north to south, and four blocks: tall and low ones cater-corner. */
 export function tokyo(rng: Rng): Builder {
-  const b = new Builder(Block.Grass);
-  b.land(16, 47, 0, 29, OPEN_GROUND, Block.Concrete);
-  b.land(0, MAP_W - 1, 17, 22, OPEN_GROUND, Block.Road);
-  b.land(29, 34, 0, 29, OPEN_GROUND, Block.Road);
-  b.land(26, 37, 14, 25, OPEN_GROUND, Block.Road);
-
-  const shrineEast = rng() < 0.5;
-  const [town, garden] = shrineEast ? [17, 36] : [38, 17];
-  // Three thin blocks with alleys between them.
-  for (const x of [town, town + 4, town + 8]) {
-    const plaza = shrineEast ? x + 1 >= 26 : x <= 38;
-    houses(b, rng, [x, Math.min(46, x + (x === town + 8 ? 1 : 2)), 0, plaza ? 12 : 15], {
-      kinds: SHOPS, wide: [2, 3], high: [4, 8],
-    });
+  const b = new Builder(Block.Concrete);
+  for (const [id, lanes] of Object.entries(TRACK_LANES)) {
+    b.tracks.push({ id, lanes, ...SCHEDULE });
+    b.land(0, MAP_W - 1, ...lanes, OPEN_GROUND, Block.Stone);
   }
-  b.land(garden, garden + 10, 0, 13, OPEN_GROUND, Block.Grass);
-  b.land(garden + 4, garden + 6, 5, 13, OPEN_GROUND, Block.Stone);
-  b.fill(garden + 2, garden + 8, 1, 4, OPEN_GROUND + 3, Block.Brick); // the hall
-  for (const x of [3, 7]) b.fill(garden + x, garden + x, 11, 11, OPEN_GROUND + 3, Block.Brick); // posts of the gate
-  for (const [x, z] of [[0, 2], [10, 3], [1, 7], [9, 8], [0, 12], [10, 12]]) {
-    b.fill(garden + x, garden + x, z, z, OPEN_GROUND + randInt(rng, 3, 4), Block.Leaf);
+  b.land(...ROAD, 0, MAP_D - 1, OPEN_GROUND, Block.Road);
+  // The deck of the level crossing; no cover is scattered on wood.
+  b.land(...ROAD, TRACK_LANES.upper[0], TRACK_LANES.lower[1], OPEN_GROUND, Block.Wood);
+  b.starts = { first: { x: 9.5, z: 17.5 }, second: { x: 54.5, z: 22.5 } };
+
+  const shrineSouth = rng() < 0.5;
+  for (const area of NORTH_WEST) {
+    houses(b, rng, area, TALL);
+    houses(b, rng, turned(area), TALL);
   }
-  houses(b, rng, [17, 24, 24, 28], { kinds: SHOPS, wide: [2, 3], high: [4, 8] });
-  houses(b, rng, [39, 46, 24, 28], { kinds: SHOPS, wide: [2, 3], high: [4, 8] });
+  for (const south of [false, true]) {
+    for (const area of south === shrineSouth ? BESIDE_SHRINE : NORTH_EAST) houses(b, rng, south ? turned(area) : area, LOW);
+  }
+  shrine(b, rng, shrineSouth);
 
-  b.land(0, MAP_W - 1, 30, 35, OPEN_GROUND + 1, Block.Stone);
-  b.land(0, MAP_W - 1, 31, 34, OPEN_GROUND + 2, Block.Stone);
-  b.land(0, MAP_W - 1, 32, 33, OPEN_GROUND + 2, Block.Rail);
-  houses(b, rng, [18, 45, 37, 38], { kinds: [Block.Brick], wide: [3, 4], high: [4, 5], gap: 0.6 });
+  // Two cars north of the crossing and two south of it, one to a side of the road, never side by side: a vehicle gets
+  // between them. In the north the one at the west side is nearer the edge, which leaves the way to the tank by the tree.
+  for (const [upper, lower] of [[4, 11], [25, 32]]) {
+    const west = upper < MAP_D / 2 || rng() < 0.5;
+    for (const [x, z] of [[west ? ROAD[0] : ROAD[1] - 1, upper], [west ? ROAD[1] - 1 : ROAD[0], lower]]) {
+      const from = z + randInt(rng, 0, 1);
+      b.fill(x, x + 1, from, from + 2, OPEN_GROUND + 2, Block.Metal);
+    }
+  }
 
-  // Christmas trees: at two corners of the crossing, on every stretch of pavement, and near both starts.
-  const [north, south] = rng() < 0.5 ? [26, 37] : [37, 26];
-  christmasTree(b, north, 14);
-  christmasTree(b, south, 25);
-  for (const z of [16, 23]) for (const x0 of [18, 39]) christmasTree(b, randInt(rng, x0, x0 + 6), z);
-  for (const x0 of [2, 49]) strew(b, rng, 1, [x0, x0 + 12, 3, 11], 1, 1, (x, z) => christmasTree(b, x, z));
+  // Small Christmas trees on the pavements, and the great one at the north end with a fuel tank at its foot.
+  for (const [x, rows] of [[28, [2, 9, 29, 36]], [35, [8, 12, 29, 36]]] as const) {
+    for (const z of rows) christmasTree(b, x, z + randInt(rng, 0, 1));
+  }
+  b.bigTree = cellOf(36, 3);
+  b.fill(36, 36, 3, 3, CHRISTMAS_TREE + 4, Block.Leaf);
+  const yard = cellOf(YARD_TANK.x, YARD_TANK.z);
+  // The other yard is the same one turned.
+  b.fuel = [cellOf(TREE_TANK.x, TREE_TANK.z), yard, MAP_W * MAP_D - 1 - yard];
   return b;
 }

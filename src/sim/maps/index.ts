@@ -4,12 +4,16 @@
 import type { MapId } from '../../contract';
 import type { Rng } from '../rng';
 import { airport } from './airport';
+import { battlefield } from './battlefield';
+import { beach } from './beach';
 import type { Builder } from './builder';
 import { dubai } from './dubai';
 import { farm } from './farm';
+import { forest } from './forest';
 import { hongkong } from './hongkong';
 import { london } from './london';
 import { paris } from './paris';
+import { railway } from './railway';
 import { shanghai } from './shanghai';
 import { taipei } from './taipei';
 import { tokyo } from './tokyo';
@@ -23,20 +27,20 @@ export interface MapInfo {
   containers?: boolean;
 }
 
-export type FirstMaps = 'city' | 'downtown' | 'battlefield' | 'railway' | 'highway' | 'forest' | 'warehouse' | 'river' | 'beach';
+export type FirstMaps = 'city' | 'downtown' | 'railway' | 'highway' | 'forest' | 'warehouse' | 'river';
 type LaterMaps = Exclude<MapId, FirstMaps>;
 
 /** New rows go at the end: the draw of a map goes by the order. */
 export const MAPS: Record<FirstMaps, MapInfo> & Record<LaterMaps, MapInfo & Required<Pick<MapInfo, 'make'>>> = {
   city: { nameZh: '城市', nameEn: 'City' },
   downtown: { nameZh: '市中心', nameEn: 'Downtown' },
-  battlefield: { nameZh: '戰場', nameEn: 'Battlefield' },
-  railway: { nameZh: '鐵路', nameEn: 'Railway', containers: true },
+  battlefield: { nameZh: '戰場', nameEn: 'Battlefield', make: battlefield },
+  railway: { nameZh: '鐵路', nameEn: 'Railway', make: railway },
   highway: { nameZh: '高速公路', nameEn: 'Highway', containers: true },
-  forest: { nameZh: '森林', nameEn: 'Forest' },
+  forest: { nameZh: '森林', nameEn: 'Forest', make: forest },
   warehouse: { nameZh: '倉庫', nameEn: 'Warehouse', containers: true },
   river: { nameZh: '河流', nameEn: 'River' },
-  beach: { nameZh: '海灘', nameEn: 'Beach' },
+  beach: { nameZh: '海灘', nameEn: 'Beach', make: beach },
   farm: { nameZh: '農場', nameEn: 'Farm', make: farm },
   airport: { nameZh: '機場', nameEn: 'Airport', make: airport, containers: true },
   taipei: { nameZh: '台北', nameEn: 'Taipei', make: taipei },

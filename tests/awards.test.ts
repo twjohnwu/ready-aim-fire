@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Sim, SimEvent } from '../src/contract';
-import { addCounts, loadCounts, resetAwards } from '../src/awards/store';
-import { AWARDS, awardName, awardNeed, levelOf } from '../src/awards/table';
+import { addCounts, forPvp, loadAwards, loadCounts, resetAwards } from '../src/awards/store';
+import { AWARDS, awardName, awardNeed, heldLevel, levelOf } from '../src/awards/table';
 import { createLedger, createTally, type Delta, type MatchFacts } from '../src/awards/tally';
 import { setLang, TABLES, type Lang } from '../src/i18n';
 import type { SceneRenderer } from '../src/render';
@@ -84,6 +84,12 @@ let store: Map<string, string>;
 let page: EventTarget & { __raf?: { sim: Sim; renderer: SceneRenderer } };
 
 const stored = () => JSON.parse(store.get('raf-awards') ?? 'null') as { v: number; counts: Record<string, number> };
+const storedFloors = () => JSON.parse(store.get('raf-award-floors') ?? 'null') as { v: number; floors: Record<string, number> } | null;
+/** Fills a store that knows of the raised levels. */
+function keep(counts: object, floors: object = {}): void {
+  store.set('raf-awards', JSON.stringify({ v: 1, counts }));
+  store.set('raf-award-floors', JSON.stringify({ v: 1, floors }));
+}
 
 beforeEach(() => {
   now = 0;
@@ -104,7 +110,7 @@ afterEach(() => {
 // ---------- counting ----------
 
 const AT = { x: 0, y: 0, z: 0 };
-const FACTS: MatchFacts = { turnNumber: 9, hp: 5000, maxHp: 10000 };
+const FACTS: MatchFacts = { turnNumber: 9, hp: 5000, maxHp: 10000, harmed: 0 };
 
 const hit = (
   side: 'player' | 'computer', cause: 'direct' | 'blast' | 'burn' | 'reflect' | 'kill', hpAfter: number,
@@ -201,7 +207,7 @@ describe('counting', () => {
     const counter = createTally({ vehicle: 'runner', computerVehicle: 'abrams', mode: 'easy' });
     const { add } = counter.count(
       [{ type: 'transform', side: 'player', to: 'runnerBike' }, { type: 'over', winner: 'player' }],
-      { turnNumber: 4, hp: 3000, maxHp: 3000 },
+      { turnNumber: 4, hp: 3000, maxHp: 3000, harmed: 0 },
     );
     expect(add).toMatchObject({ 'vehicle.runner': 1, 'vehicle.runnerBike': 1, 'won.easy.runner': 1 });
     expect(add).not.toHaveProperty(['healthy.easy']);
@@ -259,9 +265,9 @@ describe('storage', () => {
       throw new Error('blocked');
     };
     vi.stubGlobal('localStorage', { getItem: refuse, setItem: refuse });
-    expect(addCounts({ add: { direct: 1 }, min: {} })).toContainEqual({ id: 'effect.direct', level: 1 });
+    expect(addCounts({ add: { direct: 10 }, min: {} })).toContainEqual({ id: 'effect.direct', level: 1 });
     expect(addCounts({ add: { direct: 1 }, min: {} })).toEqual([]);
-    expect(loadCounts().direct).toBe(2);
+    expect(loadCounts().direct).toBe(11);
     vi.stubGlobal('localStorage', undefined);
     expect(() => addCounts({ add: { direct: 1 }, min: {} })).not.toThrow();
   });
@@ -287,28 +293,299 @@ describe('storage', () => {
 
   it('tells a crossed threshold once, also after a reload', async () => {
     const shot = { add: { 'shell.beam': 1 }, min: {} };
+    for (let i = 1; i < 10; i++) expect(addCounts(shot)).toEqual([]);
     expect(addCounts(shot)).toEqual([{ id: 'use.shell.beam', level: 1 }]);
-    for (let i = 2; i < 25; i++) expect(addCounts(shot)).toEqual([]);
+    for (let i = 11; i < 60; i++) expect(addCounts(shot)).toEqual([]);
     expect(addCounts(shot)).toEqual([{ id: 'use.shell.beam', level: 2 }]);
     vi.resetModules();
     const again = await import('../src/awards/store');
     expect(again.addCounts(shot)).toEqual([]);
-    expect(again.loadCounts()['shell.beam']).toBe(26);
+    expect(again.loadCounts()['shell.beam']).toBe(61);
   });
 
   it('keeps the fastest win, and a damage made of fractions reaches its whole number', () => {
     const win = (turns: number) => addCounts({ add: {}, min: { 'fastest.easy': turns } });
-    expect(win(12)).toEqual([{ id: 'mode.easy.fastest', level: 2 }]);
-    expect(win(15)).toEqual([]);
-    expect(loadCounts()['fastest.easy']).toBe(12);
-    for (let i = 0; i < 5; i++) addCounts({ add: { damage: 1000 / 6 }, min: {} });
-    expect(addCounts({ add: { damage: 1000 / 6 }, min: {} })).toEqual([{ id: 'effect.damage', level: 1 }]);
+    expect(win(9)).toEqual([{ id: 'mode.easy.fastest', level: 2 }]);
+    expect(win(12)).toEqual([]);
+    expect(loadCounts()['fastest.easy']).toBe(9);
+    for (let i = 0; i < 5; i++) addCounts({ add: { damage: 10000 / 6 }, min: {} });
+    expect(addCounts({ add: { damage: 10000 / 6 }, min: {} })).toEqual([{ id: 'effect.damage', level: 1 }]);
+  });
+});
+
+describe('a store of version 1.5.0', () => {
+  const award = (id: string) => AWARDS.find((a) => a.id === id)!;
+  const held = (id: string) => {
+    const { counts, floors } = loadAwards();
+    return heldLevel(award(id), counts, floors);
+  };
+  /** As that version has written it. */
+  const old = (counts: object) => JSON.stringify({ v: 1, counts });
+  const one = (key: string, amount = 1) => ({ add: { [key]: amount }, min: {} });
+
+  /** A count, the award, and its level by the levels of 1.5.0 and by those of now. */
+  const EARNED: [key: string, count: number, id: string, had: number, now: number][] = [
+    ['wins.easy', 1, 'mode.easy.wins', 1, 0], ['wins.hard', 10, 'mode.hard.wins', 2, 1], ['wins.hell', 50, 'mode.hell.wins', 4, 3],
+    ['matches.easy', 200, 'mode.easy.matches', 4, 3], ['fastest.easy', 18, 'mode.easy.fastest', 1, 0], ['fastest.hell', 7, 'mode.hell.fastest', 3, 2],
+    ['healthy.hard', 20, 'mode.hard.healthy', 3, 2], ['vehicle.howitzer', 3, 'use.vehicle.howitzer', 1, 0], ['shell.beam', 30, 'use.shell.beam', 2, 1],
+    ['reflect', 3, 'effect.reflect', 2, 1], ['direct', 9, 'effect.direct', 1, 0], ['damage', 20000 - 1e-7, 'effect.damage', 2, 1], ['dodge', 75, 'effect.dodge', 4, 3],
+  ];
+
+  it('loses no medal, for one player and for two, and its counts stay as they are', () => {
+    const counts: Record<string, number> = { ...Object.fromEntries(EARNED), swordStood: 4 };
+    for (const [key, n, id] of EARNED) if (!id.startsWith('mode.')) counts[`pvp.${key}`] = n;
+    Object.assign(counts, { 'pvp.wins': 1, 'pvp.losses': 30, 'pvp.matches': 31 });
+    store.set('raf-awards', old(counts));
+    expect(loadCounts()).toEqual(counts);
+    for (const [, , id, had, now] of EARNED) {
+      expect([held(id), levelOf(award(id), counts)], id).toEqual([had, now]);
+      if (!id.startsWith('mode.')) expect([held(`pvp.${id}`), levelOf(award(`pvp.${id}`), counts)], `pvp.${id}`).toEqual([had, now]);
+    }
+    expect(['pvp.wins', 'pvp.losses', 'pvp.matches', 'mode.hell.first', 'effect.swordStood'].map(held)).toEqual([1, 3, 2, 1, 0]);
+    expect(stored()).toEqual({ v: 1, counts }); // as that version has it
+    expect(storedFloors()).toMatchObject({ v: 1, floors: { 'mode.easy.wins': 1, 'pvp.losses': 3 } });
+  });
+
+  it('keeps the medals of one level: every vehicle, every shell and every instant kill', () => {
+    const vehicles = Object.values(VEHICLES).filter((v) => v.selectable).map((v) => v.id);
+    const kills = ['kill.lance', 'kill.boulder', 'kill.rooster'];
+    const all = (keys: string[]) => Object.fromEntries(keys.map((key) => [key, 1]));
+    store.set('raf-awards', old({ ...all(vehicles.map((id) => `won.easy.${id}`)), ...all(SHELL_ORDER.map((id) => `pvp.shell.${id}`)), ...all(kills) }));
+    expect(['mode.easy.all', 'pvp.combo.shells', 'combo.kills', 'mode.hard.all', 'combo.shells', 'pvp.combo.kills'].map(held)).toEqual([1, 1, 1, 0, 0, 0]);
+  });
+
+  it('tells no medal again that it had, and the next one at the count that it now takes', async () => {
+    store.set('raf-awards', old({ 'wins.easy': 1, 'pvp.wins': 10, direct: 150, 'fastest.easy': 18 }));
+    const told = (delta: Delta, times: number) => Array.from({ length: times }, () => addCounts(delta)).map((list) => list.map(({ id, level }) => `${id} ${level}`).join());
+    // One Easy win was Bronze: Silver comes with the 30th, not Bronze again with the 5th.
+    expect(told(one('wins.easy'), 28).filter(Boolean)).toEqual([]);
+    expect(told(one('wins.easy'), 1)).toEqual(['mode.easy.wins 2']);
+    // Two players, 10 wins were Silver: Gold comes with the 60th.
+    expect(told(forPvp(one('wins')), 49).filter(Boolean)).toEqual([]);
+    vi.resetModules(); // the page is loaded again
+    const again = await import('../src/awards/store');
+    expect(again.addCounts(forPvp(one('wins')))).toEqual([{ id: 'pvp.wins', level: 3 }]);
+    // 150 direct hits were Gold: the 300 of now are that same medal, the 1000 the next one.
+    expect(addCounts(one('direct', 849))).toEqual([]);
+    expect(addCounts(one('direct'))).toEqual([{ id: 'effect.direct', level: 4 }]);
+    // A win in 18 turns was Bronze.
+    const win = (turns: number) => addCounts({ add: {}, min: { 'fastest.easy': turns } });
+    expect([win(14), win(10), win(9)]).toEqual([[], [], [{ id: 'mode.easy.fastest', level: 2 }]]);
+  });
+
+  it('is read once: what is counted from then on goes by the levels of now alone', async () => {
+    store.set('raf-awards', old({ 'wins.easy': 1 }));
+    loadCounts();
+    const first = [...store];
+    vi.resetModules();
+    const again = await import('../src/awards/store');
+    expect(again.loadAwards().floors).toEqual({ 'mode.easy.wins': 1 });
+    expect([...store]).toEqual(first);
+    again.addCounts(one('dodge')); // one was Bronze by the old levels
+    again.addCounts(one('wins.easy', 9)); // ten were Silver
+    vi.resetModules();
+    const { floors, counts } = (await import('../src/awards/store')).loadAwards();
+    expect([floors, counts]).toEqual([{ 'mode.easy.wins': 1 }, { 'wins.easy': 10, dodge: 1 }]);
+  });
+
+  it('is not what a new player has, nor one from before there were awards', () => {
+    loadCounts();
+    expect(storedFloors()).toEqual({ v: 1, floors: {} });
+    addCounts(one('direct'));
+    expect([held('effect.direct'), storedFloors()]).toEqual([0, { v: 1, floors: {} }]);
+    store.clear();
+    store.set('raf-record', JSON.stringify({ wins: 4, losses: 2 }));
+    expect([loadAwards().floors, held('mode.easy.wins')]).toEqual([{}, 0]);
+  });
+
+  it('leaves nothing behind after a reset', () => {
+    store.set('raf-awards', old({ 'wins.easy': 200 }));
+    loadCounts();
+    resetAwards();
+    expect([loadAwards(), held('mode.easy.wins')]).toEqual([{ counts: {}, floors: {} }, 0]);
+  });
+
+  it('keeps its medals for the visit when nothing can be written', () => {
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => (key === 'raf-awards' ? old({ 'wins.easy': 1 }) : null),
+      setItem: () => {
+        throw new Error('full');
+      },
+    });
+    expect(addCounts(one('wins.easy', 4))).toEqual([]);
+    expect([held('mode.easy.wins'), loadCounts()['wins.easy']]).toEqual([1, 5]);
+  });
+
+  it('may be damaged or made up: only the levels that an award has are taken, and nothing is thrown', () => {
+    const texts = ['1', '[]', '"x"', 'null', '{"v":1,"counts":[]}', '{"v":1,"levels":2}', '{"v":1,"levels":"2","counts":{"direct":"1e9"}}', '{"v":1,"counts":{"__proto__":5,"constructor":1,"wins.easy":{}}}'];
+    for (const floors of ['null', '7', '"x"', '[1,2]', '{"mode.easy.wins":"4","effect.direct":-1,"effect.dodge":2.5,"effect.wheel":5,"effect.luck":2,"nothing":1,"__proto__":3,"constructor":1}']) {
+      texts.push(`{"v":1,"levels":2,"counts":{},"floors":${floors}}`);
+    }
+    for (const text of texts) {
+      store.clear();
+      store.set('raf-awards', text);
+      expect(loadAwards().floors, text).toEqual({});
+      expect(AWARDS.filter(({ id }) => held(id) !== 0), text).toEqual([]);
+      expect(() => addCounts(one('direct')), text).not.toThrow();
+    }
+    keep({ 'wins.easy': 200, wheel: 200 }, { 'mode.easy.wins': 4, 'effect.wheel': 5 });
+    expect(loadAwards().floors).toEqual({ 'mode.easy.wins': 4 });
+  });
+
+  it('may be written by a page of that version that is still open: no floor goes, and nothing is granted early', () => {
+    store.set('raf-awards', old({ 'pvp.wins': 9, 'wins.easy': 1 }));
+    expect([held('pvp.wins'), held('mode.easy.wins')]).toEqual([1, 1]);
+    const floors = store.get('raf-award-floors');
+    expect(addCounts(one('pvp.wins'))).toEqual([]);
+    // The other page counts a loss: it reads the counts and writes them anew, as it knows them.
+    const { counts } = stored();
+    expect(counts['pvp.wins']).toBe(10);
+    store.set('raf-awards', old({ ...counts, 'pvp.losses': 1 }));
+    expect([held('pvp.wins'), held('mode.easy.wins')]).toEqual([1, 1]);
+    for (let i = 11; i < 20; i++) expect(addCounts(one('pvp.wins')), `win ${i}`).toEqual([]);
+    expect(addCounts(one('pvp.wins'))).toEqual([{ id: 'pvp.wins', level: 2 }]);
+    expect([loadCounts()['pvp.losses'], store.get('raf-award-floors')]).toEqual([1, floors]);
+  });
+
+  it('is not read by the old levels again when only the counts could be written', async () => {
+    store.set('raf-awards', old({ 'pvp.wins': 9 }));
+    const { setItem, getItem } = localStorage;
+    vi.stubGlobal('localStorage', {
+      getItem,
+      setItem: (key: string, value: string) => {
+        if (key === 'raf-award-floors') throw new Error('full');
+        setItem(key, value);
+      },
+    });
+    addCounts(one('pvp.wins'));
+    expect([held('pvp.wins'), stored().counts]).toEqual([1, { 'pvp.wins': 9 }]);
+    vi.stubGlobal('localStorage', { getItem, setItem });
+    vi.resetModules();
+    expect((await import('../src/awards/store')).loadAwards()).toEqual({ counts: { 'pvp.wins': 9 }, floors: { 'pvp.wins': 1 } });
+  });
+});
+
+describe('the store of the levels that awards do not fall below', () => {
+  const held = (id: string) => {
+    const { counts, floors } = loadAwards();
+    return heldLevel(AWARDS.find((a) => a.id === id)!, counts, floors);
+  };
+
+  it('is taken over from a build in development, which kept it with the counts, and moved', () => {
+    store.set('raf-awards', '{"v":1,"levels":2,"counts":{"pvp.wins":10,"wins.easy":1},"floors":{"pvp.wins":1}}');
+    expect([held('pvp.wins'), held('mode.easy.wins')]).toEqual([1, 0]);
+    expect([stored(), storedFloors()]).toEqual([{ v: 1, counts: { 'pvp.wins': 10, 'wins.easy': 1 } }, { v: 1, floors: { 'pvp.wins': 1 } }]);
+  });
+
+  /** What is wrong as a whole, what is wrong in the levels, and what is no level of an award. */
+  const HOSTILE = [
+    '', '{', 'null', '1', '[]', '"x"', 'true', '{}', '{"v":1}', '{"v":2,"floors":{"pvp.wins":2}}', '{"v":"1","floors":{"pvp.wins":2}}', '{"floors":{"pvp.wins":2}}',
+    ...['null', '7', '"x"', '[1,2]', '{"pvp.wins":"2"}', '{"pvp.wins":-1}', '{"pvp.wins":0}', '{"pvp.wins":2.5}', '{"pvp.wins":5}', '{"pvp.wins":1e999}', '{"pvp.wins":[2]}', '{"pvp.wins":{"a":1}}',
+      '{"pvp.wins":true}', '{"effect.luck":2}', '{"nothing":1}', '{"__proto__":{"pvp.wins":2}}', '{"constructor":1,"toString":1}', `{"${'x'.repeat(100_000)}":1}`,
+    ].map((floors) => `{"v":1,"floors":${floors}}`),
+    '['.repeat(100_000),
+  ];
+
+  it.each(HOSTILE.map((text) => [text.slice(0, 60), text]))('may be damaged or made up, and then no medal comes of it: %s', (_name, text) => {
+    store.set('raf-awards', '{"v":1,"counts":{"pvp.wins":10}}');
+    store.set('raf-award-floors', text);
+    expect([loadAwards(), held('pvp.wins')]).toEqual([{ counts: { 'pvp.wins': 10 }, floors: {} }, 1]);
+    expect(addCounts({ add: { 'pvp.wins': 1 }, min: {} })).toEqual([]);
+    expect(storedFloors()).toEqual({ v: 1, floors: {} });
+    expect(({} as Record<string, unknown>)['pvp.wins']).toBeUndefined();
+  });
+
+  it('keeps its good levels beside bad ones', () => {
+    store.set('raf-awards', '{"v":1,"counts":{"pvp.wins":10,"dodge":75,"wins.easy":200}}');
+    store.set('raf-award-floors', '{"v":1,"more":1,"floors":{"pvp.wins":2,"effect.dodge":9,"mode.easy.wins":4}}');
+    expect(loadAwards().floors).toEqual({ 'pvp.wins': 2, 'mode.easy.wins': 4 });
+  });
+
+  it('has only what the win records earn when the counts are damaged: they begin again from those', () => {
+    store.set('raf-record', JSON.stringify({ wins: 12, losses: 0 }));
+    for (const text of [undefined, '{', '{"v":0,"counts":{"direct":9}}', '{"v":1,"counts":"x"}']) {
+      if (text !== undefined) store.set('raf-awards', text);
+      store.set('raf-award-floors', '{"v":1,"floors":{"pvp.wins":2,"mode.easy.wins":4}}');
+      expect(loadAwards().floors, text).toEqual({ 'mode.easy.wins': 2 });
+      expect([stored(), storedFloors()], text).toMatchObject([{ v: 1, counts: { 'wins.easy': 12 } }, { v: 1, floors: { 'mode.easy.wins': 2 } }]);
+    }
+  });
+
+  it('goes with the counts that a page of 1.5.0 has reset, and is stored so', () => {
+    store.set('raf-awards', '{"v":1,"counts":{"wins.easy":1,"pvp.wins":30,"dodge":5,"shell.lance":1}}');
+    expect(['mode.easy.wins', 'pvp.wins', 'effect.dodge'].map(held)).toEqual([1, 3, 2]);
+    store.set('raf-awards', '{"v":1,"counts":{}}'); // the reset of that page knows nothing of the floors
+    expect(AWARDS.filter(({ id }) => held(id) !== 0)).toEqual([]);
+    expect(storedFloors()).toEqual({ v: 1, floors: {} });
+    addCounts({ add: { 'wins.easy': 1 }, min: {} }); // it was Bronze once
+    expect(held('mode.easy.wins')).toBe(0);
+  });
+
+  it('comes down to what the counts since such a reset have earned by the old levels', () => {
+    const counts = { 'wins.easy': 200, 'pvp.wins': 10, 'fastest.easy': 7, 'fastest.hell': 7 };
+    store.set('raf-awards', JSON.stringify({ v: 1, counts }));
+    expect(['mode.easy.wins', 'pvp.wins', 'mode.easy.fastest', 'mode.hell.fastest'].map(held)).toEqual([4, 2, 3, 3]);
+    store.set('raf-awards', '{"v":1,"counts":{"wins.easy":12,"pvp.wins":10,"fastest.easy":18}}');
+    const floors = { 'mode.easy.wins': 2, 'pvp.wins': 2, 'mode.easy.fastest': 1 };
+    expect(loadAwards().floors).toEqual(floors);
+    expect([storedFloors(), stored()]).toEqual([{ v: 1, floors }, { v: 1, counts: { 'wins.easy': 12, 'pvp.wins': 10, 'fastest.easy': 18 } }]);
   });
 });
 
 // ---------- definitions ----------
 
 describe('the award table', () => {
+  it('asks for exactly these levels', () => {
+    const vehicles = Object.keys(VEHICLES);
+    const choosable = Object.values(VEHICLES).filter((v) => v.selectable).length;
+    const common: Record<string, number[]> = {
+      ...Object.fromEntries(vehicles.map((id) => [`use.vehicle.${id}`, [5, 25, 75, 200]])),
+      ...Object.fromEntries(Object.keys(SHELLS).map((id) => [`use.shell.${id}`, [10, 60, 200, 600]])),
+      'combo.shells': [Object.keys(SHELLS).length],
+      'effect.kill.lance': [1, 5, 20, 60],
+      'effect.kill.rooster': [1, 5, 20, 60],
+      'effect.kill.boulder': [1, 5, 20, 60],
+      'combo.kills': [3],
+      'effect.reflect': [1, 5, 20, 60],
+      'effect.beamHit': [5, 30, 120, 400],
+      'effect.roosterDown': [1, 5, 20, 60],
+      'effect.collapse': [3, 15, 50, 150],
+      'effect.direct': [10, 75, 300, 1000],
+      'effect.barrel': [3, 15, 60, 200],
+      'effect.wheel': [5, 30, 120, 400],
+      'effect.paralyse': [1, 5, 20, 60],
+      'effect.swordStood': [10, 50, 200, 600],
+      'effect.dodge': [3, 15, 50, 150],
+      'effect.kindToAnimals': [1, 5, 20, 60],
+      'effect.damage': [10000, 100000, 500000, 2000000],
+      'effect.luck': [1],
+    };
+    const mode = (name: string, wins: number[]) => ({
+      [`mode.${name}.wins`]: wins,
+      [`mode.${name}.matches`]: [10, 50, 150, 500],
+      [`mode.${name}.fastest`]: [14, 9, 6, 3],
+      [`mode.${name}.healthy`]: [3, 15, 50, 150],
+      [`mode.${name}.all`]: [choosable],
+    });
+    const expected = {
+      ...mode('easy', [5, 30, 100, 300]),
+      ...mode('hard', [3, 20, 60, 200]),
+      ...mode('hell', [1, 10, 30, 100]),
+      'mode.hell.first': [1],
+      ...common,
+      'pvp.wins': [3, 20, 60, 200],
+      'pvp.losses': [3, 20, 60, 200],
+      'pvp.matches': [5, 40, 120, 400],
+      ...Object.fromEntries(Object.entries(common).map(([id, levels]) => [`pvp.${id}`, levels])),
+    };
+    expect(Object.fromEntries(AWARDS.map((a) => [a.id, a.levels]))).toEqual(expected);
+    for (const { id, levels, lower } of AWARDS) {
+      for (let i = 1; i < levels.length; i++) {
+        expect(lower ? levels[i - 1] - levels[i] : levels[i] - levels[i - 1], id).toBeGreaterThan(0);
+      }
+    }
+  });
+
   it('has a name and a requirement in every language for every award', () => {
     for (const lang of Object.keys(TABLES) as Lang[]) {
       setLang(lang);
@@ -323,7 +600,7 @@ describe('the award table', () => {
   it('has one row for each id, with one level or four that get harder', () => {
     expect(new Set(AWARDS.map((a) => a.id)).size).toBe(AWARDS.length);
     for (const { id, levels, lower, of } of AWARDS) {
-      expect(levels.length, id).toBe(typeof of === 'string' && id !== 'mode.hell.first' ? 4 : 1);
+      expect(levels.length, id).toBe(typeof of === 'string' && id !== 'mode.hell.first' && of.replace('pvp.', '') !== 'luck' ? 4 : 1);
       expect([...levels].sort((a, b) => (lower ? b - a : a - b)), id).toEqual(levels);
     }
   });
@@ -362,6 +639,7 @@ const notice = () => one('raf-award-slot').textContent;
 /** A fresh page load. */
 async function load(query = '') {
   vi.resetModules();
+  (await import('./oldfield')).oldField(); // scripted shots must not depend on the real map's layout
   page = Object.assign(new EventTarget(), {
     setTimeout: () => 0, clearTimeout: () => {}, matchMedia: (query: string) => Object.assign(new EventTarget(), { matches: query.includes('reduced-motion') }),
     location: { search: `?${query}&map=battlefield&seed=1&q=low` },
@@ -403,6 +681,9 @@ function fire(sim: Sim): void {
 describe('in a match', () => {
   it('counts a whole match of the played mode, once, and keeps it over a reload', async () => {
     store.set('raf-difficulty', 'hard');
+    // one short of a first level, so that this match reaches it
+    const counts0 = { 'wins.hard': 2, 'matches.hard': 2, 'vehicle.howitzer': 4, direct: 9 };
+    keep(counts0);
     store.set('raf-record-hard', JSON.stringify({ wins: 2, losses: 0 }));
     await load();
     click(one('raf-primary'));
@@ -425,10 +706,10 @@ describe('in a match', () => {
     expect(sim.state.winner).toBe('player');
     const { counts } = stored();
     expect(counts).toMatchObject({
-      'matches.hard': 3, 'wins.hard': 3, 'vehicle.howitzer': 1, 'shell.shell': shots,
+      'matches.hard': 3, 'wins.hard': 3, 'vehicle.howitzer': 5, 'shell.shell': shots,
     });
     expect(counts['fastest.hard']).toBe(Math.ceil(sim.state.turnNumber / 2));
-    expect(counts.direct).toBeGreaterThan(0);
+    expect(counts.direct).toBeGreaterThan(9);
     expect(counts.damage).toBeGreaterThan(0);
     expect(JSON.parse(store.get('raf-record-hard')!).wins).toBe(counts['wins.hard']);
     expect([...seen].join()).toContain('Award earned');
@@ -460,6 +741,8 @@ describe('in a match', () => {
   });
 
   it('holds its notices back while a scene, a wind-up or a collapse plays', async () => {
+    // the first shot reaches two first levels
+    keep({ 'shell.shell': 9, direct: 9 });
     await load('vehicle=howitzer&shell=shell&enemy=tiger2');
     const { sim, renderer } = page.__raf!;
     const playing = vi.spyOn(renderer, 'inScene').mockReturnValue(false);
@@ -538,8 +821,8 @@ describe('the awards screen', () => {
     for (const section of ['modes', 'vehicles', 'shells', 'effects']) expect(one(`raf-awards-${section}`)).toBeDefined();
     expect(root.all('raf-award')).toHaveLength(AWARDS.length);
     expect([dimmed('mode.hell.wins'), dimmed('mode.hell.first'), dimmed('mode.easy.wins')]).toEqual([false, false, true]);
-    expect(row('mode.hell.wins').textContent).toContain('Bronze\u30001 / 5');
-    expect(row('mode.easy.wins').textContent).toContain('Wins on Easy: 1');
+    expect(row('mode.hell.wins').textContent).toContain('Bronze\u30001 / 10');
+    expect(row('mode.easy.wins').textContent).toContain('Wins on Easy: 5');
     expect(row('mode.easy.fastest').textContent).toContain('No win yet');
 
     const dialog = root.all('raf-confirm').find((n) => n.textContent.includes('Erase'))!;
@@ -556,5 +839,33 @@ describe('the awards screen', () => {
     click(one('raf-screen').all('raf-back')[0]);
     expect(one('raf-to-awards')).toBeDefined();
     expect(root.all('raf-award')).toHaveLength(0);
+  });
+
+  it('shows the medals of a store of 1.5.0 as they were, and what the next one takes by now', async () => {
+    const counts = { 'wins.easy': 1, 'wins.hard': 100, 'fastest.easy': 18, dodge: 2, 'pvp.wins': 10 };
+    store.set('raf-awards', JSON.stringify({ v: 1, counts }));
+    await load();
+    click(one('raf-to-awards'));
+    const ids = ['mode.easy.wins', 'mode.hard.wins', 'mode.easy.fastest', 'effect.dodge', 'pvp.wins', 'effect.wheel'];
+    expect(ids.map(dimmed)).toEqual([false, false, false, false, false, true]);
+    const state = (id: string) => row(id).all('raf-award-state')[0].textContent;
+    expect(ids.map(state)).toEqual([
+      'Bronze\u30001 / 30', 'Legend\u3000100', 'Bronze\u3000Best: 18 turns / 9', 'Bronze\u30002 / 15', 'Silver\u300010 / 60', 'Not earned\u30000 / 5',
+    ]);
+    expect(row('mode.easy.wins').textContent).toContain('Wins on Easy: 30');
+    expect(stored().counts).toEqual(counts);
+  });
+
+  it('says of a highest medal from before the levels were raised that it is held, and asks for nothing more', async () => {
+    store.set('raf-awards', JSON.stringify({ v: 1, counts: { 'wins.easy': 200, 'wins.hard': 200, 'wins.hell': 50, 'pvp.wins': 30 } }));
+    await load();
+    click(one('raf-to-awards'));
+    const ids = ['mode.easy.wins', 'mode.hard.wins', 'mode.hell.wins', 'pvp.wins'];
+    const parts = (id: string, part: string) => row(id).all(part).map((n) => n.textContent);
+    expect(ids.map((id) => parts(id, 'raf-award-state'))).toEqual([['Legend\u3000200'], ['Legend\u3000200'], ['Legend\u300050'], ['Gold\u300030 / 200']]);
+    // Only the second has what its highest level takes by now; the last one still has a level to reach.
+    expect(ids.map((id) => parts(id, 'raf-award-need').length)).toEqual([0, 1, 0, 1]);
+    expect(row('mode.easy.wins').textContent).not.toContain('300');
+    expect(row('pvp.wins').textContent).toContain('200');
   });
 });

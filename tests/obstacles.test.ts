@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { MAP_D, MAP_W } from '../src/contract';
-import type { Obstacle, SimEvent, Terrain, Vec3 } from '../src/contract';
+import { PITCH_MAX, PITCH_MIN } from '../src/contract';
+import type { Obstacle, SimEvent, Terrain, Vec3, VehicleId } from '../src/contract';
+import { VEHICLES } from '../src/sim';
 import type { Arena } from '../src/sim/damage';
-import { breakMet, firstMet } from '../src/sim/obstacles';
+import { hitPart } from '../src/sim/hit';
+import { breakMet, firstMet, OBSTACLE_SHAPE, obstaclesNear } from '../src/sim/obstacles';
 import { mulberry32 } from '../src/sim/rng';
+import { createVehicle } from '../src/sim/vehicle';
 
 const GROUND = 3;
 const cellOf = (x: number, z: number) => z * MAP_W + x;
@@ -133,6 +137,41 @@ describe('the cells looked at', () => {
     expect(firstMet({ ...full, terrain: { ...full.terrain, height } }, at(10.5, 9, 10.2), at(40.5, 9, 20.4))).toBeNull();
     expect(seen.size).toBeGreaterThanOrEqual(40); // 31 columns, and a second row in each of ten
     expect(seen.size).toBeLessThanOrEqual(43);
+  });
+});
+
+describe('those near a vehicle', () => {
+  it.each(Object.keys(VEHICLES) as VehicleId[])('are all that it can be against, wherever it and its gun point: a %s', (id) => {
+    const REACH = 6; // as far as hitPart() looks
+    const { half, height } = OBSTACLE_SHAPE.deer;
+    const crowd = field(...Array.from({ length: 13 * 13 }, (_, i): [number, number] => [14 + (i % 13), 14 + Math.floor(i / 13)]));
+    const v = createVehicle('player', id, { ...crowd.terrain, crater: new Uint8Array(MAP_W * MAP_D) });
+    const dice = mulberry32(9);
+    let farthest = 0;
+    const PITCHES = 9;
+    for (let turn = 0; turn < 180; turn++) {
+      for (let k = 0; k < PITCHES; k++) {
+        const yaw = (turn * Math.PI) / 90;
+        Object.assign(v, {
+          x: 20 + dice(), z: 20 + dice(), heading: yaw, yaw: yaw + (k % 3), pitch: PITCH_MIN + ((PITCH_MAX - PITCH_MIN) * k) / (PITCHES - 1),
+        });
+        const near = new Set(obstaclesNear(crowd, v));
+        for (const one of crowd.obstacles) {
+          const [x, z] = [(one.cell % MAP_W) + 0.5, Math.floor(one.cell / MAP_W) + 0.5];
+          const away = Math.max(Math.abs(x - v.x), Math.abs(z - v.z));
+          if (away > REACH || away < 1) continue;
+          // On ground of any height.
+          for (let y = -2; y <= 4 + height; y += 0.25) {
+            if (!hitPart(v, { x, y: v.y + y, z }, half)) continue;
+            farthest = Math.max(farthest, away);
+            if (!near.has(one)) throw new Error(`left out at ${away.toFixed(3)} blocks, heading ${yaw}, pitch ${v.pitch}`);
+            break;
+          }
+        }
+      }
+    }
+    expect(farthest).toBeGreaterThan(1.3);
+    expect(obstaclesNear(crowd, v).length).toBeLessThan(crowd.obstacles.length);
   });
 });
 

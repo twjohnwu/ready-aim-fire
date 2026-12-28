@@ -9,6 +9,7 @@ import {
 import { createSound } from '../src/game/sound';
 import type { SceneRenderer } from '../src/render';
 import type { AudioHandlers } from '../src/ui/audio';
+import { oldField } from './oldfield';
 
 // ---------- a fake audio context whose clock the tests move ----------
 
@@ -620,6 +621,7 @@ describe('the music of the game', () => {
   });
 
   it('ducks for a wind-up and for a scene', () => {
+    oldField();
     begin('vehicle=howitzer&shell=beam&enemy=ballista&map=battlefield&seed=1');
     const { sim, renderer } = running();
     sim.endMove();

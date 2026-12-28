@@ -1,2 +1,3 @@
 # game: wiring between sim, render and ui.
+Against the computer, what was left to chance is drawn in `start()` from the seed of the match (`net/draw.ts`); `versus.ts` only passes the wishes of two players on to the session. It tells the screens what the other player does only when that changes something, and at most every `PEER_PAUSE`: the wait and the result keep their buttons, the others are drawn anew. For `PROPOSAL_PAUSE` after a proposal has come or gone Rematch, Accept and, after a match, All random do nothing.
 Toasts remember which fires they told of; a repair or a switch of sides reads them anew from the match, silently.

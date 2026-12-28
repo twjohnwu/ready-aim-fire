@@ -88,9 +88,19 @@ export class Clock {
   }
 }
 
+/** Tells of the number and the hash of every tick that this device reckons from now on, as the match notes them. */
+export function watchTicks(match: Lockstep, onTick: (tick: number, hash: number) => void): void {
+  const { ours } = match as unknown as { ours: Map<number, number> };
+  const note = ours.set.bind(ours);
+  ours.set = (tick, hash) => {
+    onTick(tick, hash);
+    return note(tick, hash);
+  };
+}
+
 /** Each tick's hash, as long as no two answers for one tick differ. */
 export function recordTicks(match: Lockstep): Map<number, number> {
   const ticks = new Map<number, number>();
-  match.onTick = (tick, hash) => void ticks.set(tick, hash);
+  watchTicks(match, (tick, hash) => void ticks.set(tick, hash));
   return ticks;
 }

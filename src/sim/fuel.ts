@@ -1,0 +1,80 @@
+// The fuel tanks that lie flat on the ground, one to a cell. MatchState.fuel has the cells of those that are left, in their
+// order. Nothing stands in the way there: they are driven over, shot over, and are no cover.
+import { MAP_W } from '../contract';
+import type { MatchState, Vec3, VehicleState } from '../contract';
+import type { Stage } from './damage';
+import { cellAt, isTree, middleOf, surfaceOf, withinBlast } from './terrain';
+import type { Spot, World3 } from './terrain';
+import { START_ENERGY } from './vehicle';
+
+/** What a vehicle gains that drives over one. */
+export const FUEL_ENERGY = 10;
+
+/** Where the one on this cell lies: in its middle, on the ground as it is now, under a tree that stands there. */
+export const fuelAt = (world: World3, cell: number): Vec3 => ({ ...middleOf(cell), y: surfaceOf(world, cell) });
+
+/** Those whose middle is within `radius` of an explosion. */
+export const fuelInBlast = (world: World3, fuel: readonly number[], pos: Vec3, radius: number): number[] => withinBlast(world, fuel, pos, radius);
+
+/** How many cells each way from its own the big tree of a map reaches as it falls. */
+const BIG_TREE_REACH = 2;
+
+/** Those within that of the cell of the big tree of the map, once that is down: it has fallen onto them. */
+export function fuelUnderTree(world: World3, fuel: readonly number[]): number[] {
+  const { bigTree } = world;
+  if (bigTree === undefined || isTree(world, bigTree)) return [];
+  const { x, z } = middleOf(bigTree);
+  return fuel.filter((cell) => Math.abs(middleOf(cell).x - x) <= BIG_TREE_REACH && Math.abs(middleOf(cell).z - z) <= BIG_TREE_REACH);
+}
+
+/** Those whose cells the straight way between two places passes over, however high, in the order in which it does. */
+export function fuelUnder({ fuel }: Pick<MatchState, 'fuel'>, from: Spot, to: Spot): number[] {
+  /** The shares of the way at which one coordinate enters and leaves the block that begins at `lo`. */
+  const across = (start: number, way: number, lo: number): [enters: number, leaves: number] => {
+    if (way === 0) return start >= lo && start < lo + 1 ? [-Infinity, Infinity] : [Infinity, -Infinity];
+    const [a, b] = [(lo - start) / way, (lo + 1 - start) / way];
+    return way > 0 ? [a, b] : [b, a];
+  };
+  return fuel.flatMap((cell) => {
+    const [x0, x1] = across(from.x, to.x - from.x, cell % MAP_W);
+    const [z0, z1] = across(from.z, to.z - from.z, Math.floor(cell / MAP_W));
+    const enters = Math.max(0, x0, z0);
+    return enters < Math.min(1, x1, z1) ? [{ cell, enters }] : []; // a corner that is only touched is not passed over
+  }).sort((a, b) => a.enters - b.enters || a.cell - b.cell).map(({ cell }) => cell);
+}
+
+/** Takes one off the ground; false when none lies on the cell. */
+function remove(state: Pick<MatchState, 'fuel'>, cell: number): boolean {
+  const at = state.fuel.indexOf(cell);
+  if (at >= 0) state.fuel.splice(at, 1);
+  return at >= 0;
+}
+
+/** Breaks those that lie on these cells, and returns them: what they throw is for Projectiles to do. */
+export function breakFuel({ state, emit }: Stage, cells: readonly number[]): number[] {
+  return cells.filter((cell) => {
+    if (!remove(state, cell)) return false;
+    emit({ type: 'fuelBroken', cell });
+    return true;
+  });
+}
+
+/** Those that lie on these cells fall into the water: they are gone, and throw nothing. */
+export function loseFuel({ state, emit }: Stage, cells: readonly number[]): void {
+  for (const cell of cells) if (remove(state, cell)) emit({ type: 'fuelLost', cell });
+}
+
+/**
+ * After a vehicle has moved, by whatever moved it: the tanks that the middle of its hull has come over are used up one after
+ * the other, by a full one too. `way` has the places it was moved straight between, the first and the last one included.
+ */
+export function takeFuel({ state, emit }: Stage, v: VehicleState, way: readonly Spot[]): void {
+  if (state.fuel.length === 0) return; // asked at every step of a drive
+  const crossed = way.slice(1).flatMap((to, i) => fuelUnder(state, way[i], to));
+  for (const cell of [...crossed, cellAt(v.x, v.z)]) { // the last one also when it has only come to the edge of it
+    if (!remove(state, cell)) continue;
+    const had = v.energy;
+    v.energy = Math.min(START_ENERGY, had + FUEL_ENERGY);
+    emit({ type: 'fuelTaken', side: v.side, cell, energy: v.energy - had });
+  }
+}

@@ -11,9 +11,11 @@ import { hitPart } from '../src/sim/hit';
 import { mulberry32 } from '../src/sim/rng';
 import { generateMap } from '../src/sim/terrain';
 import * as trig from '../src/sim/trig';
-import { Clock, createDuelist, randomSetup, recordTicks } from './duelists';
+import { Clock, createDuelist, randomSetup, recordTicks, watchTicks } from './duelists';
 import { land, throwAt, throwOnto } from './helpers';
-import { TAMPERS } from './tamper';
+import { oldField } from './oldfield';
+import { cellOf, guns, line, RANGE, range } from './range';
+import { TAMPERS, TRAIN_TAMPERS } from './tamper';
 
 interface Device {
   /** Milliseconds between two frames, asked anew for each. */
@@ -169,6 +171,209 @@ function corrupted(change: (state: MatchState) => void, turn = 2) {
   });
 }
 
+describe('a map that fires at itself', () => {
+  const BARRAGES = [
+    guns([], { area: { rect: [2, 61, 2, 37] }, shells: 6 }),
+    guns([], { id: 'coast', area: { rect: [4, 30, 5, 35] }, shells: 3, rounds: [1, 3], modes: { pvp: 'hidden' } }),
+  ];
+
+  it('gives the same match at every tick on two devices', () => {
+    range(BARRAGES);
+    let landed = 0;
+    for (let seed = 1; seed <= 8; seed++) {
+      const played = play({ ...randomSetup(seed), map: RANGE }, [steady(1000 / 120), steady(1000 / 35)]);
+      expectAlike(played);
+      const salvos = played.events.map((events) => events.filter((e) => e.type === 'salvoLanded'));
+      expect(salvos[1]).toEqual(salvos[0]);
+      landed += salvos[0].length;
+    }
+    expect(landed).toBeGreaterThan(20);
+  }, 60_000);
+
+  it('goes on from a copy exactly like the original, in a match that had come elsewhere', () => {
+    range(BARRAGES);
+    const config = duelOf({ ...randomSetup(5), map: RANGE });
+    const [a, b] = [createDuel(config), createDuel(config)];
+    const still = { player: { x: 0, z: 0 }, computer: { x: 0, z: 0 } };
+    const next = (duel: typeof a) => {
+      const { turn, turnNumber } = duel.state;
+      duel.endMove(turn);
+      duel.setAim(turn, Math.PI, 0.3);
+      if (!duel.fire(turn)) duel.passTurn(turn);
+      const events: SimEvent[] = [];
+      for (let i = 0; duel.state.turnNumber === turnNumber && i < 3000; i++) events.push(...duel.step(1 / 60, still));
+      return events;
+    };
+    next(a);
+    for (let i = 0; i < 4; i++) next(b);
+    expect([a.state.turnNumber, a.state.salvos.length > 0, b.state.turnNumber]).toEqual([2, true, 5]);
+    b.load(JSON.parse(JSON.stringify(a.save())));
+    let landed = 0;
+    for (let i = 0; i < 6; i++) {
+      expect(b.hash()).toBe(a.hash());
+      const events = next(a);
+      landed += events.filter((e) => e.type === 'salvoLanded').length;
+      expect(next(b)).toEqual(events);
+    }
+    expect(b.hash()).toBe(a.hash());
+    expect(landed).toBeGreaterThan(1);
+  });
+
+  it.each([1, 2])('goes on alike on a guest that takes the copy between draw and landing, in turn %i', (turn) => {
+    range(BARRAGES);
+    let done = false;
+    const pending: number[] = [];
+    const { matches: [host, guest], events } = play({ ...randomSetup(5), map: RANGE }, [steady(1000 / 60), steady(1000 / 40)], { delay: () => 50 }, ([, other]) => {
+      const { state } = other.rules;
+      if (other.repairs === 1 && pending.length === 0) pending.push(state.turnNumber, state.salvos.length);
+      if (done || state.turnNumber < turn) return;
+      done = true;
+      state.salvos = []; // it has lost sight of them
+    });
+    expect([host.repairs, guest.repairs]).toEqual([0, 1]);
+    expect(pending[0]).toBeLessThan(3);
+    expect(pending[1]).toBeGreaterThan(0);
+    expect(guest.rules.hash()).toBe(host.rules.hash());
+    expect(events.map((all) => all.filter((e) => e.type === 'salvoLanded').length > 0)).toEqual([true, true]);
+  });
+});
+
+describe('a map with trains, that fires at itself too', () => {
+  const BARRAGES = [guns([], { area: { rect: [2, 61, 2, 37] }, shells: 4, rounds: [1, 2] })];
+  // One track before each start, so that the vehicles are often on one, and one across both.
+  const TRACKS = [line({ lanes: [18, 21], modes: { pvp: 'marked' } }), line({ id: 'branch', along: 'z', lanes: [9, 12], rounds: [1, 3], modes: { pvp: 'hidden' } })];
+  const TANKS = [cellOf(20, 19), cellOf(14, 20), cellOf(50, 20), cellOf(11, 30)];
+  const onTracks = () => range(BARRAGES, undefined, TANKS, TRACKS);
+  const still = { player: { x: 0, z: 0 }, computer: { x: 0, z: 0 } };
+
+  it('gives the same match at every tick on two devices', () => {
+    onTracks();
+    const seen = { trainPassed: 0, pushed: 0, salvoLanded: 0 };
+    for (let seed = 1; seed <= 8; seed++) {
+      const played = play({ ...randomSetup(seed), map: RANGE }, [steady(1000 / 120), steady(1000 / 35)]);
+      expectAlike(played);
+      for (const type of ['trainPassed', 'pushed', 'salvoLanded'] as const) {
+        const [one, two] = played.events.map((events) => events.filter((e) => e.type === type).length);
+        expect(two).toBe(one);
+        seen[type] += one;
+      }
+    }
+    for (const n of Object.values(seen)) expect(n).toBeGreaterThan(8);
+  }, 60_000);
+
+  it('goes on alike on a guest that takes the copy between the draw of a train and its coming', () => {
+    onTracks();
+    let done = false;
+    let taken: [turn: number, trains: number] | null = null;
+    const { matches: [host, guest], events } = play({ ...randomSetup(5), map: RANGE }, [steady(1000 / 60), steady(1000 / 40)], { delay: () => 50 }, ([, other]) => {
+      const { state } = other.rules;
+      if (other.repairs === 1) taken ??= [state.turnNumber, state.trains.length];
+      if (done || state.turnNumber < 3) return;
+      done = true;
+      state.trains = []; // it has lost sight of it
+    });
+    expect([host.repairs, guest.repairs]).toEqual([0, 1]);
+    expect(taken).toEqual([expect.any(Number), 1]);
+    expect(taken![0]).toBeLessThan(5);
+    expect(guest.rules.hash()).toBe(host.rules.hash());
+    expect(events.map((all) => all.filter((e) => e.type === 'trainPassed').length > 0)).toEqual([true, true]);
+  }, 60_000);
+
+  it('a copy goes on exactly like the original, taken with a train on its way or with a vehicle just pushed', () => {
+    onTracks();
+    const config = duelOf({ ...randomSetup(5), map: RANGE });
+    const next = (duel: ReturnType<typeof createDuel>) => {
+      const { turn, turnNumber } = duel.state;
+      duel.endMove(turn);
+      duel.setAim(turn, Math.PI, 0.3);
+      if (!duel.fire(turn)) duel.passTurn(turn);
+      const events: SimEvent[] = [];
+      for (let i = 0; duel.state.turnNumber === turnNumber && i < 3000; i++) events.push(...duel.step(1 / 60, still));
+      return events;
+    };
+    for (const turn of [3, 5]) {
+      const [a, b] = [createDuel(config), createDuel(config)]; // the other one has not gone as far
+      while (a.state.turnNumber < turn) next(a);
+      if (turn === 3) expect(a.state.trains.length).toBe(1);
+      else expect(a.state.player.pushed || a.state.computer.pushed).toBe(true);
+      b.load(JSON.parse(JSON.stringify(a.save())));
+      let came = 0;
+      for (let i = 0; i < 4; i++) {
+        expect(b.hash()).toBe(a.hash());
+        const events = next(a);
+        came += events.filter((e) => e.type === 'trainPassed').length;
+        expect(next(b)).toEqual(events);
+      }
+      expect(b.hash()).toBe(a.hash());
+      expect(came).toBeGreaterThan(0);
+    }
+  });
+
+  it('a copy is taken after every step, and none that was tampered with', () => {
+    const tampered: Record<string, { all: number; undone: number }> = {};
+    let pushes = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      onTracks();
+      const match: MatchSetup = { ...randomSetup(seed), map: RANGE, host: 'player' };
+      const world = mapOf(match);
+      const duel = createDuel(duelOf(match));
+      const { state } = duel;
+      const [dice, luck] = [mulberry32(seed + 500), mulberry32(seed + 900)];
+      const ways = () => ({ x: dice() * 2 - 1, z: dice() * 2 - 1 });
+      const known = [{ tick: 0, match: structuredClone(duel.save()) }];
+      const inputs: Record<Side, Map<number, TickInput>> = { player: new Map(), computer: new Map() };
+      let drives = { player: ways(), computer: ways() };
+      let turn = 0;
+      let acts = 0;
+      for (let steps = 0; state.phase !== 'over' && state.turnNumber <= 14;) {
+        if (state.turnNumber !== turn) {
+          turn = state.turnNumber;
+          drives = { player: ways(), computer: ways() };
+          acts = 30 * dice();
+        }
+        const events = duel.step(1 / 60, drives);
+        pushes += events.filter((e) => e.type === 'pushed').length;
+        for (const side of ['player', 'computer'] as const) inputs[side].set(steps, { drive: [drives[side].x, drives[side].z] });
+        if (state.phase === 'move' && --acts < 0) {
+          const { turn: me } = state;
+          duel.endMove(me);
+          const aim = boundAim(Math.PI, 0.3);
+          duel.setAim(me, ...aim);
+          const fired = duel.fire(me);
+          if (!fired) duel.passTurn(me);
+          inputs[me].get(steps)!.acts = ['endMove', { aim }, fired ? 'fire' : 'pass'];
+        }
+        const s = duel.save();
+        if (++steps % 60 === 0) known.unshift({ tick: steps, match: structuredClone(s) });
+        const then = known[steps % Math.min(5, known.length)];
+        const isTaken = (t: Snapshot) => readMessage({ v: PROTOCOL, t: 'snap', m: 1, n: 90, e: 1, s: t }) !== null;
+        if (!isTaken(s) || !isCopyOf(s, match, RANGE, world, steps % 10 ? then.match : undefined)) {
+          throw new Error(`refused, seed ${seed}, turn ${turn}: ${JSON.stringify({ ...s, terrain: null })}`);
+        }
+        if (luck() > (state.player.pushed || state.computer.pushed ? 0.03 : 0.004)) continue;
+        const guest = new Lockstep('guest', 1, { ...match, delay: 0 }, () => {});
+        Object.assign(guest, { tick: steps, agreed: then, inputs, repairDue: true });
+        const takes = (t: Snapshot) => isTaken(t) && guest.receive({ t: 'snap', m: 1, n: steps, e: 1, s: structuredClone(t) });
+        const honest = JSON.stringify(s);
+        for (const [kind, tamper] of Object.entries(TRAIN_TAMPERS)) {
+          const t = JSON.parse(honest) as Snapshot;
+          tamper(t, world, luck);
+          if (JSON.stringify(t) === honest) continue;
+          const tally = (tampered[kind] ??= { all: 0, undone: 0 });
+          tally.all++;
+          if (isTaken(t) && isCopyOf(t, match, RANGE, world, s)) tally.undone++;
+          if (takes(t)) throw new Error(`taken with ${kind}, seed ${seed}, tick ${steps}`);
+        }
+        if (!takes(JSON.parse(honest) as Snapshot)) throw new Error(`an honest repair refused, seed ${seed}, tick ${steps}`);
+      }
+    }
+    expect(pushes).toBeGreaterThan(10);
+    for (const kind of Object.keys(TRAIN_TAMPERS)) expect(tampered[kind]?.all, kind).toBeGreaterThan(5);
+    // Whoever knows the match at that very moment needs no inputs to tell; only the place of a vehicle is not looked at.
+    for (const [kind, { undone }] of Object.entries(tampered)) if (kind !== 'a vehicle pushed farther') expect(undone, kind).toBe(0);
+  }, 120_000);
+});
+
 describe('two matches that have come to differ', () => {
   it.each<[string, (state: MatchState) => void]>([
     ['a hit point', (s) => (s.player.hp -= 1)],
@@ -207,13 +412,13 @@ describe('two matches that have come to differ', () => {
     });
     expect(guest.repairs).toBe(1);
     expect(from).toBeGreaterThan(0);
-    const after = (log: Map<number, SimEvent[]>) => [...log].filter(([tick]) => tick >= from);
-    const mirrored = after(logs[1]).map(([tick, events]) => [tick, events.map((e) => {
+    const all = (log: Map<number, SimEvent[]>) => [...log].sort(([a], [b]) => a - b);
+    const mirrored = all(logs[1]).map(([tick, events]) => [tick, events.map((e) => {
       if (e.type === 'phase') return { ...e, turn: otherSide(e.turn) };
       if (e.type === 'over') return { ...e, winner: otherSide(e.winner) };
       return 'side' in e ? { ...e, side: otherSide(e.side) } : e;
     })]);
-    expect(mirrored).toEqual(after(logs[0]));
+    expect(mirrored).toEqual(all(logs[0])); // those before the repair too, back to the last match alike
     expect(host.repairs).toBe(0);
   });
 
@@ -705,7 +910,7 @@ describe('a building that has been damaged', () => {
       expect(repaired).toBeGreaterThan(50);
       for (const kind of Object.keys(TAMPERS)) expect(tampered[kind]?.all, kind).toBeGreaterThan(5);
       // Nothing of what is known to be gone comes back, even for one who knows nothing of the inputs.
-      for (const kind of ['move a bite', 'a bite of radius 3', 'restore a column', 'raise a crater', 'fill a crater', 'other points as the turn began']) {
+      for (const kind of ['move a bite', 'a bite of radius 3', 'restore a column', 'raise a crater', 'fill a crater', 'other points as the turn began', 'a fuel tank again', 'a fuel tank somewhere']) {
         expect(tampered[kind].undone, kind).toBe(0);
       }
     }, 240_000);
@@ -747,9 +952,9 @@ describe('a device that does not keep to the protocol', () => {
     const sent: SyncMessage[] = [];
     let reckoned = 0;
     const match = new Lockstep(role, 1, setup, (m) => void sent.push(m));
-    match.onTick = () => {
+    watchTicks(match, () => {
       if (++reckoned > 10_000) throw new Error('ticks without end');
-    };
+    });
     const other = new Lockstep(role === 'host' ? 'guest' : 'host', 1, setup, () => {});
     const copy = () => JSON.parse(JSON.stringify(other.rules.save())) as Snapshot;
     const snap = (n: number, e: number) => match.receive({ t: 'snap', m: 1, n, e, s: copy() });
@@ -820,7 +1025,7 @@ describe('a device that does not keep to the protocol', () => {
     differ(20, 0);
     expect(snap(5, 1)).toBe(true);
     expect(match.ticks).toBe(40);
-    expect(told).toEqual(['aim 20', 'back 5', 'aim 20']);
+    expect(told).toEqual(['aim 20', 'back 0', 'aim 20']);
   });
 
   it('gets no more than one copy of the match each second, and only so many', () => {
@@ -1128,6 +1333,7 @@ describe('what the other device sends', () => {
 
   /** Copies of a match with this shot in the air, one for each tick until it is over. */
   function copies(vehicle: VehicleId, shell: ShellId, seed: number, pitch = 0.6): Snapshot[] {
+    oldField();
     const duel = createDuel({
       seed, map: 'battlefield', playerVehicle: vehicle, playerShell: shell, computerVehicle: 'runner', pvp: { computerShell: 'shell' },
     });

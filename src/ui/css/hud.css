@@ -217,10 +217,8 @@
   animation: raf-wheel-flash 0.8s ease-out;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .raf-movement.raf-wheel-flash {
-    animation: none;
-  }
+:where([data-motion='reduced']) .raf-movement.raf-wheel-flash {
+  animation: none;
 }
 
 @keyframes raf-wheel-flash {

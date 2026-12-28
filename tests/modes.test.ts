@@ -24,7 +24,7 @@ const overlay = async () => {
   return {
     createUi: (root: HTMLElement, handlers: UiHandlers) => {
       const hud = createHud(root, handlers);
-      const menus = createMenus(root, handlers.onStart, handlers.onRestart, { mode: () => 'none', install: () => {} } as never);
+      const menus = createMenus(root, handlers.onStart as Parameters<typeof createMenus>[1], handlers.onRestart, { mode: () => 'none', install: () => {} } as never);
       const nothing = () => {};
       return {
         showTitle: menus.showTitle, showResult: (winner: Side) => menus.showResult(winner),

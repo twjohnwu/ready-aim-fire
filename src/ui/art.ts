@@ -1,6 +1,7 @@
 // The drawn buttons: their pictures, in blocks on a coarse grid, and the show a press of some puts on. css/art.css moves the groups.
 import type { Difficulty } from '../contract';
 import { el } from './dom';
+import { motionReduced, onMotionChange } from './motion';
 
 /** How long the show of a press runs before the button acts, and how long the tools of the gear swing. */
 export const SHOW_MS = 320;
@@ -15,22 +16,27 @@ interface Show {
 
 function createShow(node: HTMLElement): Show {
   let timer: number | null = null;
+  let unwatch: (() => void) | undefined;
   function drop(): void {
     if (timer === null) return;
     window.clearTimeout(timer);
     timer = null;
+    unwatch?.();
     node.classList.toggle('raf-showing', false);
   }
   return {
     play(then) {
-      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
-      if (timer !== null) window.clearTimeout(timer);
+      if (motionReduced()) return false;
+      drop();
       node.style.setProperty('--show', `${SHOW_MS}ms`); // for the animations in css/art.css
       node.classList.toggle('raf-showing', true);
-      timer = window.setTimeout(() => {
+      const end = () => {
         drop();
         then?.();
-      }, SHOW_MS);
+      };
+      timer = window.setTimeout(end, SHOW_MS);
+      // Motion reduced under a running show: it ends, and its button acts at once.
+      unwatch = onMotionChange(() => motionReduced() && end());
       return true;
     },
     running: () => timer !== null,

@@ -2,19 +2,28 @@
 
 .raf-toasts {
   position: absolute;
-  top: calc(var(--safe-t) + 200px); /* below the hit banner */
+  /* below the hit banner, or as far up as one toast of two lines (70px) needs */
+  top: min(var(--safe-t) + 200px, 100% - var(--safe-b) - 78px);
+  bottom: calc(var(--safe-b) + 8px);
   left: 50%;
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: flex-end; /* where not all have room, the oldest go out at the top */
+  clip-path: inset(-14px 0 0); /* one that fades away rises by as much */
   gap: 6px;
   width: max-content;
   max-width: 90%;
   pointer-events: none;
 }
 
+.raf-toast:last-child {
+  margin-bottom: auto; /* where all have room, they begin at the top */
+}
+
 .raf-toast {
+  flex: none;
   padding: 6px 16px;
   border: 3px solid #000;
   background: rgba(30, 30, 40, 0.88);

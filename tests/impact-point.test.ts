@@ -11,6 +11,7 @@ import { mulberry32 } from '../src/sim/rng';
 import { Tactician } from '../src/sim/tactics';
 import { generateMap, SMALL_CRATER_RADIUS } from '../src/sim/terrain';
 import { flyFirst, IDLE, land, ofType, runUntil } from './helpers';
+import { oldFarm } from './oldfield';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -44,6 +45,7 @@ describe.each(['shell', 'boulder'] as const)('the place where a %s comes down', 
   });
 
   it('is the middle of what it damages, digs and hurts, and where the marker was', () => {
+    oldFarm(); // the farm of these 400 shots
     let [built, dug, hurt] = [0, 0, 0];
     for (let n = 0; n < 400; n++) {
       const dice = mulberry32(n);
@@ -93,6 +95,7 @@ describe.each(['shell', 'boulder'] as const)('the place where a %s comes down', 
         playerVehicle: seed % 3 ? 'mangonel' : 'trebuchet', computerVehicle: 'ballista', playerShell: shell, seed, map, difficulty: 'hell',
       }, mulberry32(seed));
       const { state } = sim;
+      state.fuel = []; // what one throws is not foreseen
       for (let shot = 0; shot < 2; shot++) {
         runUntil(sim, () => state.phase === 'over' || (state.turn === 'player' && state.phase === 'move'));
         if (state.phase === 'over') break;

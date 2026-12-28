@@ -1,4 +1,4 @@
-// Optional URL parameters for testing: vehicle, shell, map, enemy, seed, difficulty, pvp.
+// Optional URL parameters for testing: vehicle, shell, map, enemy, seed, difficulty, pvp, testrange.
 import type { Difficulty, MapId, ShellId, VehicleId } from '../contract';
 import { SHELLS, VEHICLES } from '../sim';
 import { MAPS } from '../sim/maps';
@@ -15,6 +15,11 @@ export interface TestParams {
   difficulty?: Difficulty;
   /** 'loopback': both sides of a two-player session in this page. Goes before `vehicle`. */
   pvp?: 'loopback';
+  /**
+   * In development only: the firing range of testrange.ts takes the farm's place, with salvos and trains that are
+   * announced ('marked') or not ('hidden').
+   */
+  testrange?: 'marked' | 'hidden';
 }
 
 /** Unknown or missing values are left out. */
@@ -37,5 +42,6 @@ export function readParams(search: string): TestParams {
     seed: Number.isFinite(seed) ? seed : undefined,
     difficulty: asDifficulty(query.get('difficulty')),
     pvp: pick('pvp', { loopback: true }),
+    testrange: import.meta.env.DEV ? pick('testrange', { marked: true, hidden: true }) : undefined,
   };
 }

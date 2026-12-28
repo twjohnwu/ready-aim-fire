@@ -95,6 +95,8 @@ export class VoxelTerrain extends TerrainView {
   private eyeZ = MAP_D / 2;
   private windTime = 0;
   private windWait = 0;
+  /** Water has come or gone since the sheet of it was made. */
+  private flooded = false;
 
   constructor(res: Res) {
     super(res);
@@ -123,7 +125,10 @@ export class VoxelTerrain extends TerrainView {
     const reach = dug ? DUG_REACH : CUT_REACH;
     for (const i of cells) {
       if (i < 0 || i >= CELLS) continue;
-      if (dug) this.kinds[i] = t.kind[i];
+      if (dug) {
+        this.flooded ||= (this.kinds[i] === Block.Water) !== (t.kind[i] === Block.Water);
+        this.kinds[i] = t.kind[i];
+      }
       const x = i % MAP_W;
       const z = Math.floor(i / MAP_W);
       const x1 = Math.min(CHUNKS_X - 1, Math.floor((x + reach) / CHUNK_W));
@@ -146,6 +151,7 @@ export class VoxelTerrain extends TerrainView {
 
   /** Builds the chunks that are owed, nearest to the camera first, and moves the wind on. */
   animate(t: Terrain, dt: number): void {
+    if (this.flooded) this.pour(t);
     for (let c = 0; c < CHUNKS; c++) this.rest[c] = Math.max(0, this.rest[c] - dt);
     const start = performance.now();
     for (let c = this.nextChunk(); c >= 0; c = this.nextChunk()) {
@@ -162,7 +168,7 @@ export class VoxelTerrain extends TerrainView {
 
   surface(t: Terrain, x: number, z: number): number {
     const i = this.cellAt(x, z);
-    if (t.kind[i] === Block.Leaf && t.crater[i] === 0) return -1;
+    if (this.bare[i] === 1 || (t.kind[i] === Block.Leaf && t.crater[i] === 0)) return -1; // no voxels of its column to mark
     const gx = Math.max(0, Math.min(MAP_VX - 1, Math.floor(x * PER)));
     const gz = Math.max(0, Math.min(MAP_VZ - 1, Math.floor(z * PER)));
     return this.sculptor.tops[gz * MAP_VX + gx] / PER;
@@ -213,7 +219,10 @@ export class VoxelTerrain extends TerrainView {
     const z1 = Math.min(MAP_D - 1, (cz + 1) * CHUNK_D);
     this.volume.begin(cx, cz);
     const cutTop = Math.round(this.cutLevel * PER);
-    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) this.sculptor.body(t, z * MAP_W + x, cutTop);
+    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
+      const i = z * MAP_W + x;
+      this.asGround(t, i, () => this.sculptor.body(t, i, cutTop));
+    }
     // Second, because these hang over cells that the first pass fills.
     for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) this.sculptor.extras(z * MAP_W + x);
     this.quads.count = 0;
@@ -225,12 +234,14 @@ export class VoxelTerrain extends TerrainView {
 
   /** One sheet over all water cells, with a pale line of foam along the banks. */
   private pour(t: Terrain): void {
+    this.flooded = false;
     const { quads } = this;
     quads.count = 0;
     const look = new Uint32Array(MAP_VX * MAP_VZ);
     for (let gz = 0; gz < MAP_VZ; gz++) {
       for (let gx = 0; gx < MAP_VX; gx++) {
-        if (t.kind[(gz >> 2) * MAP_W + (gx >> 2)] === Block.Water) look[gz * MAP_VX + gx] = this.sculptor.water(gx, gz);
+        const cell = (gz >> 2) * MAP_W + (gx >> 2);
+        if (t.kind[cell] === Block.Water) look[gz * MAP_VX + gx] = this.sculptor.water(t, gx, gz, this.deep[cell] === 1);
       }
     }
     for (let gz = 0; gz < MAP_VZ; gz++) {

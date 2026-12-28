@@ -56,7 +56,8 @@
   margin: 10px 0 4px; /* the outline of the chosen one is outside of it */
 }
 
-.raf-settings-groups .raf-direction {
+.raf-settings-groups .raf-direction,
+.raf-settings-groups .raf-motion {
   font-size: 14px;
 }
 

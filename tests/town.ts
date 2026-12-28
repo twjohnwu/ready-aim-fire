@@ -22,7 +22,7 @@ export function townOf(rects: Rect[]): GeneratedMap {
     }
     return { cells, collapsed: false };
   });
-  return { terrain, ground: new Uint8Array(size).fill(3), cover: [], buildings };
+  return { terrain, ground: new Uint8Array(size).fill(3), cover: [], buildings, fuel: [] };
 }
 
 /** What the single 1910 does to the ground and the buildings around it. */

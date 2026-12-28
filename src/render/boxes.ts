@@ -10,7 +10,7 @@ import { CHRISTMAS_TREE } from '../sim/maps/builder';
 import { OPEN_GROUND } from '../sim/terrain';
 import { terrainTop } from './projectiles';
 import type { Res } from './res';
-import { natural } from './skins';
+import { DEEP_WATER, natural } from './skins';
 import { CELLS, COLORS, noise, RUBBLE_COLORS, SWAY_REACH, SWAY_STEP, TerrainView, WIND_X, WIND_Z } from './terrain';
 import { paintTiles, Tile, tiledMaterial } from './textures';
 
@@ -31,6 +31,8 @@ const SINGED = 0.68;
 /** Brightness kept by a column with cracks, the least and what the noise of its cell adds. */
 const CRACKED = [0.5, 0.3];
 const CRACK = 0x17120f;
+/** Brightness of the bed under deep water, which the sheet lets through. */
+const DEEP_BED = 0.2;
 /** Share of the cells around a crater that carry loose rubble. */
 const RUBBLE = 0.45;
 
@@ -203,7 +205,7 @@ export class BoxTerrain extends TerrainView {
   private dress(t: Terrain): void {
     this.decor.count = 0;
     for (let i = 0; i < CELLS; i++) {
-      if (this.cut[i] !== 0) continue;
+      if (this.cut[i] !== 0 || this.bare[i] !== 0) continue;
       const car = this.covers.paint(t, i);
       if (car) this.windows(t, i, car.windows);
       else if (this.buildings.intact(t, i)) this.buildings.decorate(t, i, this.addBox);
@@ -345,6 +347,11 @@ export class BoxTerrain extends TerrainView {
   }
 
   private setCell(t: Terrain, i: number): void {
+    this.asGround(t, i, () => this.paintCell(t, i));
+    this.kinds[i] = t.kind[i]; // debris is of the column, drawn or not
+  }
+
+  private paintCell(t: Terrain, i: number): void {
     const x = (i % MAP_W) + 0.5;
     const z = Math.floor(i / MAP_W) + 0.5;
     const cut = this.cut[i] === 1;
@@ -417,14 +424,17 @@ export class BoxTerrain extends TerrainView {
       top = Math.max(h - 0.6, 0.1);
       face = TILES[Block.Sand];
       this.m.makeScale(1, 0.1, 1).setPosition(x, Math.max(h - 0.15, 0.25), z);
-      this.color.setScalar(0.9 + n * 0.2);
-      this.put(this.water, i, Tile.Water, Tile.Water, Tile.Water);
+      const water = this.deep[i] ? Tile.Plain : Tile.Water;
+      if (this.deep[i]) this.color.setHex(look.deepWater ?? DEEP_WATER);
+      else this.color.setScalar(1);
+      this.color.multiplyScalar(0.9 + n * 0.2);
+      this.put(this.water, i, water, water, water);
     }
 
     if (top <= 0) this.hide(this.ground, i);
     else {
       const wet = look.weathering === 'wet' && !crater && kind === Block.Road ? 0.78 : 1;
-      const bed = kind === Block.Water && !crater ? 0.6 : shade * wet;
+      const bed = kind === Block.Water && !crater ? (this.deep[i] ? DEEP_BED : 0.6) : shade * wet;
       this.m.makeScale(1, top, 1).setPosition(x, top / 2, z);
       if (car) this.color.setHex(car.body);
       else if (low) this.color.setHex(low.body);

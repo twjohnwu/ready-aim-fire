@@ -7,6 +7,7 @@ import { OPEN_GROUND } from '../sim/terrain';
 import { hash, Prop, Style, type Buildings } from './buildings';
 import { Covers } from './cover';
 import type { LowLook } from './looks';
+import { DEEP_OPACITY, deepShades } from './skins';
 import { RUBBLE_COLORS } from './terrain';
 import { Tile } from './textures';
 import { GLOW, MAP_VX, MAP_VZ, material, PER, SWAY, tint, type Volume, WET } from './volume';
@@ -168,6 +169,8 @@ export class Sculptor {
   private sheds = new Set<number>();
   /** The leaves of a map that has its own. */
   private leaves: number[] | null = null;
+  /** Three shades of its deep water. */
+  private deeps: number[] = [];
   /** Of the cell being filled: how far each neighbour lies below it, in blocks, and its kind. */
   private drop = [0, 0, 0, 0];
   private beside = [0, 0, 0, 0];
@@ -183,6 +186,7 @@ export class Sculptor {
     const { style, seed } = this.buildings;
     this.sheds.clear();
     const { look } = this.buildings;
+    this.deeps = deepShades(look.deepWater).map((c) => rgba(c, DEEP_OPACITY));
     this.leaves = look.leaves?.map((c) => material(c, 2, Tile.Plain, SWAY)) ?? null;
     for (let i = 0; i < style.length; i++) if (style[i] === Style.Glass) this.sheds.add(seed[i]);
     if (look.sheds) return;
@@ -371,7 +375,7 @@ export class Sculptor {
       else if (bed && n < 0.055) this.loose(gx, gz, top, FLOWERS[Math.floor(rnd(gx >> 5, gz >> 5, 5) * 3 + pick * 1.4) & 3]);
       else if (n > 0.997) this.loose(gx, gz, top, PEBBLES[Math.floor(pick * 3)]);
     } else if (kind === Block.Dirt) {
-      if (patch === 0 && BUMP[gz * MAP_VX + gx] < 0) this.v.paint(gx, top - 1, gz, PUDDLE);
+      if (!this.buildings.look.dry && patch === 0 && BUMP[gz * MAP_VX + gx] < 0) this.v.paint(gx, top - 1, gz, PUDDLE);
       else if (n < 0.012) this.loose(gx, gz, top, PEBBLES[Math.floor(pick * 3)]);
       else if (n > 0.992) this.loose(gx, gz, top, TUFTS[1]);
     } else if (kind === Block.Sand) {
@@ -438,9 +442,8 @@ export class Sculptor {
     }
   }
 
-  /** Colour and opacity of the water at a voxel column: foam at the bank, else three blues. */
-  water(gx: number, gz: number): number {
-    const { kind } = this.t;
+  /** Colour and opacity of the water at a voxel column of `t`: foam at the bank, else three blues, darker ones where it is `deep`. */
+  water({ kind }: Terrain, gx: number, gz: number, deep: boolean): number {
     let bank = 99;
     for (let z = Math.max(0, (gz >> 2) - 1); z <= Math.min(MAP_D - 1, (gz >> 2) + 1); z++) {
       for (let x = Math.max(0, (gx >> 2) - 1); x <= Math.min(MAP_W - 1, (gx >> 2) + 1); x++) {
@@ -451,12 +454,15 @@ export class Sculptor {
       }
     }
     const n = rnd(gx, gz, 30);
+    const wave = waves(gx, gz, 9, 33);
+    const [dark, plain, light] = deep ? this.deeps : BLUES;
+    const open = wave < 0.38 ? dark : wave < 0.64 ? plain : light;
+    if (deep) return bank < 0.9 && n < 0.7 ? FOAM : open;
     if (bank < 0.9) return n < 0.7 ? FOAM : SHALLOW;
     if (bank < 2) return n < 0.25 ? FOAM : SHALLOW;
     // Lily pads near the bank, two by two voxels now and then.
     if (bank < 4 && rnd(gx >> 1, gz >> 1, 31) < 0.05 && waves(gx, gz, 11, 32) > 0.5) return LILY;
-    const deep = waves(gx, gz, 9, 33);
-    return deep < 0.38 ? BLUES[0] : deep < 0.64 ? BLUES[1] : BLUES[2];
+    return open;
   }
 
   // ---------- roads, pavements, rails, bridges ----------

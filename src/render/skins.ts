@@ -137,9 +137,17 @@ const BLUES = [water(0x3d86cc, 0.66), water(0x4a9be0, 0.62), water(0x58abe8, 0.6
 const SHALLOW = water(0x7cc4e8, 0.62);
 const FLAT_WATER = skin(0xffffff, 0, Tile.Water, 0.6);
 
-export function waterSkin(x: number, z: number, bank: boolean, fine: boolean): Skin {
-  if (!fine) return FLAT_WATER;
-  if (bank) return SHALLOW;
-  const deep = waves(Math.floor(x * 4), Math.floor(z * 4), 9, 33);
-  return BLUES[deep < 0.38 ? 0 : deep < 0.64 ? 1 : 2];
+/** Deep water, in which a vehicle drowns, is told from the rest by its colour: darker, and hardly to be seen through. */
+export const DEEP_WATER = 0x14406c;
+export const DEEP_OPACITY = 0.88;
+/** The three shades of its waves. */
+export const deepShades = (color = DEEP_WATER): number[] => [0.82, 1, 1.2].map((f) => shade(color, f));
+
+/** `deep`: the colour of deep water, where it is that. */
+export function waterSkin(x: number, z: number, bank: boolean, fine: boolean, deep?: number): Skin {
+  if (!fine) return deep === undefined ? FLAT_WATER : skin(deep, FACE_GLINT, Tile.Plain, DEEP_OPACITY);
+  if (bank && deep === undefined) return SHALLOW;
+  const wave = waves(Math.floor(x * 4), Math.floor(z * 4), 9, 33);
+  const shades = deep === undefined ? BLUES : deepShades(deep).map((color) => water(color, DEEP_OPACITY));
+  return shades[wave < 0.38 ? 0 : wave < 0.64 ? 1 : 2];
 }

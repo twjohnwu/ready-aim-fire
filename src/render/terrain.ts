@@ -5,7 +5,8 @@ import * as THREE from 'three';
 import { Block, MAP_D, MAP_W, type Terrain, type VehicleState } from '../contract';
 import { VEHICLES } from '../sim/data';
 import { OPEN_GROUND } from '../sim/terrain';
-import { Buildings } from './buildings';
+import { Buildings, Style } from './buildings';
+import { footOf } from './foot';
 import type { Look } from './looks';
 import { terrainTop } from './projectiles';
 import type { Res } from './res';
@@ -57,6 +58,24 @@ export function noise(i: number): number {
   return ((Math.imul(i + 1, 2654435761) >>> 8) % 1000) / 1000;
 }
 
+/**
+ * The ground of a cell under what stands there, for a cell whose column a model stands for: the foot of the column, and
+ * the kind of a cell beside it that is at that height.
+ */
+export function groundUnder(t: Terrain, i: number): { height: number; kind: Block } {
+  const foot = footOf(t, i);
+  const height = foot < t.height[i] ? foot : Math.min(t.height[i], OPEN_GROUND);
+  const x = i % MAP_W;
+  for (let far = 1; far < MAP_W; far++) {
+    for (const j of [x >= far ? i - far : -1, x + far < MAP_W ? i + far : -1, i - far * MAP_W, i + far * MAP_W]) {
+      if (j < 0 || j >= CELLS || t.height[j] !== height) continue;
+      const kind = t.kind[j] as Block;
+      if (kind !== Block.Water && kind !== Block.Leaf) return { height, kind };
+    }
+  }
+  return { height, kind: Block.Concrete };
+}
+
 export abstract class TerrainView {
   readonly group = new THREE.Group();
   /** True where the surface is voxels, so marks on the ground follow it voxel by voxel. */
@@ -73,6 +92,10 @@ export abstract class TerrainView {
   private want = new Uint8Array(CELLS);
   /** 1 on a cell of a building with cracks. */
   protected cracked = new Uint8Array(CELLS);
+  /** 1 on a cell whose column is not drawn: a model of dressing.ts stands for it, until the column changes. */
+  protected bare = new Uint8Array(CELLS);
+  /** 1 on a cell of deep water, also where a bridge is over it. */
+  protected deep = new Uint8Array(CELLS);
   protected cutLevel = 0;
   /** Cells whose cut state changed in this frame. */
   private changed: number[] = [];
@@ -91,12 +114,21 @@ export abstract class TerrainView {
     res.cube(this.group, res.solid(0x3b3028), MAP_W + 0.6, 1, MAP_D + 0.6, MAP_W / 2, -0.55, MAP_D / 2);
   }
 
-  load(t: Terrain, look?: Look, cracked: readonly number[] = []): void {
+  load(
+    t: Terrain, look?: Look, cracked: readonly number[] = [], bare: readonly number[] = [], deep: readonly number[] = [],
+  ): void {
     this.buildings.load(t, look);
+    this.bare.fill(0);
+    for (const i of bare) {
+      this.bare[i] = 1;
+      this.buildings.style[i] = Style.None; // nothing is hung on it either
+    }
     this.markLanes(t);
     this.cut.fill(0);
     this.cracked.fill(0);
     for (const i of cracked) this.cracked[i] = 1;
+    this.deep.fill(0);
+    for (const i of deep) this.deep[i] = 1;
     this.ghosts.count = 0;
     this.kinds.set(t.kind);
     this.build(t);
@@ -104,7 +136,7 @@ export abstract class TerrainView {
 
   /** The columns of these cells changed. */
   update(t: Terrain, cells: number[]): void {
-    for (const i of cells) this.cracked[i] = 0; // what stood there came down
+    for (const i of cells) this.cracked[i] = this.bare[i] = 0; // what stood there came down
     this.redraw(t, cells, true);
     if (cells.some((i) => this.cut[i] === 1)) this.drawGhosts(t);
   }
@@ -113,6 +145,23 @@ export abstract class TerrainView {
   crack(t: Terrain, cells: readonly number[]): void {
     for (const i of cells) this.cracked[i] = 1;
     this.redraw(t, cells, false);
+  }
+
+  /** Whether the building on this cell is drawn with cracks. */
+  isCracked(i: number): boolean {
+    return this.cracked[i] === 1;
+  }
+
+  /** Runs `draw` with the terrain of a bare cell as the ground under its column, and as it was again after. */
+  protected asGround(t: Terrain, i: number, draw: () => void): void {
+    if (this.bare[i] !== 1) return draw();
+    const under = groundUnder(t, i);
+    const [height, kind] = [t.height[i], t.kind[i]];
+    t.height[i] = under.height;
+    t.kind[i] = under.kind;
+    draw();
+    t.height[i] = height;
+    t.kind[i] = kind;
   }
 
   /** Draws a new map, with nothing cut. */

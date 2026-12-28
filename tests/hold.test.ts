@@ -11,6 +11,7 @@ import { windUpOf } from '../src/render/firing';
 import { direction, solvePitch } from '../src/sim/ballistics';
 import { bodyCentre } from '../src/sim/hit';
 import { aimAt } from './helpers';
+import { oldField } from './oldfield';
 
 /** What the stand-ins for the GPU and the overlay were last given. */
 const seen = vi.hoisted(() => ({
@@ -68,8 +69,8 @@ const FRAME = 1000 / 60; // ms
 /** The ways to a scene from a fixed match: the query of the page, and the aim of the shot. */
 const SHOTS = {
   reflect: ['vehicle=howitzer&shell=beam&enemy=ballista&map=battlefield&seed=1', -0.012],
-  rooster: ['vehicle=howitzer&shell=rooster&enemy=abrams&map=battlefield&seed=9', 0.247],
-  shotDown: ['vehicle=howitzer&shell=shell&enemy=abrams&map=battlefield&seed=11', 0.247],
+  rooster: ['vehicle=howitzer&shell=rooster&enemy=abrams&map=battlefield&seed=2', 0.247],
+  shotDown: ['vehicle=howitzer&shell=shell&enemy=abrams&map=battlefield&seed=1', 0.247],
   dodge: ['vehicle=howitzer&shell=shell&enemy=mortar&map=battlefield&seed=1', 0.24],
 } as const;
 
@@ -130,6 +131,7 @@ function objects(): Set<THREE.Object3D> {
 }
 
 beforeEach(() => {
+  oldField();
   now = 0;
   seen.stick = { x: 0, y: 0 };
   seen.hud = null;
@@ -691,7 +693,7 @@ describe.each(KILLERS)('an instant kill by the %s', (shell) => {
    * forced where the rules put it when they roll it at the launch: in the shot's own `proc`.
    */
   function hit({ kills = true, quality = 'low', enemy = 'tiger2', high = false, prepare }: Setup = {}) {
-    const { sim, renderer } = begin(`vehicle=${KILLS[shell]}&shell=${shell}&enemy=${enemy}&map=battlefield&seed=1`, quality);
+    const { sim, renderer } = begin(`vehicle=${KILLS[shell]}&shell=${shell}&enemy=${enemy}&map=battlefield&seed=3`, quality);
     prepare?.(sim);
     frames(1);
     const old = structuredClone(hud());
@@ -959,6 +961,22 @@ describe('an instant kill', () => {
     until(() => !renderer.inScene());
     frames(200);
     expect(seen.results).toEqual(['computer']);
+  });
+});
+
+describe('a vehicle that a train has pushed', () => {
+  it('gives its player no drive control in the move that it loses, but one for a dodge before that', () => {
+    const { sim } = begin('vehicle=howitzer&shell=shell&enemy=ballista&map=battlefield&seed=1');
+    const canDrive = () => (seen.hud as HudView).canDrive;
+    expect(canDrive()).toBe(true);
+    sim.state.player.pushed = true;
+    frames(1);
+    expect([sim.state.phase, canDrive()]).toEqual(['move', false]);
+    shoot(sim, 1.2);
+    for (let i = 0; i < 1500 && !(sim.state.turn === 'computer' && sim.state.projectiles.length > 0); i++) frames(1);
+    sim.state.player.pushed = true;
+    frames(1);
+    expect([sim.state.turn, sim.state.phase, canDrive()]).toEqual(['computer', 'flight', true]);
   });
 });
 

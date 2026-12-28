@@ -37,6 +37,10 @@ export interface Look {
   traffic?: boolean;
   /** Trees are palms. */
   palms?: boolean;
+  /** Colour of deep water, on the map and beyond its border; DEEP_WATER of skins.ts without it. */
+  deepWater?: number;
+  /** Dirt has no puddles: a dry country road. */
+  dry?: boolean;
 }
 
 /** The bulbs of a Christmas street: red, gold, green and blue. */

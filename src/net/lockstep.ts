@@ -6,7 +6,7 @@ import { otherSide } from '../sim/damage';
 import { Perspective } from './perspective';
 import type { Role } from './link';
 import {
-  boundAim, duelOf, isCopyOf, type Act, type MatchSetup, type Pick, type SyncMessage, type TickInput,
+  boundAim, duelOf, isCopyOf, type Act, type MatchSetup, type SyncMessage, type TickInput,
 } from './protocol';
 
 export const TICK_RATE = 60; // per second
@@ -15,8 +15,8 @@ const TICK = 1 / TICK_RATE;
 export const INPUT_DELAY = 6;
 /** The devices compare their matches this often. */
 export const HASH_EVERY = TICK_RATE;
-/** Inputs and hashes are kept this long, to repair a match from a little earlier. */
-const KEEP = 10 * TICK_RATE;
+/** Inputs and hashes are kept this long, to repair a match from a little earlier: no repair goes back farther. */
+export const KEEP = 10 * TICK_RATE;
 /**
  * Inputs and hashes are taken for ticks this far behind and ahead of the next one. Each device waits
  * for the other's inputs, so the two are never more than about twice the input delay apart.
@@ -34,6 +34,7 @@ const SAMPLE_MAX = 2 * TICK_RATE;
 const MAX_OWED = 0.1;
 
 const NOTHING: TickInput = {};
+const STILL: Record<Side, DriveInput> = { player: { x: 0, z: 0 }, computer: { x: 0, z: 0 } };
 
 interface Theirs { h: number; e: number; end: boolean }
 
@@ -58,12 +59,10 @@ export class Lockstep implements Sim {
   settled = false;
   /** The two came to differ more often than can be repaired: the match has no result. */
   broken = false;
-  /** Told the events of every tick, as this side sees them; a repair may reckon a tick again. */
+  /** Told the events of every tick, as this side sees them; a repair tells those since the last match alike again. */
   onEvents: ((tick: number, events: SimEvent[]) => void) | null = null;
-  /** What was told of this tick and all after it is void: a repair goes on from there. */
+  /** What was told of this tick and all after it is void: it is told anew, from the last match that both had alike. */
   onRewind: ((tick: number) => void) | null = null;
-  /** Called with every tick's number and hash; for tests. */
-  onTick: ((tick: number, hash: number) => void) | null = null;
 
   private readonly duel: Duel;
   private readonly view: Perspective;
@@ -109,11 +108,6 @@ export class Lockstep implements Sim {
 
   get state(): MatchState {
     return this.view.state;
-  }
-
-  /** What the local human started the match with. */
-  get pick(): Pick {
-    return this.setup[this.local];
   }
 
   /** The rules' own match, for tests and diagnostics. */
@@ -226,10 +220,23 @@ export class Lockstep implements Sim {
       const { n, e, s } = message;
       if (!this.repairDue || e <= this.epoch || e > REPAIRS_MAX || Math.abs(n - this.tick) > REPAIR_WINDOW) return false;
       if (n < this.agreed.tick) return false; // the host had come farther by then
-      if (!isCopyOf(s, this.setup, this.duel.state.map, undefined, this.agreed.match) || !this.isReckoned(n, s)) return false;
-      this.adopt(n, e, s);
+      const since = this.check(n, s);
+      if (!since) return false;
+      this.adopt(n, e, s, since);
     }
     return !this.broken;
+  }
+
+  /**
+   * Both looks at the host's match before tick `n`: see reckonTo(); null when it is refused. So is one on which a check itself
+   * fails: the session has to end by it.
+   */
+  private check(n: number, s: Snapshot): SimEvent[][] | null {
+    try {
+      return isCopyOf(s, this.setup, this.duel.state.map, undefined, this.agreed.match) ? this.reckonTo(n, s) : null;
+    } catch {
+      return null;
+    }
   }
 
   private isNear(tick: number): boolean {
@@ -278,7 +285,7 @@ export class Lockstep implements Sim {
     for (const side of ['player', 'computer'] as const) {
       for (const act of input(side).acts ?? []) perform(duel, side, act);
     }
-    events.push(...duel.step(0, { player: { x: 0, z: 0 }, computer: { x: 0, z: 0 } }));
+    events.push(...duel.step(0, STILL));
     return events;
   }
 
@@ -299,19 +306,23 @@ export class Lockstep implements Sim {
   }
 
   /**
-   * Whether the match before tick `n` is this one, to the last digit. The rules leave no choice: it follows from the last
-   * one that both had alike and from what the two players have done since, which this device has. An honest host had it
-   * all by then, and sends its own inputs before it reckons with them, so none can be missing.
+   * What happened in each tick since the last match that both had alike, when the match before tick `n` is this one, to the
+   * last digit; null when it is not. The rules leave no choice: it follows from the last one alike and from what the two
+   * players have done since, which this device has. An honest host had it all by then, and sends its own inputs before it
+   * reckons with them, so none can be missing.
    */
-  private isReckoned(n: number, s: Snapshot): boolean {
+  private reckonTo(n: number, s: Snapshot): SimEvent[][] | null {
     const { tick: from, match } = this.agreed;
     const duel = createDuel(duelOf(this.setup));
+    const opening = duel.step(0, STILL); // what a match tells of its beginning comes with the first tick
     duel.load(structuredClone(match));
+    const since: SimEvent[][] = [];
     for (let tick = from; tick < n; tick++) {
-      if (duel.state.phase === 'over' || !this.inputOf('player', tick) || !this.inputOf('computer', tick)) return false;
-      this.reckon(duel, tick);
+      if (duel.state.phase === 'over' || !this.inputOf('player', tick) || !this.inputOf('computer', tick)) return null;
+      since.push(this.reckon(duel, tick));
     }
-    return JSON.stringify(duel.save()) === JSON.stringify(s);
+    if (from === 0) since[0]?.unshift(...opening);
+    return JSON.stringify(duel.save()) === JSON.stringify(s) ? since : null;
   }
 
   /** Notes the hash of the match before the next tick, and compares it when it is time to. */
@@ -319,7 +330,6 @@ export class Lockstep implements Sim {
     const { tick } = this;
     const hash = this.duel.hash();
     this.ours.set(tick, hash);
-    this.onTick?.(tick, hash);
     if (this.over || (tick > 0 && tick % HASH_EVERY === 0) || this.theirs.get(tick)?.end) {
       if (this.role === 'guest') this.copies.set(tick, structuredClone(this.duel.save()));
       this.sendHash(tick);
@@ -365,12 +375,17 @@ export class Lockstep implements Sim {
     this.refresh();
   }
 
-  /** Takes over the host's match, and catches up to where this one was. */
-  private adopt(n: number, epoch: number, s: Snapshot): void {
+  /**
+   * Takes over the host's match, and catches up to where this one was. `since`: what happened in each tick from the last match
+   * alike to the host's; this one may have gone wrong, and told so, in any of them.
+   */
+  private adopt(n: number, epoch: number, s: Snapshot, since: SimEvent[][]): void {
     const until = this.tick;
+    const from = this.agreed.tick;
     this.agreed = { tick: n, match: structuredClone(s) };
     this.duel.load(s);
-    this.onRewind?.(n);
+    this.onRewind?.(from);
+    since.forEach((events, i) => this.onEvents?.(from + i, events.map((e) => this.view.event(e))));
     this.tick = n;
     this.epoch = epoch;
     this.repairDue = false;

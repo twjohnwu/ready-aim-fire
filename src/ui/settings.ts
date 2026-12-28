@@ -1,9 +1,10 @@
 // The Settings button of the tools and its panel: sound, screen and language.
-import { nextLang, setLang, switchLabel, t } from '../i18n';
+import { nextLang, setLang, switchLabel, t, type MessageKey } from '../i18n';
 import { draw, SHOW_MS } from './art';
 import { createAudioRows, type AudioHandlers } from './audio';
 import { DIRECTIONS, getDirection, setDirection, type Direction } from './direction';
 import { button, el, localized, tap, translated } from './dom';
+import { getMotion, MOTIONS, setMotion } from './motion';
 
 export interface SettingsHandlers {
   audio: AudioHandlers;
@@ -60,29 +61,42 @@ export function createSettings(
       onFullscreen();
     }));
   }
-  const row = el('div', 'raf-modes', '', screen);
-  row.setAttribute('role', 'group');
-  localized(() => row.setAttribute('aria-label', t('settings.direction')));
-  translated(el('span', '', '', row), 'settings.direction');
-  const choices = DIRECTIONS.map((id) => {
-    const node = translated(button('', '', row), `direction.${id}`);
-    releases.push(tap(node, () => chooseDirection(id)));
-    return { id, node };
-  });
-  function chooseDirection(id: Direction): void {
-    if (id === getDirection()) return;
-    setDirection(id);
-    mark();
-    onDirection();
-  }
-  function mark(): void {
-    for (const { id, node } of choices) {
-      const chosen = id === getDirection();
-      node.className = `raf-btn raf-mode raf-direction${chosen ? ' raf-chosen' : ''}`;
-      node.setAttribute('aria-pressed', String(chosen));
+  /** A row of choices under its name, with the one that counts marked. */
+  function choiceRow<T extends string>(
+    name: MessageKey, kind: string, ids: readonly T[], label: (id: T) => MessageKey, get: () => T, choose: (id: T) => void,
+  ): (id: T) => void {
+    const row = el('div', 'raf-modes', '', screen);
+    row.setAttribute('role', 'group');
+    localized(() => row.setAttribute('aria-label', t(name)));
+    translated(el('span', '', '', row), name);
+    const choices = ids.map((id) => {
+      const node = translated(button('', '', row), label(id));
+      releases.push(tap(node, () => pick(id)));
+      return { id, node };
+    });
+    function mark(): void {
+      for (const { id, node } of choices) {
+        const chosen = id === get();
+        node.className = `raf-btn raf-mode raf-${kind}${chosen ? ' raf-chosen' : ''}`;
+        node.setAttribute('aria-pressed', String(chosen));
+      }
     }
+    function pick(id: T): void {
+      if (id === get()) return;
+      choose(id);
+      mark();
+    }
+    mark();
+    return pick;
   }
-  mark();
+  const chooseDirection = choiceRow<Direction>(
+    'settings.direction', 'direction', DIRECTIONS, (id) => `direction.${id}`, getDirection,
+    (id) => {
+      setDirection(id);
+      onDirection();
+    },
+  );
+  choiceRow('settings.motion', 'motion', MOTIONS, (id) => `motion.${id}`, getMotion, setMotion);
 
   const language = el('section', '', '', groups);
   translated(el('h3', '', '', language), 'settings.language');

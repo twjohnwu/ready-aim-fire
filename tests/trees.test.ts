@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { Block, MAP_D, MAP_W, MUZZLE_SPEED, type ShellId, type Sim, type SimEvent, type UiHandlers } from '../src/contract';
 import { startGame } from '../src/game/game';
 import { createRenderer, type SceneRenderer } from '../src/render';
@@ -16,6 +16,7 @@ import { mulberry32 } from '../src/sim/rng';
 import { cellAt, fellTrees, generateMap, isTree } from '../src/sim/terrain';
 import { drive } from '../src/sim/vehicle';
 import { changed, IDLE, ofType, rig, runUntil, shoot } from './helpers';
+import { oldForest } from './oldfield';
 import { playScript } from './script';
 
 const seen = vi.hoisted(() => ({ handlers: null as unknown, scene: null as unknown }));
@@ -155,6 +156,7 @@ describe('trees in the rules', () => {
   });
 
   it('the same seed and shots fell the same trees', () => {
+    onTestFinished(oldForest()); // its script was aimed among these trees
     const play = () => playScript({ playerVehicle: 'howitzer', map: 'forest', seed: 11 }).sim.state.terrain;
     const terrain = play();
     expect(play()).toEqual(terrain);

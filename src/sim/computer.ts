@@ -1,6 +1,6 @@
 import type { Obstacle, ShellId, Terrain, VehicleId, VehicleState } from '../contract';
 import { MUZZLE_SPEED, PITCH_MAX, PITCH_MIN } from '../contract';
-import { direction, launchPoint, scale, solvePitch, traceShot } from './ballistics';
+import { along, comesNear, direction, gunPivot, launchPoint, scale, solvePitch, traceShot } from './ballistics';
 import { VEHICLES } from './data';
 import { bodyCentre } from './hit';
 import { BOMB_FUSE } from './projectile';
@@ -46,8 +46,11 @@ export function reaches(
   v: VehicleState, aim: Aim, target: VehicleState, terrain: Terrain, obstacles: readonly Obstacle[],
   shell: ShellId = 'shell',
 ): boolean {
+  const dir = direction(aim.yaw, aim.pitch);
+  const vel = scale(dir, MUZZLE_SPEED);
+  const half = VEHICLES[v.id].muzzleLen / 2;
+  if (!comesNear(along(gunPivot(v), dir, half), vel, target, half)) return false; // most of a scan of every pitch
   const from = launchPoint({ ...v, ...aim }, target, terrain, obstacles);
-  const vel = scale(direction(aim.yaw, aim.pitch), MUZZLE_SPEED);
   const maxTime = shell === 'bomb1910' ? BOMB_FUSE : undefined;
   return traceShot(from, vel, terrain, target, maxTime, obstacles, shell === 'sword').hit === 'vehicle';
 }

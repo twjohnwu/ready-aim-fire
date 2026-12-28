@@ -6,9 +6,9 @@ import { createSim, VEHICLES } from '../src/sim';
 import { MAPS } from '../src/sim/maps';
 import { mulberry32 } from '../src/sim/rng';
 import {
-  cellAt, COMPUTER_SPAWN_X, generateMap, MAP_IDS, PLAYER_SPAWN_X, SPAWN_Z, startsConnected,
+  cellAt, generateMap, MAP_IDS, startsConnected, startsOf,
 } from '../src/sim/terrain';
-import type { GeneratedMap } from '../src/sim/terrain';
+import type { GeneratedMap, Start } from '../src/sim/terrain';
 import { recordedIn } from './digests';
 import { playScript, SELECTABLE } from './script';
 
@@ -20,9 +20,9 @@ const TALLEST = 24; // as in terrain.test.ts
 const THREE_WIDE = 1.5;
 
 /** FNV-1a over everything a generated map consists of. */
-function digest({ terrain, ground, cover, buildings }: GeneratedMap): string {
+function digest({ terrain, ground, cover, buildings, fuel }: GeneratedMap): string {
   let hash = 0x811c9dc5;
-  const all = [[...terrain.height], [...terrain.kind], [...terrain.crater], [...ground], cover, buildings];
+  const all = [[...terrain.height], [...terrain.kind], [...terrain.crater], [...ground], cover, buildings, fuel];
   for (const char of JSON.stringify(all)) hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193) >>> 0;
   return hash.toString(16).padStart(8, '0');
 }
@@ -30,6 +30,7 @@ function digest({ terrain, ground, cover, buildings }: GeneratedMap): string {
 /**
  * Maps whose digests of seeds 1 to 20 (fixtures/maps.json) are those under the code of commit 96829bf,
  * before there were more than nine maps; those of downtown since its Christmas tree, and of the highway since its traffic.
+ * All were recorded again when the maps got their fuel tanks, which are drawn last: the rest of each world stayed as it was.
  */
 const BEFORE = ['city', 'downtown', 'battlefield', 'railway', 'highway', 'forest', 'warehouse', 'river', 'beach'] as const;
 
@@ -39,17 +40,19 @@ describe('every map in the registry', () => {
   });
 
   it.each(MAP_IDS)('%s: 300 worlds follow the rules', (map) => {
-    const [start, goal] = [PLAYER_SPAWN_X, COMPUTER_SPAWN_X].map((x) => cellAt(x, SPAWN_Z));
     for (let seed = 1; seed <= 300; seed++) {
       const world = generateMap(map, mulberry32(seed));
       const { terrain, ground, cover, buildings } = world;
       const say = `${map} ${seed}`;
-      for (const cell of [start, goal]) {
-        expect([terrain.height[cell], ground[cell], terrain.kind[cell] === Block.Water], say).toEqual([3, 3, false]);
+      for (const { x, z, height = 3 } of Object.values(startsOf(world)) as Start[]) {
+        const cell = cellAt(x, z);
+        expect([terrain.height[cell], ground[cell], terrain.kind[cell] === Block.Water], say).toEqual([height, height, false]);
       }
       expect(startsConnected(world), `${say}: a way for the widest vehicle, so three wide as well`).toBe(true);
-      expect(cover.length, say).toBeGreaterThanOrEqual(6);
-      expect(cover.length, say).toBeLessThanOrEqual(12);
+      // The forest has no cover objects: its trees are all there is. London is water but for its bridge, which takes none.
+      const bare = map === 'forest' || map === 'london';
+      expect(cover.length, say).toBeGreaterThanOrEqual(bare ? 0 : 6);
+      expect(cover.length, say).toBeLessThanOrEqual(bare ? 0 : 12);
       const owners = new Uint8Array(MAP_W * MAP_D);
       for (const { cells } of buildings) for (const cell of cells) owners[cell]++;
       let wrong = 0;

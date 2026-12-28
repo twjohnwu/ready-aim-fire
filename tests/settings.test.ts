@@ -51,7 +51,7 @@ async function load({ userAgent = '', api = true, motion = false } = {}): Promis
     // With motion the timers are the test's to run.
     setTimeout: motion ? setTimeout : () => 0, clearTimeout: motion ? clearTimeout : () => {},
     matchMedia: (query: string) => (
-      query.includes('orientation') ? phone : { matches: !motion && query.includes('reduced-motion') } // reduced motion: a press acts at once
+      query.includes('orientation') ? phone : { matches: !motion && query.includes('reduced-motion'), addEventListener() {} } // reduced motion: a press acts at once
     ),
     userAgent, touchPoints: 5, rect: { width: 10, height: 10 },
     storage: { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => void store.set(key, value) },
@@ -148,7 +148,9 @@ describe('the Settings button', () => {
     const [sound, screen, language] = groups;
     expect(sound.all('raf-audio-row').map((n) => n.children[0].textContent)).toEqual(['Sound on', 'Music on']);
     expect(sound.all('raf-audio-row').map((n) => n.children[1].attributes['aria-label'])).toEqual(['Sound volume', 'Music volume']);
-    expect(screen.all('raf-btn').map((n) => n.textContent)).toEqual(['Full screen', 'Landscape only', 'Follow the phone']);
+    expect(screen.all('raf-btn').map((n) => n.textContent)).toEqual(
+      ['Full screen', 'Landscape only', 'Follow the phone', 'Follow phone', 'On', 'Off'],
+    );
     expect(language.all('raf-btn').map((n) => n.textContent)).toEqual(['中文 / EN']);
   });
 

@@ -1,5 +1,5 @@
 // HTML overlay and touch controls. Exports createUi (see CreateUi in ../contract).
-import type { Ui, UiHandlers } from '../contract';
+import type { HudView, Ui, UiHandlers } from '../contract';
 import type { Earned } from '../awards/store';
 import type { MapId, Side } from '../contract';
 import type { UpdateOffer } from '../pwa/update';
@@ -14,7 +14,8 @@ import { button, el, localized, shownOf, tap, textOf, translated } from './dom';
 import { fullscreenMode, keepScreenTurned, readDevice, toggleFullscreen, turnScreen } from './fullscreen';
 import { createHud } from './hud';
 import { createHomeHint, createInstaller, isIOS, isIOSSafari } from './install';
-import { createMenus, type Loadout, type PairingHandlers, type VersusMenus } from './menus';
+import { createMenus, type Loadout, type PairingHandlers, type Start, type VersusMenus } from './menus';
+import { followMotion } from './motion';
 import { createPictures, type Picture } from './pictures';
 import { createSettings } from './settings';
 import './ui.css';
@@ -37,6 +38,8 @@ export interface OverlayUi extends Ui {
   showTitle(notice?: readonly MessageKey[]): void;
   /** pvp: a match between two humans, which can only be left by disconnecting. */
   showHud(pvp?: boolean): void;
+  /** waiting: a scene holds the match, so its buttons are off. */
+  updateHud(view: HudView, waiting?: boolean): void;
   /** The two-player screen, after a session whose link was lost. */
   showTwoPlayers(notice: readonly MessageKey[]): void;
   /** The connection screen, for a page that was opened through an invitation. */
@@ -75,12 +78,14 @@ export interface OverlayUi extends Ui {
  * Without `pairing` the title does not offer the two-player mode. onResultMenu: a menu was opened from a
  * result screen, or left for it again.
  */
-export type OverlayHandlers = UiHandlers & {
+export type OverlayHandlers = Omit<UiHandlers, 'onStart'> & {
+  onStart: Start;
   audio: AudioHandlers; pairing?: PairingHandlers; picture?: Picture; onResultMenu?(open: boolean): void;
 };
 
 export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayUi => {
   localized(() => (document.documentElement.lang = getLang()));
+  followMotion();
   const wrap = el('div', 'raf', '', root);
   const addPicture = createPictures(handlers.picture); // one for both, so that each picture is made once
   const hud = createHud(wrap, handlers, addPicture);
@@ -92,7 +97,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
   );
   const menus = createMenus(
     wrap,
-    (vehicle, shell) => handlers.onStart(vehicle, shell),
+    (...chosen) => handlers.onStart(...chosen),
     () => handlers.onRestart(),
     installer,
     handlers.pairing,
@@ -260,8 +265,8 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
       hud.show();
       setInMatch(true);
     },
-    updateHud(view) {
-      hud.update(view);
+    updateHud(view, waiting) {
+      hud.update(view, waiting);
       // A decided match can no longer be abandoned: its result still has to be recorded. Between two
       // devices it is decided once both have come to its end.
       setInMatch(view.phase !== 'over' || view.unconfirmed === true);

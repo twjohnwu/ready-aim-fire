@@ -17,6 +17,7 @@ function seenShot(p: ProjectileState): ProjectileState {
     get fuse() { return p.fuse; },
     get rolling() { return p.rolling; },
     get fragment() { return p.fragment; },
+    get fuel() { return p.fuel; },
   };
 }
 
@@ -53,7 +54,9 @@ export class Perspective {
     state.computerShell = rules.playerShell;
     state.shellChangesLeft = rules.computerChangesLeft ?? 0;
     state.computerChangesLeft = rules.shellChangesLeft;
+    state.harmed = { player: rules.harmed.computer, computer: rules.harmed.player };
     state.beamCooldown = { player: rules.beamCooldown.computer, computer: rules.beamCooldown.player };
+    state.burning = rules.burning.map((lit) => (lit.by ? { ...lit, by: otherSide(lit.by) } : lit));
     state.projectiles = rules.projectiles.map((p) => {
       let shot = this.shots.get(p);
       if (!shot) this.shots.set(p, (shot = seenShot(p)));
@@ -65,6 +68,7 @@ export class Perspective {
     if (this.local === 'player') return e;
     if (e.type === 'phase') return { ...e, turn: otherSide(e.turn) };
     if (e.type === 'over') return { ...e, winner: otherSide(e.winner) };
+    if (e.type === 'burn' && e.by) return { ...e, side: otherSide(e.side), by: otherSide(e.by) };
     return 'side' in e ? { ...e, side: otherSide(e.side) } : e;
   }
 }

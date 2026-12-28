@@ -33,7 +33,7 @@ describe('the order of the shells on the screens', () => {
     });
     menus.showTitle();
     page.press(root.all('raf-start')[0]);
-    page.press(root.all('raf-card')[0]); // a vehicle
+    page.press(root.all('raf-card')[1]); // a vehicle, after the random one
     expect(names()).toEqual(ORDER.map((id) => t(`shell.${id}.name`)));
   });
 

@@ -1,18 +1,20 @@
 // Full-screen menus: title, awards, vehicle select, shell select and result, and those of the two-player mode.
 import { resetAwards, type Earned } from '../awards/store';
-import type { Difficulty, ShellId, Side, VehicleId } from '../contract';
+import type { Difficulty, MapId, ShellId, Side, VehicleId } from '../contract';
 import { onLangChange, t, type MessageKey } from '../i18n';
+import type { Chosen } from '../net/draw';
 import type { Link, Role } from '../net/link';
 import type { EndReason, Peer } from '../net/session';
 import type { UpdateOffer } from '../pwa/update';
 import { SHELLS, VEHICLES } from '../sim/data';
+import { MAP_IDS } from '../sim/terrain';
 import { createPress, draw, type Press } from './art';
 import { earnedLine, renderAwards } from './awards';
 import { createConfirm } from './confirm';
 import { DIFFICULTIES, getDifficulty, setDifficulty } from './difficulty';
-import { button, el, translated } from './dom';
+import { button, el, shownOf, textOf, translated } from './dom';
 import type { Installer } from './install';
-import { shortLine } from './facts';
+import { shortLine, woodenLine } from './facts';
 import { renderGuide, type GuideTab } from './guide';
 import { createLevels } from './levels';
 import { createPairing, type Pairing } from './pairing';
@@ -23,6 +25,13 @@ import { SHELL_ORDER } from './shell-order';
 /** The lists inside a screen that scroll by themselves, and are made anew with it. */
 const INNER_SCROLLERS = ['.raf-result-list', '.raf-pair-side'];
 
+/** The map that the URL names: it goes before every choice of one, so the choice shows it and can not be made. */
+let forcedMap: MapId | undefined;
+
+export function forceMap(map: MapId | undefined): void {
+  forcedMap = map;
+}
+
 /** What the title screen reports about two players looking for each other. */
 export interface PairingHandlers {
   /** The two-player screens were opened from the title, or left for it. */
@@ -32,16 +41,28 @@ export interface PairingHandlers {
   onLink(link: Link, role: Role): void;
 }
 
+/** What the player's end of a match between two devices adds to those screens. */
+export type Table =
+  | { role: 'host'; map: MapId | null; choose(map: MapId | null): void; allRandom(): void }
+  /** allRandom: accepts such a match, which the host proposes. */
+  | { role: 'guest'; allRandom(): void };
+
 /** What the player may do on the vehicle and shell screens. */
 export interface PickHandlers {
-  onPick(vehicle: VehicleId, shell: ShellId): void;
+  onPick(vehicle: Chosen<VehicleId>, shell: Chosen<ShellId>): void;
   onBack(): void;
+  /** Only between two devices: as it is when a screen is drawn. */
+  table?(): Table;
 }
 
-/** What a match against the computer was begun with. */
+/** Starts a match against the computer. `map` is left out for a random one. */
+export type Start = (vehicle: Chosen<VehicleId>, shell: Chosen<ShellId>, map?: MapId) => void;
+
+/** What a match against the computer was begun with; what was left to chance is drawn again for the next. */
 export interface Loadout {
-  vehicle: VehicleId;
-  shell: ShellId;
+  vehicle: Chosen<VehicleId>;
+  shell: Chosen<ShellId>;
+  map?: MapId;
 }
 
 export interface VersusResult {
@@ -62,8 +83,8 @@ export interface VersusResultHandlers {
 export interface VersusMenus {
   showConnecting(onLeave: () => void): void;
   showPicks(on: PickHandlers): void;
-  /** Picked; the other player has not. */
-  showWait(onLeave: () => void): void;
+  /** Picked; the other player has not. onChange: takes that back, to pick anew. */
+  showWait(onLeave: () => void, table?: Table, onChange?: () => void): void;
   showVersusResult(result: VersusResult, on: VersusResultHandlers): void;
   /** What the screens of the session say about the other player; `ended` once it has gone. */
   setPeer(peer: Peer, ended?: EndReason | null): void;
@@ -101,7 +122,7 @@ export interface Menus extends VersusMenus {
 
 export function createMenus(
   parent: HTMLElement,
-  onStart: (vehicle: VehicleId, shell: ShellId) => void,
+  onStart: Start,
   onRestart: () => void,
   installer: Installer,
   pairing?: PairingHandlers,
@@ -128,6 +149,8 @@ export function createMenus(
   let fillDock = () => {};
   /** Puts the offer into the result screen that is open; does nothing on another one. */
   let fillOffer = () => {};
+  /** Puts what is new of the other player into the open screen; one that has no way of its own is drawn again. */
+  let fillPeer = redraw;
 
   /**
    * Returns what fills the box. It is built once for each kind of offer and then only filled: a button made
@@ -296,6 +319,7 @@ export function createMenus(
   function open(className: string): HTMLElement {
     dropShows();
     fillOffer = () => {};
+    fillPeer = redraw;
     soloResult = false;
     screen.className = `raf-screen ${className}`;
     screen.textContent = '';
@@ -322,6 +346,7 @@ export function createMenus(
     stopPairing();
     current = null;
     fillOffer = () => {};
+    fillPeer = redraw;
     screen.hidden = true;
     screen.textContent = '';
     syncBar();
@@ -343,10 +368,16 @@ export function createMenus(
     return node;
   }
 
-  const single: PickHandlers = { onPick: onStart, onBack: () => showTitle() };
+  /** The map chosen against the computer, kept for this visit; null for a random one. Only easy goes by it. */
+  let soloMap: MapId | null = null;
+  const begin: Start = (vehicle, shell, map) => (map ? onStart(vehicle, shell, map) : onStart(vehicle, shell));
+  const startSolo = (vehicle: Chosen<VehicleId>, shell: Chosen<ShellId>) => (
+    begin(vehicle, shell, (getDifficulty() === 'easy' && soloMap) || undefined)
+  );
+  const single: PickHandlers = { onPick: startSolo, onBack: () => showTitle() };
   const showTitle = (notice: readonly MessageKey[] = []) => show(() => renderTitle(notice));
   const showVehicles = (on: PickHandlers) => show(() => renderVehicles(on));
-  const showShells = (vehicle: VehicleId, on: PickHandlers) => show(() => renderShells(vehicle, on));
+  const showShells = (vehicle: Chosen<VehicleId>, on: PickHandlers) => show(() => renderShells(vehicle, on));
   const showAwards = () => show(renderAwardsScreen);
 
   function noticeLine(notice: readonly MessageKey[], root: HTMLElement): void {
@@ -429,10 +460,73 @@ export function createMenus(
     button('raf-reset', t('awards.reset'), root).addEventListener('click', resetDialog.open);
   }
 
+  const mapName = (map: MapId | null) => (map ? t(`map.${map}.name`) : t('random.name'));
+
+  /** A random map first, then every map there is, each with a place for a small picture of it. */
+  function renderMaps(root: HTMLElement, chosen: MapId | null, choose: (map: MapId | null) => void): void {
+    const box = el('div', 'raf-map-choice', '', root);
+    el('span', 'raf-map-label', t('menu.map'), box);
+    const row = el('div', 'raf-maps', '', box);
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', t('menu.map'));
+    const shown = forcedMap ?? chosen;
+    for (const id of [null, ...MAP_IDS]) {
+      const node = button(`raf-map${id === shown ? ' raf-chosen' : ''}`, '', row);
+      node.disabled = forcedMap !== undefined;
+      el('span', 'raf-map-picture', '', node);
+      el('span', 'raf-map-name', mapName(id), node);
+      node.setAttribute('aria-pressed', String(id === shown));
+      onClick(node, () => {
+        choose(id);
+        redraw();
+      });
+    }
+  }
+
+  /** What the guest is told of the host's choice. */
+  const mapText = () => t('menu.mapChosen', { map: mapName(peer.map ?? null) });
+  const mapLine = (root: HTMLElement) => el('p', 'raf-map-line', mapText(), root);
+
+  /** That the other player proposes an "All random" match, if so. `accept`: puts the button under it. */
+  function renderProposal(root: HTMLElement, accept?: () => void): void {
+    if (!peer.proposes) return;
+    el('p', 'raf-notice raf-proposal', t('pvp.proposesAll'), root);
+    if (accept) onClick(button('raf-all-random', t('pvp.acceptAll'), root), accept);
+  }
+
+  /** Above the vehicles: "All random" and the choice of the map, for whom there is one, or the map that the URL names. */
+  function renderTable(root: HTMLElement, table: Table | undefined): void {
+    if (!table) {
+      if (getDifficulty() === 'easy' || forcedMap) renderMaps(root, soloMap, (map) => (soloMap = map));
+    } else if (table.role === 'guest') {
+      renderProposal(root, table.allRandom);
+      mapLine(root);
+    } else {
+      renderProposal(root);
+      const all = button('raf-all-random', t('pvp.allRandom'), root);
+      all.disabled = !peer.lobby; // the other player is still busy with the match before
+      onClick(all, table.allRandom);
+      renderMaps(root, table.map, table.choose);
+    }
+  }
+
+  /** A card for what is left to chance: a question mark where the picture would be. */
+  function randomCard(grid: HTMLElement, kind: 'vehicle' | 'shell'): HTMLButtonElement {
+    const card = button('raf-card raf-card-random', '', grid);
+    el('span', `raf-picture raf-picture-${kind} raf-unknown`, '?', card);
+    const name = t('random.name');
+    el('strong', '', name, card);
+    el('small', '', secondName(name, 'Random'), card);
+    el('span', 'raf-short', t('random.note'), card);
+    return card;
+  }
+
   function renderVehicles(on: PickHandlers): void {
     const root = open('raf-select');
     header(root, 'menu.pickVehicle', on.onBack);
+    renderTable(root, on.table?.());
     const grid = el('div', 'raf-cards', '', root);
+    onClick(randomCard(grid, 'vehicle'), () => showShells('random', on));
     for (const v of Object.values(VEHICLES).filter((d) => d.selectable)) {
       const card = button('raf-card', '', grid);
       const name = t(`vehicle.${v.id}.name`);
@@ -441,13 +535,25 @@ export function createMenus(
       el('small', '', secondName(name, v.nameEn), card);
       el('span', 'raf-stats', t('menu.stats', { speed: v.speed, wheels: v.wheels }), card);
       el('span', 'raf-short', shortLine('vehicle', v.id), card);
+      const wooden = woodenLine(v.id);
+      if (wooden) el('span', 'raf-wooden', wooden, card);
       onClick(card, () => showShells(v.id, on));
     }
   }
 
-  function renderShells(vehicle: VehicleId, on: PickHandlers): void {
+  function renderShells(vehicle: Chosen<VehicleId>, on: PickHandlers): void {
     const root = open('raf-select');
     header(root, 'menu.pickShell', () => showVehicles(on));
+    const table = on.table?.();
+    if (table) renderProposal(root, table.allRandom);
+    if (table?.role === 'guest') mapLine(root);
+    const pick = (shell: Chosen<ShellId>) => () => {
+      close();
+      on.onPick(vehicle, shell);
+    };
+    // A random vehicle's shells are drawn with it, when the match starts.
+    if (vehicle === 'random') return onClick(randomCard(el('div', 'raf-cards', '', root), 'shell'), pick('random'));
+    onClick(button('raf-random', t('random.name'), root), pick('random'));
     const grid = el('div', 'raf-cards', '', root);
     for (const s of SHELL_ORDER.map((id) => SHELLS[id])) {
       const card = button('raf-card', '', grid);
@@ -457,10 +563,7 @@ export function createMenus(
       el('strong', 'raf-shell-name', name, card);
       el('small', '', secondName(name, s.nameEn), card);
       el('span', 'raf-short', shortLine('shell', s.id, vehicle), card);
-      onClick(card, () => {
-        close();
-        on.onPick(vehicle, s.id);
-      });
+      onClick(card, pick(s.id));
     }
   }
 
@@ -487,12 +590,12 @@ export function createMenus(
     if (loadout) {
       onClick(button('raf-primary', t('result.next'), row), unlessUpdating(() => {
         close();
-        onStart(loadout.vehicle, loadout.shell);
+        begin(loadout.vehicle, loadout.shell, loadout.map);
       }));
     }
     onClick(button('raf-change', t('pvp.change'), row), unlessUpdating(() => {
       showVehicles({
-        onPick: onStart,
+        onPick: startSolo,
         onBack: () => {
           back();
           onResultMenu(false);
@@ -561,18 +664,37 @@ export function createMenus(
     pairing?.onSearch?.(true);
   }
 
-  /** What there is to say about the other player, if anything. */
-  const peerLine = (): MessageKey | null => {
+  /** What there is to say about the other player, if anything. `first`: what goes before all but the end of the session. */
+  const peerLine = (first: MessageKey | null = null): MessageKey | null => {
     if (ended) return `pvp.end.${ended}`;
+    if (first) return first;
     if (peer.away) return 'pvp.away';
     return peer.ready ? 'pvp.peerReady' : null;
   };
 
-  function renderWait(title: MessageKey, onLeave: () => void): void {
+  /** A place for that line, hidden while there is none. */
+  function peerNotice(root: HTMLElement): (key: MessageKey | null) => void {
+    const node = el('p', 'raf-notice', '', root);
+    const show = shownOf(node);
+    const setText = textOf(node);
+    return (key) => {
+      show(key !== null);
+      setText(key ? t(key) : '');
+    };
+  }
+
+  // On these two screens the buttons stay as the other player does something: a press on Disconnect is not lost by it.
+  function renderWait(title: MessageKey, onLeave: () => void, table?: Table, onChange?: () => void): void {
     const root = open('raf-title raf-versus');
     el('h2', '', t(title), root);
-    const line = peerLine();
-    if (line) el('p', 'raf-notice', t(line), root);
+    const map = table?.role === 'guest' ? mapLine(root) : null;
+    const say = peerNotice(root);
+    fillPeer = () => {
+      if (map) map.textContent = mapText();
+      say(peerLine(peer.declined ? 'pvp.declinedAll' : null));
+    };
+    fillPeer();
+    if (onChange) onClick(button('raf-change', t('pvp.change'), root), onChange);
     button('raf-leave', t('pvp.disconnect'), root).addEventListener('click', onLeave);
   }
 
@@ -580,16 +702,23 @@ export function createMenus(
     const root = open(`raf-result ${won ? 'raf-won' : 'raf-lost'}`);
     el('h1', '', t(won ? 'result.won' : 'result.lost'), root);
     el('p', 'raf-record', t('pvp.record', { wins: record.wins, losses: record.losses }), root);
-    const line = peerLine();
-    if (line) el('p', 'raf-notice', t(line), root);
+    const say = peerNotice(root);
     listEarned(earned, root);
     updateBox(root);
     const row = el('div', 'raf-result-row', '', root);
-    if (!ended) {
-      onClick(button('raf-primary', t('pvp.rematch'), row), on.onRematch);
-      onClick(button('raf-change', t('pvp.change'), row), on.onChange);
-    }
-    button('raf-leave', t(ended ? 'pvp.toTitle' : 'pvp.disconnect'), row).addEventListener('click', on.onLeave);
+    const rematch = button('raf-primary', t('pvp.rematch'), row);
+    onClick(rematch, on.onRematch);
+    const change = button('raf-change', t('pvp.change'), row);
+    onClick(change, on.onChange);
+    const leave = button('raf-leave', '', row);
+    leave.addEventListener('click', on.onLeave);
+    const setLeave = textOf(leave);
+    fillPeer = () => {
+      say(peerLine(peer.proposes ? 'pvp.proposesAll' : null)); // it says what Rematch does now
+      setLeave(t(ended ? 'pvp.toTitle' : 'pvp.disconnect'));
+      if (ended) for (const node of [rematch, change]) node.remove();
+    };
+    fillPeer();
   }
 
   return {
@@ -611,12 +740,12 @@ export function createMenus(
     },
     showConnecting: (onLeave) => show(() => renderWait('pvp.connecting', onLeave)),
     showPicks: showVehicles,
-    showWait: (onLeave) => show(() => renderWait('pvp.waitReady', onLeave)),
+    showWait: (onLeave, table, onChange) => show(() => renderWait('pvp.waitReady', onLeave, table, onChange)),
     showVersusResult: (result, on) => show(() => renderVersusResult(result, on)),
     setPeer(next, reason = null) {
       peer = { ...next };
       ended = reason;
-      redraw();
+      fillPeer();
     },
   };
 }

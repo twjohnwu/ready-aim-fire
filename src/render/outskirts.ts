@@ -577,11 +577,7 @@ const river: Outskirts = {
 };
 
 export const SAIL = skin(0xf4f1e4, 0);
-const HULL = skin(0x6b3a26, 1);
 const PALM = skin(0x4f9440, 2);
-const HUTS = [0x3d86cc, 0xe0b64a, 0xd8534a, 0xf4f1e4];
-/** Middle of the island, and its size. */
-const ISLET = { x: 14, z: MAP_D + 58, reach: 11 };
 
 export function palm(kit: Kit, x: number, z: number, r: number): void {
   const y = kit.ground(x, z);
@@ -592,52 +588,7 @@ export function palm(kit: Kit, x: number, z: number, r: number): void {
   kit.box(x - 0.5, x + 0.5, y + tall + 0.25, y + tall + 0.5, z - 0.5, z + 0.5, LEAVES[0][0]);
 }
 
-const beach: Outskirts = {
-  land(x, z, d, edge, noise) {
-    if (d < 1) return edge;
-    const isle = Math.hypot(x - ISLET.x, z - ISLET.z) / ISLET.reach;
-    if (isle < 1) return { kind: isle < 0.6 ? Block.Grass : Block.Sand, h: isle < 0.6 ? G : G - 1 };
-    if (z >= 26) return edge; // shore and sea go on to both sides and to the horizon
-    // Dunes behind the beach.
-    const back = z < 0 ? ramp(-z, 5, 24) : ramp(d, CLEAR, 40) * ramp(26 - z, 0, 14);
-    const dune = d > LEVEL ? 0 : back * waves(x, z, 13, 70 + noise.seed) * 5;
-    const h = G + (noise.fine ? Math.round(dune * 2) / 2 : Math.round(dune));
-    if (z >= 0) return { kind: edge.kind, h };
-    return { kind: ramp(-z, 2, 14) * waves(x, z, 8, 71 + noise.seed) > 0.4 ? Block.Sand : Block.Grass, h };
-  },
-  dress(kit) {
-    for (let n = 0; n < (kit.fine ? 9 : 3); n++) {
-      const x = quarter(-40 + n * 18 + kit.chance(n, 0, 72) * 8);
-      const z = quarter(MAP_D + 24 + kit.chance(n, 1, 72) * 50);
-      if (Math.hypot(x - ISLET.x, z - ISLET.z) < ISLET.reach + 5) continue;
-      const y = kit.ground(x, z);
-      kit.box(x - 2, x + 2, y - 0.25, y + 0.5, z - 0.625, z + 0.625, HULL, PLANKS);
-      kit.box(x - 0.0625, x + 0.0625, y + 0.5, y + 5, z - 0.0625, z + 0.0625, BARK);
-      for (let k = 0; k < 4; k++) kit.box(x + 0.125, x + 2 - k * 0.5, y + 1 + k, y + 2 + k, z - 0.0625, z + 0.0625, SAIL, SAIL, true);
-      kit.stops(x - 2, x + 2, z - 0.625, z + 0.625, y + 0.5, Block.Wood);
-    }
-    for (let n = 0; n < 4; n++) palm(kit, ISLET.x - 4 + n * 2.5, ISLET.z - 2 + (n & 1) * 4, kit.chance(n, 2, 72));
-    // Bathing huts in a row on both sides, behind the beach.
-    for (let n = 0; n < (kit.fine ? 12 : 4); n++) {
-      const x = n % 2 === 0 ? -CLEAR - 4 - n * 2 : MAP_W + CLEAR + 2 + n * 2;
-      const y = kit.ground(x + 1, 21);
-      const wall = skin(HUTS[(n >> 1) % 4], 1);
-      kit.box(x, x + 2, y - 1, y + 2, 20, 22, wall, SAIL);
-      kit.box(x + 0.5, x + 1.5, y + 2, y + 2.5, 20, 22, wall, SAIL);
-      kit.stops(x, x + 2, 20, 22, y + 2.25, Block.Wood);
-    }
-    scatter(kit, 9, CLEAR + 1, FAR, 73, (x, z, _d, r) => {
-      if (r < 0.4 && z < 17) palm(kit, x, z, r);
-    });
-    if (!kit.fine) return;
-    scatter(kit, 4, 3, 60, 74, (x, z, _d, r) => {
-      const y = kit.ground(x, z);
-      if (z < 18 && r < 0.6) kit.box(x - 0.25, x + 0.25, y - 0.25, y + 0.5, z - 0.25, z + 0.25, r < 0.3 ? skin(0x93b355, 2) : skin(0xb8b06a, 2));
-    });
-  },
-};
-
-/** Of the first nine maps but New York's two; the others have theirs in themes/. */
-export const OUTSKIRTS: Record<Exclude<FirstMaps, 'city' | 'downtown'>, Outskirts> = {
-  battlefield, railway, highway, forest, warehouse, river, beach,
+/** Of the battlefield and of the first maps but New York's two; the others have theirs in themes/. */
+export const OUTSKIRTS: Record<Exclude<FirstMaps, 'city' | 'downtown'> | 'battlefield', Outskirts> = {
+  battlefield, railway, highway, forest, warehouse, river,
 };

@@ -5,6 +5,7 @@ import { t } from '../src/i18n';
 import type { SceneRenderer } from '../src/render';
 import { fireArt } from '../src/ui/arms';
 import { install, type FakeElement } from './fakedom';
+import { oldField } from './oldfield';
 
 /** The game with its own HUD, on stand-ins for the GPU and the page. */
 const seen = vi.hoisted(() => ({ toasts: [] as string[], handlers: null as unknown }));
@@ -58,7 +59,8 @@ const touch = (name: string) => page.release(node(name));
 const key = (code: string) => void page.key(code);
 
 function begin(query: string) {
-  page = install({ search: `?${query}&map=battlefield&seed=1&q=low`, rect: { width: 10, height: 10 } });
+  oldField();
+  page =install({ search: `?${query}&map=battlefield&seed=1&q=low`, rect: { width: 10, height: 10 } });
   root = page.root;
   startGame({ clientWidth: 800, clientHeight: 400 } as HTMLCanvasElement, root as unknown as HTMLElement);
   const { sim, renderer } = (page.window as unknown as { __raf: { sim: Sim; renderer: SceneRenderer } }).__raf;

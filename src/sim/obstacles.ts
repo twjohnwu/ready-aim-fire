@@ -1,22 +1,28 @@
 // What stands on a ground cell until something breaks it. MatchState.obstacles has at most one for each cell,
 // in the order of the cells, so that one is found by its cell without a look at all of them.
 import { MAP_D, MAP_W } from '../contract';
-import type { BreakCause, MatchState, Obstacle, ObstacleKind, Terrain, Vec3, VehicleState } from '../contract';
+import type { BreakCause, HazardKind, MatchState, Obstacle, ObstacleKind, Side, Terrain, Vec3, VehicleState } from '../contract';
 import { hitWheel } from './damage';
-import type { Arena, Stage } from './damage';
+import type { Arena } from './damage';
 import { hitPart, sideReach } from './hit';
 import type { PartHit } from './hit';
+import { HAZARD_HEIGHT, HAZARDS } from './kinds';
 import * as trig from './trig';
 
 /** A square post about the middle of its cell, from the top of the column up: half its width, and its height. */
+const SWORD = { half: 0.5, height: HAZARD_HEIGHT }; // the whole cell
 export const OBSTACLE_SHAPE: Record<ObstacleKind, { half: number; height: number }> = {
-  sword: { half: 0.5, height: 2 }, // the whole cell
+  sword: SWORD,
+  ...(Object.fromEntries(HAZARDS.map((kind) => [kind, SWORD])) as Record<HazardKind, typeof SWORD>),
 };
 const HALF_MAX = Math.max(...Object.values(OBSTACLE_SHAPE).map(({ half }) => half));
 const TOUCH_STEP = 0.25; // blocks between the places of a post that a vehicle is checked at
 const EDGE = 1e-9; // blocks; rounding must not leave out a cell that is met on its edge
 
 export type Field = Pick<MatchState, 'terrain'> & { obstacles: readonly Obstacle[] };
+
+/** As much of an arena as it takes to stand and to break them. */
+export type Stand = Pick<Arena, 'emit'> & { state: Pick<MatchState, 'terrain' | 'obstacles'> };
 
 /** Where the obstacle of this cell is in the list, or where it belongs. */
 function place(obstacles: readonly Obstacle[], cell: number): number {
@@ -37,14 +43,22 @@ export function obstacleOn({ obstacles }: Field, cell: number): Obstacle | null 
 
 /** The obstacles on the cells whose middle lies in this rectangle, in the order of the cells. */
 function standingIn(state: Field, x0: number, x1: number, z0: number, z1: number): Obstacle[] {
+  const { obstacles } = state;
   const found: Obstacle[] = [];
+  const first = Math.max(0, Math.ceil(x0 - 0.5));
+  const last = Math.min(MAP_W - 1, Math.floor(x1 - 0.5));
   for (let cz = Math.max(0, Math.ceil(z0 - 0.5)); cz <= Math.min(MAP_D - 1, Math.floor(z1 - 0.5)); cz++) {
-    for (let cx = Math.max(0, Math.ceil(x0 - 0.5)); cx <= Math.min(MAP_W - 1, Math.floor(x1 - 0.5)); cx++) {
-      const obstacle = obstacleOn(state, cz * MAP_W + cx);
-      if (obstacle) found.push(obstacle);
+    for (let i = place(obstacles, cz * MAP_W + first); i < obstacles.length && obstacles[i].cell <= cz * MAP_W + last; i++) {
+      found.push(obstacles[i]);
     }
   }
   return found;
+}
+
+/** All that a vehicle can come against from where it is, or within so many blocks of a drive. */
+export function obstaclesNear(state: Field, v: VehicleState, distance = 0): Obstacle[] {
+  const reach = sideReach(v.id, HALF_MAX) + distance + EDGE;
+  return standingIn(state, v.x - reach, v.x + reach, v.z - reach, v.z + reach);
 }
 
 function postOf(terrain: Terrain, { kind, cell }: Obstacle) {
@@ -58,15 +72,17 @@ export function highestTop({ terrain, obstacles }: Field): number {
   return obstacles.reduce((top, { kind, cell }) => Math.max(top, terrain.height[cell] + OBSTACLE_SHAPE[kind].height), 0);
 }
 
-export function breakObstacle({ state, emit }: Stage, { cell }: Obstacle, cause: BreakCause): void {
+/** `by`: the side whose doing it is, for the scenery that stands here. */
+export function breakObstacle({ state, emit }: Stand, { cell }: Obstacle, cause: BreakCause, by: Side | null = null): void {
   const at = place(state.obstacles, cell);
   if (state.obstacles[at]?.cell !== cell) return;
-  state.obstacles.splice(at, 1);
-  emit({ type: 'swordBroken', cell, cause });
+  const [{ kind }] = state.obstacles.splice(at, 1);
+  if (kind === 'sword') emit({ type: 'swordBroken', cell, cause });
+  else emit({ type: 'sceneryBroken', ...(by && { side: by }), cell, kind, cause });
 }
 
 /** Puts one on the cell, unless one stands there. */
-export function standObstacle(arena: Stage, kind: ObstacleKind, cell: number): void {
+export function standObstacle(arena: Stand, kind: 'sword', cell: number): void {
   if (obstacleOn(arena.state, cell)) return;
   arena.state.obstacles.splice(place(arena.state.obstacles, cell), 0, { kind, cell });
   arena.emit({ type: 'swordLanded', cell });
@@ -137,13 +153,13 @@ export function hitBefore(met: Met | null, v: VehicleState, p: Vec3, margin = 0)
 }
 
 /** Breaks all that the way between two places meets, in the order in which it meets them. */
-export function breakMet(arena: Arena, from: Vec3, to: Vec3, cause: BreakCause, margin = 0): void {
+export function breakMet(arena: Arena, from: Vec3, to: Vec3, cause: BreakCause, margin = 0, by: Side | null = null): void {
   for (let met = firstMet(arena.state, from, to, margin); met; met = firstMet(arena.state, from, to, margin)) {
-    breakObstacle(arena, met.obstacle, cause);
+    breakObstacle(arena, met.obstacle, cause, by);
   }
 }
 
-export function breakInBlast(arena: Arena, pos: Vec3, radius: number): void {
+export function breakInBlast(arena: Arena, pos: Vec3, radius: number, by: Side | null = null): void {
   const { state } = arena;
   if (radius <= 0 || state.obstacles.length === 0) return;
   const reach = radius + HALF_MAX;
@@ -152,15 +168,15 @@ export function breakInBlast(arena: Arena, pos: Vec3, radius: number): void {
     const dx = Math.max(Math.abs(pos.x - x) - half, 0);
     const dy = Math.max(base - pos.y, 0, pos.y - base - height);
     const dz = Math.max(Math.abs(pos.z - z) - half, 0);
-    if (trig.hypot(dx, dy, dz) <= radius) breakObstacle(arena, obstacle, 'blast');
+    if (trig.hypot(dx, dy, dz) <= radius) breakObstacle(arena, obstacle, 'blast', by);
   }
 }
 
-/** A crater takes away what stood on the cells it was dug in. */
-export function breakOnCells(arena: Arena, cells: readonly number[]): void {
+/** A crater takes away what stood on the cells it was dug in, and a train what stood on its track. */
+export function breakOnCells(arena: Arena, cells: readonly number[], cause: BreakCause = 'crater', by: Side | null = null): void {
   for (const cell of cells) {
     const obstacle = obstacleOn(arena.state, cell);
-    if (obstacle) breakObstacle(arena, obstacle, 'crater');
+    if (obstacle) breakObstacle(arena, obstacle, cause, by);
   }
 }
 
@@ -176,15 +192,25 @@ function contact(v: VehicleState, terrain: Terrain, obstacle: Obstacle): PartHit
   return touched;
 }
 
-/** After a vehicle has driven: it breaks what it is against, unharmed but for a wheel that did the breaking. */
-export function trample(arena: Stage, v: VehicleState): void {
+/** The cells of those that the vehicle is against. */
+export const touchedBy = (state: Field, v: VehicleState): number[] => (
+  obstaclesNear(state, v).filter((obstacle) => contact(v, state.terrain, obstacle)).map(({ cell }) => cell)
+);
+
+/**
+ * After a vehicle has driven, or a crater has let it down: it breaks what it is against, but for what stands on the cells to
+ * `spare`, unharmed except for a wheel that did the breaking. `by`: as for breakObstacle(); of a drive it is the driver.
+ */
+export function trample(
+  arena: Stand, v: VehicleState, cause: BreakCause = 'vehicle', by: Side | null = v.side, spare: readonly number[] = [],
+): void {
   const { state } = arena;
   if (state.obstacles.length === 0) return;
-  const reach = sideReach(v.id) + HALF_MAX;
-  for (const obstacle of standingIn(state, v.x - reach, v.x + reach, v.z - reach, v.z + reach)) {
+  for (const obstacle of obstaclesNear(state, v)) {
+    if (spare.includes(obstacle.cell)) continue;
     const part = contact(v, state.terrain, obstacle);
     if (!part) continue;
-    breakObstacle(arena, obstacle, 'vehicle');
+    breakObstacle(arena, obstacle, cause, by);
     if (part.wheel !== undefined) hitWheel(arena, v, part.wheel);
   }
 }

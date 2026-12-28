@@ -61,7 +61,8 @@ function menus(picture?: Picture) {
   const made = createMenus(root as unknown as HTMLElement, () => {}, () => {}, installer, undefined, createPictures(picture));
   made.showTitle();
   click(root.all(has('raf-primary'))[0]);
-  const cards = () => root.all(has('raf-card'));
+  // The cards of what there is, not that of what is left to chance.
+  const cards = () => root.all(has('raf-card')).filter((node) => !has('raf-card-random')(node));
   const images = () => cards().map((card) => card.all((n) => n.tag === 'img'));
   const back = () => click(root.all(has('raf-back'))[0]);
   return { cards, images, back, redraw: made.redraw };

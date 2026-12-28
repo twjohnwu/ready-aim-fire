@@ -23,7 +23,8 @@ export interface Hud {
   block(on: boolean): void;
   /** On an upright screen only one side's bars and status show at a time. */
   setUpright(on: boolean): void;
-  update(view: HudView): void;
+  /** waiting: a scene holds the match, and what is pressed would be lost: the buttons are off. */
+  update(view: HudView, waiting?: boolean): void;
   stick(): { x: number; y: number };
 }
 
@@ -64,6 +65,7 @@ export function createHud(
   let view: HudView | null = null;
   let live = false;
   let blocked = false;
+  let waiting = false;
   const held = new Set<string>();
 
   // The contract's yaw grows toward +x, which is screen LEFT when looking along the barrel,
@@ -161,6 +163,7 @@ export function createHud(
   const showComputerParalysed = shownOf(
     translated(el('span', 'raf-paralysed', '', computer.box), 'hud.paralysed'),
   );
+  const showComputerPushed = shownOf(translated(el('span', 'raf-broken', '', computer.box), 'hud.pushed'));
   const updateComputerShield = shieldLine(computer.box);
 
   const status = el('div', 'raf-status', '', player.box);
@@ -173,6 +176,7 @@ export function createHud(
   const ownMovement = createMovement(ownEnergy);
   const showBroken = shownOf(translated(el('span', 'raf-broken', '', status), 'hud.brokenSelf'));
   const showParalysed = shownOf(translated(el('span', 'raf-paralysed', '', status), 'hud.paralysedSelf'));
+  const showPushed = shownOf(translated(el('span', 'raf-broken', '', status), 'hud.pushed'));
   const playerMovement = createMovement(status);
   const burn = el('span', 'raf-burn', '', status);
   const setBurn = textOf(burn);
@@ -253,7 +257,8 @@ export function createHud(
       if (placed) placed.ask();
       else placed = addPicture(node, 'shell', s.id, t(`shell.${s.id}.name`));
     };
-    return { id: s.id, node, showPicture, setDesc: textOf(desc), setWait: textOf(wait), showWait: shownOf(wait) };
+    const setEnabled = onChange<boolean>((v) => (node.disabled = !v));
+    return { id: s.id, node, showPicture, setEnabled, setDesc: textOf(desc), setWait: textOf(wait), showWait: shownOf(wait) };
   });
   closeButton.addEventListener('click', () => (picker.hidden = true));
 
@@ -268,7 +273,14 @@ export function createHud(
   const markCurrent = onChange<ShellId>((current) => {
     setFireArt(fireArt(current));
     setLoaded(shellArt(current));
-    for (const o of options) o.node.disabled = o.id === current; // no change spent on the same shell
+  });
+  /** The buttons that act on the match, but for those of the shells. */
+  const setActing = onChange<boolean>((v) => {
+    for (const node of [endMove, fire, pass, ...(Array.from(aim.pad.children) as HTMLButtonElement[])]) node.disabled = !v;
+    if (v) return;
+    // The release of a press on a button that is off may never come.
+    for (const release of releaseTaps) release();
+    aim.release();
   });
 
   /** Driving, aiming, firing and ending the move are off behind the picker or the rotate prompt. */
@@ -350,9 +362,10 @@ export function createHud(
     glanceTimer = window.setTimeout(endGlance, GLANCE_MS);
   }
 
-  function update(next: HudView): void {
+  function update(next: HudView, isWaiting = false): void {
     if (view) look(view, next);
     view = next;
+    waiting = isWaiting;
     showFighters();
     const me = next.player;
     player.update(me, next.pvp);
@@ -373,6 +386,9 @@ export function createHud(
     showComputerBroken(next.computer.brokenDown);
     showParalysed(me.paralysis === 'paralysed');
     showComputerParalysed(next.computer.paralysis === 'paralysed');
+    // In the move phase that it loses: before that it may still dodge.
+    showPushed(me.pushed && next.turn === 'player' && next.phase === 'move');
+    showComputerPushed(next.computer.pushed && next.turn === 'computer' && next.phase === 'move');
     updateShield(me);
     updateComputerShield(next.computer);
     showBurn(me.burnStacks > 0);
@@ -413,15 +429,17 @@ export function createHud(
       const turns = coolingFor(o.id);
       o.showWait(turns > 0);
       o.setWait(t('hud.cooling', { turns }));
+      o.setEnabled(!waiting && o.id !== next.playerShell); // no change spent on the same shell
     }
-    setShellEnabled(canChangeShell());
+    setShellEnabled(!waiting && canChangeShell());
+    setActing(!waiting);
     markCurrent(next.playerShell);
     if (!picker.hidden && !canChangeShell()) picker.hidden = true;
   }
 
   // The game may be paused or over, so the last view is drawn again at once.
   onLangChange(() => {
-    if (view) update(view);
+    if (view) update(view, waiting);
   });
 
   function freeze(): void {

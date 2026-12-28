@@ -111,6 +111,7 @@ export const VEHICLES: Record<VehicleId, VehicleDef> = {
     pivot: [0, 1.6, 0],
     muzzleLen: 2.2,
     radius: 1.3,
+    wooden: true,
     selectable: true,
     parts: [
       // Carriage, stock and spoked wheels.
@@ -150,6 +151,7 @@ export const VEHICLES: Record<VehicleId, VehicleDef> = {
     pivot: [0, 1.3, 0],
     muzzleLen: 2.3,
     radius: 1.4,
+    wooden: true,
     selectable: true,
     parts: [
       // Low timber frame on four wheels.
@@ -203,6 +205,7 @@ export const VEHICLES: Record<VehicleId, VehicleDef> = {
     pivot: [0, 2.8, 0],
     muzzleLen: 2.9,
     radius: 1.6,
+    wooden: true,
     selectable: true,
     parts: [
       // Base sled on four wheels.
@@ -241,7 +244,7 @@ export const VEHICLES: Record<VehicleId, VehicleDef> = {
     id: 'howitzer',
     nameZh: '榴彈砲 M1918',
     nameEn: 'Howitzer M1918',
-    descZh: '受到直接攻擊時有 10% 機率閃避（需有移動能量），最多消耗 10 點移動能量。',
+    descZh: '受到直接攻擊時有 10% 機率閃避（需有移動能量），最多消耗 5 點移動能量。',
     speed: 9,
     wheels: 2,
     maxHp: 10000,

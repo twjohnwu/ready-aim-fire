@@ -183,7 +183,8 @@ describe('the way into the guidebook and back', () => {
         fromSettings();
         back();
       }
-      expect(list()).not.toBe(before);
+      if (over === 'a peer that is ready') expect(list()).toBe(before); // filled in place
+      else expect(list()).not.toBe(before);
       expect([screen().scrollTop, list().scrollTop]).toEqual([7, 30]);
     },
   );
@@ -255,7 +256,7 @@ describe('what the guidebook shows', () => {
       }
     }
     tab(t('guide.tab.cases'));
-    expect(entries()).toHaveLength(7);
+    expect(entries()).toHaveLength(14);
     for (const node of entries()) expect(node.textContent).not.toMatch(/\{\w+\}/);
     for (const [kind, hits] of [['Shell', 3], ['Split', 2], ['Bomb', 1]] as const) {
       expect(screen().textContent).toContain(t(`guide.value.falls${kind}`, { hits }));
@@ -382,8 +383,8 @@ describe('what a Mangonel changes', () => {
 describe('what is said about the dodge', () => {
   // The rule (sim/damage.ts): some energy is needed, and a dodge spends what there is, up to DODGE_COST.
   it.each([
-    ['en-US', /up to 10/, /energy left/, /needs some move energy/],
-    ['zh-TW', /最多.*10/, /需有能量/, /需有移動能量/],
+    ['en-US', /up to 5\b/, /energy left/, /needs some move energy/],
+    ['zh-TW', /最多\D*5(?!\d)/, /需有能量/, /需有移動能量/],
   ] as const)('is that it takes at most that much energy, in %s', (lang, most, some, desc) => {
     const { ui, press, entries } = load();
     ui.showTitle();
@@ -506,7 +507,7 @@ describe('the pictures of the guidebook', () => {
       ui.showTitle();
       press('raf-start');
       await drain();
-      const cards = screen().all('raf-card');
+      const cards = screen().all('raf-card').slice(1); // after the random one
       expect(sources(cards)).toEqual(own('vehicle', Object.values(VEHICLES).filter((v) => v.selectable).map((v) => v.id)));
       void page.click(cards[0]);
       await drain();
@@ -622,8 +623,8 @@ describe('the line on a card', () => {
     };
     ui.showTitle();
     press('raf-start');
-    bare(screen().all('raf-card'), 'vehicle');
-    void page.click(screen().all('raf-card')[0]);
+    bare(screen().all('raf-card').slice(1), 'vehicle'); // after the random one
+    void page.click(screen().all('raf-card')[1]);
     bare(screen().all('raf-card'), 'shell');
     ui.showHud();
     const side = { id: 'howitzer', hp: 5000, maxHp: 5000, burnStacks: 0, brokenDown: false, energy: 50, speed: 3, shieldTurns: null, x: 0, z: 0 };

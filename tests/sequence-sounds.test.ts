@@ -5,6 +5,7 @@ import { createSound, type Place, type SceneSound, type Sound } from '../src/gam
 import type { SceneRenderer } from '../src/render';
 import { windUpOf } from '../src/render/firing';
 import { aimAt } from './helpers';
+import { oldField } from './oldfield';
 
 // ---------- a fake audio context that keeps what was scheduled ----------
 
@@ -207,13 +208,16 @@ function until(done: () => boolean, most = 1500): void {
   expect(done()).toBe(true);
 }
 
-function begin(query: string, muted = false) {
+/** `counts`: those behind the awards that are stored from before. */
+function begin(query: string, muted = false, counts?: Record<string, number>) {
+  oldField();
   now = 0;
   seen.calls = [];
   seen.notices = [];
   seen.listed = [];
   const page = Object.assign(new EventTarget(), { location: { search: `?${query}&map=battlefield&q=low` } });
   stubAudio(page, muted);
+  if (counts) vi.stubGlobal('localStorage', { getItem: (key: string) => ({ 'raf-awards': JSON.stringify({ v: 1, counts }), 'raf-award-floors': '{"v":1,"floors":{}}' })[key] ?? null, setItem() {} });
   vi.stubGlobal('location', page.location);
   vi.stubGlobal('requestAnimationFrame', (run: (time: number) => void) => void (nextFrame = run));
   startGame({ clientWidth: 800, clientHeight: 400 } as HTMLCanvasElement, new EventTarget() as HTMLElement);
@@ -417,7 +421,7 @@ describe.each(['player', 'computer'] as Side[])('the firing of the %s', (side) =
   function fire(id: VehicleId, shell = 'shell') {
     const vehicle = id === 'runnerBike' ? 'runner' : id;
     const [mine, theirs] = side === 'player' ? [vehicle, 'tiger2'] : ['tiger2', vehicle];
-    const game = begin(`vehicle=${mine}&enemy=${theirs}&shell=${shell}&seed=1`);
+    const game = begin(`vehicle=${mine}&enemy=${theirs}&shell=${shell}&seed=2`);
     const { sim } = game;
     if (id === 'runnerBike') Object.assign(sim.state[side], { id });
     sim.endMove();
@@ -473,7 +477,8 @@ describe.each(['player', 'computer'] as Side[])('the firing of the %s', (side) =
     expect(envelopeOf(loading.nodes[0]).to!.off).toBe(true);
     seen.calls = [];
     frames(200);
-    expect(calls().flatMap((c) => c.nodes)).toHaveLength(0);
+    // But for the bell of the new match, on a map that has a bell tower.
+    expect(calls().filter((c) => !c.name.startsWith('toll')).flatMap((c) => c.nodes)).toHaveLength(0);
   });
 });
 
@@ -570,7 +575,7 @@ function scene(query: string, pitch: number, side: Side) {
   return game;
 }
 const REFLECT = 'vehicle=howitzer&shell=beam&enemy=ballista&seed=1';
-const SHOT_DOWN = 'vehicle=howitzer&shell=rooster&enemy=abrams&seed=9';
+const SHOT_DOWN = 'vehicle=howitzer&shell=rooster&enemy=abrams&seed=2';
 
 describe('the thrown-back beam', () => {
   it('clatters and hums, cracks on the barrier, and strikes at its cue', () => {
@@ -689,7 +694,7 @@ describe('a runner that comes apart', () => {
 
 describe.each(['player', 'computer'] as Side[])('a Tiger II of the %s that breaks down', (side) => {
   it('is heard once, crackles as a later turn begins while it cannot move, and not after', () => {
-    const { sim } = begin('vehicle=tiger2&enemy=tiger2&shell=shell&seed=1');
+    const { sim } = begin('vehicle=tiger2&enemy=tiger2&shell=shell&seed=2');
     const state = sim.state;
     const real = sim.step.bind(sim);
     let queued: SimEvent[] = [{ type: 'breakdown', side }];
@@ -817,7 +822,7 @@ describe('a vehicle on the move', () => {
   });
 
   it('starts as the player drives, and stops with the stick, the turn or a quit', () => {
-    const { sim, handlers } = begin('vehicle=tiger2&enemy=tiger2&shell=shell&seed=1');
+    const { sim, handlers } = begin('vehicle=tiger2&enemy=tiger2&shell=shell&seed=2');
     const audio = FakeContext.made[0];
     const running = () => audio.nodes.filter((n) => n.loop && n.until === Infinity).length;
     const real = sim.step.bind(sim);
@@ -850,7 +855,7 @@ describe('driving in the game', () => {
   const running = () => FakeContext.made[0].nodes.filter((n) => n.loop && n.until === Infinity).length;
 
   it('stops while a scene holds the match', () => {
-    const { sim, renderer } = begin('vehicle=tiger2&enemy=tiger2&shell=shell&seed=1');
+    const { sim, renderer } = begin('vehicle=tiger2&enemy=tiger2&shell=shell&seed=2');
     const real = sim.step.bind(sim);
     vi.spyOn(sim, 'step').mockImplementation((dt) => real(dt, { x: 1, z: 0 }));
     frames(10);
@@ -861,7 +866,7 @@ describe('driving in the game', () => {
   });
 
   it('is a short skid, not the loop, for a dodge while a shot is in the air', () => {
-    const { sim } = begin('vehicle=tiger2&enemy=tiger2&shell=shell&seed=1');
+    const { sim } = begin('vehicle=tiger2&enemy=tiger2&shell=shell&seed=2');
     sim.endMove();
     Object.assign(sim.state, { turn: 'computer', phase: 'flight' });
     const real = sim.step.bind(sim);
@@ -1000,7 +1005,8 @@ describe('an award notice', () => {
   const shown = () => seen.notices as { id: string; level: number }[];
 
   it('chimes once as it is shown, not while it waits and not when it is shown again', () => {
-    const { sim, renderer } = begin('vehicle=tiger2&enemy=tiger2&seed=1');
+    // One short of a first level, so that the first shot reaches it.
+    const { sim, renderer } = begin('vehicle=tiger2&enemy=tiger2&seed=1', false, { 'shell.shell': 9 });
     let busy = false;
     vi.spyOn(renderer, 'windingUp').mockImplementation(() => busy);
     sim.endMove();

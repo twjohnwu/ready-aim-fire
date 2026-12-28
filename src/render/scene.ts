@@ -16,9 +16,11 @@ export type Floor = (x: number, z: number) => number;
 /**
  * The moments of a scene the game is told of: the beam meets the barrier or is back, the rooster
  * bursts, another shell is shot down, a vehicle slips aside or the shot has missed it, an instant kill
- * takes effect, the bike comes out of the runner (split.ts).
+ * takes effect, the bike comes out of the runner (split.ts), the shells of a salvo of the map strike or its
+ * train reaches what it hits (mapscene.ts).
  */
-export type SceneCue = 'deflected' | 'returned' | 'burst' | 'downed' | 'slipped' | 'missed' | 'killed' | 'split';
+export type SceneCue =
+  | 'deflected' | 'returned' | 'burst' | 'downed' | 'slipped' | 'missed' | 'killed' | 'split' | 'landed' | 'passed';
 /** The cues that show what the rules have already decided. */
 export type ResultCue = Exclude<SceneCue, 'deflected' | 'slipped'>;
 export const isResult = (cue: SceneCue): cue is ResultCue => cue !== 'deflected' && cue !== 'slipped';
@@ -46,14 +48,8 @@ export function killAt(events: readonly SimEvent[]): number {
   return impact < 0 ? kill : impact;
 }
 
-/** The changes from runner to bike that are shown as a sequence: none at the end of the match. */
-function splits(events: readonly SimEvent[]): number[] {
-  if (events.some((e) => e.type === 'over')) return [];
-  return events.flatMap((e, i) => (e.type === 'transform' ? [i] : []));
-}
-
-/** The events of one step whose result a scene that began with them shows only at `cue`. */
-export function heldUntil(cue: ResultCue, events: readonly SimEvent[]): SimEvent[] {
+/** The events of one step whose result a scene that began with them shows only at `cue`; for a 'split' see waiting.ts. */
+export function heldUntil(cue: Exclude<ResultCue, 'split'>, events: readonly SimEvent[]): SimEvent[] {
   switch (cue) {
     case 'killed': {
       // Whatever follows the kill, up to the end of the match, would give it away.
@@ -67,10 +63,11 @@ export function heldUntil(cue: ResultCue, events: readonly SimEvent[]): SimEvent
       return events.filter((e) => e.type === 'dodged');
     case 'returned':
       return events.filter((e) => (e.type === 'damage' && e.cause === 'reflect') || e.type === 'transform');
-    case 'split': {
-      // With the change waits what then happens to the bike.
-      const from = new Map(splits(events).map((i) => [(events[i] as { side: Side }).side, i]));
-      return events.filter((e, i) => 'side' in e && e.type !== 'fired' && i >= (from.get(e.side) ?? Infinity));
+    case 'landed':
+    case 'passed': {
+      // What comes of a salvo or a train, and all that follows it in the step; a train comes after the salvos.
+      const at = events.findIndex((e) => e.type === 'trainPassed' || (cue === 'landed' && e.type === 'salvoLanded'));
+      return at < 0 ? [] : events.slice(at);
     }
   }
 }

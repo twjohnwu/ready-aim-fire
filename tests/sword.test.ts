@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { Block, MAP_D, MAP_W } from '../src/contract';
 import type { Obstacle, ShellId, Sim, SimEvent, Vec3, VehicleState } from '../src/contract';
 import { isCopyOf, mapOf, PROTOCOL, readMessage } from '../src/net/protocol';
@@ -13,6 +13,9 @@ import { mulberry32 } from '../src/sim/rng';
 import { Tactician } from '../src/sim/tactics';
 import { SHELL_ORDER } from '../src/ui/shell-order';
 import { aimAt, IDLE, ofType, rig, runUntil, shoot, type Rig } from './helpers';
+import { oldForest } from './oldfield';
+
+beforeEach(() => void oldForest()); // the stage that these were written on
 
 const cellOf = (x: number, z: number) => Math.floor(z) * MAP_W + Math.floor(x);
 const cells = (sim: Sim) => sim.state.obstacles.map((o) => o.cell);

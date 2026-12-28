@@ -153,8 +153,8 @@ function boxShapes(res: Res): Shape[] {
 export class Split {
   /** Empty unless a runner is coming apart or its pieces still lie there. */
   readonly root = new THREE.Group();
-  /** Told when the bike comes out; a sequence that is cancelled does not tell. */
-  onCue: ((cue: 'split') => void) | null = null;
+  /** Told when a bike comes out, and of which sides one just has; a sequence that is cancelled does not tell. */
+  onCue: ((cue: 'split', sides: readonly Side[]) => void) | null = null;
   /** Told when the hit has been seen and the sequence begins. */
   onBegin: (() => void) | null = null;
   private runs: Partial<Record<Side, Run>> = {};
@@ -178,7 +178,7 @@ export class Split {
     return this.some((run) => run.t >= 0 && run.t < SPLIT_SECONDS);
   }
 
-  /** True until the cue: the runner is still in one piece. */
+  /** True until the last cue: a runner is still in one piece. */
   get awaits(): boolean {
     return this.some((run) => run.t < RELEASE_AT);
   }
@@ -208,7 +208,7 @@ export class Split {
   /** `dt` in real seconds. Returns the side whose sequence begins now, for the camera; null without one. */
   update(dt: number): Side | null {
     let begun: Side | null = null;
-    let released = false;
+    const released: Side[] = [];
     for (const side of SIDES) {
       const run = this.runs[side];
       if (!run) continue;
@@ -219,13 +219,13 @@ export class Split {
       if (run.t >= 0 && run.t < RELEASE_AT) this.strain(run, dt);
       if (before < RELEASE_AT && run.t >= RELEASE_AT) {
         this.burst(run);
-        released = true;
+        released.push(side);
       }
       if (run.t >= RELEASE_AT + GONE_AT) this.drop(side);
       else if (run.t >= RELEASE_AT) this.scatter(run, dt);
     }
     if (begun) this.onBegin?.();
-    if (released) this.onCue?.('split');
+    if (released.length > 0) this.onCue?.('split', released);
     return begun;
   }
 

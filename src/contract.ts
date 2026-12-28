@@ -27,7 +27,7 @@ export type MapId =
   | 'farm' | 'airport' | 'taipei' | 'tokyo' | 'london' | 'paris' | 'dubai' | 'shanghai' | 'hongkong';
 /** move: turn owner drives. aim: turn owner aims. flight: shot in the air, the DEFENDER may drive. */
 export type Phase = 'move' | 'aim' | 'flight' | 'over';
-/** How well the computer plays. It changes the computer's decisions only, never the rules. */
+/** How well the computer plays, and which barrages and trains of the map come (see Scheduled.modes); no other rule goes by it. */
 export type Difficulty = 'easy' | 'hard' | 'hell';
 
 export interface Vec3 { x: number; y: number; z: number }
@@ -75,6 +75,8 @@ export interface VehicleDef {
   /** Collision radius for driving, in blocks. */
   radius: number;
   parts: PartBox[];
+  /** Made of wood: a fire takes more off it. */
+  wooden?: boolean;
   /** Offered on the vehicle select screen (false for runnerBike). */
   selectable: boolean;
 }
@@ -102,6 +104,7 @@ export interface VehicleState {
   burnStacks: number; // 0..3
   burnTurnsLeft: number;
   brokenDown: boolean; // Tiger II: cannot move until its next turn
+  pushed: boolean; // by a train: cannot drive in its next move phase, that of a turn that has just begun included
   /** Turns of the opponent for which the shields cannot reflect a beam: 0 = ready, null = no shields. */
   shieldTurns: number | null;
   /**
@@ -113,6 +116,7 @@ export interface VehicleState {
 
 export interface ProjectileState {
   id: number;
+  /** Who threw it; of a fireball of a fuel tank, which is nobody's, the side whose turn it was. */
   owner: Side;
   shell: ShellId;
   pos: Vec3;
@@ -125,13 +129,130 @@ export interface ProjectileState {
   rolling: boolean;
   /** Molotov fireball fragment (visual and burn carrier, no impact damage). */
   fragment: boolean;
+  /** A fireball of the fuel tank that lay on this cell, and of nobody's shot. */
+  fuel?: number;
 }
 
+/** The scenery that stands like a sword: it stops a shot, and takes a wheel or track that runs into it. */
+export type HazardKind = 'merino' | 'deer';
+
 /** What can stand on a ground cell. */
-export type ObstacleKind = 'sword';
+export type ObstacleKind = 'sword' | HazardKind;
 
 /** It stands on top of its cell's column until something breaks it. */
 export interface Obstacle { kind: ObstacleKind; cell: number }
+
+/** Shells that the map itself has fired, all of them still to come down. */
+export interface Salvo {
+  /** The id of the barrage of the map that they are of. */
+  barrage: string;
+  /** Where they come down, each on the middle of a cell of its own; in the order of the cells. */
+  cells: number[];
+  /** The turnNumber of the turn as which begins they do. */
+  lands: number;
+  /** Nobody is told: no marker is to show it, and the computer does not look at it. */
+  hidden: boolean;
+}
+
+/** A train on its way to one of the tracks of the map. */
+export interface TrainRun {
+  /** The id of the track. */
+  track: string;
+  /** Along the axis of the track: 1 towards the higher coordinates, -1 towards the lower ones. */
+  direction: 1 | -1;
+  /** The turnNumber of the turn as which begins it runs over the whole track. */
+  arrives: number;
+  /** Nobody is told: nothing is to show it, and the computer does not look at it. */
+  hidden: boolean;
+}
+
+/** A cell of grass that is alight. Who stops on it, or begins a turn there, is set on fire. */
+export interface BurningCell {
+  cell: number;
+  /** The turnNumber of the turn as which begins it is out. */
+  until: number;
+  /** The side whose shot has lit it; none when that was a fuel tank that the map broke. */
+  by?: Side;
+}
+
+/** What small things of a map can be; the table of them is SCENERY in src/sim/kinds.ts. */
+export type SceneryKind = 'umbrella' | 'bush' | 'fence' | 'sheep' | 'cow' | 'rabbit' | HazardKind;
+
+/** It is driven through and is no cover. A match has the hazards among them in MatchState.obstacles, which stop a shot. */
+export interface Scenery { kind: SceneryKind; cell: number }
+
+/**
+ * A piece of a bridge that falls as a whole: a deck over water, driven on as ground. A shot takes points off it as off a
+ * building, and with none left all of it is gone. What is left of it tells spanStage() in src/sim/span.ts.
+ */
+export interface Span {
+  readonly cells: readonly number[];
+  /** The height of the water under each cell. */
+  readonly under: readonly number[];
+  /** What it starts with. */
+  readonly points: number;
+  /** Nothing takes points off it. */
+  readonly unbreakable?: true;
+  lost: number;
+}
+
+/** One time that the drawbridge of the map opens, for OPEN_TURNS turns (src/sim/drawbridge.ts). */
+export interface Opening {
+  /** The turnNumber of the turn as which begins it does. */
+  opens: number;
+  /** Nobody is told: nothing is to show it. The computer on hell knows it all the same. */
+  hidden: boolean;
+}
+
+/** The boat of an opening: where it is, or where it has sunk, until the bridge closes. */
+export interface Boat {
+  readonly cells: readonly number[];
+  /** Points taken off it: with all of them it has sunk. */
+  lost: number;
+}
+
+/** What the drawbridge of a match does, and what became of its boats. */
+export interface Passage {
+  /** Those that are drawn and not over, in their order: at most the one that lasts and the one after it. */
+  openings: Opening[];
+  /** Null while the bridge is closed. */
+  boat: Boat | null;
+  /** The boats sunk so far; with BOATS_MAX of them it opens no more. */
+  sunk: number;
+}
+
+/** One half of the middle part of a drawbridge: it turns up about its hinge. */
+export interface BridgeHalf {
+  /** The place of its deck in MatchState.spans. */
+  readonly span: number;
+  /** The row of its cells at the hinge, which is a wall while it is raised, up to the height `top`. */
+  readonly hinge: readonly number[];
+  readonly top: number;
+  /** Its deck while it is down: one value for each cell of the span. */
+  readonly height: readonly number[];
+  readonly kind: readonly Block[];
+}
+
+/** The drawbridge of a map. Its middle part is two spans that open together; the boats go through between them. */
+export interface Drawbridge {
+  /** The axis of the road over it. */
+  readonly along: 'x' | 'z';
+  /** The half at the lower coordinates first. */
+  readonly halves: readonly [BridgeHalf, BridgeHalf];
+  readonly boat: {
+    /** What it takes to sink one. */
+    readonly points: number;
+    /** All cells it may pass over, and the height of the water of each. */
+    readonly lane: readonly number[];
+    readonly under: readonly number[];
+    /** The way it goes across the road: 1 towards the higher coordinates. */
+    readonly direction: 1 | -1;
+    /** The height of its top. */
+    readonly top: number;
+    /** Its cells in each turn of an opening. */
+    readonly places: readonly (readonly number[])[];
+  };
+}
 
 export interface MatchState {
   map: MapId;
@@ -144,6 +265,31 @@ export interface MatchState {
   projectiles: ProjectileState[];
   /** At most one for each cell, in the order of the cells. */
   obstacles: Obstacle[];
+  /** At most one for each barrage of the map, in their order. */
+  salvos: Salvo[];
+  /** At most one, whatever tracks the map has. */
+  trains: TrainRun[];
+  /** The cells on which a fuel tank lies, in their order. It is flat: nothing is stopped or covered by it. */
+  fuel: number[];
+  /** The ground that is alight, at most once for each cell and in the order of the cells. */
+  burning: BurningCell[];
+  /** The small things of the map that are left but for the hazards, at most one for each cell and in the order of the cells. */
+  scenery: Scenery[];
+  /**
+   * The buildings that the map has given a name, each with its cells as generated; left out when there are none. It never
+   * changes: how such a building is by now tells landmarkStage() in src/sim/landmark.ts.
+   */
+  landmarks?: Readonly<Record<string, readonly number[]>>;
+  /** The spans of the bridges, in the order of the map; left out when there are none. */
+  spans?: readonly Span[];
+  /**
+   * The cells of deep water, those under a span too, in their order; left out when there are none. It never changes. The
+   * vehicle whose middle comes to be over one, with no deck left there, drowns; any other water only blocks the way.
+   */
+  deep?: readonly number[];
+  /** The drawbridge, when the map has one that opens in this match; else both are left out. It never changes. */
+  drawbridge?: Drawbridge;
+  passage?: Passage;
   /** The standing cells of the buildings that are damaged: they are drawn with cracks. */
   cracked: number[];
   playerShell: ShellId;
@@ -152,6 +298,8 @@ export interface MatchState {
   winner: Side | null;
   /** Turns in a row (both sides counted) in which no vehicle lost HP. */
   quietTurns: number;
+  /** The animals that each side's vehicle, shots and fires have broken so far: a win with none of the own is an award. */
+  harmed: Record<Side, number>;
   /** Own turns, the current one included, on which a side cannot fire the beam; 0 = ready. */
   beamCooldown: Record<Side, number>;
   difficulty: Difficulty;
@@ -161,16 +309,35 @@ export interface MatchState {
   computerChangesLeft?: number;
 }
 
-export type DamageCause = 'direct' | 'blast' | 'burn' | 'reflect' | 'kill';
+/**
+ * 'salvo': the blast of a shell that the map has fired; any other blast is of a side's shot. 'train': run over by one.
+ * 'drowned': all that it had left, with no motorbike after it, as its bridge fell into deep water. 'bridge': it slid off a
+ * drawbridge that opened, which never takes the last hit point.
+ */
+export type DamageCause = 'direct' | 'blast' | 'salvo' | 'train' | 'burn' | 'reflect' | 'kill' | 'drowned' | 'bridge';
 
 /** What broke an obstacle. */
-export type BreakCause = 'shot' | 'blast' | 'beam' | 'vehicle' | 'crater';
+export type BreakCause = 'shot' | 'blast' | 'beam' | 'vehicle' | 'crater' | 'train';
+
+/** What broke a piece of scenery. 'fire': its ground was set alight; 'rubble': a building came down on it. */
+export type SceneryCause = BreakCause | 'fire' | 'rubble';
 
 export type SimEvent =
   | { type: 'phase'; turn: Side; phase: Phase }
   | { type: 'fired'; side: Side; shell: ShellId; proc: boolean }
   | { type: 'beam'; side: Side; from: Vec3; to: Vec3; result: 'vehicle' | 'terrain' | 'none' | 'reflected' }
-  | { type: 'impact'; pos: Vec3; shell: ShellId; on: 'ground' | 'vehicle'; radius: number }
+  /** `barrage`: it is a shell of this barrage of the map, and no side's shot. */
+  | { type: 'impact'; pos: Vec3; shell: ShellId; on: 'ground' | 'vehicle'; radius: number; barrage?: string }
+  /** The map has fired at these cells; it lands with the turn that begins so many turns from now. Not told of a hidden salvo. */
+  | { type: 'salvoAnnounced'; barrage: string; cells: number[]; turns: number }
+  /** It lands now, a hidden one too: the impact of each shell, and what comes of it, follows. */
+  | { type: 'salvoLanded'; barrage: string; cells: number[] }
+  /** A train comes over this track with the turn that begins so many turns from now. Not told of a hidden one. */
+  | { type: 'trainAnnounced'; track: string; direction: TrainRun['direction']; turns: number }
+  /** It runs over the track now, a hidden one too: what comes of it follows. */
+  | { type: 'trainPassed'; track: string; direction: TrainRun['direction'] }
+  /** After the damage: the train has pushed the vehicle along the track. */
+  | { type: 'pushed'; side: Side; from: Vec3; to: Vec3 }
   | { type: 'damage'; side: Side; amount: number; cause: DamageCause; part: PartBox['role'] | null;
       crit: boolean; halved: boolean; hpAfter: number }
   | { type: 'dodged'; side: Side }
@@ -180,12 +347,31 @@ export type SimEvent =
   | { type: 'shieldReady'; side: Side } // the shields can reflect again
   | { type: 'passed'; side: Side } // turn ended without a shot
   | { type: 'wheelHit'; side: Side; wheel: number }
-  | { type: 'burn'; side: Side; stacks: number } // stacks 0 = fire went out
+  /**
+   * stacks 0 = fire went out. `by` is always there when burning ground lit it: the side that had lit the ground, null for the
+   * map. A fireball that lands on the vehicle has none when it is of the shot of the side on turn, and null when it is of a fuel
+   * tank that the map broke.
+   */
+  | { type: 'burn'; side: Side; stacks: number; by?: Side | null }
   | { type: 'breakdown'; side: Side }
   | { type: 'shock'; pos: Vec3; radius: number } // Mjölnir came down or struck
   | { type: 'split'; pos: Vec3 } // a flying sword split at the top of its arc: into five, a Mangonel's into three
   | { type: 'swordLanded'; cell: number } // it stays standing there
   | { type: 'swordBroken'; cell: number; cause: BreakCause }
+  | { type: 'fuelTaken'; side: Side; cell: number; energy: number } // driven over: used up, for as much energy as there was room for
+  /** A fuel tank is gone; its fireballs are in the air as those of a Molotov, unless the match is over, and land with the same impacts. */
+  | { type: 'fuelBroken'; cell: number }
+  /** This grass is alight from now on, or again, and until the turn with the turnNumber `until` begins, if nothing puts it out before. */
+  | { type: 'groundLit'; cells: number[]; until: number }
+  /** It no longer is: its time is over, or it is no longer grass. */
+  | { type: 'groundOut'; cells: number[] }
+  /**
+   * With the `side` whose vehicle, shot or fire it was; without one for a salvo, a train, a vehicle that one pushes, and the
+   * fuel tanks that those break. After a hazard that a wheel or track ran into, or came down on with the ground (the cause is
+   * then the crater, and the side that of the shot), comes its wheelHit.
+   */
+  | { type: 'sceneryBroken'; cell: number; kind: SceneryKind; cause: SceneryCause }
+  | { type: 'sceneryBroken'; side: Side; cell: number; kind: SceneryKind; cause: SceneryCause }
   | { type: 'paralysed'; side: Side } // by a shock
   | { type: 'turnSkipped'; side: Side } // the turn a paralysed vehicle loses
   | { type: 'transform'; side: Side; to: VehicleId } // runner -> runnerBike
@@ -198,6 +384,29 @@ export type SimEvent =
   | { type: 'buildingHit'; cells: number[] }
   /** A building lost these cells, also in the terrainChanged just before; what is `left` stands, with cracks. */
   | { type: 'buildingBitten'; cells: number[]; left: number[] }
+  /** A span of a bridge has lost points and has so many left, at least one; it stands, with all of its cells. */
+  | { type: 'spanHit'; cells: number[]; left: number }
+  /** A span has come down: its cells, also in the terrainChanged just before, are water from now on. */
+  | { type: 'spanFell'; cells: number[] }
+  /** After a spanFell: the vehicle that was on it has come out of the shallow water onto the bank. */
+  | { type: 'ashore'; side: Side; from: Vec3; to: Vec3 }
+  /** The drawbridge opens with the turn that begins so many turns from now. Not told of a hidden opening. */
+  | { type: 'bridgeAnnounced'; turns: number }
+  /** It is open now, a hidden one too: its cells are in the terrainChanged just before, and the boat is on these. */
+  | { type: 'bridgeOpened'; boat: number[] }
+  /** It was to open now, a hidden one too, but somebody on it had nowhere to slide to: it stays closed, and no boat comes. */
+  | { type: 'bridgeSkipped' }
+  /** It is closed again and the boat is gone. */
+  | { type: 'bridgeClosed' }
+  | { type: 'boatMoved'; from: number[]; to: number[] }
+  /** The boat has lost points and has so many left, at least one. */
+  | { type: 'boatHit'; cells: number[]; left: number }
+  /** It sinks: its cells, also in the terrainChanged just before, are water from now on. So many are sunk in this match by now. */
+  | { type: 'boatSunk'; cells: number[]; sunk: number }
+  /** After a bridgeOpened, and after the damage of it: the vehicle has slid off the middle part onto the road beside it. */
+  | { type: 'slid'; side: Side; from: Vec3; to: Vec3 }
+  /** A fuel tank has gone with the ground under it: nothing burns. */
+  | { type: 'fuelLost'; cell: number }
   | { type: 'over'; winner: Side };
 
 export interface MatchConfig {
@@ -209,11 +418,17 @@ export interface MatchConfig {
   difficulty?: Difficulty; // easy when omitted
   /** Set for a match between two humans: the first shell of the second one, on the 'computer' side. */
   pvp?: { computerShell: ShellId };
+  /**
+   * The side that has the first of the two starts of a map that declares its own: the player when omitted, the host of
+   * a match between two humans. On any other map 'player' starts on the left, whoever that is.
+   */
+  firstSeat?: Side;
 }
 
 /** World-space drive input for the human player; length is clamped to 1. */
 export interface DriveInput { x: number; z: number }
 
+/** What the player is shown of the way of a shot: it takes no account of the hazards among the animals, which would stop it. */
 export interface AimPreview {
   points: Vec3[]; // sampled path from the muzzle
   /** Landing point; null unless the vehicle shows the full path (trebuchet) or the shell is the beam. */

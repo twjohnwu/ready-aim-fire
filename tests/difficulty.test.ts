@@ -9,7 +9,7 @@ import { mulberry32 } from '../src/sim/rng';
 import { Tactician } from '../src/sim/tactics';
 import { MAP_IDS } from '../src/sim/terrain';
 import { drive, refreshVehicle, steerFor } from '../src/sim/vehicle';
-import { IDLE, msLimit, ofType, rig, runUntil } from './helpers';
+import { bestOf, IDLE, msLimit, ofType, rig, runUntil } from './helpers';
 import { recordedIn } from './digests';
 import { digest, playScript, portably, SELECTABLE } from './script';
 
@@ -48,6 +48,8 @@ describe('the easy computer', () => {
    * boulders and the bombs of a Mangonel.
    * Seeds 9, 13, 20, 21, 26 and 27 were recorded again when a shell that hits a vehicle began to damage the buildings
    * in its reach too.
+   * All were recorded again, the hard ones below too, when the maps got their fuel tanks: laying them out takes rolls of the
+   * match. Without tanks and those rolls all of them matched; with the rolls alone the first difference was always a tank.
    */
   const SEEDS = Array.from({ length: 31 }, (_, i) => i + 1).filter((seed) => seed !== 17);
 
@@ -197,10 +199,16 @@ describe('matches against the scripted player', () => {
   });
 
   it.each(SMART)('%s decides a turn in less than 20 ms', (mode) => {
-    const times = [...recorded[mode].times].sort((a, b) => a - b);
     // Not the slowest one: that is the machine being busy as often as not.
-    expect(times[Math.floor(times.length * 0.95)]).toBeLessThan(msLimit(20));
-  });
+    const slow = (times: number[]) => [...times].sort((a, b) => a - b)[Math.floor(times.length * 0.95)];
+    const again = () => {
+      const book = record();
+      for (let seed = 0; seed < MATCHES; seed++) playScript(setup(seed, mode));
+      book.stop();
+      return slow(book.times);
+    };
+    expect(bestOf(msLimit(20), (pass) => (pass === 0 ? slow(recorded[mode].times) : again()))).toBeLessThan(msLimit(20));
+  }, 300_000);
 
   it.each(SMART)('a referee lets the player do everything that %s did', (mode) => {
     const { decisions } = recorded[mode];
@@ -208,13 +216,14 @@ describe('matches against the scripted player', () => {
     let driven = 0;
     let swapped = 0;
     for (const { before, drives: inputs, shell, aim, after } of decisions) {
-      const { terrain, player: foe, computer: me, beamCooldown } = JSON.parse(before.state);
+      const { terrain, player: foe, computer: me, beamCooldown, fuel } = JSON.parse(before.state);
       const sim = createSim({ playerVehicle: me.id, computerVehicle: foe.id, playerShell: 'shell', seed: 1, map: 'battlefield' });
       const { state } = sim;
       for (const layer of ['height', 'kind', 'crater'] as const) state.terrain[layer].set(terrain[layer]);
       Object.assign(state.player, me, { side: 'player' });
       Object.assign(state.computer, foe, { side: 'computer' });
       state.beamCooldown.player = beamCooldown.computer;
+      state.fuel = fuel;
       for (const { x, z, dt } of inputs) sim.step(dt, { x, z });
       if (inputs.length > 0) driven += 1;
       for (const key of ['x', 'y', 'z', 'energy', 'heading'] as const) expect(state.player[key]).toBeCloseTo(after[key], 6);
@@ -387,17 +396,19 @@ describe('driving of a smart computer', () => {
   });
 
   it('keeps energy for the dodge skill', () => {
-    for (const [id, moves] of [['mortar', false], ['abrams', true]] as const) {
+    for (const [id, energy, moves] of [
+      ['mortar', 15, false], ['howitzer', 15, false], ['abrams', 15, true], ['mortar', 30, true], ['howitzer', 30, true],
+    ] as const) {
       const sim = field(3, 'hell', id);
       const { player, computer, terrain } = sim.state;
-      computer.energy = 30;
+      computer.energy = energy;
       const { x, z } = computer;
       sim.endMove();
       const { yaw, pitch } = exactAim(player, computer, 'shell', terrain);
       sim.setAim(yaw, pitch);
       sim.fire();
       runUntil(sim, () => sim.state.projectiles.length === 0);
-      expect(computer.x !== x || computer.z !== z, id).toBe(moves);
+      expect(computer.x !== x || computer.z !== z, `${id} with ${energy}`).toBe(moves);
     }
   });
 

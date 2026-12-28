@@ -122,3 +122,85 @@
   background: var(--shell);
 }
 
+
+/* What is left to chance: a question mark in the place of the picture. */
+.raf-picture.raf-unknown {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffd84a;
+  font-size: 56px;
+  line-height: 1;
+}
+
+.raf-picture-shell.raf-unknown {
+  font-size: 36px;
+}
+
+/* "Random" for the shells, and "All random" for two players: over the cards, in the middle. */
+.raf-random,
+.raf-all-random {
+  display: block;
+  margin: 0 auto 10px;
+  min-width: 160px;
+}
+
+/* What the other player proposes, over the button that accepts it. */
+.raf-proposal {
+  width: fit-content;
+  margin: 0 auto 10px;
+  text-align: center;
+}
+
+.raf-map-line {
+  text-align: center;
+  color: #ffe9a0;
+}
+
+/* The maps wrap: however many there are, none is off the side of the screen. */
+.raf-map-choice {
+  margin-bottom: 10px;
+  text-align: center;
+}
+
+.raf-map-label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 0.7rem;
+  opacity: 0.6;
+}
+
+.raf-maps {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.raf-maps .raf-map {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 84px;
+  max-width: 100%;
+  padding: 4px 8px;
+  font-size: 14px;
+}
+
+/* The place for a small picture of the map; nothing to see until it has one. */
+.raf-map-picture:empty {
+  display: none;
+}
+
+.raf-maps .raf-chosen {
+  outline: 3px solid #ffd84a;
+  background: #4c8a34;
+  box-shadow: inset 3px 3px 0 #7fbf5f, inset -3px -3px 0 #2d5a1e;
+}
+
+/* A map that the URL names cannot be changed, but it is still to be read. */
+.raf-maps .raf-chosen:disabled {
+  opacity: 1;
+}

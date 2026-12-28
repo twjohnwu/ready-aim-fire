@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Block, MAP_W } from '../src/contract';
 import type { MatchConfig, ShellId, Sim, SimEvent, Side, Vec3, VehicleId } from '../src/contract';
 import { isCopyOf, mapOf, PROTOCOL, readMessage, type MatchSetup } from '../src/net/protocol';
@@ -14,6 +14,7 @@ import type { Forecast } from '../src/sim/projectile';
 import { generateMap } from '../src/sim/terrain';
 import { refreshVehicle } from '../src/sim/vehicle';
 import { aimAt, IDLE, land, ofType, rig, runUntil, stepWhile, throwAt, throwOnto } from './helpers';
+import { oldForest } from './oldfield';
 import { blastBuildings, townOf, type Rect } from './town';
 
 /** Set to make every generated map flat open ground with these box-shaped buildings. */
@@ -25,6 +26,7 @@ vi.mock('../src/sim/terrain', async (original) => {
     generateMap: (...args: Parameters<typeof real.generateMap>) => (town.rects ? townOf(town.rects) : real.generateMap(...args)),
   };
 });
+beforeEach(() => void oldForest()); // rig() stood on the first Forest, which had no animals to stop a shot
 afterEach(() => {
   vi.restoreAllMocks();
   town.rects = null;
@@ -35,7 +37,7 @@ const PITCH = 0.2; // every piece of a throw comes down on the field
 const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 const cellOf = (x: number, z: number) => Math.floor(z) * MAP_W + Math.floor(x);
 
-/** A match on flat open ground like that of rig(), but with the rolls of its seed: a throw has the seed's spread. */
+/** A match on flat open ground like that of rig(), without fuel tanks, but with the rolls of its seed: a throw has the seed's spread. */
 function thrower(shell: ShellId, seed: number, computerVehicle: VehicleId = 'howitzer', extra: Partial<MatchConfig> = {}): Sim {
   const sim = createMatch(
     { playerVehicle: 'mangonel', computerVehicle, playerShell: shell, seed, map: 'forest', ...extra }, mulberry32(seed),
@@ -43,6 +45,7 @@ function thrower(shell: ShellId, seed: number, computerVehicle: VehicleId = 'how
   const { terrain, player, computer } = sim.state;
   terrain.height.fill(3);
   terrain.kind.fill(Block.Grass);
+  sim.state.fuel = [];
   player.y = computer.y = 3;
   player.brokenDown = false;
   sim.step(0, IDLE);
@@ -402,6 +405,7 @@ describe('a building and the 1910 bombs of a Mangonel', () => {
           playerVehicle: 'mangonel', computerVehicle: 'howitzer', playerShell: 'bomb1910', seed, map: 'downtown', difficulty: 'hard',
         }, mulberry32(seed));
         const { height } = generateMap('downtown', mulberry32(seed)).terrain;
+        sim.state.fuel = []; // what one throws is not foreseen
         fire(sim, 0.415, 1.2 + seed * 0.06);
         const real = hits(finish(sim));
         expect(forecasts.at(-1)!.impacts.map(({ pos }) => pos), `seed ${seed}`).toEqual(real);

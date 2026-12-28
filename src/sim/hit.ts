@@ -11,6 +11,7 @@ export interface PartHit {
 
 const REACH = 6; // no part is farther than this from the vehicle's origin
 const VEHICLE_HEIGHT = 2;
+const ROUNDING = 1e-6; // blocks, more than turning a point about the vehicle can shift it
 // Where boxes overlap, the part with the most specific rule wins.
 const PRIORITY: Record<HitRole, number> = { barrel: 0, wheel: 1, turret: 2, body: 3 };
 
@@ -23,12 +24,16 @@ export function hitPart(v: VehicleState, p: Vec3, margin = 0): PartHit | null {
   if (Math.abs(dx) > REACH || Math.abs(dy) > REACH || Math.abs(dz) > REACH) return null;
 
   const def = VEHICLES[v.id];
-  const spin = (yaw: number): [number, number, number] => [
-    dx * trig.cos(yaw) - dz * trig.sin(yaw), dy, dx * trig.sin(yaw) + dz * trig.cos(yaw),
-  ];
+  const rise = dy - def.pivot[1];
+  // Most steps of a shot end here, away from all of it.
+  const reach = sideReach(v.id) + ROUNDING;
+  if (margin === 0 && dx * dx + rise * rise + dz * dz > reach * reach) return null;
+  const spin = (yaw: number): [number, number, number] => {
+    const [sin, cos] = [trig.sin(yaw), trig.cos(yaw)];
+    return [dx * cos - dz * sin, dy, dx * sin + dz * cos];
+  };
   const hull = spin(v.heading);
   const turret = spin(v.yaw);
-  const rise = dy - def.pivot[1];
   const sin = trig.sin(v.pitch);
   const cos = trig.cos(v.pitch);
   const barrel: [number, number, number] = [
@@ -39,19 +44,33 @@ export function hitPart(v: VehicleState, p: Vec3, margin = 0): PartHit | null {
   let best: PartHit | null = null;
   for (const part of def.parts) {
     if (part.role === 'deco') continue;
-    const at = local[part.attach];
-    if (!at.every((value, axis) => Math.abs(value - part.center[axis]) <= part.size[axis] / 2 + margin)) continue;
+    const [x, y, z] = local[part.attach];
+    const { center, size } = part;
+    const isIn = Math.abs(x - center[0]) <= size[0] / 2 + margin && Math.abs(y - center[1]) <= size[1] / 2 + margin
+      && Math.abs(z - center[2]) <= size[2] / 2 + margin;
+    if (!isIn) continue;
     if (!best || PRIORITY[part.role] < PRIORITY[best.role]) best = { role: part.role, wheel: part.wheel };
   }
   return best;
 }
 
-/** No part reaches farther than this sideways from the vehicle's origin, wherever it and its gun point. */
-export function sideReach(id: VehicleId): number {
+/** The answers of sideReach() without a margin, which every step of a shot asks for. */
+const reaches = new Map<VehicleId, number>();
+
+/**
+ * No part reaches farther than this from the pivot of the gun, nor sideways from the vehicle's origin, wherever it and its gun
+ * point; nor does what hitPart() finds within `margin` of one, which it adds on the axes of the part.
+ */
+export function sideReach(id: VehicleId, margin = 0): number {
+  const known = margin === 0 ? reaches.get(id) : undefined;
+  if (known !== undefined) return known;
   const { parts, pivot } = VEHICLES[id];
-  return Math.max(...parts.filter(({ role }) => role !== 'deco').map(({ center: [x, y, z], size: [w, h, d] }) => (
-    trig.hypot(Math.abs(x) + w / 2, Math.abs(y - pivot[1]) + h / 2, Math.abs(z) + d / 2)
-  )));
+  // Kept for every match to come, so not by the engine's own digits.
+  const reach = trig.exactly(() => Math.max(...parts.filter(({ role }) => role !== 'deco').map(({ center: [x, y, z], size: [w, h, d] }) => (
+    trig.hypot(Math.abs(x) + w / 2 + margin, Math.abs(y - pivot[1]) + h / 2 + margin, Math.abs(z) + d / 2 + margin)
+  ))));
+  if (margin === 0) reaches.set(id, reach);
+  return reach;
 }
 
 /** Distance from a point to the vehicle's hull, taken as an upright cylinder of its driving radius. */

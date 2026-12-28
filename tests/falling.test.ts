@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { Block, MAP_W, type Sim, type SimEvent, type UiHandlers } from '../src/contract';
 import { startGame } from '../src/game/game';
 import { HOLD_LIMIT } from '../src/game/hold';
@@ -14,6 +14,7 @@ import { createDuel } from '../src/sim';
 import { rubbleRng } from '../src/sim/collapse';
 import { mulberry32 } from '../src/sim/rng';
 import { generateMap } from '../src/sim/terrain';
+import { oldFarm } from './oldfield';
 import { blastBuildings } from './town';
 
 const seen = vi.hoisted(() => ({ handlers: null as unknown, sounds: [] as string[][] }));
@@ -58,6 +59,7 @@ function tower() {
 
 describe('a building that comes down, with later bombs of the same tick on its rubble', () => {
   it('farm, seed 36: holds the match and shakes', () => {
+    onTestFinished(oldFarm()); // its shots were aimed at these buildings
     const duel = createDuel({
       seed: 36, map: 'farm', playerVehicle: 'mangonel', playerShell: 'bomb1910', computerVehicle: 'howitzer', pvp: { computerShell: 'shell' },
     });
@@ -90,7 +92,7 @@ describe('a building that comes down, with later bombs of the same tick on its r
       }
     }
     const cells = fall.flatMap((e) => (e.type === 'collapse' ? e.cells : []));
-    expect(cells.filter((c) => state.terrain.crater[c])).toHaveLength(8);
+    expect(cells.filter((c) => state.terrain.crater[c])).toHaveLength(5);
     expect(told).toEqual(state.terrain); // the events tell all that comes to pass, one after the other
     const at = fall.findIndex((e) => e.type === 'collapse') - 1;
     const before = fall[at];

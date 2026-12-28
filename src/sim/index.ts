@@ -3,6 +3,7 @@ import { createMatch } from './match';
 import { mulberry32 } from './rng';
 
 export { SHELLS, VEHICLES } from './data';
+export { landmarkStage, type LandmarkStage } from './landmark';
 export { createDuel, type Duel, type DuelConfig, mapOfDuel, type Snapshot } from './duel';
 export { wheelZone } from './vehicle';
 

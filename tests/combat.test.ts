@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { Block, MAP_W, PITCH_MAX } from '../src/contract';
 import type { ShellId, Side, SimEvent, VehicleId } from '../src/contract';
 import { launchPoint } from '../src/sim/ballistics';
@@ -12,6 +12,9 @@ import { mulberry32 } from '../src/sim/rng';
 import { refreshVehicle } from '../src/sim/vehicle';
 import { createDuel, SHELLS, VEHICLES } from '../src/sim';
 import { aimAt, IDLE, NEVER, ofType, rig, runUntil, shoot } from './helpers';
+import { oldForest } from './oldfield';
+
+beforeEach(() => void oldForest()); // rig() stood on the first Forest, which had no animals to stop a shot
 
 function arenaFor(target: VehicleId, ...rolls: number[]) {
   const { sim } = rig('abrams', target);
@@ -33,16 +36,16 @@ function direct(target: VehicleId, part: PartHit, damage = 1000, proc = false) {
 }
 
 describe('hit order', () => {
-  it('rolls the dodge first; a dodge ends the hit and costs 10 energy', () => {
+  it('rolls the dodge first; a dodge ends the hit and costs 5 energy', () => {
     const { arena, events, queue, v } = arenaFor('howitzer', 0.09, 0);
     expect(isStopped(arena, v, 'rooster')).toBe(true);
-    expect(v.energy).toBe(90);
+    expect(v.energy).toBe(95);
     expect(v.hp).toBe(10000);
     expect(events).toEqual([{ type: 'dodged', side: 'computer' }]);
     expect(queue).toHaveLength(1);
   });
 
-  it.each([[7, 0], [1, 0], [10, 0], [12.5, 2.5]])('with %d energy a dodge leaves %d', (energy, left) => {
+  it.each([[3, 0], [1, 0], [5, 0], [7, 2], [12.5, 7.5]])('with %d energy a dodge leaves %d', (energy, left) => {
     const { arena, v } = arenaFor('mortar', 0.29);
     v.energy = energy;
     expect(isStopped(arena, v, 'shell')).toBe(true);

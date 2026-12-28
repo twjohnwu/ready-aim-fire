@@ -1,5 +1,7 @@
 import { Block } from '../src/contract';
 import type { MatchConfig, MatchState, ShellId, Side, Sim, SimEvent, Terrain, Vec3, VehicleId, VehicleState } from '../src/contract';
+import type { Lockstep } from '../src/net/lockstep';
+import type { TickInput } from '../src/net/protocol';
 import type { Duel } from '../src/sim';
 import { exactAim } from '../src/sim/computer';
 import { createMatch } from '../src/sim/match';
@@ -13,6 +15,18 @@ export const NEVER = 0.999;
 /** Limit for a measured time: ten times as much on a CI runner, which is slow and shares its processor. */
 export const msLimit = (ms: number): number => (import.meta.env.CI ? 10 * ms : ms);
 
+const PASSES = 3;
+
+/**
+ * The best of up to three passes of a measurement: a machine that is busy with other tests slows one of them down, a slow
+ * rule all of them. A pass within the limit is enough.
+ */
+export function bestOf(limit: number, pass: (n: number) => number): number {
+  let best = Infinity;
+  for (let n = 0; n < PASSES && !(best < limit); n++) best = Math.min(best, pass(n));
+  return best;
+}
+
 export interface Rig {
   sim: Sim;
   /** Rolls returned next, in order; after that every roll is NEVER. */
@@ -20,7 +34,7 @@ export interface Rig {
   rollsLeft(): number;
 }
 
-/** A match on flat open ground with a forced random sequence. */
+/** A match on flat open ground, without fuel tanks, with a forced random sequence. */
 export function rig(
   playerVehicle: VehicleId, computerVehicle: VehicleId, playerShell: ShellId = 'shell',
   extra: Partial<MatchConfig> = {},
@@ -32,6 +46,7 @@ export function rig(
   const { terrain, player, computer } = sim.state;
   terrain.height.fill(3);
   terrain.kind.fill(Block.Grass);
+  sim.state.fuel = [];
   forced = [];
   player.brokenDown = false;
   refreshVehicle(player, terrain);
@@ -127,6 +142,33 @@ export function throwAt(duel: Duel, side: Side, spots: readonly Spot[], gap = 0)
     track.body = { pos: { ...pos }, vel: { ...vel }, fuse: p.fuse, rolling: p.rolling };
   });
   duel.load(copy);
+}
+
+/** Does what both sides did in one tick of another match, the drives before the acts, and tells what comes of it. */
+export function repeatTick(duel: Duel, inputs: Record<Side, Map<number, TickInput>>, tick: number): SimEvent[] {
+  const wayOf = (side: Side) => {
+    const [x, z] = inputs[side].get(tick)?.drive ?? [0, 0];
+    return { x, z };
+  };
+  const events = duel.step(1 / 60, { player: wayOf('player'), computer: wayOf('computer') });
+  for (const side of ['player', 'computer'] as const) {
+    for (const act of inputs[side].get(tick)?.acts ?? []) {
+      if (act === 'endMove') duel.endMove(side);
+      else if (act === 'fire') duel.fire(side);
+      else if (act === 'pass') duel.passTurn(side);
+      else if ('shell' in act) duel.changeShell(side, act.shell);
+      else duel.setAim(side, ...act.aim);
+    }
+  }
+  return events;
+}
+
+/** Notes what a device is told, and forgets what a repair makes void, as whoever shows or counts it has to. */
+export function listen(match: Lockstep): () => SimEvent[] {
+  let told: [tick: number, events: SimEvent[]][] = [];
+  match.onEvents = (tick, events) => void told.push([tick, events]);
+  match.onRewind = (from) => void (told = told.filter(([tick]) => tick < from));
+  return () => told.flatMap(([, events]) => events);
 }
 
 /** Steps until nothing is in the air. */

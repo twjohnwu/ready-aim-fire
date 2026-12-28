@@ -10,6 +10,12 @@ import type { Weather } from '../weather';
 /** A famous thing outside the border: the middle of its foot, and its top. */
 export interface Landmark { x: number; z: number; top: number }
 
+/** A war going on around the field, picture only (war.ts): wrecks on the cover of metal, fires, tracers. */
+export interface War {
+  /** Where the tracers rise, x and z, well outside the field. */
+  tracers: readonly (readonly [number, number])[];
+}
+
 /** All that the picture knows about a map. */
 export interface Theme extends Outskirts {
   /** Sky (also fog), sun colour, sun strength, ground bounce. */
@@ -19,6 +25,11 @@ export interface Theme extends Outskirts {
   sky?: SkyKind;
   look?: Look;
   landmarks?: readonly Landmark[];
+  war?: War;
+  /** The buildings without a name of these kinds are stood as these models of the kit, in place of their columns (dressing.ts). */
+  stands?: Partial<Record<Block, 'barn' | 'mill' | 'bus'>>;
+  /** This map tolls as each turn begins, from a tower outside the field (game.ts). */
+  tolls?: 'clock';
 }
 
 const fit = (v: number) => Math.round(v * 16) / 16;

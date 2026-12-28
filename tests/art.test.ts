@@ -10,7 +10,7 @@ import { sheet as readSheet } from './sheet';
 vi.mock('../src/ui/pairing', () => ({ createPairing: () => ({ render: () => {}, stop: () => {} }) }));
 
 let page: ReturnType<typeof install>;
-let still: boolean; // prefers-reduced-motion
+let still: boolean; // the phone reduces motion
 let installMode: string;
 let root: FakeElement;
 let menus: Menus;
@@ -84,9 +84,8 @@ const DRAWN: [string, () => number][] = [...LEAVING, ['raf-settings', () => onTo
 
 /** The stylesheet without what is only for those who do not mind motion, and that part of it. */
 const [CALM, MOTION] = (() => {
-  const start = sheet.indexOf('@media (prefers-reduced-motion: no-preference) {');
-  const end = sheet.indexOf('\n}\n', start);
-  return [sheet.slice(0, start) + sheet.slice(end), sheet.slice(start, end)];
+  const rules = /:where\(:root:not\(\[data-motion='reduced'\]\)\)[^{}]*\{[^{}]*\}/g;
+  return [sheet.replace(rules, ''), (sheet.match(rules) ?? []).join('\n')];
 })();
 
 describe('the drawn buttons', () => {
@@ -201,7 +200,7 @@ describe('the drawn buttons', () => {
   });
 
   it('give each difficulty an icon of its own beside its name', () => {
-    const icons = root.all('raf-mode').filter((n) => !n.classes().includes('raf-direction')).map((node) => {
+    const icons = root.all('raf-mode').filter((n) => !n.classes().some((c) => c === 'raf-direction' || c === 'raf-motion')).map((node) => {
       expect(node.textContent).toMatch(/^(Easy|Hard|Hell)$/);
       return node.all('raf-art')[0].innerHTML;
     });
@@ -366,6 +365,7 @@ describe('the dialog about the difficulties', () => {
       });
     }
     expect(dialog().textContent).toContain(text('levels.same'));
+    expect(text('levels.same')).toMatch(/Vehicles and shells.*map.*differs/); // Tokyo has no trains on easy
   });
 
   it('is closed by its button, by Escape and with the title, and gives the focus back', () => {

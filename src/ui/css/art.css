@@ -187,37 +187,36 @@
   transform-origin: 7px 14px;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .raf-start:not(.raf-showing) {
-    animation: raf-breathe 3s ease-in-out infinite;
-  }
+/* Only where motion is not to be reduced (motion.ts marks the root element). :where adds no weight. */
+:where(:root:not([data-motion='reduced'])) .raf-start:not(.raf-showing) {
+  animation: raf-breathe 3s ease-in-out infinite;
+}
 
-  .raf-chosen .raf-rays {
-    animation: raf-spin 16s linear infinite;
-  }
+:where(:root:not([data-motion='reduced'])) .raf-chosen .raf-rays {
+  animation: raf-spin 16s linear infinite;
+}
 
-  .raf-chosen .raf-drift {
-    animation: raf-drift 4s ease-in-out infinite;
-  }
+:where(:root:not([data-motion='reduced'])) .raf-chosen .raf-drift {
+  animation: raf-drift 4s ease-in-out infinite;
+}
 
-  .raf-chosen .raf-flames {
-    animation: raf-flicker 0.9s steps(1) infinite;
-  }
+:where(:root:not([data-motion='reduced'])) .raf-chosen .raf-flames {
+  animation: raf-flicker 0.9s steps(1) infinite;
+}
 
-  .raf-gear {
-    transition: transform var(--show) ease-out;
-  }
+:where(:root:not([data-motion='reduced'])) .raf-gear {
+  transition: transform var(--show) ease-out;
+}
 
-  /* On the way back they are seen until they are behind the gear. */
-  .raf-wrench,
-  .raf-screwdriver {
-    transition: transform var(--show) ease-out, opacity calc(var(--show) * 0.3) calc(var(--show) * 0.7);
-  }
+/* On the way back they are seen until they are behind the gear. */
+:where(:root:not([data-motion='reduced'])) .raf-wrench,
+:where(:root:not([data-motion='reduced'])) .raf-screwdriver {
+  transition: transform var(--show) ease-out, opacity calc(var(--show) * 0.3) calc(var(--show) * 0.7);
+}
 
-  .raf-open .raf-wrench,
-  .raf-open .raf-screwdriver {
-    transition-delay: 0s;
-  }
+:where(:root:not([data-motion='reduced'])) .raf-open .raf-wrench,
+:where(:root:not([data-motion='reduced'])) .raf-open .raf-screwdriver {
+  transition-delay: 0s;
 }
 
 /* The show of a press. art.ts sets how long it is, and leaves it out where motion is to be reduced. */

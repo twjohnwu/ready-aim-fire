@@ -131,7 +131,7 @@ describe('hell dodges only what would hurt it', () => {
     ['the beam', () => face('beam', 30), straight],
     ['a shot too close to get away with the energy left', () => face('shell', 30, 'abrams', (sim) => (sim.state.computer.energy = 1)), straight],
     ['a shot when it is boxed in', () => face('shell', 30, 'abrams', ringed), (sim: Sim) => beside(sim, 0, true)],
-    ['a shot when only the energy for the dodge skill is left', () => face('shell', 30, 'mortar', (sim) => (sim.state.computer.energy = 31)), straight],
+    ['a shot when only the energy for the dodge skill is left', () => face('shell', 30, 'mortar', (sim) => (sim.state.computer.energy = 16)), straight],
   ])('spends nothing on %s', (_, make, aimed) => {
     const aim = aimed(make());
     // Hurt all the same: with the energy it has, so that the mortar's skill has its (failed) roll as well.

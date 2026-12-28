@@ -212,3 +212,40 @@ describe('the tag of a paralysed vehicle', () => {
     expect(shown()).toEqual([false, false]);
   });
 });
+
+describe('the buttons while a scene holds the match', () => {
+  const off = (...names: string[]) => names.map((name) => one(name).disabled);
+  const BUTTONS = ['raf-end-move', 'raf-fire', 'raf-pass', 'raf-shell', 'raf-fine'];
+
+  it('are off, and on again as it lets go', () => {
+    expect(off(...BUTTONS)).toEqual(BUTTONS.map(() => false));
+    hud.update(view, true);
+    expect(off(...BUTTONS)).toEqual(BUTTONS.map(() => true));
+    setLang('zh-TW'); // draws the same view again
+    expect(off(...BUTTONS)).toEqual(BUTTONS.map(() => true));
+    finger('raf-end-move');
+    expect(handlers.onEndMove).not.toHaveBeenCalled();
+    hud.update(view);
+    expect(off(...BUTTONS)).toEqual(BUTTONS.map(() => false));
+    finger('raf-end-move');
+    expect(handlers.onEndMove).toHaveBeenCalledOnce();
+  });
+
+  it('drop a press whose release never comes', () => {
+    finger('raf-end-move', 1, false);
+    hud.update(view, true);
+    hud.update(view);
+    finger('raf-end-move', 2);
+    expect(handlers.onEndMove).toHaveBeenCalledOnce();
+  });
+
+  it('are those of an open picker too: no shell is chosen in vain', () => {
+    finger('raf-shell');
+    const cards = () => root.all('raf-card').filter((n) => !n.disabled).length;
+    expect(cards()).toBe(IDS.length - 1); // all but the loaded one
+    hud.update(view, true);
+    expect([cards(), one('raf-picker').hidden]).toEqual([0, false]);
+    hud.update(view);
+    expect(cards()).toBe(IDS.length - 1);
+  });
+});

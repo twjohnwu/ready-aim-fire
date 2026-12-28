@@ -250,7 +250,7 @@ describe('the flash', () => {
 
   it('lasts 0.8 s and not where motion is unwelcome', () => {
     expect(sheet()).toMatch(/\.raf-movement\.raf-wheel-flash \{\s*animation: raf-wheel-flash 0\.8s/);
-    expect(sheet()).toMatch(/prefers-reduced-motion: reduce\) \{\s*\.raf-movement\.raf-wheel-flash \{\s*animation: none/);
+    expect(sheet()).toMatch(/:where\(\[data-motion='reduced'\]\) \.raf-movement\.raf-wheel-flash \{\s*animation: none/);
   });
 });
 

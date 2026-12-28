@@ -108,10 +108,8 @@
   animation: raf-updating 1.2s linear infinite;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .raf-updating-track i {
-    animation: none;
-  }
+:where([data-motion='reduced']) .raf-updating-track i {
+  animation: none;
 }
 
 @keyframes raf-updating {

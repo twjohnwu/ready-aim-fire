@@ -1,42 +1,51 @@
-import { Block, MAP_W } from '../../contract';
+import { Block, MAP_D, MAP_W } from '../../contract';
 import { randInt } from '../rng';
 import type { Rng } from '../rng';
-import { Builder, houses, OPEN_GROUND, strew } from './builder';
+import { Builder, OPEN_GROUND } from './builder';
 
-/** Terraces around a square on one side of the main road; embankment, river and bridge on the other. */
+/** The rows of the bridge, both ends included: 11 wide, so that no start is within 5 blocks of the river. */
+export const DECK = [15, 25] as const;
+/** The roadway along its middle; the rows beside it are pavement. */
+export const ROADWAY = [17, 23] as const;
+/** The columns of the two solid ends at the banks. They are ground: nothing breaks them. */
+export const ENDS = [[0, 11], [52, MAP_W - 1]] as const;
+/** The columns of the breakable spans, each of SPAN points. */
+export const SPANS = [[12, 16], [17, 21], [42, 46], [47, 51]] as const;
+/** And of the part in the middle that opens: 20 of 64. */
+export const DRAWBRIDGE = [22, 41] as const;
+export const BOAT_LANE = [30, 33] as const;
+export const SPAN = 6;
+const STARTS = { first: { x: 6.5, z: 20.5 }, second: { x: 57.5, z: 20.5 } };
+
+export const BUS = { long: 4, wide: 2 };
+/** The first row of a bus at each side of the bridge; the roadway keeps at least 3 rows free between two. */
+const BUS_ROWS: readonly [number, number][] = [[15, 17], [22, 24]];
+/** And the first column, on each span in turn: none ends beside the drawbridge, whose road has to lead on. */
+const BUS_COLUMNS: readonly [number, number][] = [[12, 13], [17, 17], [43, 43], [47, 48]];
+
+/** One bridge over the Thames from bank to bank, its middle part opening for boats. */
 export function london(rng: Rng): Builder {
-  const b = new Builder(Block.Grass);
-  b.land(16, 47, 0, 26, OPEN_GROUND, Block.Concrete);
-  b.land(16, 47, 0, 1, OPEN_GROUND, Block.Road);
-  b.land(0, MAP_W - 1, 17, 22, OPEN_GROUND, Block.Road);
+  const b = new Builder(Block.Stone);
+  b.deepWater(0, MAP_W - 1, 0, MAP_D - 1);
+  for (const [x0, x1] of ENDS) b.land(x0, x1, ...DECK, OPEN_GROUND, Block.Stone);
+  for (const [x0, x1] of SPANS) b.span(x0, x1, ...DECK, { kind: Block.Stone, points: SPAN });
+  b.drawbridge(...DRAWBRIDGE, ...DECK, {
+    along: 'x', kind: Block.Stone, points: SPAN, rounds: [4, 6],
+    modes: { easy: 'marked', hard: 'marked', hell: 'hidden', pvp: 'marked' },
+    boat: { lane: BOAT_LANE, from: 1, to: MAP_D - 1, points: 1 },
+  });
+  b.land(0, MAP_W - 1, ...ROADWAY, OPEN_GROUND, Block.Road);
+  b.starts = STARTS;
+  // One before the drawbridge from each side and one on it, which the river takes if nobody does first.
+  b.fuel = [14, 31, 49].map((x) => 20 * MAP_W + x);
 
-  for (const [x0, x1] of [[17, 25], [38, 46]]) {
-    houses(b, rng, [x0, x1, 11, 15], { kinds: [Block.Brick, Block.Brick, Block.Concrete], wide: [2, 3], high: [4, 5] });
-    b.land(x0, x1, 8, 10, OPEN_GROUND, Block.Road);
-    houses(b, rng, [x0, x1, 3, 7], { kinds: [Block.Brick], wide: [2, 3], high: [4, 6] });
-  }
-  // The square: a column between two basins, trees in the corners.
-  b.land(26, 37, 2, 15, OPEN_GROUND, Block.Stone);
-  b.fill(31, 32, 8, 9, OPEN_GROUND + randInt(rng, 9, 10), Block.Concrete);
-  for (const x of [28, 34]) b.land(x, x + 1, 8, 9, OPEN_GROUND - 1, Block.Water);
-  for (const x of [27, 36]) for (const z of [3, 14]) b.fill(x, x, z, z, OPEN_GROUND + randInt(rng, 4, 5), Block.Leaf);
-
-  b.land(29, 34, 23, 26, OPEN_GROUND, Block.Road);
-  for (const [x0, x1] of [[17, 27], [36, 46]]) {
-    houses(b, rng, [x0, x1, 24, 26], { kinds: [Block.Brick, Block.Concrete], wide: [3, 4], high: [4, 6], gap: 0.4 });
-  }
-  b.land(0, MAP_W - 1, 27, 29, OPEN_GROUND, Block.Stone);
-  b.land(0, MAP_W - 1, 30, 34, OPEN_GROUND - 1, Block.Water);
-  b.land(0, MAP_W - 1, 35, 36, OPEN_GROUND, Block.Stone);
-  b.land(29, 34, 27, 36, OPEN_GROUND, Block.Concrete); // the bridge and its approaches
-  for (let x = 3; x < MAP_W; x += 7) if (x < 28 || x > 35) b.fill(x, x, 38, 38, OPEN_GROUND + randInt(rng, 3, 5), Block.Leaf);
-
-  // Buses stand on one side of the road at a time, so there is always room to pass.
-  for (const [x0, x1, z] of [[18, 28, 17], [35, 45, 22]]) {
-    strew(b, rng, 2, [x0, x1, z, z], 4, 1, (x) => b.fill(x, x + 3, z, z, OPEN_GROUND + 2, Block.Brick));
-  }
-  for (const [x0, x1, z] of [[30, 45, 16], [18, 27, 23]]) {
-    strew(b, rng, 2, [x0, x1, z, z], 1, 1, (x) => b.fill(x, x, z, z, OPEN_GROUND + 2, Block.Brick)); // phone boxes
+  // Buses: 5 to 7, each wholly on one span, at most one to each side of a span.
+  const places = BUS_COLUMNS.flatMap((columns) => BUS_ROWS.map((rows) => ({ columns, rows })));
+  for (let spare = places.length - randInt(rng, 5, 7); spare > 0; spare--) places.splice(randInt(rng, 0, places.length - 1), 1);
+  for (const { columns, rows } of places) {
+    const x = randInt(rng, ...columns);
+    const z = randInt(rng, ...rows);
+    b.fill(x, x + BUS.long - 1, z, z + BUS.wide - 1, OPEN_GROUND + 2, Block.Brick);
   }
   return b;
 }

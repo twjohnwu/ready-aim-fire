@@ -92,7 +92,8 @@ export class Swords {
   stand(state: Pick<MatchState, 'obstacles' | 'terrain'>): void {
     if (!this.dirty) return;
     this.dirty = false;
-    const { obstacles, terrain } = state;
+    const { terrain } = state;
+    const obstacles = state.obstacles.filter(({ kind }) => kind === 'sword'); // animals with horns are drawn as scenery
     let changed = obstacles.length !== this.standing.count;
     for (let i = 0; i < obstacles.length; i++) {
       const { cell } = obstacles[i];

@@ -6,7 +6,7 @@ import { VEHICLES } from './data';
 import { mulberry32 } from './rng';
 import type { Rng } from './rng';
 import {
-  cellAt, inMap, isTree, LARGE_CRATER_DEPTH, pathExists, PLAIN_GROUND, SHALLOW_CRATER_DEPTH, startsConnected,
+  cellAt, inMap, isTree, LARGE_CRATER_DEPTH, nearDeck, pathExists, PLAIN_GROUND, SHALLOW_CRATER_DEPTH, startsConnected,
 } from './terrain';
 import type { Building, World3 } from './terrain';
 import { distanceToCell } from './vehicle';
@@ -79,26 +79,34 @@ function bite({ terrain, ground }: World3, cells: number[], { x, z }: Vec3, radi
   return { cells: gone, left: cells.filter((cell) => !gone.includes(cell)) };
 }
 
-/** Whether a crater cell is as deep, and as black, as digCrater() leaves it. */
-const isDug = ({ height, kind }: Terrain, ground: Uint8Array, cell: number): boolean => (
+/** Whether a crater cell is as deep, and as black, as digCrater() leaves it; `isByDeck` is that of nearDeck(). */
+const isDug = ({ height, kind }: Terrain, ground: Uint8Array, cell: number, isByDeck: (cell: number) => boolean): boolean => (
   kind[cell] === Block.Scorched
-    && [SHALLOW_CRATER_DEPTH, LARGE_CRATER_DEPTH].some((depth) => height[cell] === Math.max(1, ground[cell] - depth))
+    && [SHALLOW_CRATER_DEPTH, ...(isByDeck(cell) ? [] : [LARGE_CRATER_DEPTH])].some((depth) => height[cell] === Math.max(1, ground[cell] - depth))
 );
 
 /**
  * Whether the terrain can have come of an earlier one of the same match. Nothing is ever built or filled up: a cell stays
  * as it is unless it becomes a crater, and that for good, a tree on it is felled, or it is one of `struck`, the cells of the
  * buildings that have been bitten or brought down since. Only there a column may rise, to the rubble of one that stood.
+ * And only what is `sunk`, the cells of the spans of bridges that have fallen since, has become water, whatever was on it.
+ * The cells of `moving`, those of a drawbridge and its boats, are not looked at here.
  */
-export function isWornFrom(ground: Uint8Array, then: Terrain, now: Terrain, struck: ReadonlySet<number>): boolean {
+export function isWornFrom(
+  { ground, spans }: Pick<World3, 'ground' | 'spans'>, then: Terrain, now: Terrain, struck: ReadonlySet<number>, sunk: ReadonlySet<number> = new Set(),
+  moving: ReadonlySet<number> = new Set(),
+): boolean {
+  const isByDeck = nearDeck({ spans });
   return now.height.every((height, cell) => {
+    if (moving.has(cell)) return true;
+    if (sunk.has(cell)) return now.kind[cell] === Block.Water;
     if (height === then.height[cell] && now.kind[cell] === then.kind[cell] && now.crater[cell] === then.crater[cell]) return true;
     const was = then.kind[cell];
     if (was === Block.Water) return false;
     const tree = isTree({ terrain: then, ground }, cell);
     const stood = then.height[cell] > ground[cell] && !tree && was !== Block.Rubble;
     if (stood && !struck.has(cell)) return false;
-    if (now.crater[cell]) return height <= then.height[cell] && isDug(now, ground, cell);
+    if (now.crater[cell]) return height <= then.height[cell] && isDug(now, ground, cell, isByDeck);
     if (then.crater[cell]) return false;
     if (stood) return now.kind[cell] === Block.Rubble && height <= ground[cell] + RUBBLE_MAX;
     return tree && height === ground[cell] && PLAIN_GROUND.includes(now.kind[cell]);
@@ -110,12 +118,13 @@ export function isWornFrom(ground: Uint8Array, then: Terrain, now: Terrain, stru
  * has to be what one explosion takes, with one of the `radii` that the throws of the match have.
  */
 export function isLeftOf(
-  { terrain: whole, ground }: World3, { cells }: Building, lost: number, terrain: Terrain, radii: readonly number[],
+  { terrain: whole, ground, spans }: World3, { cells }: Building, lost: number, terrain: Terrain, radii: readonly number[],
 ): boolean {
+  const isByDeck = nearDeck({ spans });
   const isDown = (cell: number, rubble: number) => {
     const rise = terrain.height[cell] - ground[cell];
     if (!terrain.crater[cell]) return terrain.kind[cell] === Block.Rubble && rise >= 0 && rise <= rubble;
-    return isDug(terrain, ground, cell);
+    return isDug(terrain, ground, cell, isByDeck);
   };
   if (lost === BUILDING_POINTS) return cells.every((cell) => isDown(cell, RUBBLE_MAX));
   const gone = cells.filter((cell) => (

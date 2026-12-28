@@ -45,7 +45,7 @@ function town(...rects: Rect[]): GeneratedMap {
     }
     return { cells, collapsed: false };
   });
-  return { terrain, ground: new Uint8Array(size).fill(3), cover: [], buildings };
+  return { terrain, ground: new Uint8Array(size).fill(3), cover: [], buildings, fuel: [] };
 }
 
 const TOWER: Rect = [28, 16, 10, 10, 12];
@@ -321,6 +321,8 @@ describe('matches full of 1910 shells', () => {
       for (const { cells } of down) for (const c of cells) bare.height[c] = ground[c];
       ways(bare).forEach((open, i) => { if (open) expect(now[i]).toBe(true); });
       for (const v of both) {
+        // A drowned vehicle lies where its span fell: there is water under it, not a deck.
+        if (v.hp === 0 && state.terrain.kind[cellAt(v.x, v.z)] === Block.Water) continue;
         expect(v.y).toBe(state.terrain.height[cellAt(v.x, v.z)]);
         for (const { cells } of down) for (const c of cells) {
           if (distanceToCell(v.x, v.z, c % MAP_W, Math.floor(c / MAP_W)) < VEHICLES[v.id].radius) {

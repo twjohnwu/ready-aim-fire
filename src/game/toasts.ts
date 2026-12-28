@@ -2,6 +2,8 @@
 import type { MatchState, Side, SimEvent, VehicleId } from '../contract';
 import { t } from '../i18n';
 import { wheelZone } from '../sim';
+import { BOATS_MAX } from '../sim/drawbridge';
+import { isHazard } from '../sim/kinds';
 import type { HitBanner, HitTone } from '../ui/banner';
 
 /** The same text is not repeated within this time (pellets report one by one). */
@@ -31,7 +33,7 @@ type Ranked = [rank: number, banner: HitBanner];
 
 type Hit =
   | 'dodged' | 'blocked' | 'kill' | 'reflect' | 'blast'
-  | 'turret' | 'barrel' | 'track' | 'wheel' | 'body' | 'hit';
+  | 'salvo' | 'train' | 'bridge' | 'drowned' | 'turret' | 'barrel' | 'track' | 'wheel' | 'body' | 'hit';
 
 function ranked(rank: number, side: Side, tone: HitTone, hit: Hit, suffix = ''): Ranked {
   return [rank, {
@@ -45,8 +47,12 @@ function bannerFor(e: SimEvent, vehicleOf?: (side: Side) => VehicleId): Ranked |
   if (e.type === 'blocked') return ranked(2, e.side, 'guard', 'blocked');
   if (e.type !== 'damage' || e.cause === 'burn' || e.amount <= 0) return null;
   if (e.cause === 'kill') return ranked(6, e.side, 'kill', 'kill');
+  if (e.cause === 'drowned') return ranked(6, e.side, 'kill', 'drowned');
   if (e.cause === 'reflect') return ranked(5, e.side, 'gold', 'reflect');
   if (e.cause === 'blast') return ranked(1, e.side, 'blast', 'blast');
+  if (e.cause === 'salvo') return ranked(1, e.side, 'blast', 'salvo');
+  if (e.cause === 'train') return ranked(3, e.side, 'hull', 'train');
+  if (e.cause === 'bridge') return ranked(3, e.side, 'hull', 'bridge');
   // Barrel hits are critical, and so is every direct hit on a mortar.
   const crit = e.crit ? ' ×1.5' : '';
   switch (e.part) {
@@ -93,6 +99,8 @@ export function createAnnouncer(
         return t('toast.shieldDown', { who, turns: e.turns });
       case 'shieldReady':
         return t('toast.shieldReady', { who });
+      case 'sceneryBroken': // the wheel that it takes is told next
+        return who && e.cause === 'vehicle' && isHazard(e.kind) ? t('toast.hornedAnimal', { who }) : null;
       case 'wheelHit':
         return vehicleOf
           ? wheelText(who, vehicleOf(e.side), e.wheel)
@@ -108,6 +116,12 @@ export function createAnnouncer(
         return t('toast.paralysed', { who });
       case 'turnSkipped':
         return t('toast.turnSkipped', { who });
+      case 'bridgeAnnounced':
+        return t('toast.bridgeAnnounced', { turns: e.turns });
+      case 'bridgeSkipped':
+        return t('toast.bridgeSkipped');
+      case 'boatSunk':
+        return t('toast.boatSunk', { sunk: e.sunk, most: BOATS_MAX });
       case 'transform':
         burn[e.side] = 0; // the bike starts without fire, and no burn event says so
         return t('toast.transform', {

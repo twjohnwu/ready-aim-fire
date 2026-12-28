@@ -1,23 +1,30 @@
 import { MUZZLE_SPEED, PITCH_MAX, PITCH_MIN, SUDDEN_DEATH_TURNS } from '../contract';
 import type {
-  AimPreview, DriveInput, MatchConfig, MatchState, Phase, ShellId, Side, Sim, SimEvent, Vec3, VehicleState,
+  AimPreview, DriveInput, MatchConfig, MatchState, Phase, ShellId, Side, Sim, SimEvent, TrainRun, Vec3, VehicleState,
 } from '../contract';
 import {
   direction, flightAt, landingOf, launchPoint, MAX_TIME, scale, TICK, traceBeam, traceShot, traceTicks,
 } from './ballistics';
+import { drawSalvo, firstDraw, nextDraw, runningIn, SALVO_TURNS } from './barrage';
+import { douseGround, igniteOnGround } from './burning';
 import { crackedCells } from './collapse';
+import { BOATS_MAX, raisedWalls, runBridge } from './drawbridge';
 import { computerAim, drawShell, drawShellButBeam, drawVehicle, evadeDirection } from './computer';
 import type { Aim } from './computer';
 import { damageBatch, endMatch, otherSide, reflectsBeam, tickBurn } from './damage';
 import type { Arena } from './damage';
-import { trample } from './obstacles';
+import { takeFuel } from './fuel';
+import { SCENERY } from './kinds';
+import { touchedBy, trample } from './obstacles';
 import { BOMB_FUSE, predictBomb, Projectiles, traceThrow } from './projectile';
 import type { Rng, SeededRng } from './rng';
+import { driveThrough, settled } from './scenery';
 import { fingerprint, packTerrain, unpackTerrain } from './snapshot';
 import type { Snapshot } from './snapshot';
 import { Tactician } from './tactics';
 import type { Drive } from './tactics';
-import { generateMap, MAP_IDS } from './terrain';
+import { generateMap, MAP_IDS, startsOf } from './terrain';
+import { drawRun, firstRun } from './train';
 import * as trig from './trig';
 import { createVehicle, drive } from './vehicle';
 
@@ -82,22 +89,35 @@ export function drawStart(config: MatchConfig, rng: Rng) {
 /** The rules engine. With `config.pvp` the 'computer' side is a human and decides nothing itself. */
 export function createRules(config: MatchConfig, rng: SeededRng): Duel {
   const { map, computerVehicle, world } = drawStart(config, rng);
+  const starts = startsOf(world, config.firstSeat);
+  const placed = settled(world.scenery);
+  const [bridge] = runningIn(world.drawbridge ? [world.drawbridge] : [], { difficulty: config.difficulty ?? 'easy', ...(config.pvp && { pvp: true }) });
   const state: MatchState = {
     map,
     terrain: world.terrain,
-    player: createVehicle('player', config.playerVehicle, world.terrain),
-    computer: createVehicle('computer', computerVehicle, world.terrain),
+    player: createVehicle('player', config.playerVehicle, world.terrain, starts),
+    computer: createVehicle('computer', computerVehicle, world.terrain, starts),
     turn: 'player',
     phase: 'move',
     turnNumber: 0,
     projectiles: [],
-    obstacles: [],
+    obstacles: placed.obstacles,
+    salvos: [],
+    trains: [],
+    fuel: [...world.fuel],
+    burning: [],
+    scenery: placed.scenery,
+    ...(world.landmarks && { landmarks: world.landmarks }),
+    ...(world.spans && { spans: world.spans }),
+    ...(world.deep && { deep: world.deep }),
+    ...(bridge && { drawbridge: bridge.bridge, passage: { openings: [], boat: null, sunk: 0 } }),
     cracked: [],
     playerShell: config.playerShell,
     shellChangesLeft: SHELL_CHANGES,
     computerShell: config.pvp?.computerShell ?? 'shell',
     winner: null,
     quietTurns: 0,
+    harmed: { player: 0, computer: 0 },
     beamCooldown: { player: 0, computer: 0 },
     difficulty: config.difficulty ?? 'easy',
     ...(config.pvp && { pvp: true, computerChangesLeft: SHELL_CHANGES }),
@@ -105,11 +125,20 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
 
   let events: SimEvent[] = [];
   let hpLost = false; // by either side, since the turn began
+  let driven = false; // by the side that may drive now, and it has yet to stop
   // A cooldown that began this turn starts to count with the side's next one.
   let beamFired = false;
   let beamReflected = false;
   let lostBefore: number[] = []; // the points taken off each building, as the turn began
-  const tactician = config.pvp || state.difficulty === 'easy' ? null : new Tactician(state.difficulty, state, rng, world.ground);
+  let spansBefore: number[] = []; // and off each span
+  const barrages = runningIn(world.barrages, state);
+  let nextSalvos = barrages.map((barrage) => firstDraw(barrage, rng)); // not in the state: no side can know
+  const tracks = runningIn(world.tracks, state);
+  let nextTrains = tracks.map((track) => firstRun(track, rng));
+  let nextOpening = bridge ? firstDraw(bridge, rng) : null;
+  let boatBefore = 0; // as lostBefore, for the boat
+  let skipped: number | null = null; // the turn as which began the last opening that was skipped
+  const tactician = config.pvp || state.difficulty === 'easy' ? null : new Tactician(state.difficulty, state, rng, world.ground, world.tracks);
   const arena: Arena = {
     state, world, rng,
     emit: (event) => {
@@ -118,6 +147,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
         state.quietTurns = 0; // at once, so the countdown on the HUD is never stale
       }
       if (event.type === 'shieldDown') beamReflected = true;
+      if (event.type === 'sceneryBroken' && 'side' in event && SCENERY[event.kind].animal) state.harmed[event.side] += 1;
       tactician?.watch(event);
       events.push(event);
     },
@@ -138,6 +168,8 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
   }
 
   const pointsLost = (): number[] => world.buildings.map(({ lost = 0 }) => lost);
+  const boatLost = (): number => state.passage?.boat?.lost ?? 0;
+  const spansLost = (): number[] => (world.spans ?? []).map(({ lost }) => lost);
 
   function beginTurn(side: Side): void {
     state.turn = side;
@@ -145,13 +177,25 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     hpLost = false;
     beamFired = false;
     beamReflected = false;
-    lostBefore = pointsLost();
+    projectiles.beginTurn();
     setPhase('move');
+    if (runBridge(arena, starts, dueTracks())) skipped = state.turnNumber; // before all that may cost somebody the match
+    douseGround(arena);
     damageBatch(arena, () => {
+      // First of all, so that it burns at once, with the other fires. What the map sends comes after what was there before.
+      igniteOnGround(arena, state[side]);
       tickBurn(arena, state.computer);
       tickBurn(arena, state.player);
+      landSalvos();
+      runTrains();
     });
+    lostBefore = pointsLost();
+    spansBefore = spansLost();
+    boatBefore = boatLost();
     if (isOver()) return;
+    drawSalvos();
+    drawTrain();
+    drawOpening();
 
     const v = state[side];
     if (v.paralysis === 'paralysed') return skipTurn(v);
@@ -160,6 +204,57 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     if (isHuman(side)) return;
     computerDrive = retreat = tactician?.retreat() ?? null;
     if (!retreat) driveOrAim();
+  }
+
+  function landSalvos(): void {
+    const due = state.salvos.filter(({ lands }) => lands === state.turnNumber);
+    state.salvos = state.salvos.filter((salvo) => !due.includes(salvo));
+    for (const salvo of due) projectiles.land(salvo);
+  }
+
+  /** Those whose turn has come, in the order in which the map has them: two devices have to make the same rolls. */
+  function drawSalvos(): void {
+    nextSalvos = barrages.map((barrage, i) => {
+      if (nextSalvos[i] !== state.turnNumber) return nextSalvos[i];
+      const salvo = drawSalvo(world, barrage, state.turnNumber, rng);
+      if (salvo) state.salvos.push(salvo);
+      if (salvo && !salvo.hidden) {
+        const { cells, lands } = salvo;
+        arena.emit({ type: 'salvoAnnounced', barrage: barrage.id, cells: [...cells], turns: lands - state.turnNumber });
+      }
+      return nextDraw(barrage, state.turnNumber, rng);
+    });
+  }
+
+  const dueTrains = () => state.trains.filter(({ arrives }) => arrives === state.turnNumber);
+  const trackOf = ({ track }: TrainRun) => tracks.find(({ id }) => id === track)!;
+  const dueTracks = () => dueTrains().map(trackOf);
+
+  function runTrains(): void {
+    const due = dueTrains();
+    state.trains = state.trains.filter((run) => !due.includes(run));
+    for (const run of due) projectiles.runOver(run, trackOf(run));
+  }
+
+  /** One train at a time: of several tracks whose turn has come together one gets it, and all wait for their next. */
+  function drawTrain(): void {
+    const { turnNumber } = state;
+    const due = tracks.filter((_, i) => nextTrains[i] === turnNumber);
+    if (due.length === 0) return;
+    const run = drawRun(due, turnNumber, rng);
+    state.trains.push(run);
+    const { track, direction, arrives } = run;
+    if (!run.hidden) arena.emit({ type: 'trainAnnounced', track, direction, turns: arrives - turnNumber });
+    nextTrains = nextTrains.map((next, i) => (next === turnNumber ? nextDraw(tracks[i], turnNumber, rng) : next));
+  }
+
+  function drawOpening(): void {
+    const { passage, turnNumber } = state;
+    if (!bridge || !passage || passage.sunk >= BOATS_MAX || nextOpening !== turnNumber) return;
+    const { hidden } = bridge;
+    passage.openings.push({ opens: turnNumber + SALVO_TURNS, hidden });
+    if (!hidden) arena.emit({ type: 'bridgeAnnounced', turns: SALVO_TURNS });
+    nextOpening = nextDraw(bridge, turnNumber, rng);
   }
 
   /** The turn a paralysed vehicle loses passes at once; it is immune until its next turn of its own ends. */
@@ -204,6 +299,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
   function endTurn(skipped = false): void {
     const v = state[state.turn];
     if (!skipped && v.paralysis === 'immune') v.paralysis = null;
+    v.pushed = false;
     state.quietTurns = hpLost ? 0 : state.quietTurns + 1;
     if (state.quietTurns >= SUDDEN_DEATH_TURNS) {
       endMatch(arena, state.computer.hp - state.player.hp >= HP_TIE ? 'computer' : 'player');
@@ -219,15 +315,23 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     return isCooling('computer', shell) ? drawShellButBeam(rng) : shell;
   }
 
+  /** The move of this vehicle is over, or its dodge: it matters where it is only if it has driven there. */
+  function stop(v: VehicleState): void {
+    if (driven) projectiles.stopOn(v);
+    driven = false;
+  }
+
   function beginComputerAim(): void {
     const { computer, player } = state;
+    stop(computer);
     state.computerShell = tactician ? tactician.chooseShell() : drawReadyShell();
     aimTime = 0;
     aimFrom = { yaw: computer.yaw, pitch: computer.pitch };
     // The player cannot move until the shot is fired, so this is also the position at firing.
     aimTo = tactician
       ? tactician.aim(state.computerShell)
-      : computerAim(rng, computer, player, state.computerShell, state.terrain, state.obstacles);
+      // It takes a hazard for one of the animals around it, which a shot passes.
+      : computerAim(rng, computer, player, state.computerShell, state.terrain, state.obstacles.filter(({ kind }) => kind === 'sword'));
     setPhase('aim');
   }
 
@@ -257,10 +361,20 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     if (aimTime >= COMPUTER_AIM_TIME) fireShot('computer', state.computerShell);
   }
 
-  /** Drives, and breaks what the vehicle has run into. Returns the distance covered. */
+  /** Drives, breaks what the vehicle has run into and takes the fuel it has come over. Returns the distance covered. */
   function driveOn(v: VehicleState, x: number, z: number, dt: number): number {
-    const moved = drive(v, state[otherSide(v.side)], state.terrain, x, z, dt);
+    const from = { x: v.x, z: v.z };
+    const way = [from];
+    const { heading } = v;
+    const moved = drive(v, state[otherSide(v.side)], state.terrain, x, z, dt, way, raisedWalls(state));
     if (moved > 0) trample(arena, v);
+    // It may only turn, against a wall: what it was against before is spared, as a train may have left it there.
+    else if (v.heading !== heading) trample(arena, v, 'vehicle', v.side, touchedBy(state, { ...v, heading }));
+    if (moved > 0) {
+      driven = true;
+      driveThrough(arena, v, from, v.side);
+      takeFuel(arena, v, way);
+    }
     return moved;
   }
 
@@ -291,18 +405,21 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
       tactician?.track(state.projectiles);
       driveHuman(defender, drives, dt);
     } else if (evade) {
-      const moved = driveOn(computer, evade.x, evade.z, Math.min(dt, evade.distance / computer.speed));
+      const time = Math.min(dt, evade.distance / computer.speed);
+      const moved = tactician?.dodgesOntoFalling(evade, time) ? 0 : driveOn(computer, evade.x, evade.z, time); // as at a wall
       evade.distance -= moved;
       if (evade.distance <= 1e-6 || tactician?.maySpend() === false) evade = null;
       else if (moved === 0) evade = evade.distance < Infinity ? null : { ...evade, x: -evade.x, z: -evade.z };
     }
     projectiles.step(dt);
+    if (state.projectiles.length === 0) stop(state[defender]);
   }
 
   function tick(dt: number, drives: Record<Side, DriveInput>): void {
-    if (state.phase === 'flight') tickFlight(dt, drives);
-    else if (isHuman(state.turn)) {
-      if (state.phase === 'move') driveHuman(state.turn, drives, dt);
+    if (state.phase === 'flight') return tickFlight(dt, drives);
+    projectiles.step(dt); // what a fuel tank threw that a salvo broke: nobody waits for it
+    if (isHuman(state.turn)) {
+      if (state.phase === 'move' && !state[state.turn].pushed) driveHuman(state.turn, drives, dt);
     } else if (state.phase === 'aim') tickComputerAim(dt);
     else if (computerDrive) tickComputerDrive(computerDrive, dt);
   }
@@ -313,7 +430,9 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
   }
 
   function preview(side: Side): AimPreview {
-    const { terrain, obstacles } = state;
+    const { terrain } = state;
+    // The player is not told that one of the animals would stop the shot: the line passes it as it does a sheep.
+    const obstacles = state.obstacles.filter(({ kind }) => kind === 'sword');
     const me = state[side];
     const foe = state[otherSide(side)];
     const shell = shellOf(side);
@@ -337,7 +456,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     // The other swords of a throw can break one in the way of the middle one, or stand in it themselves. Not of a
     // Mangonel's: they scatter by rolls that are yet to be made, so only the one it would throw without them is followed.
     const end = shell === 'sword' && (full || obstacles.length > 0) && me.id !== 'mangonel'
-      ? traceThrow(me.id, from, vel, foe, state, world.ground)[0]
+      ? traceThrow(me.id, from, vel, foe, { ...state, obstacles }, world.ground)[0]
       : full
         ? traceTicks(from, vel, foe, MAX_TIME, { terrain, obstacles }, false) // the marker is to be exact
         : traceShot(from, vel, terrain, foe, maxTime, obstacles, shell === 'sword');
@@ -349,14 +468,18 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     return { points, landing: full ? landing : null };
   }
 
-  /** All of the match but its terrain, and the cracks that follow from the damage to the buildings. */
+  /**
+   * All of the match but its terrain, what the map says of it for good (the names of buildings, deep water, where the spans
+   * are, the drawbridge), and what follows from the rest: cracks, and which shots are of a fuel tank.
+   */
   function outline(): Omit<Snapshot, 'terrain'> {
-    const { terrain: _, cracked: __, ...rest } = state;
+    const { terrain: _, cracked: __, landmarks: ___, spans: _____, deep: ______, drawbridge: _______, ...rest } = state;
     return {
-      state: rest, rng: rng.state ?? 0, hpLost, beamFired, beamReflected, settleLeft,
+      state: { ...rest, projectiles: rest.projectiles.map(({ fuel: ____, ...p }) => p) }, rng: rng.state ?? 0, hpLost, beamFired, beamReflected, settleLeft, driven,
       shots: projectiles.save(),
       collapsed: world.buildings.flatMap(({ collapsed }, i) => (collapsed ? [i] : [])),
-      lost: pointsLost(), lostBefore,
+      lost: pointsLost(), lostBefore, spans: spansLost(), spansBefore, nextSalvos, nextTrains,
+      ...(state.passage && { nextOpening: state.passage.sunk >= BOATS_MAX ? null : nextOpening, boatBefore, skipped }),
     };
   }
 
@@ -377,6 +500,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     },
     endMove(side) {
       if (!isIn(side, 'move')) return false;
+      stop(state[side]);
       setPhase('aim');
       return true;
     },
@@ -412,13 +536,15 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     load(snapshot) {
       unpackTerrain(snapshot.terrain, state.terrain);
       Object.assign(state, snapshot.state);
-      ({ hpLost, beamFired, beamReflected, settleLeft, lostBefore } = snapshot);
+      ({ hpLost, beamFired, beamReflected, settleLeft, driven, lostBefore, spansBefore, nextSalvos, nextTrains } = snapshot);
+      ({ nextOpening = null, boatBefore = 0, skipped = null } = snapshot);
       rng.state = snapshot.rng;
       projectiles.load(snapshot.shots);
       world.buildings.forEach((building, i) => {
         building.collapsed = snapshot.collapsed.includes(i);
         building.lost = snapshot.lost[i] ?? 0;
       });
+      world.spans?.forEach((span, i) => (span.lost = snapshot.spans[i] ?? 0));
       state.cracked = crackedCells(world, world.buildings);
       events = [];
     },

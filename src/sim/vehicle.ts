@@ -1,7 +1,7 @@
 import { Block, MAP_D, MAP_W } from '../contract';
 import type { Side, Terrain, VehicleId, VehicleState } from '../contract';
 import { VEHICLES } from './data';
-import { cellAt, COMPUTER_SPAWN_X, heightAt, PLAYER_SPAWN_X, SPAWN_Z } from './terrain';
+import { cellAt, heightAt, startsOf } from './terrain';
 import * as trig from './trig';
 
 export const START_ENERGY = 100;
@@ -57,17 +57,19 @@ function wheelEffects(v: VehicleState): { drift: number; turnRate: number; energ
   };
 }
 
-export function createVehicle(side: Side, id: VehicleId, terrain: Terrain): VehicleState {
+/** At its side's start, facing the other one. */
+export function createVehicle(side: Side, id: VehicleId, terrain: Terrain, starts = startsOf({})): VehicleState {
   const def = VEHICLES[id];
-  const x = side === 'player' ? PLAYER_SPAWN_X : COMPUTER_SPAWN_X;
-  const facing = side === 'player' ? Math.PI / 2 : -Math.PI / 2;
+  const { x, z } = starts[side];
+  const foe = starts[side === 'player' ? 'computer' : 'player'];
+  const facing = trig.atan2(foe.x - x, foe.z - z);
   return {
-    side, id, x, z: SPAWN_Z, y: heightAt(terrain, x, SPAWN_Z),
+    side, id, x, z, y: heightAt(terrain, x, z),
     heading: facing, yaw: facing, pitch: START_PITCH,
     hp: def.maxHp, maxHp: def.maxHp,
     energy: START_ENERGY, speed: def.speed,
     wheelsHit: new Array<boolean>(def.wheels).fill(false),
-    burnStacks: 0, burnTurnsLeft: 0, brokenDown: false, paralysis: null,
+    burnStacks: 0, burnTurnsLeft: 0, brokenDown: false, pushed: false, paralysis: null,
     shieldTurns: HAS_SHIELD.has(id) ? 0 : null,
   };
 }
@@ -128,12 +130,12 @@ export function distanceToCell(x: number, z: number, cx: number, cz: number): nu
   return trig.hypot(dx, dz);
 }
 
-function canStand(v: VehicleState, other: VehicleState, terrain: Terrain, x: number, z: number): boolean {
+function canStand(v: VehicleState, other: VehicleState, terrain: Terrain, walls: readonly number[], x: number, z: number): boolean {
   const r = VEHICLES[v.id].radius;
   if (x < r || x > MAP_W - r || z < r || z > MAP_D - r) return false;
 
   const centre = cellAt(x, z);
-  if (terrain.kind[centre] === Block.Water || terrain.height[centre] > v.y + 1) return false;
+  if (terrain.kind[centre] === Block.Water || walls.includes(centre) || terrain.height[centre] > v.y + 1) return false;
 
   const gap = trig.hypot(x - other.x, z - other.z);
   if (gap < r + VEHICLES[other.id].radius && gap < trig.hypot(v.x - other.x, v.z - other.z)) return false;
@@ -145,7 +147,7 @@ function canStand(v: VehicleState, other: VehicleState, terrain: Terrain, x: num
       const cell = cz * MAP_W + cx;
       if (distance >= r || cell >= terrain.height.length) continue;
       // A slope may rise one block per block of distance under the front of the hull.
-      const blocked = terrain.kind[cell] === Block.Water
+      const blocked = terrain.kind[cell] === Block.Water || walls.includes(cell)
         || terrain.height[cell] > level + 1 + Math.floor(distance);
       // Already touching (the ground changed under it): only moving closer is refused.
       if (blocked && distance < distanceToCell(v.x, v.z, cx, cz)) return false;
@@ -159,9 +161,13 @@ function turnTowards(from: number, to: number, maxTurn: number): number {
   return Math.abs(diff) <= maxTurn ? to : from + Math.sign(diff) * maxTurn;
 }
 
-/** Drives for dt seconds towards (dx, dz), sliding along obstacles. Returns the distance covered. */
+/**
+ * Drives for dt seconds towards (dx, dz), sliding along obstacles. Returns the distance covered; adds to `way` each place
+ * that it has gone straight to. It climbs none of the `walls`, cells of upright halves of a drawbridge, however low they are.
+ */
 export function drive(
   v: VehicleState, other: VehicleState, terrain: Terrain, dx: number, dz: number, dt: number,
+  way?: { x: number; z: number }[], walls: readonly number[] = [],
 ): number {
   const length = trig.hypot(dx, dz);
   if (!Number.isFinite(length) || length < 1e-3 || v.brokenDown || v.paralysis === 'paralysed' || v.energy <= 0) return 0;
@@ -179,10 +185,11 @@ export function drive(
     timeLeft -= step / v.speed;
     const target = [[ux, uz], [ux, 0], [0, uz]]
       .map(([sx, sz]) => [v.x + sx * step, v.z + sz * step])
-      .find(([x, z]) => (x !== v.x || z !== v.z) && canStand(v, other, terrain, x, z));
+      .find(([x, z]) => (x !== v.x || z !== v.z) && canStand(v, other, terrain, walls, x, z));
     if (!target) break;
     const moved = trig.hypot(target[0] - v.x, target[1] - v.z);
     [v.x, v.z] = target;
+    way?.push({ x: v.x, z: v.z });
     const spent = moved * energyPerBlock;
     v.energy = v.energy - spent < 1e-9 ? 0 : v.energy - spent;
     covered += moved;

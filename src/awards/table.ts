@@ -1,4 +1,5 @@
-// Every award, one row each. Levels are derived from the counts, so nothing but counts is stored.
+// Every award, one row each. Levels are derived from the counts; stored are only those, and what was earned before the
+// levels were raised (floors.ts).
 import type { Difficulty, VehicleId } from '../contract';
 import { t, type MessageKey } from '../i18n';
 import { VEHICLES } from '../sim/data';
@@ -6,6 +7,9 @@ import { DIFFICULTIES } from '../ui/difficulty';
 import { SHELL_ORDER } from '../ui/shell-order';
 
 export type Counts = Readonly<Record<string, number>>;
+
+/** The level that an award, by its id, does not fall below; most have none. */
+export type Floors = Readonly<Record<string, number>>;
 
 export type Section = 'modes' | 'vehicles' | 'shells' | 'effects' | 'pvp';
 
@@ -37,11 +41,11 @@ const VEHICLE_IDS = Object.keys(VEHICLES) as VehicleId[];
 const SELECTABLE = VEHICLE_IDS.filter((id) => VEHICLES[id].selectable);
 const KILL_COUNTERS = ['kill.lance', 'kill.boulder', 'kill.rooster'];
 
-const USE_VEHICLE = [1, 10, 30, 100];
-const USE_SHELL = [1, 25, 100, 300];
-const RARE = [1, 3, 10, 30];
+const USE_VEHICLE = [5, 25, 75, 200];
+const USE_SHELL = [10, 60, 200, 600];
+const RARE = [1, 5, 20, 60];
 const WINS: Record<Difficulty, number[]> = {
-  easy: [1, 10, 50, 200], hard: [1, 10, 30, 100], hell: [1, 5, 15, 50],
+  easy: [5, 30, 100, 300], hard: [3, 20, 60, 200], hell: [1, 10, 30, 100],
 };
 const WINS_ICON: Record<Difficulty, IconId> = { easy: 'medal', hard: 'cross', hell: 'crown' };
 
@@ -57,9 +61,9 @@ function modeRows(mode: Difficulty): AwardDef[] {
   });
   return [
     row('wins', WINS_ICON[mode], `award.wins.${mode}`, 'award.need.wins', `wins.${mode}`, WINS[mode]),
-    row('matches', 'flag', 'award.matches', 'award.need.matches', `matches.${mode}`, [1, 10, 50, 200]),
-    { ...row('fastest', 'clock', 'award.fastest', 'award.need.fastest', `fastest.${mode}`, [20, 12, 7, 3]), lower: true },
-    row('healthy', 'heart', 'award.healthy', 'award.need.healthy', `healthy.${mode}`, [1, 5, 20, 75]),
+    row('matches', 'flag', 'award.matches', 'award.need.matches', `matches.${mode}`, [10, 50, 150, 500]),
+    { ...row('fastest', 'clock', 'award.fastest', 'award.need.fastest', `fastest.${mode}`, [14, 9, 6, 3]), lower: true },
+    row('healthy', 'heart', 'award.healthy', 'award.need.healthy', `healthy.${mode}`, [3, 15, 50, 150]),
     row('all', 'star', 'award.allVehicles', 'award.need.allVehicles',
       reached(SELECTABLE.map((v) => `won.${mode}.${v}`)), [SELECTABLE.length]),
   ];
@@ -93,16 +97,18 @@ const COMMON: readonly AwardDef[] = [
     of: reached(KILL_COUNTERS), levels: [KILL_COUNTERS.length],
   },
   effect('reflect', 'shield', 'award.reflect', 'award.need.reflect', RARE),
-  effect('beamHit', 'beam', 'award.beamHit', 'award.need.beamHit', [1, 10, 50, 200]),
+  effect('beamHit', 'beam', 'award.beamHit', 'award.need.beamHit', [5, 30, 120, 400]),
   effect('roosterDown', 'gun', 'award.roosterDown', 'award.need.roosterDown', RARE),
-  effect('collapse', 'tower', 'award.collapse', 'award.need.collapse', [1, 5, 20, 75]),
-  effect('direct', 'target', 'award.direct', 'award.need.direct', [1, 25, 150, 500]),
-  effect('barrel', 'barrel', 'award.barrel', 'award.need.barrel', [1, 5, 25, 100]),
-  effect('wheel', 'track', 'award.wheel', 'award.need.wheel', [1, 10, 50, 200]),
+  effect('collapse', 'tower', 'award.collapse', 'award.need.collapse', [3, 15, 50, 150]),
+  effect('direct', 'target', 'award.direct', 'award.need.direct', [10, 75, 300, 1000]),
+  effect('barrel', 'barrel', 'award.barrel', 'award.need.barrel', [3, 15, 60, 200]),
+  effect('wheel', 'track', 'award.wheel', 'award.need.wheel', [5, 30, 120, 400]),
   effect('paralyse', 'bolt', 'award.paralyse', 'award.need.paralyse', RARE),
-  effect('swordStood', 'sword', 'award.swordStood', 'award.need.swordStood', [5, 25, 100, 300]),
-  effect('dodge', 'dodge', 'award.dodge', 'award.need.dodge', [1, 5, 20, 75]),
-  effect('damage', 'burst', 'award.damage', 'award.need.damage', [1000, 20000, 100000, 500000]),
+  effect('swordStood', 'sword', 'award.swordStood', 'award.need.swordStood', [10, 50, 200, 600]),
+  effect('dodge', 'dodge', 'award.dodge', 'award.need.dodge', [3, 15, 50, 150]),
+  effect('kindToAnimals', 'heart', 'award.kindToAnimals', 'award.need.kindToAnimals', RARE),
+  effect('luck', 'star', 'award.luck', 'award.need.luck', [1]),
+  effect('damage', 'burst', 'award.damage', 'award.need.damage', [10000, 100000, 500000, 2000000]),
 ];
 
 /** Set before the key of every counter of the matches between two humans, which count for nothing else. */
@@ -123,9 +129,9 @@ function versus(award: AwardDef): AwardDef {
 }
 
 const RESULTS: readonly AwardDef[] = [
-  { id: 'wins', section: 'pvp', icon: 'medal', name: 'award.pvpWins', need: 'award.need.pvpWins', of: 'wins', levels: [1, 10, 30, 100] },
-  { id: 'losses', section: 'pvp', icon: 'heart', name: 'award.pvpLosses', need: 'award.need.pvpLosses', of: 'losses', levels: [1, 10, 30, 100] },
-  { id: 'matches', section: 'pvp', icon: 'flag', name: 'award.pvpMatches', need: 'award.need.pvpMatches', of: 'matches', levels: [1, 20, 60, 200] },
+  { id: 'wins', section: 'pvp', icon: 'medal', name: 'award.pvpWins', need: 'award.need.pvpWins', of: 'wins', levels: [3, 20, 60, 200] },
+  { id: 'losses', section: 'pvp', icon: 'heart', name: 'award.pvpLosses', need: 'award.need.pvpLosses', of: 'losses', levels: [3, 20, 60, 200] },
+  { id: 'matches', section: 'pvp', icon: 'flag', name: 'award.pvpMatches', need: 'award.need.pvpMatches', of: 'matches', levels: [5, 40, 120, 400] },
 ];
 
 export const AWARDS: readonly AwardDef[] = [
@@ -144,11 +150,14 @@ export function valueOf(award: AwardDef, counts: Counts): number {
   return Math.floor(value + 1e-6); // damage is a sum of fractions
 }
 
-/** 0 = not earned; else the number of thresholds reached. */
+/** 0 = not earned; else the number of thresholds reached. What a player has is heldLevel(). */
 export function levelOf(award: AwardDef, counts: Counts): number {
   const value = valueOf(award, counts);
   return award.levels.filter((goal) => (award.lower ? value > 0 && value <= goal : value >= goal)).length;
 }
+
+/** The level that the player has: a medal once earned stays, though its level asks for more by now. */
+export const heldLevel = (award: AwardDef, counts: Counts, floors: Floors): number => Math.max(floors[award.id] ?? 0, levelOf(award, counts));
 
 /** The metal it is shown in: an award with a single level is of the highest. */
 export const metalOf = (award: AwardDef, level: number): number => (level > 0 && award.levels.length === 1 ? 4 : level);
