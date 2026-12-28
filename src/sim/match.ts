@@ -11,6 +11,7 @@ import { crackedCells } from './collapse';
 import { BOATS_MAX, raisedWalls, runBridge } from './drawbridge';
 import { computerAim, drawShell, drawShellButBeam, drawVehicle, evadeDirection } from './computer';
 import type { Aim } from './computer';
+import { setStage } from './drops';
 import { damageBatch, endMatch, otherSide, reflectsBeam, tickBurn } from './damage';
 import type { Arena } from './damage';
 import { takeFuel } from './fuel';
@@ -18,6 +19,7 @@ import { SCENERY } from './kinds';
 import { touchedBy, trample } from './obstacles';
 import { BOMB_FUSE, predictBomb, Projectiles, traceThrow } from './projectile';
 import type { Rng, SeededRng } from './rng';
+import { renewRoof } from './roof';
 import { driveThrough, settled } from './scenery';
 import { fingerprint, packTerrain, unpackTerrain } from './snapshot';
 import type { Snapshot } from './snapshot';
@@ -332,7 +334,14 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
       ? tactician.aim(state.computerShell)
       // It takes a hazard for one of the animals around it, which a shot passes.
       : computerAim(rng, computer, player, state.computerShell, state.terrain, state.obstacles.filter(({ kind }) => kind === 'sword'));
+    if (tactician?.mayFire(state.computerShell, aimTo) === false) return passUp('computer');
     setPhase('aim');
+  }
+
+  /** This side ends its turn without a shot. */
+  function passUp(side: Side): void {
+    arena.emit({ type: 'passed', side });
+    endTurn();
   }
 
   function fireShot(side: Side, shell: ShellId): void {
@@ -345,7 +354,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
       beamFired = true;
     }
     projectiles.fire(state[side], shell);
-    if (side === 'player' && tactician) evade = tactician.evasion(usual, () => projectiles.forecast(TICK));
+    if (side === 'player' && tactician) evade = tactician.evasion(usual, (held) => projectiles.forecast(TICK, held));
   }
 
   function isOver(): boolean {
@@ -527,8 +536,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     },
     passTurn(side) {
       if (!isIn(side, 'aim') || !isCooling(side, shellOf(side))) return false;
-      arena.emit({ type: 'passed', side });
-      endTurn();
+      passUp(side);
       return true;
     },
     preview,
@@ -543,8 +551,10 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
       world.buildings.forEach((building, i) => {
         building.collapsed = snapshot.collapsed.includes(i);
         building.lost = snapshot.lost[i] ?? 0;
+        setStage(building, building.lost);
       });
       world.spans?.forEach((span, i) => (span.lost = snapshot.spans[i] ?? 0));
+      renewRoof(world.terrain, world.buildings);
       state.cracked = crackedCells(world, world.buildings);
       events = [];
     },

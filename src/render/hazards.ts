@@ -4,11 +4,12 @@
 import * as THREE from 'three';
 import { MAP_D, MAP_W, type MatchState, type Terrain, type Vec3 } from '../contract';
 import { BLAST_RADIUS } from '../sim/damage';
+import { FUEL_MAX } from '../sim/fuel';
 import { OPEN_GROUND } from '../sim/maps/builder';
 import { middleOf } from '../sim/terrain';
 import type { Track } from '../sim/train';
 import type { Effects } from './effects';
-import { footOf } from './foot';
+import { footOf, type Held } from './foot';
 import type { Glow } from './glow';
 import type { Quality } from './quality';
 import type { Res } from './res';
@@ -17,7 +18,6 @@ export type HazardFx = Pick<Effects, 'haze'> & { glow: Pick<Glow, 'sprite'> };
 
 const CELLS = MAP_W * MAP_D;
 const MAX_RAILS = 2048;
-const MAX_TANKS = 256;
 const RED = 0xff2418;
 /** Blocks between two warning lights along a track, and their height over the ground. */
 const LAMP_EVERY = 7;
@@ -42,6 +42,7 @@ export class Hazards {
   private lamps: THREE.InstancedMesh[];
   private flames: THREE.InstancedMesh[];
   private marks: THREE.Group[] = [];
+  private held: Held = new Map();
   private ring: THREE.BufferGeometry;
   private warning: THREE.MeshBasicMaterial;
   private tracks: readonly Track[] = [];
@@ -57,7 +58,8 @@ export class Hazards {
   private at = new THREE.Vector3();
   private size = new THREE.Vector3();
 
-  constructor(private res: Res, private fx: HazardFx, private quality: Quality) {
+  /** `topOver`: the top of what the picture has over a cell, and 0 for nothing; a salvo comes down on that. */
+  constructor(private res: Res, private fx: HazardFx, private quality: Quality, private topOver: (cell: number) => number = () => 0) {
     const make = (material: THREE.Material, max: number, shape: THREE.BufferGeometry = res.box) => {
       const mesh = res.own(new THREE.InstancedMesh(shape, material, max));
       mesh.frustumCulled = false; // instances change after the bounds are cached
@@ -73,7 +75,7 @@ export class Hazards {
       [0xffd21c, [0.08, 0.2, 0], [0.22, 0.4, 0.58]],
       [0x2b2b2e, [-0.47, 0.24, 0], [0.16, 0.18, 0.2]],
     ] as const).map(([color, [x, y, z], [w, h, d]]) => ({
-      mesh: make(res.flat(color), MAX_TANKS), offset: { x, y, z }, size: { x: w, y: h, z: d },
+      mesh: make(res.flat(color), FUEL_MAX), offset: { x, y, z }, size: { x: w, y: h, z: d },
     }));
     this.posts = make(res.solid(0x33363b), MAX_LAMPS);
     this.lamps = [make(res.own(new THREE.MeshBasicMaterial({ color: RED })), MAX_LAMPS / 2),
@@ -87,8 +89,9 @@ export class Hazards {
     }));
   }
 
-  /** A new match, or one taken over: its rails are laid, and the rest is drawn as `state` has it. */
-  load(state: MatchState, tracks: readonly Track[]): void {
+  /** A new match, or one taken over: its rails are laid, and the rest is drawn as `state` has it. `held`: the tanks that are on a deck. */
+  load(state: MatchState, tracks: readonly Track[], held: Held = new Map()): void {
+    this.held = held;
     this.tracks = tracks;
     this.fuel = [];
     this.marked = [];
@@ -128,6 +131,11 @@ export class Hazards {
     this.terrain = terrain;
     this.lay(terrain);
     this.drawTanks(terrain);
+    this.mark(this.marked);
+  }
+
+  /** Something that hung over the ground no longer does. */
+  remark(): void {
     this.mark(this.marked);
   }
 
@@ -182,11 +190,11 @@ export class Hazards {
   }
 
   private drawTanks(terrain: Terrain): void {
-    const n = Math.min(MAX_TANKS, this.fuel.length);
+    const n = Math.min(FUEL_MAX, this.fuel.length);
     for (const { mesh, offset, size } of this.tanks) {
       for (let i = 0; i < n; i++) {
         const { x, z } = middleOf(this.fuel[i]);
-        const y = footOf(terrain, this.fuel[i]);
+        const y = this.held.get(this.fuel[i]) ?? footOf(terrain, this.fuel[i]);
         this.at.set(x + offset.x, y + offset.y, z + offset.z);
         mesh.setMatrixAt(i, this.m.compose(this.at, UP, this.size.set(size.x, size.y, size.z)));
       }
@@ -213,7 +221,7 @@ export class Hazards {
       group.visible = i < cells.length;
       if (!group.visible) return;
       const cell = cells[i];
-      const height = this.terrain ? footOf(this.terrain, cell) : OPEN_GROUND; // where it goes off, under what stands there
+      const height = this.topOver(cell) || (this.terrain ? footOf(this.terrain, cell) : OPEN_GROUND); // where it goes off: on what hangs there, or under what stands there
       group.position.set((cell % MAP_W) + 0.5, height + 0.12, Math.floor(cell / MAP_W) + 0.5);
       group.scale.setScalar(BLAST_RADIUS.shell);
     });

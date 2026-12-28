@@ -9,7 +9,7 @@ export interface PartHit {
   wheel?: number;
 }
 
-const REACH = 6; // no part is farther than this from the vehicle's origin
+export const REACH = 6; // no part is farther than this from the vehicle's origin
 const VEHICLE_HEIGHT = 2;
 const ROUNDING = 1e-6; // blocks, more than turning a point about the vehicle can shift it
 // Where boxes overlap, the part with the most specific rule wins.
@@ -79,6 +79,9 @@ export function distanceToHull(v: VehicleState, p: Vec3): number {
   const vertical = Math.max(v.y - p.y, 0, p.y - v.y - VEHICLE_HEIGHT);
   return trig.hypot(flat, vertical);
 }
+
+/** The middle of that cylinder. */
+export const middleOfHull = ({ x, y, z }: VehicleState): Vec3 => ({ x, y: y + VEHICLE_HEIGHT / 2, z });
 
 /** World position of the centre of a part. */
 export function partCentre(v: VehicleState, part: PartBox): Vec3 {

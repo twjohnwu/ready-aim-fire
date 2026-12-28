@@ -5,6 +5,12 @@ import { otherSide } from '../sim/damage';
 
 const copyOf = (v: VehicleState, side: Side): VehicleState => ({ ...v, side });
 
+/** Brings the copy up to date: what the vehicle no longer has, as the deck that it was on, is gone from it too. */
+function follow(seen: VehicleState, v: VehicleState, side: Side): VehicleState {
+  for (const key of Object.keys(seen) as (keyof VehicleState)[]) if (!(key in v)) delete seen[key];
+  return Object.assign(seen, v, { side });
+}
+
 /** Reads through to the rules' own shot, also after it is out of play: the scene looks at where it ended. */
 function seenShot(p: ProjectileState): ProjectileState {
   return {
@@ -44,8 +50,8 @@ export class Perspective {
     const mine = local === 'player';
     const { player, computer } = state;
     Object.assign(state, rules, {
-      player: Object.assign(player, rules[local], { side: 'player' }),
-      computer: Object.assign(computer, rules[otherSide(local)], { side: 'computer' }),
+      player: follow(player, rules[local], 'player'),
+      computer: follow(computer, rules[otherSide(local)], 'computer'),
     });
     if (mine) return;
     state.turn = otherSide(rules.turn);
@@ -69,6 +75,7 @@ export class Perspective {
     if (e.type === 'phase') return { ...e, turn: otherSide(e.turn) };
     if (e.type === 'over') return { ...e, winner: otherSide(e.winner) };
     if (e.type === 'burn' && e.by) return { ...e, side: otherSide(e.side), by: otherSide(e.by) };
+    if (e.type === 'impact') return e.struck ? { ...e, struck: otherSide(e.struck) } : e;
     return 'side' in e ? { ...e, side: otherSide(e.side) } : e;
   }
 }

@@ -1,6 +1,7 @@
 // What the landmarks are put together from: stacks of boxes, lattices, balls and wheels.
 import { Block, MAP_D, MAP_W } from '../../contract';
 import { outBy } from '../beyond';
+import type { Part } from '../kit/model';
 import type { Look } from '../looks';
 import type { Kit, Outskirts } from '../outskirts';
 import type { Skin } from '../skins';
@@ -14,6 +15,29 @@ export interface Landmark { x: number; z: number; top: number }
 export interface War {
   /** Where the tracers rise, x and z, well outside the field. */
   tracers: readonly (readonly [number, number])[];
+  /** So many ruins burn at least, in place of one or two. */
+  alight?: number;
+}
+
+/** What the slabs of an area are drawn as, in place of plates (overhead.ts). Each slab shows what lies within its own cells. */
+export interface Shell {
+  /** Its cells, x0, x1, z0, z1: every slab that lies wholly in them is a part of it. */
+  area: readonly [number, number, number, number];
+  /** Where on the map, from the ground to the top of the slabs. What is under the lowest slab goes with that. */
+  parts(fine: boolean): Part[];
+  /** Its picture goes on above the slabs, where shots pass through: each slab has all that stands over it in its cells. */
+  rises?: true;
+  /** How it shows damage beside being darker: lines across the top of the slabs, or up their walls. */
+  cracks?: 'top' | 'walls';
+}
+
+/** An aircraft of the airport, told by the shape of its columns (dressing.ts). */
+export interface Craft {
+  model: 'fighterJet' | 'helicopter';
+  kind: Block;
+  /** From its tail to its nose: the first and last column, the row, and the height over open ground. */
+  shape: readonly (readonly [x0: number, x1: number, row: number, rise: number])[];
+  wreck?: true;
 }
 
 /** All that the picture knows about a map. */
@@ -27,7 +51,11 @@ export interface Theme extends Outskirts {
   landmarks?: readonly Landmark[];
   war?: War;
   /** The buildings without a name of these kinds are stood as these models of the kit, in place of their columns (dressing.ts). */
-  stands?: Partial<Record<Block, 'barn' | 'mill' | 'bus'>>;
+  stands?: Partial<Record<Block, 'barn' | 'mill' | 'bus' | 'cab' | 'supercar' | 'stall' | 'garbage'>>;
+  craft?: readonly Craft[];
+  shells?: readonly Shell[];
+  /** The colour of the light from the sky, white when left out: on a night map it is what darkens the ground. */
+  skylight?: number;
   /** This map tolls as each turn begins, from a tower outside the field (game.ts). */
   tolls?: 'clock';
 }

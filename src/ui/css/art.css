@@ -370,6 +370,180 @@
   }
 }
 
+/* The book and the trophy. Beside Back, on the screen that its button opened, the picture stands where the guide button was. */
+.raf-menu-icon {
+  position: fixed;
+  z-index: var(--z-corner);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  top: calc(var(--safe-t) + 6px);
+  left: calc(var(--safe-l) + 60px);
+  width: 48px;
+  height: 48px;
+  opacity: 0.8; /* as the buttons of the title */
+  pointer-events: none;
+}
+
+.raf-spread,
+.raf-leaf,
+.raf-gleam,
+.raf-spark,
+.raf-cup-dot {
+  opacity: 0;
+}
+
+.raf-shut {
+  transform-origin: 2px 8px; /* the spine */
+}
+
+.raf-leaf {
+  transform-origin: 8px 8px;
+}
+
+.raf-spark {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.raf-book-open .raf-shut,
+.raf-book-opening .raf-shut {
+  opacity: 0;
+}
+
+.raf-book-open .raf-spread,
+.raf-book-opening .raf-spread {
+  opacity: 1;
+}
+
+/* a new medal waits, and motion is to be reduced */
+.raf-cup-noted .raf-cup-dot {
+  opacity: 1;
+}
+
+/* menu-icons.ts sets how long the book and the sweep take. */
+:where(:root:not([data-motion='reduced'])) .raf-book-opening .raf-shut {
+  animation: raf-cover var(--open) linear both;
+}
+
+:where(:root:not([data-motion='reduced'])) .raf-book-opening .raf-spread {
+  animation: raf-spread var(--open) linear both;
+}
+
+:where(:root:not([data-motion='reduced'])) .raf-book-opening .raf-leaf {
+  animation: raf-leaf calc(var(--open) * 0.4) linear calc(var(--open) * (0.45 + 0.15 * var(--i)));
+}
+
+:where(:root:not([data-motion='reduced'])) .raf-book-closing .raf-shut {
+  animation: raf-cover var(--open) linear reverse both;
+}
+
+:where(:root:not([data-motion='reduced'])) .raf-book-closing .raf-spread {
+  animation: raf-spread var(--open) linear reverse both;
+}
+
+:where(:root:not([data-motion='reduced'])) .raf-cup-sweep .raf-gleam {
+  animation: raf-gleam calc(var(--sweep) * 0.4) linear calc(var(--sweep) * 0.12 * var(--i));
+}
+
+:where(:root:not([data-motion='reduced'])) .raf-cup-sweep .raf-spark {
+  animation: raf-spark calc(var(--sweep) * 0.36) ease-out calc(var(--sweep) * (0.48 + 0.16 * var(--i)));
+}
+
+:where(:root:not([data-motion='reduced'])) .raf-cup-glint .raf-gleam {
+  animation: raf-glint 4s linear calc(60ms * var(--i)) infinite;
+}
+
+/* slower and softer than the sweep of a press */
+:where(:root:not([data-motion='reduced'])) .raf-cup-waiting .raf-gleam {
+  animation: raf-waiting 2.8s linear calc(90ms * var(--i)) infinite;
+}
+
+@keyframes raf-cover {
+  0% {
+    opacity: 1;
+    transform: none;
+  }
+  45% {
+    opacity: 1;
+    transform: scaleX(0.15);
+  }
+  46%,
+  100% {
+    opacity: 0;
+    transform: scaleX(0.15);
+  }
+}
+
+@keyframes raf-spread {
+  0%,
+  45% {
+    opacity: 0;
+  }
+  46%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes raf-leaf {
+  0% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 1;
+    transform: scaleX(-1);
+  }
+}
+
+@keyframes raf-gleam {
+  30%,
+  70% {
+    opacity: 1;
+  }
+}
+
+@keyframes raf-spark {
+  0% {
+    opacity: 1;
+    transform: scale(0.3);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.2);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+}
+
+@keyframes raf-glint {
+  46%,
+  54% {
+    opacity: 0;
+  }
+  50% {
+    opacity: 0.8;
+  }
+  0%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes raf-waiting {
+  0%,
+  16%,
+  100% {
+    opacity: 0;
+  }
+  8% {
+    opacity: 0.55;
+  }
+}
+
 /* narrow or short screens */
 @media (max-width: 359px), (max-height: 419px) {
   .raf-start {

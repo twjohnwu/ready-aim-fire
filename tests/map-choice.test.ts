@@ -12,7 +12,7 @@ import { MAP_IDS } from '../src/sim/terrain';
 import { SHELL_ORDER } from '../src/ui/shell-order';
 import type { OverlayUi } from '../src/ui';
 import { setDifficulty } from '../src/ui/difficulty';
-import { createMenus, forceMap, type Menus } from '../src/ui/menus';
+import { createMenus, forceMap, SHOWN_MAPS, type Menus } from '../src/ui/menus';
 import { Clock, createDuelist } from './duelists';
 import { install, type FakeElement } from './fakedom';
 
@@ -51,11 +51,11 @@ function toVehicles({ root, menus }: { root: FakeElement; menus: Menus }): void 
 }
 
 describe('the map row against the computer', () => {
-  it('shows on easy: "Random" first and chosen, then every map of the list', () => {
+  it('shows on easy: "Random" first and chosen, then every map in the order shown', () => {
     const ui = screenOf();
     toVehicles(ui);
     const row = ui.screen().all('raf-map');
-    expect(names(row)).toEqual(['Random', ...MAP_IDS.map(mapName)]);
+    expect(names(row)).toEqual(['Random', ...SHOWN_MAPS.map(mapName)]);
     expect(row.map((n) => n.classes().includes('raf-chosen'))).toEqual(row.map((_, i) => i === 0));
     for (const node of row) expect(node.all('raf-map-picture')).toHaveLength(1);
   });
@@ -82,7 +82,7 @@ describe('the map row against the computer', () => {
     expect(ui.screen().all('raf-map')[3].classes()).toContain('raf-chosen');
     press(ui.screen().all('raf-card')[1]);
     press(ui.screen().all('raf-card')[0]);
-    expect(started[0][2]).toBe(MAP_IDS[2]);
+    expect(started[0][2]).toBe(SHOWN_MAPS[2]);
   });
 });
 
@@ -146,13 +146,13 @@ describe('the map and the random choices of two players', () => {
     expect(guest.screen().textContent).toContain(t('menu.mapChosen', { map: 'Random' }));
     press(host.screen().all('raf-map')[2]);
     settle();
-    const line = t('menu.mapChosen', { map: mapName(MAP_IDS[1]) });
+    const line = t('menu.mapChosen', { map: mapName(SHOWN_MAPS[1]) });
     expect(guest.screen().textContent).toContain(line);
     pick(guest, 1, 0);
     expect(guest.screen().textContent).toContain(line);
     pick(host, 1, 0);
     settle();
-    expect([host, guest].map((s) => s.matches[0].state.map)).toEqual([MAP_IDS[1], MAP_IDS[1]]);
+    expect([host, guest].map((s) => s.matches[0].state.map)).toEqual([SHOWN_MAPS[1], SHOWN_MAPS[1]]);
     expect([host.luck, guest.luck]).toEqual([[false], [false]]);
   });
 
@@ -424,8 +424,8 @@ describe('a map that the URL of the host names', () => {
   it('is shown as chosen against the computer too', () => {
     const ui = screenOf();
     toVehicles(ui);
-    const own = MAP_IDS.length - 1;
-    expect(MAP_IDS[own]).not.toBe(forced);
+    const own = SHOWN_MAPS.length - 1;
+    expect(SHOWN_MAPS[own]).not.toBe(forced);
     press(ui.screen().all('raf-map')[own + 1]);
     forceMap(forced);
     toVehicles(ui);
@@ -433,7 +433,7 @@ describe('a map that the URL of the host names', () => {
     expect(ui.screen().all('raf-map').every((n) => n.disabled)).toBe(true);
     forceMap(undefined);
     toVehicles(ui);
-    expect([names(picked(ui)), ui.screen().all('raf-map')[0].disabled]).toEqual([[mapName(MAP_IDS[own])], false]);
+    expect([names(picked(ui)), ui.screen().all('raf-map')[0].disabled]).toEqual([[mapName(SHOWN_MAPS[own])], false]);
   });
 
   it.each(['hard', 'hell'] as const)('is shown on %s too, where no map can be chosen otherwise', (difficulty) => {
@@ -724,7 +724,7 @@ describe('a proposal of an "All random" match', () => {
       wait(2);
       expect([host.luck, guest.luck]).toEqual([[false, false], [false, false]]);
       const { state } = guest.matches[1];
-      expect([state.map, state.player.id, state.playerShell]).toEqual([MAP_IDS[1], CHOOSABLE[6], SHELL_ORDER[1]]);
+      expect([state.map, state.player.id, state.playerShell]).toEqual([SHOWN_MAPS[1], CHOOSABLE[6], SHELL_ORDER[1]]);
       expect(host.matches[1].rules.hash()).toBe(guest.matches[1].rules.hash());
     },
   );

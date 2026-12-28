@@ -109,7 +109,7 @@ function drawnTop(root: THREE.Object3D, cell: number): number {
 
 describe('the wrecks', () => {
   it('are on this map only', () => {
-    expect(MAP_IDS.filter((map) => THEMES[map].war)).toEqual(['battlefield']);
+    expect(MAP_IDS.filter((map) => THEMES[map].war)).toEqual(['battlefield', 'airport']);
   });
 
   it.each(QUALITIES)('have a model each, and no block is drawn for them (%s)', (quality) => {

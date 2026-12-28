@@ -27,6 +27,15 @@ export function stamp(kit: Kit, model: Model, x: number, z: number, yaw = 0): vo
   kit.stops(...turned(min.x, max.x, min.z, max.z), y + max.y, model.stops);
 }
 
+/** The parts about (x, y, z), after so many quarter turns: with one, the front, +x, looks towards -z. */
+export function placed(parts: readonly Part[], x: number, y: number, z: number, turns = 0): Part[] {
+  return parts.map((p) => {
+    let { x0, x1, z0, z1 } = p;
+    for (let n = 0; n < turns; n++) [x0, x1, z0, z1] = [z0, z1, -x1, -x0];
+    return { ...p, x0: x + x0, x1: x + x1, y0: y + p.y0, y1: y + p.y1, z0: z + z0, z1: z + z1 };
+  });
+}
+
 /** Order of the faces of BoxGeometry: +x -x +y -y +z -z, four vertices each. */
 const TOP_FACE = 2;
 

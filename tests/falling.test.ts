@@ -13,9 +13,8 @@ import { VoxelTerrain } from '../src/render/voxels';
 import { createDuel } from '../src/sim';
 import { rubbleRng } from '../src/sim/collapse';
 import { mulberry32 } from '../src/sim/rng';
-import { generateMap } from '../src/sim/terrain';
 import { oldFarm } from './oldfield';
-import { blastBuildings } from './town';
+import { blastBuildings, townOf } from './town';
 
 const seen = vi.hoisted(() => ({ handlers: null as unknown, sounds: [] as string[][] }));
 
@@ -48,13 +47,10 @@ vi.mock('../src/ui', () => ({
 
 const FRAME = 1 / 60;
 
-/** A downtown tower brought down by one blast. */
+/** A tower of 10 by 10 cells and 12 high on flat ground, brought down by one blast. */
 function tower() {
-  const world = generateMap('downtown', mulberry32(2));
-  const { cells } = world.buildings.reduce((a, b) => (b.cells.length > a.cells.length ? b : a));
-  const x = cells.reduce((sum, c) => sum + (c % MAP_W) + 0.5, 0) / cells.length;
-  const z = cells.reduce((sum, c) => sum + Math.floor(c / MAP_W) + 0.5, 0) / cells.length;
-  return { world, blast: () => blastBuildings(world, world.buildings, { x, y: 3, z }, [], rubbleRng(2, 1)) };
+  const world = townOf([[28, 16, 10, 10, 12]]);
+  return { world, blast: () => blastBuildings(world, world.buildings, { x: 33, y: 3, z: 21 }, [], rubbleRng(2, 1)) };
 }
 
 describe('a building that comes down, with later bombs of the same tick on its rubble', () => {
@@ -262,7 +258,7 @@ describe.each(['high', 'low'])('the game during a collapse, %s quality', (qualit
     const { sim, renderer } = (page as unknown as { __raf: { sim: Sim; renderer: SceneRenderer } }).__raf;
     frames(5);
     sim.endMove();
-    sim.setAim(Math.PI / 2, 0.3);
+    sim.setAim(1.72, 0.3); // at the bus, at its curb
     sim.fire();
     for (let i = 0; i < 900 && !renderer.collapsing(); i++) frames(1);
     expect(renderer.collapsing()).toBe(true);

@@ -1,7 +1,7 @@
 // The fuel tanks on the ground: where they lie, who takes them, what breaks them, and what they throw then.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Block, MAP_D, MAP_W, MUZZLE_SPEED } from '../src/contract';
-import type { DriveInput, MatchState, Obstacle, ShellId, Side, SimEvent, VehicleId } from '../src/contract';
+import type { DriveInput, MapId, MatchState, Obstacle, ShellId, Side, SimEvent, VehicleId } from '../src/contract';
 import { createTally } from '../src/awards/tally';
 import { Perspective } from '../src/net/perspective';
 import { duelOf, isCopyOf, PROTOCOL, readMessage, type MatchSetup } from '../src/net/protocol';
@@ -11,6 +11,7 @@ import type { Barrage } from '../src/sim/barrage';
 import type { Stage } from '../src/sim/damage';
 import { breakFuel, FUEL_ENERGY, fuelUnder, takeFuel } from '../src/sim/fuel';
 import { MAPS } from '../src/sim/maps';
+import { isSheltered } from '../src/sim/roof';
 import { createMatch } from '../src/sim/match';
 import { Projectiles, traceThrow } from '../src/sim/projectile';
 import { mulberry32 } from '../src/sim/rng';
@@ -62,7 +63,10 @@ describe('where they lie', () => {
     for (let seed = 1; seed <= 20; seed++) expect(generateMap('forest', mulberry32(seed)).fuel, `seed ${seed}`).toEqual([]);
   });
 
-  it.each(MAP_IDS.filter((map) => map !== 'tokyo' && map !== 'forest' && map !== 'railway'))('%s: one near each start and one near the middle, on ground that a vehicle gets to, for 20 seeds', (map) => {
+  // These lay their tanks out in another way, each told below or for itself: Highway's, two of them up on its bridges, in map-highway.test.ts.
+  const OWN_LAYOUT = ['tokyo', 'forest', 'railway', 'shanghai', 'airport', 'taipei', 'dubai', 'highway'];
+
+  it.each(MAP_IDS.filter((map) => !OWN_LAYOUT.includes(map)))('%s: one near each start and one near the middle, on ground that a vehicle gets to, for 20 seeds', (map) => {
     for (let seed = 1; seed <= 20; seed++) {
       const world = generateMap(map, mulberry32(seed));
       const { terrain, ground, fuel, buildings, cover } = world;
@@ -72,8 +76,11 @@ describe('where they lie', () => {
       expect([...new Set(fuel)].sort((a, b) => a - b), say).toEqual(fuel);
       const built = new Set([...buildings, ...cover].flatMap(({ cells }) => cells));
       for (const cell of fuel) {
+        // The one in the middle of Paris lies under the arch, which hangs over it: a part of that building, on open ground.
+        const underArch = map === 'paris' && cell === cellOf(31, 20);
+        if (underArch) expect(isSheltered(terrain, cell, Infinity), say).toBe(true);
         expect([built.has(cell), terrain.kind[cell] === Block.Water, terrain.height[cell] - ground[cell], terrain.crater[cell]], say)
-          .toEqual([false, false, 0, 0]);
+          .toEqual([underArch, false, 0, 0]);
         for (const { x, z } of starts) {
           expect(Math.hypot(middle(cell).x - x, middle(cell).z - z), say).toBeGreaterThan(2);
           expect(pathExists(terrain, cellOf(Math.floor(x), Math.floor(z)), cell, WIDEST), say).toBe(true);
@@ -85,6 +92,46 @@ describe('where they lie', () => {
       const fits = fuel.some((a) => fuel.some((b) => fuel.some((c) => new Set([a, b, c]).size === 3
         && isNear(a, starts[0]) && isNear(b, starts[1]) && far(c, { x: MAP_W / 2, z: MAP_D / 2 }) <= 12)));
       expect(fits, say).toBe(true);
+    }
+  });
+
+  const west = (cell: number) => middle(cell).x < MAP_W / 2;
+  const north = (cell: number) => middle(cell).z < MAP_D / 2;
+  it.each<[string, number, (fuel: number[]) => unknown, unknown]>([
+    // One in each parking lot, north-east and south-west, and one in the middle of the runway.
+    ['airport', 3, (fuel) => [
+      fuel.filter((c) => !west(c) && middle(c).z < 15).length, fuel.filter((c) => west(c) && middle(c).z > 25).length,
+      fuel.filter((c) => Math.abs(middle(c).x - MAP_W / 2) <= 1 && Math.abs(middle(c).z - MAP_D / 2) <= 1).length,
+    ], [1, 1, 1]],
+    // The petrol station of each of the four blocks, and one at the crossing.
+    ['taipei', 5, (fuel) => {
+      const crossing = fuel.filter((c) => Math.abs(middle(c).x - MAP_W / 2) <= 3 && Math.abs(middle(c).z - MAP_D / 2) <= 3);
+      const blocks = fuel.filter((c) => !crossing.includes(c)).map((c) => `${west(c) ? 'west' : 'east'} ${north(c) ? 'north' : 'south'}`);
+      return [crossing.length, blocks.sort()];
+    }, [1, ['east north', 'east south', 'west north', 'west south']]],
+    // Two on the side of the desert, two on that of the city, and one on the upper promenade.
+    ['dubai', 5, (fuel) => {
+      const promenade = fuel.filter((c) => middle(c).z > 9 && middle(c).z < 13 && middle(c).x > 18 && middle(c).x < 48);
+      const sides = fuel.filter((c) => !promenade.includes(c));
+      return [promenade.length, sides.filter(west).length, sides.filter((c) => !west(c)).length];
+    }, [1, 2, 2]],
+  ])('%s: %i of them as the map lays them out, on ground that a vehicle gets to, for 20 seeds', (map, count, layout, expected) => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const world = generateMap(map as MapId, mulberry32(seed));
+      const { terrain, ground, fuel, buildings, cover } = world;
+      const say = `seed ${seed}: ${fuel}`;
+      expect(fuel, say).toHaveLength(count);
+      expect([...new Set(fuel)].sort((a, b) => a - b), say).toEqual(fuel);
+      expect(layout(fuel), say).toEqual(expected);
+      const built = new Set([...buildings, ...cover].flatMap(({ cells }) => cells));
+      for (const cell of fuel) {
+        expect([built.has(cell), terrain.kind[cell] === Block.Water, terrain.height[cell] - ground[cell], terrain.crater[cell]], say)
+          .toEqual([false, false, 0, 0]);
+        for (const { x, z } of Object.values(startsOf(world, 'player'))) {
+          expect(Math.hypot(middle(cell).x - x, middle(cell).z - z), say).toBeGreaterThan(2);
+          expect(pathExists(terrain, cellOf(Math.floor(x), Math.floor(z)), cell, WIDEST), say).toBe(true);
+        }
+      }
     }
   });
 
@@ -135,7 +182,8 @@ describe('where they lie', () => {
     }
   });
 
-  const DECLARING = MAP_IDS.filter((map) => generatorOf(map)(mulberry32(1)).fuel?.length);
+  // Shanghai has two on each bank, which no way joins: map-shanghai.test.ts looks at them. So does map-highway.test.ts at Highway's, which jams part.
+  const DECLARING = MAP_IDS.filter((map) => map !== 'shanghai' && map !== 'highway' && generatorOf(map)(mulberry32(1)).fuel?.length);
 
   it.each(DECLARING)('%s: the cover keeps a cell clear of the tanks it lays out, and the widest vehicle takes them, for 20 seeds', (map) => {
     for (let seed = 1; seed <= 20; seed++) {

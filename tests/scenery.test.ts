@@ -351,7 +351,10 @@ describe('where it is laid out', () => {
       beach: { scenery: ['bush', 'umbrella'] },
       farm: { scenery: ['cow', 'fence', 'merino', 'sheep'], landmarks: ['windmill'] },
       forest: { scenery: ['bush', 'deer', 'rabbit'] },
+      hongkong: { scenery: ['umbrella'] },
+      paris: { scenery: ['umbrella'] },
       tokyo: { bigTree: true },
+      warehouse: { scenery: ['fence', 'forklift'] },
     };
     for (const map of MAP_IDS) {
       const { scenery, landmarks, bigTree } = generateMap(map, mulberry32(1));
@@ -419,7 +422,7 @@ describe('where it is laid out', () => {
 
   it('every kind is a row of the table', () => {
     for (const [kind, { name }] of Object.entries(SCENERY)) expect([kind, name.length > 0]).toEqual([kind, true]);
-    expect(Object.keys(SCENERY)).toEqual(['umbrella', 'bush', 'fence', 'sheep', 'cow', 'rabbit', 'merino', 'deer']);
+    expect(Object.keys(SCENERY)).toEqual(['umbrella', 'bush', 'fence', 'sheep', 'cow', 'rabbit', 'forklift', 'merino', 'deer']);
   });
 
   it('random tanks and tracks: none lies on a track that the map has declared', () => {

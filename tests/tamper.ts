@@ -3,6 +3,8 @@ import { Block, MAP_D, MAP_W } from '../src/contract';
 import type { Side } from '../src/contract';
 import type { Duel, Snapshot } from '../src/sim';
 import { takenAt } from '../src/sim/bite';
+import { FALL_DAMAGE } from '../src/sim/deck';
+import { stagesAt } from '../src/sim/drops';
 import { MEDIUM_CRATER_RADIUS, SMALL_CRATER_RADIUS, type GeneratedMap } from '../src/sim/terrain';
 
 const BASE = 48; // as snapshot.ts packs a cell
@@ -214,3 +216,210 @@ export const TRAIN_TAMPERS: Record<string, Tamper> = {
     if (v) v.x += v.x < MAP_W / 2 ? 1 : -1;
   },
 };
+
+/** The same for the roof of a map with a single one, which is the last of its buildings. */
+export const ROOF_TAMPERS: Record<string, Tamper> = {
+  'a roof with a point less': (s) => void (s.lost[s.lost.length - 1] += 1),
+  'a roof with a point more': (s) => void (s.lost[s.lost.length - 1] = Math.max(0, s.lost[s.lost.length - 1] - 1)),
+  'one that is down, or up again, by the list alone': (s) => {
+    const last = s.lost.length - 1;
+    s.collapsed = s.collapsed.includes(last) ? s.collapsed.filter((i) => i !== last) : [...s.collapsed, last];
+  },
+  'one that has fallen on nothing': (s, { buildings }) => {
+    const { points = 0 } = buildings[buildings.length - 1];
+    if (s.lost[s.lost.length - 1] === points) return;
+    s.lost[s.lost.length - 1] = points;
+    s.collapsed = [...new Set([...s.collapsed, s.lost.length - 1])];
+  },
+  'rubble under one that hangs, or none under one that fell': (s, world, dice) => {
+    const [slab] = world.buildings.at(-1)!.slabs!;
+    const cell = pick(slab.cells, dice)!;
+    if (at(s, 'kind', cell) === Block.Rubble) rebuild(s, world, [cell]);
+    else put(s, 'kind', [cell], Block.Rubble);
+  },
+  'rubble that is piled up': (s, { buildings }, dice) => {
+    const cell = pick(buildings.at(-1)!.slabs![0].cells.filter((of) => at(s, 'kind', of) === Block.Rubble), dice);
+    if (cell !== undefined) put(s, 'height', [cell], at(s, 'height', cell) + 1 + Math.floor(dice() * 2));
+  },
+  'a roof more or less among what was reached': (s) => {
+    const [struck] = s.shots.struck;
+    if (!struck) return;
+    const last = s.lost.length - 1;
+    if (struck.includes(last)) struck.splice(struck.indexOf(last), 1);
+    else struck.push(last);
+  },
+};
+
+/** The same for the decks of a map, and for who and what is on them. */
+export const DECK_TAMPERS: Record<string, Tamper> = {
+  'a vehicle on the deck that it is under, or under the one that it is on': (s, world, dice) => {
+    const v = s.state[dice() < 0.5 ? 'player' : 'computer'];
+    const cell = Math.floor(v.z) * MAP_W + Math.floor(v.x);
+    const i = decksOf(world).find((of) => world.buildings[of].slabs![0].cells.includes(cell));
+    if (v.deck !== undefined) (delete v.deck, v.y = at(s, 'height', cell));
+    else if (i !== undefined) Object.assign(v, { deck: i, y: world.buildings[i].slabs![0].top });
+  },
+  'a vehicle on another deck': (s, world, dice) => {
+    const v = s.state[dice() < 0.5 ? 'player' : 'computer'];
+    if (v.deck !== undefined) v.deck = pick(decksOf(world).filter((of) => of !== v.deck), dice)!;
+  },
+  'a vehicle on something that is no deck': (s, world, dice) => void (s.state[dice() < 0.5 ? 'player' : 'computer'].deck = pick([0, world.buildings.length - 1, world.buildings.length], dice)),
+  'a stale deck level': (s, world, dice) => { // of one that is on the ground, as if it had yet to be told
+    const v = s.state[dice() < 0.5 ? 'player' : 'computer'];
+    if (v.deck === undefined) v.deck = pick(decksOf(world), dice)!;
+  },
+  'an unsupported piece still standing': (s, world) => {
+    const { buildings } = world;
+    const i = decksOf(world).find((of) => s.collapsed.includes(of) && s.lost[of] < (buildings[of].points ?? 3));
+    if (i === undefined) return;
+    s.collapsed = s.collapsed.filter((of) => of !== i && (buildings[of].on !== i || s.lost[of] === (buildings[of].points ?? 3)));
+    rebuild(s, world, buildings[i].slabs![0].cells);
+  },
+  'a vehicle higher than what it stands on': (s, _world, dice) => void (s.state[dice() < 0.5 ? 'player' : 'computer'].y += 1),
+  'a vehicle that is still up after the fall': (s, world, dice) => {
+    const fallen = decksOf(world).filter((of) => s.collapsed.includes(of));
+    const v = s.state[dice() < 0.5 ? 'player' : 'computer'];
+    const cell = Math.floor(v.z) * MAP_W + Math.floor(v.x);
+    const i = fallen.find((of) => world.buildings[of].slabs![0].cells.includes(cell));
+    if (i !== undefined) Object.assign(v, { deck: i, y: world.buildings[i].slabs![0].top });
+  },
+  'a deck with a point less': (s, world, dice) => void (s.lost[pick(decksOf(world), dice)!] += 1),
+  'a deck that is down, or up again, by the list alone': (s, world, dice) => toggle(s, pick(decksOf(world), dice)!),
+  'what stands on a deck gone, or there again, by the list alone': (s, world, dice) => {
+    const i = pick(world.buildings.flatMap(({ on }, of) => (on === undefined ? [] : [of])), dice);
+    if (i !== undefined) toggle(s, i);
+  },
+  'a point off what has gone with its deck': (s, { buildings }, dice) => {
+    const i = pick(buildings.flatMap(({ on }, of) => (on !== undefined && s.collapsed.includes(on) && s.lost[of] < 2 ? [of] : [])), dice);
+    if (i !== undefined) s.lost[i] += 1;
+  },
+  'what a deck held there again after the fall': (s, { buildings, fuel }, dice) => {
+    const gone = decksOf({ buildings }).filter((of) => s.collapsed.includes(of)).flatMap((of) => buildings[of].holds ?? []);
+    const cell = pick(fuel.filter((of) => gone.includes(of) && !s.state.fuel.includes(of)), dice);
+    if (cell !== undefined) s.state.fuel = [...s.state.fuel, cell].sort((a, b) => a - b);
+  },
+  'rubble under a deck that hangs, or none under one that fell': (s, world, dice) => {
+    const cell = pick(world.buildings[pick(decksOf(world), dice)!].slabs![0].cells, dice)!;
+    if (at(s, 'kind', cell) === Block.Rubble) rebuild(s, world, [cell]);
+    else put(s, 'kind', [cell], Block.Rubble);
+  },
+  'a fall that did not hurt, and a bridge down for it': (s, world, dice) => {
+    const v = s.state[dice() < 0.5 ? 'player' : 'computer'];
+    const [span] = world.spans ?? [];
+    if (!span || s.spans[0] === span.points || v.hp === 0 || v.hp + FALL_DAMAGE > v.maxHp) return;
+    v.hp += FALL_DAMAGE;
+    s.spans[0] = span.points;
+    span.cells.forEach((cell, i) => put(s, 'height', [cell], span.under[i]));
+    put(s, 'kind', span.cells, Block.Water);
+    put(s, 'crater', span.cells, 0);
+  },
+  'a crater where a deck is driven onto': (s, { landings = [], ground }, dice) => {
+    const cell = pick(landings, dice);
+    if (cell === undefined) return;
+    put(s, 'height', [cell], ground[cell] - 1);
+    put(s, 'kind', [cell], Block.Scorched);
+    put(s, 'crater', [cell], 1);
+  },
+};
+const decksOf = ({ buildings }: Pick<GeneratedMap, 'buildings'>): number[] => buildings.flatMap(({ slabs }, i) => (slabs?.[0].deck ? [i] : []));
+const toggle = (s: Snapshot, i: number): void => {
+  s.collapsed = s.collapsed.includes(i) ? s.collapsed.filter((of) => of !== i) : [...s.collapsed, i].sort((a, b) => a - b);
+};
+
+/** The same for a map with one building that comes down in stages, and what of it stands from one of them on. */
+export const DROP_TAMPERS: Record<string, Tamper> = {
+  'a stage that has come on nothing': (s, world) => void (s.lost[carrierOf(world)] += 1),
+  'a stage that is taken back': (s, world) => void (s.lost[carrierOf(world)] = Math.max(0, s.lost[carrierOf(world)] - 1)),
+  'one that is down, or up again, by the list alone': (s, world) => {
+    const i = carrierOf(world);
+    s.collapsed = s.collapsed.includes(i) ? s.collapsed.filter((of) => of !== i) : [...s.collapsed, i];
+  },
+  'a stack where none stands': (s, world, dice) => {
+    const stack = pick(stacksOf(world).filter(({ cells, rises }) => cells.every((cell) => at(s, 'height', cell) < rises!.height)), dice);
+    if (!stack) return;
+    put(s, 'height', stack.cells, stack.rises!.height);
+    put(s, 'kind', stack.cells, stack.rises!.kind);
+    put(s, 'crater', stack.cells, 0);
+  },
+  'a cell of a stack that is higher': (s, world, dice) => {
+    const cell = standingCell(s, world, dice);
+    if (cell !== undefined) put(s, 'height', [cell], at(s, 'height', cell) + 1);
+  },
+  'a cell of a stack that is lower': (s, world, dice) => {
+    const cell = standingCell(s, world, dice);
+    if (cell !== undefined) put(s, 'height', [cell], at(s, 'height', cell) - 1);
+  },
+  'a cell of a stack of another kind': (s, world, dice) => {
+    const cell = standingCell(s, world, dice);
+    if (cell !== undefined) put(s, 'kind', [cell], Block.Stone);
+  },
+  'a cell of a stack that is not there': (s, world, dice) => {
+    const cell = standingCell(s, world, dice);
+    if (cell === undefined) return;
+    put(s, 'height', [cell], world.ground[cell]);
+    put(s, 'kind', [cell], Block.Rubble);
+  },
+  'half a dormant standing': (s, world, dice) => {
+    const stages = stagesAt(world.buildings[carrierOf(world)], s.lost[carrierOf(world)]);
+    const { cells, rises } = pick(world.buildings.filter((one, i) => one.rises && stages >= one.rises.from && stages < one.rises.to && s.lost[i] < (one.drop ? 9 : 2)), dice) ?? {};
+    if (!cells || !rises) return;
+    const half = cells.slice(0, cells.length / 2);
+    const isUp = cells.every((cell) => at(s, 'height', cell) === rises.height);
+    put(s, 'height', half, isUp ? world.ground[half[0]] : rises.height);
+    put(s, 'kind', half, isUp ? Block.Rubble : rises.kind);
+    put(s, 'crater', half, 0);
+  },
+  'one dormant of a stage standing, another flat': (s, world, dice) => {
+    const stages = stagesAt(world.buildings[carrierOf(world)], s.lost[carrierOf(world)]);
+    const { cells, rises } = pick(stacksOf(world).filter((one) => stages >= one.rises!.from && stages < one.rises!.to && s.lost[world.buildings.indexOf(one)] === 0), dice) ?? {};
+    if (!cells || !rises) return;
+    const isUp = cells.every((cell) => at(s, 'height', cell) === rises.height);
+    put(s, 'height', cells, isUp ? world.ground[cells[0]] : rises.height);
+    put(s, 'kind', cells, isUp ? Block.Rubble : rises.kind);
+    put(s, 'crater', cells, 0);
+  },
+  'a stage of which nothing has risen': (s, world) => {
+    const stages = stagesAt(world.buildings[carrierOf(world)], s.lost[carrierOf(world)]);
+    const all = world.buildings.filter((one, i) => one.rises && stages >= one.rises.from && stages < one.rises.to && (one.drop || s.lost[i] === 0));
+    for (const { cells } of all) if (cells.some((cell) => at(s, 'height', cell) > world.ground[cell])) flatten(s, world, cells);
+  },
+  'a replaced dormant still standing': (s, world, dice) => {
+    const stages = stagesAt(world.buildings[carrierOf(world)], s.lost[carrierOf(world)]);
+    const { cells, rises } = pick(stacksOf(world).filter((one) => stages >= one.rises!.to), dice) ?? {};
+    if (!cells || !rises) return;
+    put(s, 'height', cells, rises.height);
+    put(s, 'kind', cells, rises.kind);
+    put(s, 'crater', cells, 0);
+  },
+  'a stack that was hit before it stood': (s, { buildings }, dice) => {
+    const i = pick(buildings.flatMap(({ rises }, of) => (rises && rises.by !== null && at(s, 'height', buildings[of].cells[0]) < rises.height ? [of] : [])), dice);
+    if (i !== undefined) s.lost[i] += 1;
+  },
+  'a tank of a stage more': (s, world, dice) => {
+    const cell = pick(tanksOf(world).filter((of) => !s.state.fuel.includes(of)), dice);
+    if (cell !== undefined) s.state.fuel = [...s.state.fuel, cell].sort((a, b) => a - b);
+  },
+  'a tank of a stage less': (s, world, dice) => {
+    const cell = pick(tanksOf(world).filter((of) => s.state.fuel.includes(of)), dice);
+    if (cell !== undefined) s.state.fuel = s.state.fuel.filter((of) => of !== cell);
+  },
+  'a tank that no stage lets fall there': (s, { ground }, dice) => {
+    const cell = Math.floor(dice() * MAP_W * MAP_D);
+    if (at(s, 'height', cell) !== ground[cell] || s.state.fuel.includes(cell)) return;
+    s.state.fuel = [...s.state.fuel, cell].sort((a, b) => a - b);
+  },
+  'one more or less among what was reached': (s, world) => {
+    const [struck] = s.shots.struck;
+    if (!struck) return;
+    const i = carrierOf(world);
+    if (struck.includes(i)) struck.splice(struck.indexOf(i), 1);
+    else struck.push(i);
+  },
+};
+
+const carrierOf = ({ buildings }: GeneratedMap): number => buildings.findIndex(({ drop }) => drop);
+const tanksOf = ({ buildings }: GeneratedMap) => buildings.flatMap(({ drop = [] }) => drop.flatMap(({ tanks }) => tanks));
+const stacksOf = ({ buildings }: GeneratedMap) => buildings.filter(({ rises }) => rises);
+const standingCell = (s: Snapshot, world: GeneratedMap, dice: () => number): number | undefined => (
+  pick(stacksOf(world).flatMap(({ cells, rises }) => cells.filter((cell) => at(s, 'height', cell) === rises!.height && at(s, 'kind', cell) === rises!.kind)), dice)
+);

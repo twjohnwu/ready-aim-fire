@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import {
   GRAVITY, MAP_D, MAP_W, type ProjectileState, type ShellId, type Side, type Terrain, type Vec3,
 } from '../contract';
+import { deckTop, isOverDeck } from '../sim/deck';
 import { cellAt, inMap } from '../sim/terrain';
 import { type Beyond, meet, offMap } from './beyond';
 import type { Effects } from './effects';
@@ -84,6 +85,12 @@ export function terrainTop(t: Terrain, x: number, z: number): number {
   const cx = Math.max(0, Math.min(MAP_W - 1, Math.floor(x)));
   const cz = Math.max(0, Math.min(MAP_D - 1, Math.floor(z)));
   return t.height[cz * MAP_W + cx];
+}
+
+/** The top of the deck that this place is on or over, or else of the column there. */
+export function standingTop(t: Terrain, { x, y, z }: Vec3): number {
+  const cell = inMap(x, z) ? cellAt(x, z) : -1;
+  return cell >= 0 && isOverDeck(t, cell, y) ? deckTop(t, cell) : terrainTop(t, x, z);
 }
 
 export class Projectiles {
@@ -249,7 +256,8 @@ export class Projectiles {
         pitch = shot.spin;
       }
       shot.group.rotation.set(pitch, yaw, 0);
-      const floor = this.beyond && offMap(x, z) ? this.beyond.top(x, z) : view.shownTop(terrain, x, z);
+      const isOver = inMap(x, z) && isOverDeck(terrain, cellAt(x, z), y);
+      const floor = this.beyond && offMap(x, z) ? this.beyond.top(x, z) : isOver ? deckTop(terrain, cellAt(x, z)) : view.shownTop(terrain, x, z);
       shot.shadow.position.set(x, floor + 0.05, z);
       const marker = Math.max(MARKER, MIN_MARKER_PX * perPixel(camera, shot.shadow.position, viewHeight));
       shot.shadow.scale.set(marker, 0.04, marker);

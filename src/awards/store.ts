@@ -13,6 +13,8 @@ const VERSION = 1;
  * and leaves out of them what it does not know.
  */
 const FLOORS_KEY = 'raf-award-floors';
+/** '1' while a newly earned medal waits for the awards to be looked at. A key of its own, beside the two above. */
+const WAITING_KEY = 'raf-award-waiting';
 
 export interface Stored {
   counts: Counts;
@@ -125,10 +127,12 @@ export function addCounts({ add, min }: Delta): Earned[] {
   for (const [key, amount] of Object.entries(add)) counts[key] = (counts[key] ?? 0) + amount;
   for (const [key, value] of Object.entries(min)) counts[key] = counts[key] ? Math.min(counts[key], value) : value;
   save({ counts, floors });
-  return AWARDS.flatMap((award) => {
+  const earned = AWARDS.flatMap((award) => {
     const level = heldLevel(award, counts, floors);
     return level > heldLevel(award, before, floors) ? [{ id: award.id, level }] : [];
   });
+  if (earned.length > 0) setMedalWaits(true);
+  return earned;
 }
 
 /** The same amounts for the counters of the matches between two humans. */
@@ -139,7 +143,30 @@ export function forPvp({ add, min }: Delta): Delta {
   return { add: renamed(add), min: renamed(min) };
 }
 
+/** What could not be written of that (storage full or blocked); it lasts for this visit. */
+let unsavedWaiting: boolean | null = null;
+
+export function setMedalWaits(waits: boolean): void {
+  try {
+    localStorage.setItem(WAITING_KEY, waits ? '1' : '0');
+    unsavedWaiting = null;
+  } catch {
+    unsavedWaiting = waits;
+  }
+}
+
+/** Anything but what setMedalWaits() writes for true means that nothing waits. */
+export function medalWaits(): boolean {
+  if (unsavedWaiting !== null) return unsavedWaiting;
+  try {
+    return localStorage.getItem(WAITING_KEY) === '1';
+  } catch {
+    return false; // storage blocked
+  }
+}
+
 /** An empty store rather than none, so the win records do not fill it again. */
 export function resetAwards(): void {
   save({ counts: {}, floors: {} });
+  setMedalWaits(false);
 }

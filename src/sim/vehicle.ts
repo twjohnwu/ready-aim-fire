@@ -1,6 +1,7 @@
 import { Block, MAP_D, MAP_W } from '../contract';
 import type { Side, Terrain, VehicleId, VehicleState } from '../contract';
 import { VEHICLES } from './data';
+import { isApart, isBarred, isTooLow, levelAt } from './deck';
 import { cellAt, heightAt, startsOf } from './terrain';
 import * as trig from './trig';
 
@@ -81,7 +82,7 @@ export function steerFor(v: VehicleState, yaw: number): { x: number; z: number }
 }
 
 function craterSlowdown(v: VehicleState, terrain: Terrain): number {
-  return terrain.crater[cellAt(v.x, v.z)] ? CRATER_SLOWDOWN : 0;
+  return v.deck === undefined && terrain.crater[cellAt(v.x, v.z)] ? CRATER_SLOWDOWN : 0;
 }
 
 function speedOf(v: VehicleState, terrain: Terrain): number {
@@ -89,10 +90,20 @@ function speedOf(v: VehicleState, terrain: Terrain): number {
   return Math.max(MIN_SPEED, VEHICLES[v.id].speed - lostWheels * WHEEL_SLOWDOWN - craterSlowdown(v, terrain));
 }
 
-/** Brings height and speed in line with the ground, craters and wheel hits. */
+/** Brings height and speed in line with the ground or the deck that it is on, craters and wheel hits. */
 export function refreshVehicle(v: VehicleState, terrain: Terrain): void {
-  v.y = terrain.height[cellAt(v.x, v.z)];
+  const { y, deck } = levelAt(terrain, cellAt(v.x, v.z), v);
+  v.y = y;
+  if (deck === undefined) delete v.deck; // and not a value of its own: a match without decks is told apart by nothing
+  else v.deck = deck;
   v.speed = speedOf(v, terrain);
+}
+
+/** Puts it on the ground of this place, off any deck, whatever height it comes from, and also where a deck hangs over that. */
+export function setDown(v: VehicleState, terrain: Terrain, { x, z }: { x: number; z: number }): void {
+  delete v.deck;
+  Object.assign(v, { x, z, y: heightAt(terrain, x, z) });
+  refreshVehicle(v, terrain);
 }
 
 /** How a vehicle moves as it now stands, for what is shown of it. */
@@ -130,27 +141,34 @@ export function distanceToCell(x: number, z: number, cx: number, cz: number): nu
   return trig.hypot(dx, dz);
 }
 
-function canStand(v: VehicleState, other: VehicleState, terrain: Terrain, walls: readonly number[], x: number, z: number): boolean {
+export function canStand(v: VehicleState, other: VehicleState, terrain: Terrain, walls: readonly number[], x: number, z: number): boolean {
   const r = VEHICLES[v.id].radius;
   if (x < r || x > MAP_W - r || z < r || z > MAP_D - r) return false;
 
   const centre = cellAt(x, z);
-  if (terrain.kind[centre] === Block.Water || walls.includes(centre) || terrain.height[centre] > v.y + 1) return false;
+  const { y: level, deck } = levelAt(terrain, centre, v);
+  if (terrain.kind[centre] === Block.Water || walls.includes(centre) || level > v.y + 1) return false;
+  if (v.deck !== undefined && level < v.y - 1) return false; // there is a rail
 
   const gap = trig.hypot(x - other.x, z - other.z);
-  if (gap < r + VEHICLES[other.id].radius && gap < trig.hypot(v.x - other.x, v.z - other.z)) return false;
+  if (gap < r + VEHICLES[other.id].radius && gap < trig.hypot(v.x - other.x, v.z - other.z) && !isApart({ y: level, deck }, other)) return false;
 
-  const level = terrain.height[centre];
+  const { height, kind, roof } = terrain;
   for (let cz = Math.floor(z - r); cz <= Math.floor(z + r); cz++) {
     for (let cx = Math.floor(x - r); cx <= Math.floor(x + r); cx++) {
-      const distance = distanceToCell(x, z, cx, cz);
       const cell = cz * MAP_W + cx;
-      if (distance >= r || cell >= terrain.height.length) continue;
+      if (cell >= height.length) continue;
+      // As flat as where it stands, and with nothing over it: so are most, and none of those is in its way.
+      if (height[cell] === level && kind[cell] !== Block.Water && walls.length === 0 && (roof === undefined || roof.top[cell] === 0)) continue;
+      const distance = distanceToCell(x, z, cx, cz);
+      if (distance >= r) continue;
       // A slope may rise one block per block of distance under the front of the hull.
-      const blocked = terrain.kind[cell] === Block.Water || walls.includes(cell)
-        || terrain.height[cell] > level + 1 + Math.floor(distance);
+      const rise = 1 + Math.floor(distance);
+      const blocked = terrain.kind[cell] === Block.Water || walls.includes(cell) || isBarred(terrain, cell, level, rise, deck !== undefined);
+      const isTight = isTooLow(terrain, cell, level, rise);
+      if (isTight && !isTooLow(terrain, cell, v.y, rise)) return false; // it had room where it was, and would climb out of that
       // Already touching (the ground changed under it): only moving closer is refused.
-      if (blocked && distance < distanceToCell(v.x, v.z, cx, cz)) return false;
+      if ((blocked || isTight) && distance < distanceToCell(v.x, v.z, cx, cz)) return false;
     }
   }
   return true;

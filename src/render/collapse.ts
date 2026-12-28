@@ -2,7 +2,7 @@
 // that collapsed. Drawing only; the rules already have the new heights, and so has the terrain.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { Block, MAP_D, MAP_W, type Terrain } from '../contract';
+import { Block, MAP_D, MAP_W, type Slab, type Terrain } from '../contract';
 import { hash } from './buildings';
 import type { Effects } from './effects';
 import type { Quality } from './quality';
@@ -29,8 +29,8 @@ const SHAKE = 0.08;
 
 export type FallFx = Pick<Effects, 'haze' | 'jolt'>;
 
-/** The part of one column that came down. */
-interface Column { cell: number; from: number; to: number; kind: number }
+/** The part of one column that came down, and how high the ground is that it falls to. */
+interface Column { cell: number; from: number; to: number; floor: number; kind: number }
 
 interface Piece {
   x: number; y: number; z: number; vx: number; vz: number;
@@ -111,6 +111,22 @@ export class Falling {
     if (this.blocks > LARGE_COLLAPSE) this.large = true;
   }
 
+  /** A slab over the ground came down: all of it, onto what is there now. */
+  drop(t: Terrain, { cells, bottom, top, kind }: Slab): void {
+    for (const cell of cells) {
+      this.height[cell] = t.height[cell];
+      this.kind[cell] = t.kind[cell];
+      this.broken.push({ cell, from: top, to: bottom, floor: Math.min(bottom, t.height[cell]), kind });
+      this.blocks += top - bottom;
+    }
+    if (this.blocks > LARGE_COLLAPSE) this.large = true;
+  }
+
+  /** Something stands there from now on that did not. */
+  rose(t: Terrain, cells: readonly number[]): void {
+    for (const i of cells) if (t.height[i] > this.height[i]) this.lower(t, i, Infinity);
+  }
+
   /** Takes over the new height of a column; blocks that fell, if they were more than `least`. */
   private lower(t: Terrain, cell: number, least: number): number {
     const from = this.height[cell];
@@ -119,7 +135,7 @@ export class Falling {
     this.height[cell] = to;
     this.kind[cell] = t.kind[cell];
     if (from - to <= least) return 0;
-    this.broken.push({ cell, from, to, kind });
+    this.broken.push({ cell, from, to, floor: to, kind });
     return from - to;
   }
 
@@ -161,7 +177,7 @@ export class Falling {
     const total = broken.reduce((sum, c) => sum + c.from - c.to, 0);
     const n = Math.min(this.cap, total);
     const size = Math.cbrt(total / n);
-    const tallest = broken.reduce((most, c) => Math.max(most, c.from - c.to), 0);
+    const tallest = broken.reduce((most, c) => Math.max(most, c.from - c.floor), 0);
     this.age = 0;
     this.fall = Math.min(LONGEST_FALL, SHORTEST_FALL + (tallest - 1) * FALL_PER_BLOCK);
     this.gravity = (2 * tallest) / (this.fall * this.fall);
@@ -174,13 +190,13 @@ export class Falling {
         passed += broken[column].from - broken[column].to;
         column++;
       }
-      const { cell, to, kind } = broken[column];
+      const { cell, to, floor, kind } = broken[column];
       const axis = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5);
       if (axis.lengthSq() < 1e-4) axis.set(1, 0, 0);
       pieces.push({
         x: (cell % MAP_W) + 0.5, y: to + block - passed + 0.5, z: Math.floor(cell / MAP_W) + 0.5,
         vx: (Math.random() - 0.5) * 0.9, vz: (Math.random() - 0.5) * 0.9,
-        floor: to, size: size * (0.75 + Math.random() * 0.35),
+        floor, size: size * (0.75 + Math.random() * 0.35),
         axis: axis.normalize(), spin: 1.5 + Math.random() * 4, angle: 0, down: false,
       });
       color.setHex(COLORS[kind as Block] ?? COLORS[Block.Stone]).multiplyScalar(0.75 + Math.random() * 0.35);

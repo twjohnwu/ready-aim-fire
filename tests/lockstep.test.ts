@@ -416,6 +416,7 @@ describe('two matches that have come to differ', () => {
     const mirrored = all(logs[1]).map(([tick, events]) => [tick, events.map((e) => {
       if (e.type === 'phase') return { ...e, turn: otherSide(e.turn) };
       if (e.type === 'over') return { ...e, winner: otherSide(e.winner) };
+      if (e.type === 'impact' && e.struck) return { ...e, struck: otherSide(e.struck) };
       return 'side' in e ? { ...e, side: otherSide(e.side) } : e;
     })]);
     expect(mirrored).toEqual(all(logs[0])); // those before the repair too, back to the last match alike
@@ -476,7 +477,12 @@ describe('a building that has been damaged', () => {
     else expect(types(land(duel))).toContain('buildingBitten');
     return { duel, copy: JSON.parse(JSON.stringify(duel.save())) as Snapshot };
   }
+  const setup: MatchSetup = {
+    seed: SEED, map: 'downtown', host: 'player', delay: 6, player: { vehicle: 'mangonel', shell: 'bomb1910' }, computer: { vehicle: 'mangonel', shell: 'shell' },
+  };
   const isTaken = (s: Snapshot) => readMessage({ v: PROTOCOL, t: 'snap', m: 1, n: 90, e: 1, s }) !== null;
+  /** The same with a look at the map, which alone tells how many points a building starts with. */
+  const isTakenHere = (s: Snapshot) => isTaken(s) && isCopyOf(s, setup, 'downtown');
   /** The same with all damage from turns before this one. */
   const old = (s: Snapshot) => {
     s.state.turnNumber = 5;
@@ -514,9 +520,9 @@ describe('a building that has been damaged', () => {
   ])('is refused with %s', (_name, change) => {
     const { copy } = hitOnce();
     expect(copy.lost[at]).toBe(2);
-    expect([isTaken(copy), isTaken(old(copy))]).toEqual([true, true]);
+    expect([isTakenHere(copy), isTakenHere(old(copy))]).toEqual([true, true]);
     change(copy);
-    expect(isTaken(old(copy))).toBe(false);
+    expect(isTakenHere(old(copy))).toBe(false);
   });
 
   it.each<[string, (s: Snapshot) => void]>([
@@ -531,9 +537,9 @@ describe('a building that has been damaged', () => {
   ])('is refused at the end of a throw with %s', (_name, change) => {
     const { copy } = hitOnce();
     expect([copy.state.phase, copy.lostBefore[at], copy.lost[at]]).toEqual(['flight', 0, 2]);
-    expect(isTaken(copy)).toBe(true);
+    expect(isTakenHere(copy)).toBe(true);
     change(copy);
-    expect(isTaken(copy)).toBe(false);
+    expect(isTakenHere(copy)).toBe(false);
   });
 
   it.each<[string, (s: Snapshot) => void]>([
@@ -579,7 +585,7 @@ describe('a building that has been damaged', () => {
 
     it('is taken as it was left by a bite and by the fall', () => {
       const { copy } = hitOnce();
-      expect([buildings.length, copy.lost.length]).toEqual([22, 22]);
+      expect([buildings.length, copy.lost.length]).toEqual([30, 30]);
       expect(goneOf(copy).length).toBeGreaterThan(1);
       expect(fits(copy)).toBe(true);
       const down = fallen();
@@ -601,10 +607,11 @@ describe('a building that has been damaged', () => {
       ['a bite out of a tower that nothing hit', () => hitOnce().copy, (s) => (s.lost[at] = 0)],
       ['more than half of it bitten off', () => hitOnce().copy, (s) => flatten(s, cells.slice(0, Math.floor(cells.length / 2) + 1))],
       ['cells that no single explosion reaches', () => createDuel(config).save(), (s) => {
-        // Around (28.5, 1.5) and (28.5, 7.5), just 6 apart, there is only the place between them, and (31.5, 2.5) is out of its reach.
-        const tower = buildings.findIndex((b) => b.cells.includes(1 * MAP_W + 28));
+        // Around (28.5, 0.5) and (28.5, 6.5), just 6 apart, there is only the place between them, and (31.5, 1.5) is out of its reach.
+        const far = [28, 1 * MAP_W + 31, 6 * MAP_W + 28];
+        const tower = buildings.findIndex((b) => far.every((c) => b.cells.includes(c)));
         s.lost[tower] = 2;
-        flatten(s, [1 * MAP_W + 28, 2 * MAP_W + 31, 7 * MAP_W + 28]);
+        flatten(s, far);
       }],
       ['a hole in its bite', () => hitOnce().copy, (s) => {
         const [first] = goneOf(s);
@@ -709,18 +716,18 @@ describe('a building that has been damaged', () => {
 
       describe('of which the first has cracked a tower', () => {
         const opening: MatchSetup = {
-          seed: 1, map: 'downtown', host: 'player', delay: 6,
+          seed: 9, map: 'downtown', host: 'player', delay: 6,
           player: { vehicle: 'mangonel', shell: 'shell' }, computer: { vehicle: 'howitzer', shell: 'shell' },
         };
-        const TOWER = 7;
+        const TOWER = 17;
         const fly = () => {
           const duel = createDuel({
-            seed: 1, map: 'downtown', playerVehicle: 'mangonel', playerShell: 'shell', computerVehicle: 'howitzer', pvp: { computerShell: 'shell' },
+            seed: 9, map: 'downtown', playerVehicle: 'mangonel', playerShell: 'shell', computerVehicle: 'howitzer', pvp: { computerShell: 'shell' },
           });
           duel.endMove('player');
-          duel.setAim('player', 1, 0.2);
+          duel.setAim('player', 1.3, 0.2);
           duel.fire('player');
-          for (let i = 0; i < 42; i++) duel.step(1 / 60, none);
+          for (let i = 0; i < 58; i++) duel.step(1 / 60, none);
           return duel;
         };
         const copyOf = (duel: ReturnType<typeof fly>) => JSON.parse(JSON.stringify(duel.save())) as Snapshot;
@@ -783,7 +790,7 @@ describe('a building that has been damaged', () => {
           const away = Math.PI; // off the map, at no building
           shot(host, away, 0.3);
           shot(guest, away, 0.3);
-          shot(host, 1, 0.2);
+          shot(host, 1.3, 0.2);
           for (let i = 0; host.rules.save().lost[TOWER] === 0; i++) {
             if (i > 300) throw new Error('no hit');
             both();

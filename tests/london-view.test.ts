@@ -301,3 +301,45 @@ describe('the buses', () => {
     }
   });
 });
+
+// The airport has the most such models at once, so the cache of their looks is measured there.
+describe('the look of a model', () => {
+  it('is worked out again only once damage or a change of the terrain comes to its cells', () => {
+    const { state } = createSim({ playerVehicle: 'abrams', playerShell: 'shell', map: 'airport', seed: 1 });
+    const { terrain } = state;
+    const res = new Res();
+    const dressing = new Dressing(res, 'high');
+    const bare = dressing.load(state, undefined);
+    const models = () => [...dressing.root.children];
+    const draw = vi.spyOn(Dressing.prototype as unknown as { draw: () => void }, 'draw');
+    const cracked = new Set<number>();
+    let cut = false;
+    const frames = (n: number) => {
+      draw.mockClear();
+      for (let i = 0; i < n; i++) dressing.update(terrain, { isCut: () => cut, isCracked: (cell) => cracked.has(cell) }, 1 / 60);
+      return draw.mock.calls.length;
+    };
+    expect(models()).toHaveLength(24);
+    expect(frames(1)).toBe(24);
+    expect(frames(60)).toBe(0);
+    // Cut down for the camera and back: seen in every frame, with nothing worked out.
+    cut = true;
+    expect([frames(1), models().some((model) => model.visible)]).toEqual([0, false]);
+    cut = false;
+    expect([frames(1), models().every((model) => model.visible)]).toEqual([0, true]);
+
+    const before = models();
+    cracked.add(bare[0]);
+    expect(frames(1)).toBe(1);
+    const hit = models().filter((model) => !before.includes(model));
+    expect(hit.map(({ userData }) => userData.stage)).toEqual(['bitten']);
+    expect(frames(60)).toBe(0);
+
+    cracked.clear();
+    terrain.kind[bare[0]] = Block.Rubble;
+    expect(frames(1)).toBe(1);
+    expect(models()).not.toContain(hit[0]);
+    expect(frames(60)).toBe(0);
+    res.dispose();
+  });
+});

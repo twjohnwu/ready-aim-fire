@@ -439,53 +439,66 @@ const railway: Outskirts = {
 export const RAILING = skin(0xc9ccd0, 0);
 const SIGN = skin(0x2f6f52, 0);
 const BOARD = [0xb93a32, 0x2c5a94, 0xe0b64a];
-const [DECK0, DECK1] = [15, 25];
+/** The rows of the two carriageways, the second of each just beyond it, as the bridges of the field have them. */
+const CARRIAGEWAYS = [[9, 16], [24, 31]] as const;
+/** How high over the ground they run, and the first and the last row of the hills at both ends of the field. */
+const RAISED = 5;
+const HILL = [7, 32] as const;
 
 const highway: Outskirts = {
   land(x, z, d, edge, noise) {
-    // The broken road begins again outside, and runs to the horizon.
-    if ((x < -CLEAR || x >= MAP_W + CLEAR) && z >= DECK0 && z < DECK1) {
-      return z < DECK0 + 1 || z >= DECK1 - 1 ? { kind: Block.Concrete, h: G + 1 } : { kind: Block.Road, h: G + 2 };
+    const west = x < 0 || x >= MAP_W;
+    const beside = west && z >= 0 && z < MAP_D;
+    if (d < 1 && !west) return edge;
+    if (west) {
+      // Both carriageways go on from the hills to the horizon, on a bank that falls off to their sides.
+      const off = Math.min(...CARRIAGEWAYS.map(([z0, z1]) => Math.max(0, z0 - z, z - (z1 - 1))));
+      if (off === 0) return { kind: Block.Road, h: G + RAISED };
+      // Next to the field the ground is as at the ends of it: the hill, and the ramps down to the roads.
+      if (beside && d < 4) {
+        const down = Math.max(0, HILL[0] - Math.floor(z), Math.floor(z) - HILL[1]);
+        return down === 0 ? { kind: Block.Grass, h: G + RAISED } : { kind: Block.Road, h: G + Math.max(0, RAISED - down) };
+      }
+      if (off < RAISED) return { kind: Block.Grass, h: G + RAISED - off };
+      // And so do the roads on the ground.
+      if (beside) return { kind: Block.Road, h: G };
     }
-    if (d < 1) return edge;
-    return { kind: Block.Grass, h: G + hills(x, z, d, noise, 3) * ramp(Math.abs(z - 20), 7, 18) };
+    return { kind: Block.Grass, h: G + hills(x, z, d, noise, 3) * ramp(Math.abs(z - 20), 22, 32) };
   },
   dress(kit) {
-    const deck = G + 2;
+    const deck = G + RAISED;
     const reach = kit.fine ? 72 : 40;
     for (const side of [-1, 1]) {
+      // Counted from where the open strip along the border ends.
       const at = (d: number) => (side < 0 ? -CLEAR - d : MAP_W + CLEAR + d);
       const span = (d0: number, d1: number): [number, number] => (side < 0 ? [at(d1), at(d0)] : [at(d0), at(d1)]);
-      const [x0, x1] = span(0, 280);
-      for (const z of [DECK0 + 1.125, DECK1 - 1.25]) {
-        kit.box(x0, x1, deck + 0.375, deck + 0.625, z, z + 0.125, RAILING, RAILING, true);
-        for (let d = 0; kit.fine && d < reach; d += 4) kit.box(...span(d, d + 0.125), deck, deck + 0.375, z, z + 0.125, RAILING);
+      const [x0, x1] = span(1 - CLEAR, 280);
+      for (const [z0, z1] of CARRIAGEWAYS) {
+        for (const z of [z0, z1 - 0.125]) {
+          kit.box(x0, x1, deck + 0.375, deck + 0.625, z, z + 0.125, RAILING, RAILING, true);
+          for (let d = 2; kit.fine && d < reach; d += 4) kit.box(...span(d, d + 0.125), deck, deck + 0.375, z, z + 0.125, RAILING);
+        }
+        const middle = (z0 + z1) / 2;
+        for (let d = 1 - CLEAR; d < reach; d += 2) kit.flat(...span(d, d + 1.25), deck + 0.0625, middle - 0.125, middle + 0.125, DASH);
+        for (let n = 0; n < (kit.fine ? 7 : 2); n++) {
+          const r = kit.chance(n + z0, side, 31);
+          car(kit, at(6 + n * 9 + quarter(r * 3)), r < 0.5 ? z0 + 1.75 : z1 - 1.75, true, r, n % 3 === 1);
+        }
       }
-      for (let d = 0; d < reach; d += 2) kit.flat(...span(d, d + 1.25), deck + 0.0625, 19.5, 19.75, DASH);
-      // Lumps of the broken end.
-      for (let n = 0; kit.fine && n < 9; n++) {
-        const r = kit.chance(n, side, 30);
-        const [bx0, bx1] = span(-1 - r * 3, -0.25 - r * 2);
-        const z = quarter(15.5 + n);
-        kit.box(quarter(bx0), quarter(bx1) + 0.25, G - 0.25, G + 0.25 + quarter(r * 0.75), z, z + 0.75, CONCRETE);
-      }
-      for (let n = 0; n < (kit.fine ? 9 : 3); n++) {
-        const r = kit.chance(n, side, 31);
-        car(kit, at(6 + n * 7 + quarter(r * 3)), r < 0.5 ? 17.75 : 21.75, true, r, n % 3 === 1);
-      }
+      // A gantry with its signs over both carriageways.
       const [g0, g1] = span(34, 34.25);
-      for (const z of [14.5, 25.25]) kit.box(g0, g1, G, deck + 5, z, z + 0.25, STEEL);
-      kit.box(g0, g1, deck + 4.5, deck + 5, 14.5, 25.5, STEEL, STEEL, true);
-      for (const z of [16.5, 20.75]) kit.box(g0 - 0.125, g1 + 0.125, deck + 3.5, deck + 5.25, z, z + 3, SIGN, SIGN, true);
+      for (const z of [8.5, 19.75, 32.25]) kit.box(g0, g1, G, deck + 5, z, z + 0.25, STEEL);
+      kit.box(g0, g1, deck + 4.5, deck + 5, 8.5, 32.5, STEEL, STEEL, true);
+      for (const z of [10.5, 25.5]) kit.box(g0 - 0.125, g1 + 0.125, deck + 3.5, deck + 5.25, z, z + 4, SIGN, SIGN, true);
       const [b0, b1] = span(20, 20.25);
-      for (const [z, n] of [[2, 0], [32, 1]]) {
+      for (const [z, n] of [[-12, 0], [46, 1]]) {
         const y = kit.ground(b0, z + 3);
         for (const p of [z + 1, z + 5]) kit.box(b0, b1, y - 1, y + 3, p, p + 0.25, STEEL);
         kit.box(b0 - 0.125, b1 + 0.125, y + 3, y + 6, z, z + 6.25, skin(BOARD[(n + kit.seed) % 3], 0), STEEL, true);
       }
     }
     undergrowth(kit, 4, SHRUBS, 32);
-    trees(kit, 8, 0.4, 33, (x, z) => (x >= -CLEAR && x < MAP_W + CLEAR) || z < DECK0 - 4 || z > DECK1 + 4);
+    trees(kit, 8, 0.4, 33, (x, z) => (x >= -CLEAR && x < MAP_W + CLEAR) || z < -4 || z > MAP_D + 4);
   },
 };
 

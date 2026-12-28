@@ -13,10 +13,10 @@ import type { Res } from './res';
 
 export const CELLS = MAP_W * MAP_D;
 /** Columns this close to the barrel camera, or to its line of sight, are in the way (blocks). */
-const NEAR_CAMERA = 3;
+export const NEAR_CAMERA = 3;
 const SIGHT_HALF_WIDTH = 2;
 /** Opacity of the outline left where a column is drawn cut down. */
-const GHOST_OPACITY = 0.18;
+export const GHOST_OPACITY = 0.18;
 
 export const RUBBLE_COLORS = [0x6d5a48, 0x4a3d33, 0x8b8f94, 0x2c241f];
 
@@ -38,7 +38,7 @@ export const COLORS: Record<Block, number> = {
 };
 
 /** Colours of the debris thrown out of a column, by the kind at its top. */
-const DEBRIS_OF: number[][] = Object.values(COLORS).map((color, kind) => {
+export const DEBRIS_OF: readonly (readonly number[])[] = Object.values(COLORS).map((color, kind) => {
   if (kind === Block.Grass) return [color, COLORS[Block.Dirt], COLORS[Block.Dirt]];
   if (kind === Block.Leaf) return [color, color, COLORS[Block.Wood]];
   if (kind === Block.Water) return [0x4a9be0, 0x9fd0f5, 0xffffff];
@@ -141,6 +141,15 @@ export abstract class TerrainView {
     if (cells.some((i) => this.cut[i] === 1)) this.drawGhosts(t);
   }
 
+  /** A model stands from now on for the columns of these cells, until they change. */
+  leave(t: Terrain, cells: readonly number[]): void {
+    for (const i of cells) {
+      this.bare[i] = 1;
+      this.buildings.style[i] = Style.None;
+    }
+    this.redraw(t, cells, true);
+  }
+
   /** The building on these cells was damaged: it is drawn with cracks from now on. */
   crack(t: Terrain, cells: readonly number[]): void {
     for (const i of cells) this.cracked[i] = 1;
@@ -152,16 +161,22 @@ export abstract class TerrainView {
     return this.cracked[i] === 1;
   }
 
-  /** Runs `draw` with the terrain of a bare cell as the ground under its column, and as it was again after. */
+  /**
+   * Runs `draw` with the terrain of a bare cell as the ground under its column, and as it was again after. It writes into
+   * `t`, which therefore is the picture's own copy and never the match's: the two phones of a match run the same rules.
+   */
   protected asGround(t: Terrain, i: number, draw: () => void): void {
     if (this.bare[i] !== 1) return draw();
     const under = groundUnder(t, i);
     const [height, kind] = [t.height[i], t.kind[i]];
     t.height[i] = under.height;
     t.kind[i] = under.kind;
-    draw();
-    t.height[i] = height;
-    t.kind[i] = kind;
+    try {
+      draw();
+    } finally {
+      t.height[i] = height;
+      t.kind[i] = kind;
+    }
   }
 
   /** Draws a new map, with nothing cut. */

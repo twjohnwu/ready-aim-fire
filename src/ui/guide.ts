@@ -8,6 +8,7 @@ import {
 } from '../sim/damage';
 import { BOMB_POINTS, BUILDING_POINTS, SHELL_POINTS, SPLIT_BOMB_POINTS } from '../sim/collapse';
 import { SHELLS, VEHICLES } from '../sim/data';
+import { FALL_DAMAGE } from '../sim/deck';
 import { BEAM_RANGE } from '../sim/ballistics';
 import { GUARDED_ROUNDS, SALVO_TURNS } from '../sim/barrage';
 import { OPEN_TURNS } from '../sim/bridgeplan';
@@ -194,6 +195,8 @@ function renderCases(body: HTMLElement): void {
       turns: SALVO_TURNS, damage: BASE_DAMAGE.shell, push: PUSH_LEAST, first: FIRST_TRAIN,
     }],
     ['guide.case.water', 'guide.case.water.body', { points: SPAN_POINTS }],
+    ['guide.case.roof', 'guide.case.roof.body', { points: SPAN_POINTS }],
+    ['guide.case.deck', 'guide.case.deck.body', { points: SPAN_POINTS, damage: FALL_DAMAGE }],
     ['guide.case.drawbridge', 'guide.case.drawbridge.body', {
       turns: SALVO_TURNS, open: OPEN_TURNS, damage: SLIDE_DAMAGE, points: SPAN_POINTS, most: BOATS_MAX,
     }],

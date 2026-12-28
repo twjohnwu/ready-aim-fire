@@ -149,8 +149,8 @@ describe('what lights the ground', () => {
   it('on the maps: those with grass can burn', () => {
     const grassy = Object.keys(MAPS).filter((map) => generateMap(map as keyof typeof MAPS, mulberry32(1)).terrain.kind.includes(Block.Grass));
     expect(grassy.sort()).toEqual([
-      'airport', 'battlefield', 'beach', 'city', 'downtown', 'farm', 'forest', 'highway', 'hongkong', 'paris', 'railway', 'river',
-      'shanghai', 'taipei', 'tokyo',
+      'airport', 'battlefield', 'beach', 'city', 'farm', 'forest', 'highway', 'paris', 'railway', 'river',
+      'tokyo',
     ]);
   });
 });

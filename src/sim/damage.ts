@@ -2,9 +2,9 @@ import type {
   DamageCause, MatchState, ShellId, Side, SimEvent, Vec3, VehicleId, VehicleState,
 } from '../contract';
 import { VEHICLES } from './data';
-import { distanceToHull } from './hit';
 import type { PartHit } from './hit';
 import type { Rng } from './rng';
+import { blastReaches } from './roof';
 import type { World3 } from './terrain';
 import { HAS_SHIELD, refreshVehicle } from './vehicle';
 
@@ -141,13 +141,14 @@ export function applyDamage(
 
 /**
  * It has come to be over deep water, or over water that it cannot leave: gone with all that it has left, and with the
- * motorbike of a Kamikaze Tank, so this is no applyDamage(). Who has won is told as after any damage.
+ * motorbike of a Kamikaze Tank, so this is no applyDamage(). Who has won is told as after any damage. So too one that has fallen
+ * with its deck where there is no room for it on the ground: `cause`.
  */
-export function drown(arena: Arena, v: VehicleState): void {
+export function drown(arena: Arena, v: VehicleState, cause: 'drowned' | 'fell' = 'drowned'): void {
   if (arena.state.phase === 'over' || v.hp === 0) return;
   const amount = v.hp;
   v.hp = 0;
-  arena.emit({ type: 'damage', side: v.side, amount, cause: 'drowned', part: null, crit: false, halved: false, hpAfter: 0 });
+  arena.emit({ type: 'damage', side: v.side, amount, cause, part: null, crit: false, halved: false, hpAfter: 0 });
   if (!arena.batch) decideWinner(arena);
 }
 
@@ -227,7 +228,7 @@ export function blastVictims(
 ): VehicleState[] {
   if (radius <= 0) return [];
   return [state[otherSide(owner)], state[owner]]
-    .filter((v) => v !== directlyHit && distanceToHull(v, pos) <= radius);
+    .filter((v) => v !== directlyHit && blastReaches(state.terrain, v, pos, radius));
 }
 
 /**

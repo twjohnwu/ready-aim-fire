@@ -5,7 +5,7 @@ import { drawAll, drawPick, drawsOf, RANDOM, type Wish } from './draw';
 import type { Link, Role } from './link';
 import { INPUT_DELAY, Lockstep } from './lockstep';
 import {
-  PROTOCOL, readMessage, type EndWord, type MatchSetup, type Message, type Pick, type SyncMessage,
+  headOfCopy, PROTOCOL, readMessage, type EndWord, type MatchSetup, type Message, type Pick, type SyncMessage,
 } from './protocol';
 import { rulesKey } from './signal';
 
@@ -279,12 +279,23 @@ export class Session {
 
   private receive(data: unknown): void {
     if (this.ended) return;
+    const copy = headOfCopy(data);
+    if (copy && !(this.greeted && copy.m === this.number && this.match?.isCopyDue(copy.n, copy.e))) return this.refuseCopy(copy.m);
     const message = this.read(data);
     if (message === 'version') this.end('version');
     else if (!message) this.end('lost'); // nothing sensible can follow
     else if (message.t === 'hello') this.greet(message.build);
     else if (this.greeted) this.handle(message);
     else this.keep(message);
+  }
+
+  /**
+   * A copy of the host's match `m` that nothing here waits for, before the checks look at it: they take long. It ends the session, but on the host,
+   * which never takes one, and when that match is no longer played here.
+   */
+  private refuseCopy(m: number): void {
+    const isIdle = m < this.number || (m === this.number && (this.role === 'host' || !this.match));
+    if (!this.greeted || !isIdle) this.end('lost');
   }
 
   /** A message on which the checks themselves fail is not a valid one either. */

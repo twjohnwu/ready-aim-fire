@@ -7,9 +7,11 @@ import { airport } from './airport';
 import { battlefield } from './battlefield';
 import { beach } from './beach';
 import type { Builder } from './builder';
+import { downtown } from './downtown';
 import { dubai } from './dubai';
 import { farm } from './farm';
 import { forest } from './forest';
+import { highway } from './highway';
 import { hongkong } from './hongkong';
 import { london } from './london';
 import { paris } from './paris';
@@ -17,6 +19,7 @@ import { railway } from './railway';
 import { shanghai } from './shanghai';
 import { taipei } from './taipei';
 import { tokyo } from './tokyo';
+import { warehouse } from './warehouse';
 
 export interface MapInfo {
   nameZh: string;
@@ -33,12 +36,12 @@ type LaterMaps = Exclude<MapId, FirstMaps>;
 /** New rows go at the end: the draw of a map goes by the order. */
 export const MAPS: Record<FirstMaps, MapInfo> & Record<LaterMaps, MapInfo & Required<Pick<MapInfo, 'make'>>> = {
   city: { nameZh: '城市', nameEn: 'City' },
-  downtown: { nameZh: '市中心', nameEn: 'Downtown' },
+  downtown: { nameZh: '市中心', nameEn: 'Downtown', make: downtown },
   battlefield: { nameZh: '戰場', nameEn: 'Battlefield', make: battlefield },
   railway: { nameZh: '鐵路', nameEn: 'Railway', make: railway },
-  highway: { nameZh: '高速公路', nameEn: 'Highway', containers: true },
+  highway: { nameZh: '高速公路', nameEn: 'Highway', make: highway, containers: true },
   forest: { nameZh: '森林', nameEn: 'Forest', make: forest },
-  warehouse: { nameZh: '倉庫', nameEn: 'Warehouse', containers: true },
+  warehouse: { nameZh: '倉庫', nameEn: 'Warehouse', make: warehouse, containers: true },
   river: { nameZh: '河流', nameEn: 'River' },
   beach: { nameZh: '海灘', nameEn: 'Beach', make: beach },
   farm: { nameZh: '農場', nameEn: 'Farm', make: farm },

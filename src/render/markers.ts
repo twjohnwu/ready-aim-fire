@@ -2,7 +2,7 @@
 // arrow above the computer's vehicle.
 import * as THREE from 'three';
 import type { MatchState, Vec3 } from '../contract';
-import { perPixel, terrainTop } from './projectiles';
+import { perPixel, standingTop } from './projectiles';
 import type { Res } from './res';
 
 const FLAG_HEIGHT = 2.2;
@@ -77,8 +77,8 @@ export class Markers {
     const spent = state.turn === 'player' && state.phase === 'flight' && state.projectiles.length === 0;
     if (spent && this.count === 0) flag.visible = false;
     if (flag.visible) {
-      // Read every frame: the shot may dig a crater under the flag.
-      flag.position.y = terrainTop(state.terrain, flag.position.x, flag.position.z);
+      // Read every frame: the shot may dig a crater under the flag, or bring down the deck that it is on.
+      flag.position.y = standingTop(state.terrain, flag.position);
       const px = perPixel(camera, flag.position, viewHeight);
       flag.scale.setScalar(Math.max(1, (MIN_FLAG_PX * px) / FLAG_HEIGHT));
     }

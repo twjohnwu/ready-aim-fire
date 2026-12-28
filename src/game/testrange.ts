@@ -1,6 +1,6 @@
 // FOR TESTING ONLY, reached by `?testrange=marked` or `hidden` on a development server: a flat firing range in the
-// farm's place, with a battery, two tracks, fuel tanks, scenery, a bell tower, a windmill, a big tree, and deep water under
-// two bridges and a drawbridge with its boats, so that they can be looked at while no map has them.
+// farm's place, with a battery, two tracks, fuel tanks, scenery, a bell tower, a windmill, a big tree, a cargo tunnel under
+// a roof, a ship that hangs with its cargo and comes down in three stages, a raised road with a car and a truck on it, and deep water under two bridges and a drawbridge with its boats, so that they can be looked at while no map has them.
 // It is tests/range.ts again, over grass, which burns. Two devices that do not both have it cannot play each other.
 import { Block, MAP_D, MAP_W, type MapId } from '../contract';
 import { MAPS } from '../sim/maps';
@@ -35,6 +35,37 @@ export function installTestRange(how: 'marked' | 'hidden'): void {
     Object.assign(b.landmarks, { bell: cell(sx + 14, sz + 8), windmill: cell(sx + 24, sz + 8) });
     christmasTree(b, sx + 8, sz - 5);
     b.bigTree = cell(sx + 8, sz - 5);
+    // North of the player: a lane between two stacks of containers, under a roof that three shells bring down.
+    b.fill(sx + 6, sx + 15, 2, 3, OPEN_GROUND + 4, Block.Metal);
+    b.fill(sx + 6, sx + 15, 9, 10, OPEN_GROUND + 4, Block.Metal);
+    b.slab(sx + 6, sx + 15, 4, 8, { kind: Block.Metal });
+    // South of the player: a ship that three shells bring down. The first one lets its cargo fall, with two fuel tanks, the second one
+    // the ship, onto that, and the third one breaks it up into two heaps of rubble with a gap that any vehicle fits through.
+    const [x0, x1, z0, z1] = [sx + 4, sx + 17, sz + 13, sz + 17];
+    const ship = b.slab(x0, x1, z0, z1, { kind: Block.Metal, bottom: OPEN_GROUND + 4, top: OPEN_GROUND + 8, model: 'hangingShip' });
+    const cargo = [[x0 + 2, z0], [x0 + 6, z0 + 3], [x0 + 10, z0]].map(([x, z]) => (
+      b.dormant(x, x + 1, z, z + 1, { kind: Block.Metal, height: OPEN_GROUND + 3 })
+    ));
+    const wreck = b.dormant(x0, x1, z0, z1, { kind: Block.Metal, height: OPEN_GROUND + 4, wreck: true });
+    const heaps = [[x0, x0 + 3], [x0 + 9, x1]].map(([from, to]) => b.dormant(from, to, z0, z1, { kind: Block.Rubble, height: OPEN_GROUND + 2 }));
+    b.drop([
+      { harm: 1000, stands: cargo, tanks: [cell(x0 + 4, z0 - 2), cell(x0 + 9, z0 - 2)] },
+      { falls: [ship], harm: 'kill', stands: [wreck] },
+      { clears: [wreck], stands: heaps },
+    ]);
+    // South-west of the player: a raised road between two ramps, in one piece that three shells bring down, over a road along the track.
+    // A car and a truck stand on it, the truck two cells from either ramp, with a bush beside the one and an umbrella behind the other.
+    const [w, e, n, s] = [sx - 7, sx - 2, sz + 7, sz + 12];
+    for (let step = 0; step < 5; step++) {
+      b.land(w, e, n - 5 + step, n - 5 + step, OPEN_GROUND + 1 + step, Block.Road);
+      if (step < 4) b.land(w, e, s + 4 - step, s + 4 - step, OPEN_GROUND + 1 + step, Block.Road); // up to a block below the deck
+    }
+    b.land(0, sx + 3, n + 1, s - 1, OPEN_GROUND, Block.Road);
+    const raised = b.slab(w, e, n, s, { kind: Block.Road, deck: true });
+    b.on(raised, w, w, n + 1, n + 2, { kind: Block.Metal, height: OPEN_GROUND + 7 });
+    b.on(raised, e, e, n + 2, n + 3, { kind: Block.Metal, height: OPEN_GROUND + 9 });
+    b.scenery.push({ kind: 'bush', cell: cell(w, s) }, { kind: 'umbrella', cell: cell(e, s) });
+    b.hold(raised, [cell(w, s), cell(e, s)]);
     // West of the enemy, off the tracks: deep water with a bridge that three shells bring down, and one that nothing does.
     b.deepWater(41, 46, 4, 17);
     b.span(41, 46, 5, 9, { kind: Block.Stone });

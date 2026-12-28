@@ -157,7 +157,7 @@
   color: #ffe9a0;
 }
 
-/* The maps wrap: however many there are, none is off the side of the screen. */
+/* "Random" by itself, then the maps in equal columns: however narrow the screen, none is off its side. */
 .raf-map-choice {
   margin-bottom: 10px;
   text-align: center;
@@ -170,23 +170,51 @@
   opacity: 0.6;
 }
 
+/* --col: the width of one column, by which the names in it are sized (.raf-screen has 12px on each side). */
 .raf-maps {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 6px;
+  --cols: 8;
+  --col: calc((100vw - var(--safe-l) - var(--safe-r) - 24px - (var(--cols) - 1) * 3px) / var(--cols));
+  display: grid;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  gap: 4px 3px;
 }
 
-.raf-maps .raf-map {
+/* 8 columns would leave no room for a name. */
+.raf-upright .raf-maps {
+  --cols: 4;
+}
+
+/* Under 554px, 8 columns would make the names smaller than 9px (a column under 6 + 9 x 6.4 px). */
+@media (max-width: 553px) {
+  .raf-maps {
+    --cols: 4;
+  }
+}
+
+.raf-map-choice .raf-map {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 2px;
-  min-width: 84px;
-  max-width: 100%;
   padding: 4px 8px;
   font-size: 14px;
+}
+
+.raf-map-choice .raf-map-random {
+  width: fit-content;
+  min-width: 160px;
+  margin: 0 auto 4px;
+}
+
+/* Narrow sides and smaller letters where the column asks for it: the longest name stays whole on one line. */
+.raf-maps .raf-map {
+  min-width: 0;
+  padding: 4px 0;
+  border-width: 2px;
+  font-size: min(14px, calc((var(--col) - 6px) / 6.4));
+  letter-spacing: -0.04em;
+  white-space: nowrap;
 }
 
 /* The place for a small picture of the map; nothing to see until it has one. */
@@ -194,13 +222,13 @@
   display: none;
 }
 
-.raf-maps .raf-chosen {
+.raf-map-choice .raf-chosen {
   outline: 3px solid #ffd84a;
   background: #4c8a34;
   box-shadow: inset 3px 3px 0 #7fbf5f, inset -3px -3px 0 #2d5a1e;
 }
 
 /* A map that the URL names cannot be changed, but it is still to be read. */
-.raf-maps .raf-chosen:disabled {
+.raf-map-choice .raf-chosen:disabled {
   opacity: 1;
 }

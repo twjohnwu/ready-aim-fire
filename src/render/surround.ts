@@ -23,6 +23,9 @@ const FRINGE = 2;
 const NEAR = 8;
 const VOXEL = 0.25;
 const UNITS = 1 / VERTEX_UNIT;
+/** What hangs this high over the field, as a crane's jib does, fades while the camera is over it. */
+const ALOFT = OPEN_GROUND + 4;
+const FADED = 0.25;
 /** Distances from the border up to which the cells of the ground have a size. */
 const CELL_SIZES: Record<Quality, [number, number][]> = {
   high: [[16, 1], [48, 2], [104, 4], [160, 8], [240, 80], [400, 160], [REACH, 240]],
@@ -171,6 +174,7 @@ export class Surround implements Beyond {
   private readonly fine: boolean;
   private solid: THREE.Material;
   private wetness: THREE.Material;
+  private hanging: THREE.Material;
   private uniforms: VoxelUniforms = {
     uTime: { value: 0 }, uWind: { value: new THREE.Vector3(WIND_X, WIND_Z, SWAY_REACH) },
   };
@@ -201,6 +205,7 @@ export class Surround implements Beyond {
     const tiles = res.own(paintTiles());
     this.solid = voxelMaterial(res, tiles, this.uniforms);
     this.wetness = voxelMaterial(res, tiles, this.uniforms, { transparent: true, depthWrite: false });
+    this.hanging = voxelMaterial(res, tiles, this.uniforms, { transparent: true });
     res.own(this);
   }
 
@@ -212,6 +217,8 @@ export class Surround implements Beyond {
     this.weathering = THEMES[map].look?.weathering;
     const sectors = Array.from({ length: SECTORS }, () => new Quads(2000));
     const sheet = new Quads(500);
+    const high = new Quads(200);
+    let lowest = Infinity;
     const land = this.survey(map, t);
 
     const put = (quads: Quads, dir: number, at: number, u0: number, u1: number, v0: number, v1: number, look: Skin) => {
@@ -231,12 +238,15 @@ export class Surround implements Beyond {
       ...land,
       ground: (x, z) => this.level(x, z),
       box: (x0, x1, y0, y1, z0, z1, side, roof = side, bottom = false) => {
-        add(0, x1, z0, z1, y0, y1, side);
-        add(1, x0, z0, z1, y0, y1, side);
-        add(4, z1, x0, x1, y0, y1, side);
-        add(5, z0, x0, x1, y0, y1, side);
-        add(2, y1, x0, x1, z0, z1, roof);
-        if (bottom) add(3, y0, x0, x1, z0, z1, side);
+        const isAloft = y0 >= ALOFT && x0 < MAP_W && x1 > 0 && z0 < MAP_D && z1 > 0;
+        if (isAloft) lowest = Math.min(lowest, y0);
+        const face: AddQuad = isAloft ? (dir, at, u0, u1, v0, v1, look) => put(high, dir, at, u0, u1, v0, v1, look) : add;
+        face(0, x1, z0, z1, y0, y1, side);
+        face(1, x0, z0, z1, y0, y1, side);
+        face(4, z1, x0, x1, y0, y1, side);
+        face(5, z0, x0, x1, y0, y1, side);
+        face(2, y1, x0, x1, z0, z1, roof);
+        if (bottom) face(3, y0, x0, x1, z0, z1, side);
       },
       flat: (x0, x1, y, z0, z1, look) => add(2, y, x0, x1, z0, z1, look),
       stops: (x0, x1, z0, z1, top, kind) => this.stops({ x0, x1, z0, z1, top, kind }),
@@ -244,6 +254,15 @@ export class Surround implements Beyond {
 
     for (const quads of sectors) if (quads.count > 0) this.group.add(solidify(quads, this.solid));
     if (sheet.count > 0) this.group.add(solidify(sheet, this.wetness));
+    if (high.count > 0) {
+      const mesh = solidify(high, this.hanging) as THREE.Mesh;
+      mesh.name = 'aloft';
+      mesh.onBeforeRender = (_renderer, _scene, camera) => {
+        this.hanging.opacity = camera.position.y > lowest ? FADED : 1;
+        this.hanging.depthWrite = this.hanging.opacity === 1;
+      };
+      this.group.add(mesh);
+    }
   }
 
   /** The water glints on the same clock as the picture. */

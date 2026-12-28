@@ -1,6 +1,6 @@
 // Turns sim events into messages: hit banners, and short toasts for the rest.
 import type { MatchState, Side, SimEvent, VehicleId } from '../contract';
-import { t } from '../i18n';
+import { t, type MessageKey } from '../i18n';
 import { wheelZone } from '../sim';
 import { BOATS_MAX } from '../sim/drawbridge';
 import { isHazard } from '../sim/kinds';
@@ -33,7 +33,7 @@ type Ranked = [rank: number, banner: HitBanner];
 
 type Hit =
   | 'dodged' | 'blocked' | 'kill' | 'reflect' | 'blast'
-  | 'salvo' | 'train' | 'bridge' | 'drowned' | 'turret' | 'barrel' | 'track' | 'wheel' | 'body' | 'hit';
+  | 'salvo' | 'train' | 'bridge' | 'drowned' | 'crushed' | 'fell' | 'dropped' | 'turret' | 'barrel' | 'track' | 'wheel' | 'body' | 'hit';
 
 function ranked(rank: number, side: Side, tone: HitTone, hit: Hit, suffix = ''): Ranked {
   return [rank, {
@@ -41,18 +41,25 @@ function ranked(rank: number, side: Side, tone: HitTone, hit: Hit, suffix = ''):
   }];
 }
 
-/** Burn damage has no banner: no shot landed, and its toast already reports the fire. */
-function bannerFor(e: SimEvent, vehicleOf?: (side: Side) => VehicleId): Ranked | null {
+/** What is told of each stage of what is drawn with this model of the kit. */
+const DROPS: Record<string, readonly MessageKey[]> = {
+  hangingShip: ['toast.drop.hangingShip.1', 'toast.drop.hangingShip.2', 'toast.drop.hangingShip.3'],
+};
+
+/** Burn damage has no banner: no shot landed, and its toast already reports the fire. `dropped`: the sides that have lost their deck in this step. */
+function bannerFor(e: SimEvent, dropped: ReadonlySet<Side>, vehicleOf?: (side: Side) => VehicleId): Ranked | null {
   if (e.type === 'dodged') return ranked(2, e.side, 'guard', 'dodged');
   if (e.type === 'blocked') return ranked(2, e.side, 'guard', 'blocked');
   if (e.type !== 'damage' || e.cause === 'burn' || e.amount <= 0) return null;
   if (e.cause === 'kill') return ranked(6, e.side, 'kill', 'kill');
   if (e.cause === 'drowned') return ranked(6, e.side, 'kill', 'drowned');
+  if (e.cause === 'crushed') return ranked(6, e.side, 'kill', 'crushed');
   if (e.cause === 'reflect') return ranked(5, e.side, 'gold', 'reflect');
   if (e.cause === 'blast') return ranked(1, e.side, 'blast', 'blast');
   if (e.cause === 'salvo') return ranked(1, e.side, 'blast', 'salvo');
   if (e.cause === 'train') return ranked(3, e.side, 'hull', 'train');
   if (e.cause === 'bridge') return ranked(3, e.side, 'hull', 'bridge');
+  if (e.cause === 'fell') return ranked(3, e.side, 'hull', dropped.has(e.side) ? 'dropped' : 'fell');
   // Barrel hits are critical, and so is every direct hit on a mortar.
   const crit = e.crit ? ' ×1.5' : '';
   switch (e.part) {
@@ -120,6 +127,11 @@ export function createAnnouncer(
         return t('toast.bridgeAnnounced', { turns: e.turns });
       case 'bridgeSkipped':
         return t('toast.bridgeSkipped');
+      case 'slabFell': // what comes down in stages is told by its stage, and what stood on a deck by that
+        if (e.rides || e.stage !== undefined) return null;
+        return t(e.deckOf === undefined ? 'toast.slabFell' : 'toast.deckFell');
+      case 'dropStage':
+        return t(DROPS[e.model ?? '']?.[e.stage - 1] ?? 'toast.dropped');
       case 'boatSunk':
         return t('toast.boatSunk', { sunk: e.sunk, most: BOATS_MAX });
       case 'transform':
@@ -141,8 +153,9 @@ export function createAnnouncer(
     announce(events) {
       const now = performance.now();
       let best: Ranked | null = null;
+      const dropped = new Set(events.flatMap((e) => (e.type === 'droppedOff' ? [e.side] : [])));
       for (const e of events) {
-        const hit = bannerFor(e, vehicleOf);
+        const hit = bannerFor(e, dropped, vehicleOf);
         if (hit && (!best || hit[0] >= best[0])) best = hit;
         const text = textFor(e);
         if (text === null || now - (shownAt.get(text) ?? -REPEAT_MS) < REPEAT_MS) continue;

@@ -10,6 +10,7 @@ import { beach } from './beach';
 import { dubai } from './dubai';
 import { farm } from './farm';
 import { forest } from './forest';
+import { highway } from './highway';
 import { hongkong } from './hongkong';
 import { london } from './london';
 import { city, downtown } from './newyork';
@@ -19,14 +20,15 @@ import type { Theme } from './parts';
 import { shanghai } from './shanghai';
 import { taipei } from './taipei';
 import { tokyo } from './tokyo';
+import { warehouse } from './warehouse';
 
 export const THEMES: Record<MapId, Theme> = {
   city, downtown,
   battlefield,
   railway,
-  highway: { ...OUTSKIRTS.highway, mood: [0xa6cdf0, 0xffdcae, 2.1, 0x70604c], weather: 'clear', look: { traffic: true } },
+  highway,
   forest,
-  warehouse: { ...OUTSKIRTS.warehouse, mood: [0xa4c0e2, 0xe8ecff, 1.8, 0x4c4a48], weather: 'clear' },
+  warehouse,
   river: { ...OUTSKIRTS.river, mood: [0x92cdf2, 0xfff6e0, 2.1, 0x4f6a60], weather: 'clear' },
   beach,
   farm, airport, taipei, tokyo, london, paris, dubai, shanghai, hongkong,

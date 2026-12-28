@@ -1,19 +1,29 @@
 // Every preset of the kit by name: what builds it, and the room it takes. The model lies within
 // size[0] / 2 of its origin along x, size[2] / 2 along z, and from the ground to size[1].
+import { AIRCRAFT, fighterJet, helicopter } from './aircraft';
 import { ANIMALS, animal } from './animals';
 import { barn, bellTower, BUILDING_PRESETS, windmill } from './buildings';
+import { CRANE, steelBeam } from './crane';
+import { arcDeTriomphe, LANDMARKS, pearlTower } from './landmarks';
 import type { Model } from './model';
-import { battleship, coastalGun, NAVY, riverBoat } from './navy';
+import { battleship, coastalGun, hangingShip, NAVY, riverBoat } from './navy';
+import { NEON, neonSign } from './neon';
+import { bollard, forklift, PORT } from './port';
 import { bush, cafeTable, fence, PROPS, umbrella } from './props';
 import { STALLS, stall } from './stalls';
 import { TREES, tree } from './trees';
 import { roadVehicle, VEHICLE_PRESETS } from './vehicles';
 
+export { AIRCRAFT, fighterJet, type FighterParams, helicopter, type HelicopterParams } from './aircraft';
 export { ANIMALS, animal, type AnimalParams } from './animals';
 export { barn, bellTower, BUILDING_PRESETS, windmill } from './buildings';
 export { bounds, type Model, type Part, type Sails } from './model';
-export { battleship, coastalGun, NAVY, riverBoat } from './navy';
-export { object, stamp } from './place';
+export { CRANE, steelBeam, type SteelBeamParams } from './crane';
+export { arcDeTriomphe, type ArchParams, LANDMARKS, type PearlParams, pearlTower } from './landmarks';
+export { battleship, coastalGun, hangingShip, NAVY, riverBoat } from './navy';
+export { NEON, neonSign, type NeonSignParams } from './neon';
+export { object, placed, stamp } from './place';
+export { bollard, forklift, PORT } from './port';
 export { bush, cafeTable, fence, PROPS, umbrella } from './props';
 export { STALLS, stall, type StallParams } from './stalls';
 export { TREES, tree, type TreeParams } from './trees';
@@ -59,6 +69,17 @@ export const KIT = {
   battleship: of(battleship, NAVY.battleship, [16, 5, 3.125]),
   coastalGun: of(coastalGun, NAVY.coastalGun, [3, 2, 3]),
   riverBoat: of(riverBoat, NAVY.riverBoat, [6, 2.75, 2]),
+  hangingShip: of(hangingShip, NAVY.hangingShip, [14, 10, 5.5]),
+  forklift: of(forklift, PORT.forklift, [1, 1.375, 0.625]),
+  bollard: of(bollard, PORT.bollard, [0.625, 0.6875, 0.625]),
+  neonSignRed: of(neonSign, NEON.neonSignRed, [6, 2, 1]),
+  neonSignTeal: of(neonSign, NEON.neonSignTeal, [6, 2, 1]),
+  neonSignGold: of(neonSign, NEON.neonSignGold, [6, 2, 1]),
+  steelBeam: of(steelBeam, CRANE.steelBeam, [8, 2, 1]),
+  arcDeTriomphe: of(arcDeTriomphe, LANDMARKS.arcDeTriomphe, [6, 10, 12]),
+  pearlTower: of(pearlTower, LANDMARKS.pearlTower, [4, 16, 4]),
+  fighterJet: of(fighterJet, AIRCRAFT.fighterJet, [6.25, 2, 4.5]),
+  helicopter: of(helicopter, AIRCRAFT.helicopter, [6, 2, 5]),
 } satisfies Record<string, Entry>;
 
 export type KitName = keyof typeof KIT;

@@ -1,5 +1,5 @@
 // Full-screen menus: title, awards, vehicle select, shell select and result, and those of the two-player mode.
-import { resetAwards, type Earned } from '../awards/store';
+import { resetAwards, setMedalWaits, type Earned } from '../awards/store';
 import type { Difficulty, MapId, ShellId, Side, VehicleId } from '../contract';
 import { onLangChange, t, type MessageKey } from '../i18n';
 import type { Chosen } from '../net/draw';
@@ -17,6 +17,7 @@ import type { Installer } from './install';
 import { shortLine, woodenLine } from './facts';
 import { renderGuide, type GuideTab } from './guide';
 import { createLevels } from './levels';
+import { createBookIcon, createCupIcon } from './menu-icons';
 import { createPairing, type Pairing } from './pairing';
 import { createPictures, type AddPicture } from './pictures';
 import { addResult, loadRecord, type MatchRecord } from './record';
@@ -24,6 +25,14 @@ import { SHELL_ORDER } from './shell-order';
 
 /** The lists inside a screen that scroll by themselves, and are made anew with it. */
 const INNER_SCROLLERS = ['.raf-result-list', '.raf-pair-side'];
+
+/** The order of the map choice: open country and works, then the cities. Not that of the registry, which the draws go by. */
+const MAP_ORDER: readonly MapId[] = [
+  'battlefield', 'beach', 'farm', 'forest', 'railway', 'highway', 'warehouse', 'airport',
+  'tokyo', 'london', 'taipei', 'hongkong', 'paris', 'downtown', 'dubai', 'shanghai',
+];
+/** Every map there is; one that the order does not name comes last. */
+export const SHOWN_MAPS: readonly MapId[] = [...MAP_ORDER, ...MAP_IDS.filter((id) => !MAP_ORDER.includes(id))];
 
 /** The map that the URL names: it goes before every choice of one, so the choice shows it and can not be made. */
 let forcedMap: MapId | undefined;
@@ -226,15 +235,18 @@ export function createMenus(
       resetDialog.close();
       levelsDialog.close();
       search?.suspend('guide');
+      book.set('opening');
       const render = () => {
         const root = open('raf-guide');
         header(root, 'guide.title', () => {
+          book.set('closing'); // on the title, where that leads there
           current = back;
           search?.resume('guide'); // before the screen is drawn, which then has the camera's picture
           back();
           restoreScroll();
           if (fromResult) onResultMenu(false);
         });
+        book.show(screenIcon(root));
         renderGuide(root, tab, (next) => {
           tab = next;
           render();
@@ -247,6 +259,15 @@ export function createMenus(
       screen.scrollTop = 0;
       if (fromResult) onResultMenu(true); // a menu, as the vehicle screen is: an update need not wait there
     })();
+  }
+
+  /** The pictures of the guide and awards buttons, which go on beside Back of the screens that they open. */
+  const book = createBookIcon();
+  const cup = createCupIcon();
+  const screenIcon = (root: HTMLElement) => el('span', 'raf-menu-icon', '', root);
+  function restIcons(): void {
+    book.set('closed');
+    cup.set('rest');
   }
 
   /** Draws the open screen again; a language change calls it. */
@@ -334,6 +355,7 @@ export function createMenus(
     resetDialog.close();
     levelsDialog.close();
     stopPairing();
+    restIcons();
     current = render;
     render();
     screen.scrollTop = 0;
@@ -344,6 +366,7 @@ export function createMenus(
     resetDialog.close();
     levelsDialog.close();
     stopPairing();
+    restIcons();
     current = null;
     fillOffer = () => {};
     fillPeer = redraw;
@@ -378,7 +401,11 @@ export function createMenus(
   const showTitle = (notice: readonly MessageKey[] = []) => show(() => renderTitle(notice));
   const showVehicles = (on: PickHandlers) => show(() => renderVehicles(on));
   const showShells = (vehicle: Chosen<VehicleId>, on: PickHandlers) => show(() => renderShells(vehicle, on));
-  const showAwards = () => show(renderAwardsScreen);
+  function showAwards(): void {
+    setMedalWaits(false);
+    show(renderAwardsScreen);
+    cup.set('sweep');
+  }
 
   function noticeLine(notice: readonly MessageKey[], root: HTMLElement): void {
     if (notice.length > 0) el('p', 'raf-notice', notice.map((key) => t(key)).join(' '), root).setAttribute('role', 'alert');
@@ -407,11 +434,11 @@ export function createMenus(
     }
     const awards = button('raf-to-awards raf-bare raf-tool raf-corner', '', root); // top left corner
     awards.setAttribute('aria-label', t('menu.awards'));
-    draw('trophy', awards);
+    cup.show(awards);
     onClick(awards, showAwards);
     const guide = button('raf-to-guide raf-bare raf-tool raf-corner', '', root); // beside the awards
     guide.setAttribute('aria-label', t('menu.guide'));
-    draw('book', guide);
+    book.show(guide);
     onClick(guide, openGuide);
     if (installer.mode() !== 'none') {
       onClick(button('raf-install', t('menu.install'), root), installer.install);
@@ -456,22 +483,22 @@ export function createMenus(
   function renderAwardsScreen(): void {
     const root = open('raf-awards');
     header(root, 'awards.title', () => showTitle());
+    cup.show(screenIcon(root));
     renderAwards(root);
     button('raf-reset', t('awards.reset'), root).addEventListener('click', resetDialog.open);
   }
 
   const mapName = (map: MapId | null) => (map ? t(`map.${map}.name`) : t('random.name'));
 
-  /** A random map first, then every map there is, each with a place for a small picture of it. */
+  /** A random map by itself, then a grid of every map there is, each with a place for a small picture of it. */
   function renderMaps(root: HTMLElement, chosen: MapId | null, choose: (map: MapId | null) => void): void {
     const box = el('div', 'raf-map-choice', '', root);
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', t('menu.map'));
     el('span', 'raf-map-label', t('menu.map'), box);
-    const row = el('div', 'raf-maps', '', box);
-    row.setAttribute('role', 'group');
-    row.setAttribute('aria-label', t('menu.map'));
     const shown = forcedMap ?? chosen;
-    for (const id of [null, ...MAP_IDS]) {
-      const node = button(`raf-map${id === shown ? ' raf-chosen' : ''}`, '', row);
+    const add = (id: MapId | null, className: string, parent: HTMLElement) => {
+      const node = button(`${className}${id === shown ? ' raf-chosen' : ''}`, '', parent);
       node.disabled = forcedMap !== undefined;
       el('span', 'raf-map-picture', '', node);
       el('span', 'raf-map-name', mapName(id), node);
@@ -480,7 +507,10 @@ export function createMenus(
         choose(id);
         redraw();
       });
-    }
+    };
+    add(null, 'raf-map raf-map-random', box);
+    const grid = el('div', 'raf-maps', '', box);
+    for (const id of SHOWN_MAPS) add(id, 'raf-map', grid);
   }
 
   /** What the guest is told of the host's choice. */

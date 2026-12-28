@@ -7,7 +7,7 @@ import { piecesOf } from '../sim/scenery';
 import { middleOf } from '../sim/terrain';
 import { hash } from './buildings';
 import type { Effects } from './effects';
-import { footOf } from './foot';
+import { footOf, type Held } from './foot';
 import { bounds, KIT, type KitName, type Model, object } from './kit';
 import type { Quality } from './quality';
 import type { Res } from './res';
@@ -67,6 +67,7 @@ export class SceneryView {
   private poses = new Map<number, Piece>();
   private player: Loaded['player'] | null = null;
   private falling: Fall[] = [];
+  private held: Held = new Map();
   private terrain: Terrain | null = null;
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
@@ -93,8 +94,9 @@ export class SceneryView {
     }
   }
 
-  /** A new match, or the same one after a repair, in which all stand as they did. */
-  load(state: Loaded): void {
+  /** A new match, or the same one after a repair, in which all stand as they did. `held`: those that are on a deck. */
+  load(state: Loaded, held: Held = new Map()): void {
+    this.held = held;
     this.terrain = state.terrain;
     if (state.player !== this.player) this.poses.clear();
     this.player = state.player;
@@ -137,10 +139,14 @@ export class SceneryView {
     if (runOver || this.quality === 'low') this.falling.push({ piece, cell, age: 0 });
     else if (this.terrain) {
       const { x, z } = middleOf(cell);
-      const y = footOf(this.terrain, cell) + 0.5;
+      const y = this.footOf(this.terrain, cell) + 0.5;
       this.fx.spray({ x, y, z }, 7, 2.5, 0.16, cause === 'fire' ? BURNT : this.debris.get(piece.model)!, 0.35, 9);
     }
     this.draw();
+  }
+
+  private footOf(terrain: Terrain, cell: number): number {
+    return this.held.get(cell) ?? footOf(terrain, cell);
   }
 
   /** What is falling is gone at once. */
@@ -176,7 +182,7 @@ export class SceneryView {
       this.q.premultiply(this.tilt.setFromAxisAngle(this.axis.set(Math.sin(way), 0, Math.cos(way)), share * share * 1.5));
     }
     const left = age <= TIP ? 1 : 1 - (age - TIP) / (GONE - TIP);
-    this.at.set(x, footOf(this.terrain, cell), z);
+    this.at.set(x, this.footOf(this.terrain, cell), z);
     this.m.compose(this.at, this.q, this.axis.copy(this.scales.get(model)!).multiplyScalar(left));
     mesh.setMatrixAt(mesh.count++, this.m);
   }

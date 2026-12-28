@@ -115,7 +115,7 @@ export class WarView {
     for (const wreck of this.field?.wrecks ?? []) this.discard(wreck);
     // Of the same match what was laid out is kept: what has come down since could no longer be told.
     if (!war) this.field = null;
-    else if (!same) this.field = this.survey(state);
+    else if (!same) this.field = this.survey(state, war.alight);
     this.burning = this.field ? [...this.field.wrecks, ...this.field.ruins].filter((one) => one.burns) : [];
     this.time = 0;
     for (const mesh of [...this.flames, this.smoke]) mesh.count = 0;
@@ -183,7 +183,7 @@ export class WarView {
   }
 
   /** The wrecks and ruins of a match that is whole, and which of them burn. */
-  private survey({ terrain, landmarks }: MatchState): Field {
+  private survey({ terrain, landmarks }: MatchState, alight = RUINS_ALIGHT): Field {
     const { height, kind } = terrain;
     const ground = kind.slice();
     const salt = ground.reduce((n, k) => Math.imul(n ^ k, 16777619), 0) >>> 0;
@@ -222,7 +222,7 @@ export class WarView {
       for (const one of order.slice(0, count)) one.burns = true;
     };
     light(wrecks, Math.round(wrecks.length / 3));
-    light(ruins, RUINS_ALIGHT + (hash(salt) & 1));
+    light(ruins, alight + (hash(salt) & 1));
     return { ground, salt, wrecks, ruins };
   }
 

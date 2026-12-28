@@ -256,7 +256,7 @@ describe('what the guidebook shows', () => {
       }
     }
     tab(t('guide.tab.cases'));
-    expect(entries()).toHaveLength(14);
+    expect(entries()).toHaveLength(16);
     for (const node of entries()) expect(node.textContent).not.toMatch(/\{\w+\}/);
     for (const [kind, hits] of [['Shell', 3], ['Split', 2], ['Bomb', 1]] as const) {
       expect(screen().textContent).toContain(t(`guide.value.falls${kind}`, { hits }));

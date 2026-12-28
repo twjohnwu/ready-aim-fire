@@ -66,14 +66,47 @@ const breakingOf = (cause: SceneryCause): Breaking => (
 const BREAKING_GAP = 0.2;
 /** Seconds a toll of the bell rings, and the pitches of the first seat's turn and the other's. */
 const TOLL = 0.9;
+/** As how many columns of a building a stage of what hangs sounds that comes down. */
+const DROP_WEIGHT = 12;
 const TOLL_HIGH = 660;
 const TOLL_LOW = 440;
 /** The same for the great bell of a clock tower. */
 const STRIKE_HIGH = 220;
 const STRIKE_LOW = 165;
 
+/**
+ * The tunes of Taipei's garbage truck, both out of copyright: the opening phrase of each as notes with their
+ * lengths, in units of `unit` seconds; '-' is a rest. Für Elise, and the first four bars of the theme of A Maiden's Prayer
+ * in E-flat major (triplets, so twelve units to the quarter note).
+ */
+export const TUNES: Record<'elise' | 'prayer', { unit: number; notes: [string, number][] }> = {
+  elise: {
+    unit: 0.17,
+    notes: [
+      ['E5', 1], ['D#5', 1], ['E5', 1], ['D#5', 1], ['E5', 1], ['B4', 1], ['D5', 1], ['C5', 1],
+      ['A4', 2], ['-', 1], ['C4', 1], ['E4', 1], ['A4', 1], ['B4', 2], ['-', 1], ['E4', 1], ['G#4', 1], ['B4', 1],
+      ['C5', 2], ['-', 1], ['E4', 1], ['E5', 1], ['D#5', 1], ['E5', 1], ['D#5', 1], ['E5', 1], ['B4', 1], ['D5', 1], ['C5', 1],
+      ['A4', 2], ['-', 1], ['C4', 1], ['E4', 1], ['A4', 1], ['B4', 2], ['-', 1], ['E4', 1], ['C5', 1], ['B4', 1], ['A4', 4],
+    ],
+  },
+  prayer: {
+    unit: 0.05,
+    notes: [
+      ['A#4', 4], ['D#5', 4], ['G5', 4], ['A#5', 4], ['D#6', 4], ['G6', 18], ['F6', 6],
+      ['F6', 9], ['D#6', 3], ['D#6', 4], ['D6', 4], ['C6', 4], ['C6', 12], ['-', 16],
+      ['D4', 4], ['F4', 4], ['A#4', 4], ['D5', 4], ['F5', 4], ['D6', 18], ['C6', 6],
+      ['C6', 9], ['A#5', 3], ['A#5', 4], ['G#5', 4], ['G5', 4], ['G5', 12],
+    ],
+  },
+};
+const SEMITONES: Record<string, number> = { C: -9, D: -7, E: -5, F: -4, G: -2, A: 0, B: 2 };
+/** The pitch of a note such as 'D#5', from A4 at 440 Hz. */
+const hzOf = (note: string): number => (
+  440 * 2 ** ((SEMITONES[note[0]] + (note[1] === '#' ? 1 : 0)) / 12 + Number(note.slice(-1)) - 4)
+);
+
 /** The sounds of a press, by what the button is for; the fire button has the gun's. */
-function toneOf(button: HTMLElement): 'click' | 'confirm' | 'back' | 'tick' | 'sweep' | null {
+function toneOf(button: HTMLElement): 'click' | 'confirm' | 'back' | 'tick' | 'sweep' | 'page' | 'chime' | null {
   const is = (name: string) => button.classList.contains(name);
   if (is('raf-fire')) return null;
   // The yes that resets the awards: its dialog stands beside the awards screen.
@@ -81,6 +114,8 @@ function toneOf(button: HTMLElement): 'click' | 'confirm' | 'back' | 'tick' | 's
   if (is('raf-primary') || is('raf-yes')) return 'confirm';
   if (is('raf-back') || is('raf-no') || is('raf-leave')) return 'back';
   if (is('raf-mode') || (is('raf-card') && button.closest('.raf-picker'))) return 'tick';
+  if (is('raf-to-guide') || is('raf-settings-guide')) return 'page';
+  if (is('raf-to-awards')) return 'chime';
   return 'click';
 }
 
@@ -118,11 +153,11 @@ export interface Sound {
    * rooster bursts, 'fuse' while a 1910 shell rolls, 'shellsFall' and 'trainRun' as a salvo or a train of the
    * map is seen to come, 'tollHigh' and 'tollLow' as a turn begins on a map with a bell tower ('strikeHigh' and
    * 'strikeLow' where it is a clock tower outside the field), 'clang' as that
-   * comes down. 'hush' cuts off what is still to sound.
+   * comes down, 'truckTune' as a turn begins beside Taipei's garbage truck. 'hush' cuts off what is still to sound.
    */
   effect(
     name: 'deflect' | 'shotDown' | 'fuse' | 'crackle' | 'splitStart' | 'splitBurst' | 'shellsFall' | 'trainRun'
-      | 'tollHigh' | 'tollLow' | 'strikeHigh' | 'strikeLow' | 'clang' | 'hush',
+      | 'tollHigh' | 'tollLow' | 'strikeHigh' | 'strikeLow' | 'clang' | 'truckTune' | 'hush',
   ): void;
   /** Once a frame: whether any ground burns, which crackles in a loop for as long. */
   burning(on: boolean): void;
@@ -189,6 +224,8 @@ export function createSound(
   let nextTick = 0;
   /** When the next toll may begin, and until when each way of breaking is not heard again. */
   let nextToll = 0;
+  /** Until when the garbage truck's tune sounds. */
+  let tuneUntil = 0;
   const brokenUntil = new Map<Breaking, number>();
 
   /** A refusal leaves the game silent; the next gesture tries again. */
@@ -933,6 +970,23 @@ export function createSound(
     tone(audio, 'triangle', pitch / 2, pitch / 2, 0.18, TOLL, when);
   }
 
+  /** One of the two tunes, by chance, as a chime; not again before it has ended. */
+  function truckTune(audio: AudioContext): void {
+    if (audio.currentTime < tuneUntil) return;
+    const { unit, notes } = Math.random() < 0.5 ? TUNES.elise : TUNES.prayer;
+    const into = bus(audio);
+    let at = 0;
+    for (const [note, units] of notes) {
+      const seconds = units * unit;
+      if (note !== '-') {
+        tone(audio, 'triangle', hzOf(note), hzOf(note), 0.16, seconds, { into, at });
+        tone(audio, 'square', hzOf(note), hzOf(note), 0.03, seconds, { into, at });
+      }
+      at += seconds;
+    }
+    tuneUntil = audio.currentTime + at;
+  }
+
   /** The bell strikes the ground, cracked: it no longer rings true. */
   function clang(audio: AudioContext): void {
     const into = bus(audio);
@@ -997,6 +1051,7 @@ export function createSound(
     split: 'shing', swordLanded: 'thunk', swordBroken: 'ring',
     trainAnnounced: 'horn', fuelTaken: 'refill', fuelBroken: 'tankBurst', spanFell: 'plunge',
     bridgeAnnounced: 'alarm', bridgeOpened: 'winch', bridgeClosed: 'winch', boatSunk: 'plunge',
+    dropStage: 'ring',
   };
 
   /** The context to play on, if anything may sound now. */
@@ -1038,7 +1093,7 @@ export function createSound(
     }
   }
 
-  /** A press: about 40 ms of it, but for the sweep of a reset. */
+  /** A press: about 40 ms of it, but for the sweep of a reset, the page of the guide and the chime of the awards. */
   function press(audio: AudioContext, kind: NonNullable<ReturnType<typeof toneOf>>): void {
     if (kind === 'click') tone(audio, 'triangle', 950, 620, 0.18, 0.04);
     else if (kind === 'confirm') {
@@ -1048,6 +1103,14 @@ export function createSound(
     else if (kind === 'sweep') {
       tone(audio, 'sine', 320, 70, 0.3, 0.3);
       rumble(audio, 600, 0.2, 0.3, { attack: 0.08 });
+    }
+    else if (kind === 'page') {
+      rumble(audio, 2600, 0.12, 0.08, { attack: 0.03 }, 'bandpass');
+      rumble(audio, 4200, 0.08, 0.07, { at: 0.07, attack: 0.015 }, 'bandpass');
+    } else if (kind === 'chime') {
+      press(audio, 'click');
+      tone(audio, 'sine', 2637, 2637, 0.06, 0.2, { at: 0.04 });
+      tone(audio, 'sine', 3520, 3520, 0.04, 0.24, { at: 0.11 });
     }
     else tone(audio, 'square', 1900, 1700, 0.07, 0.018);
   }
@@ -1133,15 +1196,15 @@ export function createSound(
       breaking(audio, events);
       // The strike of a scene stands for the blast.
       if (!(scene && scene !== 'windUp' && scene.endsWith('Strike'))) impacts(audio, events, place);
-      const cells = events.reduce((sum, e) => sum + (e.type === 'collapse' || e.type === 'buildingBitten' || e.type === 'spanFell' ? e.cells.length : 0), 0);
+      const cells = events.reduce((sum, e) => sum + (e.type === 'collapse' || e.type === 'buildingBitten' || e.type === 'spanFell' || e.type === 'slabFell' ? e.cells.length : e.type === 'dropStage' ? DROP_WEIGHT : 0), 0);
       // One that only cracks sounds like the smallest of them.
-      if (cells > 0 || events.some((e) => e.type === 'buildingHit' || e.type === 'buildingBitten' || e.type === 'spanHit')) collapse(audio, Math.max(cells, 1));
+      if (cells > 0 || events.some((e) => e.type === 'buildingHit' || e.type === 'buildingBitten' || e.type === 'spanHit' || e.type === 'slabHit')) collapse(audio, Math.max(cells, 1));
     },
     effect(name) {
       if (name === 'hush') {
         quiet();
         for (const node of [...buses.keys()]) retire(node);
-        burningUntil = thunderUntil = thunkUntil = ringUntil = nextPop = nextTick = nextToll = 0;
+        burningUntil = thunderUntil = thunkUntil = ringUntil = nextPop = nextTick = nextToll = tuneUntil = 0;
         brokenUntil.clear();
         return;
       }
@@ -1185,6 +1248,8 @@ export function createSound(
           return strike(audio, STRIKE_LOW);
         case 'clang':
           return clang(audio);
+        case 'truckTune':
+          return truckTune(audio);
       }
     },
     burning(on) {

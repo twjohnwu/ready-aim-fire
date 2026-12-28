@@ -53,9 +53,10 @@ export function portably<T>(work: () => T): T {
   }
 }
 
-/** FNV-1a over the event log. */
+/** FNV-1a over the event log, without whose vehicle an impact has struck and what that was: the recorded digests are older than that. */
 export function digest(events: SimEvent[]): string {
   let hash = 0x811c9dc5;
-  for (const char of JSON.stringify(events)) hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193) >>> 0;
+  const told = events.map((e) => (e.type === 'impact' ? { ...e, struck: undefined, vehicle: undefined } : e));
+  for (const char of JSON.stringify(told)) hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193) >>> 0;
   return hash.toString(16).padStart(8, '0');
 }

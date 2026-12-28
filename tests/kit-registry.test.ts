@@ -6,7 +6,11 @@ const NAMES = [
   'sheep', 'merino', 'cow', 'deer', 'rabbit', 'camel', 'christmasTree', 'palm', 'planeTree',
   'cab', 'supercar', 'bus', 'truck', 'garbageTruck', 'wreck', 'nightMarketStall', 'hotDogCart', 'foodStall',
   'umbrella', 'parasol', 'bush', 'fence', 'fenceCorner', 'cafeTable', 'bellTower', 'windmill', 'barn',
-  'battleship', 'coastalGun', 'riverBoat',
+  'battleship', 'coastalGun', 'riverBoat', 'hangingShip', 'forklift', 'bollard',
+  'neonSignRed', 'neonSignTeal', 'neonSignGold',
+  'steelBeam',
+  'fighterJet', 'helicopter',
+  'arcDeTriomphe', 'pearlTower',
 ];
 
 describe('the registry of the kit', () => {

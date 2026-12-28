@@ -304,6 +304,9 @@ export const enUS: Messages = {
   'banner.train': 'Hit by train',
   'banner.bridge': 'Slid off the bridge',
   'banner.drowned': 'Drowned',
+  'banner.crushed': 'Crushed',
+  'banner.fell': 'Hit from above',
+  'banner.dropped': 'Fell with the road',
   'banner.turret': 'Turret hit',
   'banner.barrel': 'Barrel hit',
   'banner.track': 'Track hit',
@@ -319,6 +322,9 @@ export const enUS: Messages = {
   'badge.train': '⇒',
   'badge.bridge': '⌃',
   'badge.drowned': '≈',
+  'badge.crushed': '▼',
+  'badge.fell': '▽',
+  'badge.dropped': '↓',
   'badge.turret': 'T',
   'badge.barrel': 'B',
   'badge.track': '≡',
@@ -338,6 +344,12 @@ export const enUS: Messages = {
   'toast.transform': '{who} {from} split off a {to}!',
   'toast.bridgeAnnounced': 'The bridge opens in {turns} turns',
   'toast.bridgeSkipped': 'The bridge stays closed this time',
+  'toast.slabFell': 'The roof comes down',
+  'toast.deckFell': 'The raised road comes down',
+  'toast.dropped': 'It comes down',
+  'toast.drop.hangingShip.1': 'A hanger breaks: the cargo comes down',
+  'toast.drop.hangingShip.2': 'The ship comes down',
+  'toast.drop.hangingShip.3': 'The ship breaks up into heaps of rubble',
   'toast.boatSunk': 'Boats sunk: {sunk} of {most}',
   'toast.passed': 'Enemy passes the turn',
   'toast.shieldDown': '{who} shields: down {turns} turns',
@@ -451,7 +463,7 @@ export const enUS: Messages = {
     'A sword that lands on open ground or rubble stands for the rest of the match, until a shot, blast, beam, crater or vehicle breaks it (the shock of Mjölnir does not). A wheel or track that runs into one is damaged, with no HP lost.',
   'guide.case.animals': 'Animals and fences',
   'guide.case.animals.body':
-    'Sheep, cows, rabbits and fences fall when a vehicle touches them and do it no harm; a bush can be driven through and stays. Merino sheep hide among the sheep: a wheel or track that touches one is lost, and a deer does the same. Merino sheep and deer also stop a shot, as a standing sword does. Shots, blasts, fire, craters and trains break all of these. Try not to harm the animals: winning on a map that has some without harming any yourself counts towards an award.',
+    'Sheep, cows, rabbits, fences and forklifts fall when a vehicle touches them and do it no harm; a bush can be driven through and stays. Merino sheep hide among the sheep: a wheel or track that touches one is lost, and a deer does the same. Merino sheep and deer also stop a shot, as a standing sword does. Shots, blasts, fire, craters and trains break all of these. Try not to harm the animals: winning on a map that has some without harming any yourself counts towards an award.',
   'guide.case.cooldown': 'Beam and shield cooldowns',
   'guide.case.cooldown.body':
     "After firing the Death Ray you cannot fire it for your next {cool} turn. When shield soldiers reflect it, the shooter takes {reflect} damage and that shield is down for the shooter's next {shield} turns.",
@@ -470,6 +482,12 @@ export const enUS: Messages = {
   'guide.case.water': 'Deep water and bridges',
   'guide.case.water.body':
     'No vehicle can drive into water. Bridge spans take damage as buildings do: {points} points, more on some big bridges, and a few never break. With no points left the whole span falls. Over deep water everyone on it drowns, whatever HP they have, and the Kamikaze Tank leaves no motorbike. Over shallow water they climb out unhurt on the nearest bank. If both drown, the side whose turn it is wins. A train never pushes a vehicle into water or across it.',
+  'guide.case.deck': 'Raised roads',
+  'guide.case.deck.body':
+    'Some roads run over others. You get onto a raised road only from a ramp, a hill or another raised piece; everywhere else it has a rail that nobody drives, slides or is pushed over. Who is under it is under a roof: a blast on one side of the road does not reach a vehicle on the other, and shells and the beam stop at it. No crater, sword or fire stays on it. Each piece takes damage as buildings do: {points} points unless the map says otherwise. With no points left that piece falls, and what stood on it is lost. A piece from which no way leads down any more falls with it, whole or not. A vehicle on it falls to the ground below, takes {damage} damage and stays down there. A vehicle with the middle of the hull under it is destroyed, whatever HP it has, and the Kamikaze Tank goes on as its motorbike. If both are, the side whose turn it is wins. The road below stays open.',
+  'guide.case.roof': 'Things that hang',
+  'guide.case.roof.body':
+    'Some maps have roofs that you can drive and shoot under. A roof takes damage as buildings do: {points} points unless the map says otherwise, and no gaps. What strikes it leaves no crater, sword or fire, and hurts nothing under it: while it hangs, a blast on one side does not reach a vehicle on the other. With no points left it falls: whoever has the middle of the hull under it is destroyed, whatever HP they have, and the Kamikaze Tank goes on as its motorbike. If both are, the side whose turn it is wins. Fuel tanks under it burst, swords and scenery are lost, and the rubble can be driven over. Some things come down in stages, such as a ship in the slings of a crane: first its cargo falls, then the ship, and then its hull breaks up into rubble that blocks the way, with gaps to drive through. Each stage has its own points, and a strong shell can bring on several at once. Some fall at any shot that strikes them. A part of the load takes a part of your HP, a ship all of it. What has fallen can block the way until it is shot to pieces. What comes down in one stage takes its place all together or not at all: when a vehicle that survives the stage is where any of it would stand, or right beside that, all of it goes to flat rubble that can be driven over. Fuel tanks can come down with it, but not onto a vehicle or onto anything that is already there.',
   'guide.case.drawbridge': 'Drawbridges and boats',
   'guide.case.drawbridge.body':
     'Some maps have a bridge whose middle opens for boats. After the warning, a bell rings and red lights blink, and it opens {turns} turns later and stays open for {open} turns. A vehicle whose hull has its middle on that part slides back to the nearer side and takes {damage} damage, whatever its armour or skill; this always leaves it at least 1 HP. Fuel tanks, swords and scenery there are lost. While the bridge is open its raised halves are walls that nothing damages: flat shots and beams stop there, high shots pass over. Each time one boat passes, with {points} points unless the map says otherwise, taken as from a building. Once {most} boats have been sunk the bridge opens no more. Some openings are not announced.',

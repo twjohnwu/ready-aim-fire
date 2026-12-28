@@ -2,25 +2,39 @@
 // has given those names, barns, mills without sails and buses on those that its theme says are such, and the great Christmas
 // tree on the cell of the big tree. The terrain draws bare ground under them. Each building goes by its stage as the picture has it; a fallen one is only what collapse.ts throws about.
 import * as THREE from 'three';
-import { Block, MAP_W, type MatchState, type Terrain } from '../contract';
+import { Block, MAP_D, MAP_W, type MatchState, type Terrain } from '../contract';
 import { landmarkStage, type LandmarkStage } from '../sim/landmark';
 import { BUS } from '../sim/maps/london';
 import { OPEN_GROUND } from '../sim/terrain';
 import {
-  barn, BUILDING_PRESETS, bellTower, KIT, type Model, object, type Part, roadVehicle, VEHICLE_PRESETS, windmill,
+  barn, BUILDING_PRESETS, bellTower, KIT, type Model, object, type Part, placed, roadVehicle, stall, STALLS, VEHICLE_PRESETS,
+  windmill,
 } from './kit';
 import type { Quality } from './quality';
 import type { Res } from './res';
 import { skin } from './skins';
 import { groundUnder, type TerrainView } from './terrain';
 import { THEMES } from './themes';
+import type { Craft } from './themes/parts';
 
-type Name = 'bell' | 'windmill' | 'barn' | 'mill' | 'bus';
+type Name = 'bell' | 'windmill' | 'barn' | 'mill' | 'bus' | 'cab' | 'supercar' | 'stall' | 'garbage'
+  | 'fighterJet' | 'helicopter' | 'fighterJetWreck' | 'helicopterWreck';
 const NAMES: readonly Name[] = ['bell', 'windmill'];
+/** The footprint along x and z of what is stood only on just that: other columns of its kind stay as they are. */
+const FOOTPRINT: Partial<Record<Name, readonly [number, number]>> = {
+  cab: [3, 2], supercar: [3, 2], stall: [2, 1], garbage: [5, 2],
+};
+const LOW_THINGS: readonly Name[] = ['bus', 'cab', 'supercar', 'stall', 'garbage'];
 /** A column this far above open ground is a building, as in buildings.ts. */
 const MIN_STOREYS = 3;
-/** A bus is lower than a building. */
-const BUS_STOREYS = 2;
+/** A bus, a car or a stall is lower than a building. */
+const LOW_STOREYS = 2;
+/** A supercar fills so much of the height of its columns. */
+const SPORTS = 0.75;
+/** How much taller than the kit has them the aircraft stand, to fill their columns. */
+const CRAFT_TALL = { fighterJet: 1.5, helicopter: 1.625 };
+/** Burnt paint, of a wrecked aircraft. */
+const BURNT = [skin(0x2f2a27, 1), skin(0x45403c, 1), skin(0x1e1b19, 1)];
 /** The panel on the roof of a bus, which tells it from above. */
 const BUS_ROOF = 0xf4f4ee;
 
@@ -45,10 +59,19 @@ interface Landmark {
   foot: number;
   height: number;
   model: THREE.Group | null;
+  craft?: Flown;
   /** What the model was built for: its stage and the cells that stand. */
   drawn: string;
+  /** What each of `cells` was when the stage and what stands were last worked out: see touched(). */
+  seen: Uint16Array;
   angle: number;
 }
+
+/** An aircraft as it lies: the way of it, and the height of each of its columns. */
+interface Flown { of: Craft; flipX: boolean; flipZ: boolean; rise: ReadonlyMap<number, number> }
+
+/** A building without a name that a model is stood on. */
+interface Unnamed { name: Name; cells: number[]; craft?: Flown }
 
 interface Tree { cell: number; model: THREE.Group; lights: THREE.MeshBasicMaterial[] }
 
@@ -78,7 +101,7 @@ export class Dressing {
       const cells = state.landmarks?.[name];
       if (cells) bare.push(...this.stand(state, name, cells));
     }
-    for (const { name, cells } of unnamed(state)) bare.push(...this.stand(state, name, cells));
+    for (const { name, cells, craft } of unnamed(state)) bare.push(...this.stand(state, name, cells, craft));
     if (bigTree !== undefined && terrain.kind[bigTree] === Block.Leaf && !terrain.crater[bigTree]
       && terrain.height[bigTree] > OPEN_GROUND) {
       this.plant(bigTree, terrain);
@@ -88,7 +111,7 @@ export class Dressing {
   }
 
   /** Stands the model of one building; returns the cells of it that are still up. */
-  private stand(state: MatchState, name: Name, cells: readonly number[]): readonly number[] {
+  private stand(state: MatchState, name: Name, cells: readonly number[], craft?: Flown): readonly number[] {
     const { terrain } = state;
     const whole = cells.filter((cell) => !down(terrain, cell));
     if (whole.length === 0) return [];
@@ -100,7 +123,7 @@ export class Dressing {
     if (height <= 0) return [];
     const one: Landmark = {
       name, cells, x: (x0 + x1 + 1) / 2, z: (z0 + z1 + 1) / 2, width: x1 - x0 + 1, depth: z1 - z0 + 1, foot, height,
-      model: null, drawn: '', angle: 0,
+      model: null, craft, drawn: '', seen: new Uint16Array(cells.length), angle: 0,
     };
     this.landmarks.push(one);
     this.draw(one, landmarkStage({ landmarks: { [name]: cells }, terrain, cracked: state.cracked }, name), whole);
@@ -127,13 +150,15 @@ export class Dressing {
     const visible = (cells: readonly number[]) => !cells.some((cell) => view.isCut(cell % MAP_W, Math.floor(cell / MAP_W)));
     for (const one of this.landmarks) {
       const { name, cells } = one;
-      const stage = landmarkStage({
-        landmarks: { [name]: cells }, terrain: shown, cracked: cells.filter((cell) => view.isCracked(cell)),
-      }, name);
-      this.draw(one, stage, cells.filter((cell) => !down(shown, cell)));
+      if (touched(one, shown, view)) {
+        const stage = landmarkStage({
+          landmarks: { [name]: cells }, terrain: shown, cracked: cells.filter((cell) => view.isCracked(cell)),
+        }, name);
+        this.draw(one, stage, cells.filter((cell) => !down(shown, cell)));
+      }
       if (!one.model) continue;
       const sails = one.model.getObjectByName('sails');
-      if (sails && stage === 'whole') one.angle += dt * SAIL_SPEED;
+      if (sails && one.model.userData.stage === 'whole') one.angle += dt * SAIL_SPEED;
       if (sails) sails.rotation.x = one.angle;
       // Where its column is cut down for the camera, only the outline of the column is left of it.
       one.model.visible = visible(cells);
@@ -219,7 +244,21 @@ export class Dressing {
     const { name, width, depth, height } = one;
     const fine = this.quality === 'high';
     const footprint = { width, depth, height };
-    const model = name === 'bell' ? bellTower({ ...BUILDING_PRESETS.bellTower, ...footprint }, fine)
+    if (one.craft) return flown(one, one.craft, stage, standing, fine);
+    // Those of the far half look back at the middle of the map.
+    const far = one.x > MAP_W / 2;
+    const car = (preset: typeof VEHICLE_PRESETS.cab | typeof VEHICLE_PRESETS.supercar | typeof VEHICLE_PRESETS.garbageTruck, high: number) => (
+      facing(roadVehicle({ ...preset, length: width, width: depth, height: high }, fine), far)
+    );
+    // A stall turns its counter to the middle of the map, across z.
+    const counter = (): Model => ({
+      parts: placed(stall({ ...STALLS.nightMarketStall, depth, width, height }, fine).parts, 0, 0, 0, one.z > MAP_D / 2 ? 1 : 3),
+    });
+    const model = name === 'cab' ? car(VEHICLE_PRESETS.cab, height)
+      : name === 'supercar' ? car(VEHICLE_PRESETS.supercar, height * SPORTS)
+        : name === 'garbage' ? car(VEHICLE_PRESETS.garbageTruck, height)
+          : name === 'stall' ? counter()
+            : name === 'bell' ? bellTower({ ...BUILDING_PRESETS.bellTower, ...footprint }, fine)
       : name === 'barn' ? facing(barn({ ...BUILDING_PRESETS.barn, ...footprint }, fine), one.x > MAP_W / 2)
         : name === 'mill' ? sailless(windmill({ ...BUILDING_PRESETS.windmill, ...footprint }, fine))
           : name === 'bus' ? roadVehicle({ ...VEHICLE_PRESETS.bus, length: width, width: depth, height, hatch: BUS_ROOF }, fine)
@@ -227,21 +266,12 @@ export class Dressing {
               ...BUILDING_PRESETS.windmill, ...footprint, sail: Math.min(BUILDING_PRESETS.windmill.sail, height - 1.75),
             }, fine);
     if (stage === 'whole') return model;
-    // A bus fills its footprint almost to the sides.
-    const parts = [...model.parts, ...cracks(width, depth, height, name === 'bell' ? 0.125 : name === 'bus' ? 0.0625 : 0.25)];
+    // A bus or a car fills its footprint almost to the sides.
+    const parts = [...model.parts, ...cracks(width, depth, height, name === 'bell' ? 0.125 : LOW_THINGS.includes(name) ? 0.0625 : 0.25)];
     if (stage === 'cracked') return { ...model, parts };
     // Bitten: the tower has lost its top, and either stands only on the columns that the rules have left.
     const roof = name === 'bell' ? height - 2 : height;
-    const clipped = parts.flatMap((p) => standing.flatMap((cell) => {
-      const x = (cell % MAP_W) - one.x;
-      const z = Math.floor(cell / MAP_W) - one.z;
-      const piece: Part = {
-        ...p, x0: Math.max(p.x0, x), x1: Math.min(p.x1, x + 1), z0: Math.max(p.z0, z), z1: Math.min(p.z1, z + 1),
-        y1: Math.min(p.y1, roof),
-      };
-      return piece.x1 > piece.x0 && piece.z1 > piece.z0 && piece.y1 > piece.y0 ? [piece] : [];
-    }));
-    return { parts: clipped };
+    return { parts: clip(parts, one, standing, () => roof) };
   }
 
   /** Lets the sails of this mill fall, as a thing of their own. */
@@ -261,15 +291,108 @@ export class Dressing {
   }
 }
 
-/** The buildings without a name that the theme of the map stands models for: connected columns of one kind and height. */
-function unnamed({ map, terrain: { kind, height, crater }, landmarks }: MatchState): { name: Name; cells: number[] }[] {
-  const stands = THEMES[map].stands;
-  if (!stands) return [];
+/**
+ * Whether damage or a change of the terrain has come to a cell of this one since it was last asked, as it always has the
+ * first time. Nothing is allocated: it runs every frame for every model.
+ */
+function touched({ cells, seen }: Landmark, { kind, crater }: Terrain, view: Pick<TerrainView, 'isCracked'>): boolean {
+  let changed = false;
+  for (let n = 0; n < cells.length; n++) {
+    const cell = cells[n];
+    // Never 0, which is what `seen` starts with.
+    const now = 1 + kind[cell] * 4 + crater[cell] * 2 + (view.isCracked(cell) ? 1 : 0);
+    if (seen[n] === now) continue;
+    seen[n] = now;
+    changed = true;
+  }
+  return changed;
+}
+
+/** The parts as far as they lie over these cells, and no higher over the ground of the model than `top` says of each. */
+function clip(parts: readonly Part[], one: Pick<Landmark, 'x' | 'z'>, cells: readonly number[], top: (cell: number) => number): Part[] {
+  return parts.flatMap((p) => cells.flatMap((cell) => {
+    const x = (cell % MAP_W) - one.x;
+    const z = Math.floor(cell / MAP_W) - one.z;
+    const piece: Part = {
+      ...p, x0: Math.max(p.x0, x), x1: Math.min(p.x1, x + 1), z0: Math.max(p.z0, z), z1: Math.min(p.z1, z + 1),
+      y1: Math.min(p.y1, top(cell)),
+    };
+    return piece.x1 > piece.x0 && piece.z1 > piece.z0 && piece.y1 > piece.y0 ? [piece] : [];
+  }));
+}
+
+/**
+ * The aircraft of the kit over the columns of one, its nose along z. A wreck is burnt black and, like one that has lost a
+ * part, is only as much as its columns hold: the wing that is gone and the fins and masts that are down are cut off.
+ */
+function flown(one: Landmark, { of, flipX, flipZ, rise }: Flown, stage: LandmarkStage, standing: readonly number[], fine: boolean): Model {
+  const { size: [long, , wide], build } = KIT[of.model];
+  const [sx, sz, sy] = [one.depth / long, one.width / wide, CRAFT_TALL[of.model]];
+  const [mx, mz] = [flipX ? -1 : 1, flipZ ? -1 : 1];
+  const span = (a: number, b: number) => [Math.min(a, b), Math.max(a, b)];
+  let parts = build(fine).parts.map((p, i): Part => {
+    const [x0, x1] = span(mx * p.z0 * sz, mx * p.z1 * sz);
+    const [z0, z1] = span(mz * p.x0 * sx, mz * p.x1 * sx);
+    const burnt = of.wreck && p.y0 > 0 ? { side: BURNT[i % 3], roof: BURNT[i % 3] } : {};
+    return { ...p, x0, x1, y0: p.y0 * sy, y1: p.y1 * sy, z0, z1, ...burnt };
+  });
+  if (of.wreck || stage === 'bitten') parts = clip(parts, one, standing, (cell) => rise.get(cell)!);
+  return { parts };
+}
+
+/** The aircraft whose first cell is this one, whichever way it lies; null when none of the theme has its columns here. */
+function craftAt(
+  { terrain: { kind, height, crater } }: MatchState, list: readonly Craft[], first: number, seen: ReadonlySet<number>,
+): Unnamed | null {
+  for (const of of list) {
+    if (kind[first] !== of.kind) continue;
+    for (const [flipX, flipZ] of [[false, false], [false, true], [true, false], [true, true]]) {
+      const columns = new Map<string, number>(); // a later entry goes over an earlier one
+      const [right, nose] = [Math.max(...of.shape.map(([, x1]) => x1)), Math.max(...of.shape.map(([, , row]) => row))];
+      for (const [x0, x1, row, up] of of.shape) {
+        for (let x = x0; x <= x1; x++) columns.set(`${flipX ? right - x : x},${flipZ ? nose - row : row}`, up);
+      }
+      const places = [...columns].map(([at, up]) => [...at.split(',').map(Number), up])
+        .sort(([ax, az], [bx, bz]) => az - bz || ax - bx);
+      const left = (first % MAP_W) - places[0][0];
+      const rise = new Map<number, number>();
+      const fits = places.every(([dx, dz, up]) => {
+        const x = left + dx;
+        const cell = first + (dz - places[0][1]) * MAP_W + (dx - places[0][0]);
+        rise.set(cell, up);
+        return x >= 0 && x < MAP_W && !seen.has(cell) && kind[cell] === of.kind && !crater[cell]
+          && height[cell] === OPEN_GROUND + up;
+      });
+      if (!fits) continue;
+      const name: Name = of.wreck ? `${of.model}Wreck` : of.model;
+      return { name, cells: [...rise.keys()], craft: { of, flipX, flipZ, rise } };
+    }
+  }
+  return null;
+}
+
+/**
+ * The buildings without a name that the theme of the map stands models for: aircraft by their shape, and else connected columns
+ * of one kind and height.
+ */
+function unnamed(state: MatchState): Unnamed[] {
+  const { map, terrain: { kind, height, crater }, landmarks } = state;
+  const { stands, craft } = THEMES[map];
   const seen = new Set(Object.values(landmarks ?? {}).flat());
-  const found: { name: Name; cells: number[] }[] = [];
+  const found: Unnamed[] = [];
+  // One list entry after the other, so that no smaller shape is taken out of a larger one.
+  for (const one of craft ?? []) {
+    for (let i = 0; i < kind.length; i++) {
+      const at = seen.has(i) ? null : craftAt(state, [one], i, seen);
+      if (!at) continue;
+      for (const cell of at.cells) seen.add(cell);
+      found.push(at);
+    }
+  }
+  if (!stands) return found;
   for (let i = 0; i < kind.length; i++) {
     const name = stands[kind[i] as Block];
-    const storeys = name === 'bus' ? BUS_STOREYS : MIN_STOREYS;
+    const storeys = name && LOW_THINGS.includes(name) ? LOW_STOREYS : MIN_STOREYS;
     if (!name || seen.has(i) || crater[i] === 1 || height[i] < OPEN_GROUND + storeys) continue;
     const cells = [i];
     seen.add(i);
@@ -282,10 +405,17 @@ function unnamed({ map, terrain: { kind, height, crater }, landmarks }: MatchSta
         cells.push(j);
       }
     }
+    const size = FOOTPRINT[name];
     if (name === 'bus') found.push(...buses(cells).map((one) => ({ name, cells: one })));
-    else found.push({ name, cells });
+    else if (!size || fills(cells, ...size)) found.push({ name, cells });
   }
   return found;
+}
+
+/** Whether the cells are a rectangle of just this size. */
+function fills(cells: readonly number[], wide: number, deep: number): boolean {
+  const [xs, zs] = [cells.map((cell) => cell % MAP_W), cells.map((cell) => Math.floor(cell / MAP_W))];
+  return cells.length === wide * deep && Math.max(...xs) - Math.min(...xs) === wide - 1 && Math.max(...zs) - Math.min(...zs) === deep - 1;
 }
 
 /** Buses that touch are one run of columns: cut into footprints of a bus, each from the first cell that is left. */

@@ -17,7 +17,7 @@ import type { Spot, World3 } from './terrain';
 import { isClear, isOnTrack } from './train';
 import type { Track } from './train';
 import * as trig from './trig';
-import { refreshVehicle } from './vehicle';
+import { setDown } from './vehicle';
 
 /** With so many of them sunk in a match it opens no more. */
 export const BOATS_MAX = 3;
@@ -185,8 +185,7 @@ function open(arena: Arena, bridge: Drawbridge, passage: Passage, landings: read
     const amount = Math.min(SLIDE_DAMAGE, v.hp - 1);
     if (amount > 0) applyDamage(arena, v, amount, 'bridge');
     const from = { x: v.x, y: v.y, z: v.z };
-    Object.assign(v, to);
-    refreshVehicle(v, state.terrain);
+    setDown(v, state.terrain, to);
     emit({ type: 'slid', side, from, to: { x: v.x, y: v.y, z: v.z } });
     driveThrough(arena, v, to, null);
     takeFuel(arena, v, [to, to]);

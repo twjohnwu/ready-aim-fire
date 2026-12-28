@@ -37,6 +37,8 @@ const TYRE = material(0x1f2226, 0);
 const LOAD_SEAM = material(0xb0b0a8, 0);
 const HEADLIGHT = material(0xfff2c4, 0, Tile.Plain, GLOW);
 const TAIL_LIGHT = material(0xe0342a, 0, Tile.Plain, GLOW);
+/** Voxels of a container from its floor to its roof. */
+const CONTAINER_HIGH = 8;
 /** Voxels of a truck's cab along its length, and how high it is. */
 const CAB = 6;
 const CAB_HIGH = 10;
@@ -102,7 +104,7 @@ export class Covers {
       rise = 1;
     } else if (kind === Block.Metal && cells.length === 8 && Math.min(w, d) === 2) {
       type = Cover.Container;
-      rise = 2;
+      rise = Math.max(2, rise); // of a stack, one container to every two blocks
     }
     // At the edge of the road one side of a car looks down on the slope, so the higher ground counts.
     if (traffic && kind === Block.Metal && Math.min(w, d) === 2) {
@@ -162,7 +164,12 @@ export class Covers {
     const base = this.base[i] * PER;
     if (type === Cover.Barrier) this.barrier(v, i, gx, gz, base);
     else if (type === Cover.Crates) this.crates(v, i, gx, gz, base, top);
-    else if (type === Cover.Container) this.container(v, i, gx, gz, base, seed);
+    else if (type === Cover.Container) {
+      // From the top down, each in a paint of its own.
+      for (let level = 0; top - (level + 1) * CONTAINER_HIGH >= base; level++) {
+        this.container(v, i, gx, gz, top - (level + 1) * CONTAINER_HIGH, seed + level);
+      }
+    }
     else this.vehicle(v, i, gx, gz, base, top, type, plain);
   }
 

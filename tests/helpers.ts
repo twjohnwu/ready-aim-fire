@@ -18,12 +18,12 @@ export const msLimit = (ms: number): number => (import.meta.env.CI ? 10 * ms : m
 const PASSES = 3;
 
 /**
- * The best of up to three passes of a measurement: a machine that is busy with other tests slows one of them down, a slow
+ * The best of up to three passes of a measurement, or as many as told: a machine that is busy with other tests slows one of them down, a slow
  * rule all of them. A pass within the limit is enough.
  */
-export function bestOf(limit: number, pass: (n: number) => number): number {
+export function bestOf(limit: number, pass: (n: number) => number, passes = PASSES): number {
   let best = Infinity;
-  for (let n = 0; n < PASSES && !(best < limit); n++) best = Math.min(best, pass(n));
+  for (let n = 0; n < passes && !(best < limit); n++) best = Math.min(best, pass(n));
   return best;
 }
 

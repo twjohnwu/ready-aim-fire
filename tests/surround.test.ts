@@ -16,6 +16,8 @@ import type { Landmark } from '../src/render/themes/parts';
 import { VoxelTerrain } from '../src/render/voxels';
 import { VEHICLES } from '../src/sim/data';
 import { MAPS } from '../src/sim/maps';
+import { OPEN_GROUND } from '../src/sim/maps/builder';
+import { AVENUE, CROSS_STREETS, TOWER_HIGH } from '../src/sim/maps/downtown';
 import { createMatch } from '../src/sim/match';
 import { mulberry32 } from '../src/sim/rng';
 import { generateMap, MAP_IDS } from '../src/sim/terrain';
@@ -140,15 +142,22 @@ describe.each(QUALITIES)('surroundings on %s quality', (quality) => {
     const ray = new THREE.Raycaster();
     const { radius } = VEHICLES[player.id];
     let left = 0;
+    // New York has towers on most of the edge: there the ends of the streets are looked from as well.
+    const streets = map !== 'downtown' ? [] : [
+      ...CROSS_STREETS.flatMap(([x0, x1]) => [[(x0 + x1 + 1) / 2, radius], [(x0 + x1 + 1) / 2, MAP_D - radius]]),
+      [radius, AVENUE[0] + radius], [MAP_W - radius, AVENUE[0] + radius], [radius, AVENUE[1] + 1 - radius], [MAP_W - radius, AVENUE[1] + 1 - radius],
+    ];
     for (const [x, z] of [
       [radius, radius], [MAP_W - radius, radius], [radius, MAP_D - radius], [MAP_W - radius, MAP_D - radius], [MAP_W / 2, MAP_D / 2],
-      [MAP_W / 2, radius], [MAP_W / 2, MAP_D - radius], [radius, MAP_D / 2], [MAP_W - radius, MAP_D / 2],
+      [MAP_W / 2, radius], [MAP_W / 2, MAP_D - radius], [radius, MAP_D / 2], [MAP_W - radius, MAP_D / 2], ...streets,
     ]) {
       for (let turn = 0; turn < 8; turn++) {
         player.x = x;
         player.z = z;
         player.yaw = (turn * Math.PI) / 4;
         refreshVehicle(player, terrain);
+        // No vehicle gets up onto a tower of New York, whose camera would look over the fog.
+        if (map === 'downtown' && player.y >= OPEN_GROUND + TOWER_HIGH[0]) continue;
         rig.reset();
         const camera = rig.update(state, 1, 0) as THREE.PerspectiveCamera;
         for (const pitch of [-2, -12, -35]) {

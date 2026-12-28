@@ -17,6 +17,7 @@ import { createPortraits } from '../render/portraits';
 import { THEMES } from '../render/themes';
 import { createSim, landmarkStage } from '../sim';
 import { isHazard } from '../sim/kinds';
+import { OPEN_GROUND } from '../sim/maps/builder';
 import { hasAnimals } from '../sim/scenery';
 import { movementOf } from '../sim/vehicle';
 import { createUi } from '../ui';
@@ -380,12 +381,20 @@ export function startGame(
     }
   }
 
+  /** Taipei's garbage truck plays as each turn begins, while any of it stands: nothing else there is of stone and raised. */
+  function playTruck({ sim: { state } }: Match, events: SimEvent[]): void {
+    if (state.map !== 'taipei' || !events.some((e) => e.type === 'phase' && e.phase === 'move')) return;
+    const { kind, height } = renderer.pictured(state).terrain;
+    if (kind.some((block, cell) => block === Block.Stone && height[cell] > OPEN_GROUND)) sound.effect('truckTune');
+  }
+
   /** Banner, toast and sound of these events. */
   function report(current: Match, events: SimEvent[], scene?: SceneSound): void {
     current.announcer.announce(events);
     const shot = events.find((e) => e.type === 'fired');
     sound.play(events, scene, shot && current.sim.state[shot.side].id, placeOf(current.sim.state));
     ringBell(current, events);
+    playTruck(current, events);
     // A tank that broke down earlier and still cannot move crackles as each turn begins.
     const { state } = current.sim;
     if (state.winner || !events.some((e) => e.type === 'phase' && e.phase === 'move')) return;

@@ -1,15 +1,21 @@
 import { Block, MAP_D, MAP_W } from '../contract';
-import type { MapId, Scenery, Side, Span, Terrain, Vec3 } from '../contract';
+import type { Leads, MapId, Scenery, Side, Slab, Span, Terrain, Vec3 } from '../contract';
 import type { Barrage } from './barrage';
 import { layBridge } from './bridgeplan';
 import type { ScheduledBridge } from './bridgeplan';
+import { isBarred, isTooLow, lyingOn } from './deck';
 import { VEHICLES } from './data';
+import { footingOf, hullOf, WIDEST_RADIUS, WIDTHS } from './footing';
+import type { Footing } from './footing';
 import { HAZARD_HEIGHT, isHazard } from './kinds';
 import { Builder, christmasTree, isFree, OPEN_GROUND, reachesTrack } from './maps/builder';
 import type { Strewn } from './maps/builder';
 import { type FirstMaps, MAPS } from './maps';
 import { randInt } from './rng';
 import type { Rng } from './rng';
+import { isCovered, renewRoof } from './roof';
+import type { Rise, Stage } from './drops';
+import { climbedOf, heldBack, layLeads, laySlabs, passingOf, waysThrough } from './slabplan';
 import type { Track } from './train';
 import * as trig from './trig';
 
@@ -51,6 +57,8 @@ export interface World3 {
   spans?: readonly Span[];
   /** The cells of deep water, those under a span too, in their order; left out when there are none. */
   deep?: readonly number[];
+  /** The cells of ground from which vehicles get onto a deck, which no crater is dug in; left out when there are none. */
+  landings?: readonly number[];
 }
 
 /** The start of each side. */
@@ -75,12 +83,13 @@ export function surfaceOf({ terrain, ground }: World3, cell: number): number {
   return terrain.kind[cell] === Block.Rubble ? height : Math.min(height, ground[cell]);
 }
 
-/** Those of the cells whose middle, on the ground, is within `radius` of an explosion. */
+/** Those of the cells on which something lies whose middle, on the ground or on the deck over it, is within `radius` of an explosion that no slab keeps from it. */
 export function withinBlast(world: World3, cells: readonly number[], pos: Vec3, radius: number): number[] {
   if (radius <= 0) return [];
   return cells.filter((cell) => {
     const { x, z } = middleOf(cell);
-    return trig.hypot(x - pos.x, surfaceOf(world, cell) - pos.y, z - pos.z) <= radius;
+    const y = lyingOn(world, cell);
+    return trig.hypot(x - pos.x, y - pos.y, z - pos.z) <= radius && !isCovered(world.terrain, pos, { x, y, z });
   });
 }
 
@@ -90,7 +99,10 @@ export function heightAt(terrain: Terrain, x: number, z: number): number {
 }
 
 export function isSolid(terrain: Terrain, x: number, y: number, z: number): boolean {
-  return inMap(x, z) && y < terrain.height[cellAt(x, z)];
+  if (!inMap(x, z)) return false;
+  const cell = cellAt(x, z);
+  const { roof } = terrain; // asked at every step of every shot
+  return y < terrain.height[cell] || (roof !== undefined && y < roof.top[cell] && y >= roof.bottom[cell]);
 }
 
 // New York: both city maps keep open ground at the two ends, where the vehicles start.
@@ -335,8 +347,26 @@ export interface Building {
   /** Its cells as generated. */
   cells: number[];
   collapsed: boolean;
-  /** Points taken off it (see BUILDING_POINTS in collapse.ts); left out until there are any. */
+  /** Points taken off it; left out until there are any. */
   lost?: number;
+  /** What it starts with, if not with what most do: see pointsOf() in collapse.ts. */
+  points?: number;
+  /** It may bar the way between the starts until it is shot away: see Builder.fill(). Left out for all others. */
+  openable?: true;
+  /** What of it lies over the ground, which stays as it is under that; its `cells` have none of it. */
+  slabs?: readonly Slab[];
+  /** Of what stands on a deck: the place in the list of the building whose deck that is, with which it is gone, whatever it has lost by then. */
+  on?: number;
+  /** Of a deck: the cells of the fuel tanks and the scenery that are on it, and not on the ground under it. */
+  holds?: readonly number[];
+  /** Of a deck: how one gets off it. With none left it falls, whatever points it has: see strandedBy() in drops.ts. */
+  leads?: Leads;
+  /** The stages in which those come down; left out when they fall in one go. */
+  drop?: readonly Stage[];
+  /** How many of them have come about, which follows from `lost`: 0 to begin with. Left out without a `drop`. */
+  stage?: number;
+  /** Of a dormant building: its cells are open ground until it rises, and again once it is gone. */
+  rises?: Rise;
 }
 
 /** A generated map, the small cover objects scattered on it, and everything that can collapse. */
@@ -360,10 +390,11 @@ export interface GeneratedMap extends World3 {
 const COVER_MIN = 6;
 const COVER_MAX = 12;
 const COVER_SPAWN_DISTANCE = SPAWN_CLEAR_RADIUS + 3;
-/** The hull radii of the vehicles, the widest first. */
-const RADII = [...new Set(Object.values(VEHICLES).map((v) => v.radius))].sort((a, b) => b - a);
-const WIDEST_RADIUS = RADII[0];
-const NARROWEST_RADIUS = RADII[RADII.length - 1];
+/**
+ * So often at most is it looked at whether a piece of cover leaves the ways open, which is nearly all that it costs to scatter it. The map keeps
+ * the cover that it has by then. A host picks the seed, so a map has to be built in a bounded time for each of them: none of ours comes near this.
+ */
+export const COVER_CHECKS_MAX = 80;
 
 /** Whether the widest vehicle can drive from one start to the other. */
 export function startsConnected({ terrain, starts = USUAL_STARTS }: World3): boolean {
@@ -375,83 +406,88 @@ export function startsConnected({ terrain, starts = USUAL_STARTS }: World3): boo
  * Whether a vehicle of radius `r` can drive from one cell to another, cell centre to cell
  * centre, under the same height rules as canStand() in vehicle.ts.
  */
-export function pathExists(terrain: Terrain, start: number, goal: number, r: number): boolean {
-  return missed(terrain, start, [goal], r).size === 0;
-}
-
-/**
- * Those of the goals to which pathExists() would find no way, all told in one search. With a `drop`, one that lies more
- * blocks than that below the cell beside it counts only where the vehicle fits on it.
- */
-function missed(terrain: Terrain, start: number, goals: readonly number[], r: number, drop = Infinity): Set<number> {
-  const fits = standing(terrain, r);
-  const left = new Set(goals);
-  left.delete(start);
-  const seen = new Uint8Array(terrain.height.length);
+export function pathExists(terrain: Terrain, start: number, goal: number, r: number, fits = standing(terrain, r)): boolean {
+  const { height } = terrain;
+  if (start === goal) return true;
+  const seen = new Uint8Array(height.length);
   seen[start] = 1;
   const queue = [start];
-  for (let head = 0; head < queue.length && left.size > 0; head++) {
+  for (let head = 0; head < queue.length; head++) {
     const cell = queue[head];
     const x = cell % MAP_W;
     const z = Math.floor(cell / MAP_W);
-    for (const [nx, nz] of [[x + 1, z], [x - 1, z], [x, z + 1], [x, z - 1]]) {
+    for (let way = 0; way < 4; way++) {
+      const [nx, nz] = [x + (way === 0 ? 1 : way === 1 ? -1 : 0), z + (way === 2 ? 1 : way === 3 ? -1 : 0)];
       const next = nz * MAP_W + nx;
-      if (!inMap(nx, nz) || seen[next]) continue;
-      if (terrain.height[next] > terrain.height[cell] + 1) continue;
-      // Whatever stands at a goal is there already, but the way goes on only from where the vehicle fits.
-      if (terrain.height[cell] - terrain.height[next] <= drop) left.delete(next);
+      if (!inMap(nx, nz) || seen[next] || height[next] > height[cell] + 1) continue;
+      if (next === goal) return true; // whatever stands there is there already, but the way goes on only from where the vehicle fits
       if (!fits(nx, nz)) continue;
-      left.delete(next);
       seen[next] = 1;
       queue.push(next);
     }
   }
-  return left;
+  return false;
 }
 
-/** Tells whether a vehicle of radius `r` can stand in the middle of a cell. */
-export function standing(terrain: Terrain, r: number): (x: number, z: number) => boolean {
-  const reach = Math.ceil(r);
-  // Cells under the hull, as offsets from its own, with the rise each may have.
-  const hull: [number, number, number][] = [];
-  for (let dz = -reach; dz <= reach; dz++) {
-    for (let dx = -reach; dx <= reach; dx++) {
-      const distance = trig.hypot(Math.max(Math.abs(dx) - 0.5, 0), Math.max(Math.abs(dz) - 0.5, 0));
-      if (distance < r) hull.push([dx, dz, 1 + Math.floor(distance)]);
+/** standing() for several searches over ground that stays as it is until they are done: each cell is looked at once for all of them. */
+export function standingOnce(terrain: Terrain): (r: number) => (x: number, z: number) => boolean {
+  const all = new Map<number, (x: number, z: number) => boolean>();
+  return (r) => {
+    let known = all.get(r);
+    if (!known) {
+      const [fits, told] = [standing(terrain, r), new Int8Array(terrain.height.length)];
+      known = (x, z) => (told[z * MAP_W + x] ||= fits(x, z) ? 1 : -1) > 0;
+      all.set(r, known);
     }
-  }
+    return known;
+  };
+}
+
+/** Tells whether a vehicle of radius `r` can stand in the middle of a cell, on its ground. */
+export function standing(terrain: Terrain, r: number): (x: number, z: number) => boolean {
+  const hull = hullOf(r);
   return (x, z) => {
     if (x + 0.5 < r || x + 0.5 > MAP_W - r || z + 0.5 < r || z + 0.5 > MAP_D - r) return false;
-    const level = terrain.height[z * MAP_W + x];
-    return hull.every(([dx, dz, rise]) => {
-      if (!inMap(x + dx, z + dz)) return true;
-      const cell = (z + dz) * MAP_W + x + dx;
-      return terrain.kind[cell] !== Block.Water && terrain.height[cell] <= level + rise;
-    });
+    const { height, kind } = terrain;
+    const level = height[z * MAP_W + x];
+    for (let i = 0; i < hull.length; i++) {
+      const [cx, cz] = [x + hull[i][0], z + hull[i][1]];
+      if (!inMap(cx, cz)) continue;
+      const cell = cz * MAP_W + cx;
+      if (kind[cell] === Block.Water || isBarred(terrain, cell, level, hull[i][2], false) || isTooLow(terrain, cell, level, hull[i][2])) return false;
+    }
+    return true;
   };
 }
 
 /**
- * Tanks or hazards that the map laid out, under the widest radius with which each could be driven to before any cover stood,
- * and the `drop` of missed() that goes for them.
+ * Tanks or hazards that the map laid out, under the place in WIDTHS of the widest vehicle with which each could be driven to before any
+ * cover stood, and the `drop` of isMissed() that goes for them.
  */
-type Way = readonly [radius: number, cells: readonly number[], drop?: number];
+type Way = readonly [width: number, cells: readonly number[], drop?: number];
 
-/** Those of the cells to which a vehicle of radius `r` cannot drive from both of the starts. */
-function missedFromStarts({ terrain, starts = USUAL_STARTS }: World3, cells: readonly number[], r: number, drop?: number): Set<number> {
-  return new Set([starts.first, starts.second].flatMap(({ x, z }) => [...missed(terrain, cellAt(x, z), cells, r, drop)]));
+/**
+ * Whether there is no way to this cell from both of the starts, as pathExists() would find one: from beside it, whatever stands on it.
+ * With a `drop`, one that lies more blocks than that below the cell beside it counts only where the vehicle fits on it.
+ */
+function isMissed({ terrain: { height }, starts = USUAL_STARTS }: World3, footing: Footing, goal: number, width: number, drop = Infinity): boolean {
+  return [starts.first, starts.second].some((start) => {
+    const reached = footing.from(cellAt(start.x, start.z), width);
+    if (reached[goal]) return false;
+    const x = goal % MAP_W;
+    const isBeside = (cell: number) => reached[cell] === 1 && height[goal] <= height[cell] + 1 && height[cell] - height[goal] <= drop;
+    return !((x > 0 && isBeside(goal - 1)) || (x < MAP_W - 1 && isBeside(goal + 1)) || isBeside(goal - MAP_W) || isBeside(goal + MAP_W));
+  });
 }
 
-/** A few searches for any number of cells: a map may lay out very many. */
-function waysTo(world: World3, cells: readonly number[], drop?: number): Way[] {
+/** Few searches for any number of cells: a map may lay out very many. */
+function waysTo(world: World3, footing: Footing, cells: readonly number[], drop?: number): Way[] {
   const ways: Way[] = [];
   let left = cells;
-  for (const r of RADII) {
-    if (left.length === 0) break;
-    const out = missedFromStarts(world, left, r, drop);
-    const reached = left.filter((cell) => !out.has(cell));
-    if (reached.length > 0) ways.push([r, reached, drop]);
-    left = left.filter((cell) => out.has(cell));
+  for (let width = 0; width < WIDTHS.length && left.length > 0; width++) {
+    const out = new Set(left.filter((cell) => isMissed(world, footing, cell, width, drop)));
+    if (out.size < left.length) ways.push([width, left.filter((cell) => !out.has(cell)), drop]);
+    left = [...out];
   }
   return ways;
 }
@@ -462,6 +498,8 @@ interface Kept {
   taken: readonly number[];
   /** Cells that no cover may stand on or beside. */
   clear: ReadonlySet<number>;
+  /** Whether the way from start to start is open as the ground is now, and stays so whatever comes down in stages: see waysThrough(). */
+  isOpen: () => boolean;
   /** The ways to the laid out tanks and hazards, which stay open; looked for as the first object is put down, if one ever is. */
   ways: () => readonly Way[];
 }
@@ -470,7 +508,7 @@ interface Kept {
  * Stands one object on free, level ground away from the starts, one clear cell from any
  * other structure. Null when this random spot does not allow it, a cell of it is on a track, or it does not leave what is kept.
  */
-function tryCover(world: World3, map: MapId, rng: Rng, kept: Kept, tracks: readonly Track[]): CoverObject | null {
+function tryCover(world: World3, map: MapId, rng: Rng, kept: Kept, tracks: readonly Track[], footing: Footing): CoverObject | null {
   const { terrain, ground } = world;
   const roll = randInt(rng, 0, MAPS[map].containers ? 2 : 1);
   const shape = (['barrier', 'crates', 'container'] as const)[roll];
@@ -513,9 +551,10 @@ function tryCover(world: World3, map: MapId, rng: Rng, kept: Kept, tracks: reado
     terrain.height[cell] = level + rise;
     terrain.kind[cell] = kind;
   }
+  footing.renew();
   if (
-    startsConnected(world) && (map !== 'highway' || roadOpen(world))
-    && ways.every(([r, cells, drop]) => missedFromStarts(world, cells, r, drop).size === 0)
+    kept.isOpen() && (map !== 'highway' || roadOpen(world))
+    && ways.every(([width, goals, drop]) => !goals.some((goal) => isMissed(world, footing, goal, width, drop)))
   ) return { shape, cells };
   cells.forEach((cell, i) => {
     terrain.height[cell] = level;
@@ -524,11 +563,19 @@ function tryCover(world: World3, map: MapId, rng: Rng, kept: Kept, tracks: reado
   return null;
 }
 
-function scatterCover(world: World3, map: MapId, rng: Rng, kept: Kept, tracks: readonly Track[]): CoverObject[] {
+function scatterCover(world: World3, map: MapId, rng: Rng, kept: Kept, tracks: readonly Track[], footing: Footing): CoverObject[] {
   const wanted = randInt(rng, COVER_MIN, COVER_MAX);
   const cover: CoverObject[] = [];
-  for (let tries = 0; cover.length < wanted && tries < 2000; tries++) {
-    const object = tryCover(world, map, rng, kept, tracks);
+  let checks = 0;
+  const counted: Kept = {
+    ...kept,
+    isOpen: () => {
+      checks++;
+      return kept.isOpen();
+    },
+  };
+  for (let tries = 0; cover.length < wanted && tries < 2000 && checks < COVER_CHECKS_MAX; tries++) {
+    const object = tryCover(world, map, rng, counted, tracks, footing);
     if (object) cover.push(object);
   }
   return cover;
@@ -543,12 +590,12 @@ const LYING_CLEAR_RADIUS = 2; // around the starts, for what lies there at rando
 
 /**
  * The cells of the fuel tanks of a map that does not lay them out itself: one near each start and one near the middle, all
- * on open ground that the widest vehicle can drive to, and on no track. One for which there is no such place is left out.
+ * on open ground that the widest vehicle can drive to, on no track and on none of the cells that are `held` for later. One for which there is no such place is left out.
  */
-function scatterFuel(world: World3, rng: Rng, tracks: readonly Track[]): number[] {
+function scatterFuel(world: World3, footing: Footing, rng: Rng, tracks: readonly Track[], held: ReadonlySet<number>): number[] {
   const { terrain } = world;
   const { first, second } = world.starts ?? USUAL_STARTS;
-  const fits = standing(terrain, WIDEST_RADIUS);
+  const reached = footing.from(cellAt(first.x, first.z), 0);
   const fuel: number[] = [];
   const lay = (about: Spot, nearest: number, farthest: number): boolean => {
     const left: number[] = [];
@@ -558,11 +605,11 @@ function scatterFuel(world: World3, rng: Rng, tracks: readonly Track[]): number[
       const distance = trig.hypot(x - about.x, z - about.z);
       if (distance < nearest || distance > farthest || nearStart(world, x, z, LYING_CLEAR_RADIUS)) continue;
       if (tracks.some((track) => reachesTrack(track, cx, cz))) continue;
-      if (isOpenGround(world, x, z) && !terrain.crater[cell] && !fuel.includes(cell) && fits(cx, cz)) left.push(cell);
+      if (isOpenGround(world, x, z) && !terrain.crater[cell] && !fuel.includes(cell) && !held.has(cell) && footing.fits(cell, 0)) left.push(cell);
     }
     while (left.length > 0) {
       const [cell] = left.splice(randInt(rng, 0, left.length - 1), 1);
-      if (pathExists(terrain, cellAt(first.x, first.z), cell, WIDEST_RADIUS)) return fuel.push(cell) > 0;
+      if (reached[cell]) return fuel.push(cell) > 0;
     }
     return false;
   };
@@ -574,14 +621,13 @@ function scatterFuel(world: World3, rng: Rng, tracks: readonly Track[]): number[
 /**
  * Those of the cells on which a hazard of the scenery may stand: as far from both starts as cover, on open ground, and where
  * a vehicle can drive up to it: to its cell, or beside it with no more than the hazard's height between them, or it would pass above.
+ * So none is under a slab without room for it, as a vehicle beside it needs more.
  */
-function placesForHazard(world: World3, cells: readonly number[]): Set<number> {
-  const open = cells.filter((cell) => {
+function placesForHazard(world: World3, footing: Footing, cells: readonly number[]): Set<number> {
+  return new Set(cells.filter((cell) => {
     const { x, z } = middleOf(cell);
-    return isOpenGround(world, x, z) && !nearStart(world, x, z, COVER_SPAWN_DISTANCE);
-  });
-  const cut = missedFromStarts(world, open, NARROWEST_RADIUS, HAZARD_HEIGHT);
-  return new Set(open.filter((cell) => !cut.has(cell)));
+    return isOpenGround(world, x, z) && !nearStart(world, x, z, COVER_SPAWN_DISTANCE) && !isMissed(world, footing, cell, WIDTHS.length - 1, HAZARD_HEIGHT);
+  }));
 }
 
 /**
@@ -589,7 +635,8 @@ function placesForHazard(world: World3, cells: readonly number[]): Set<number> {
  * many as there are such cells. Of two declared for one cell it is the first; one at a start is cleared away as a tree is.
  */
 function layScenery(
-  world: World3, declared: readonly Scenery[], strewn: readonly Strewn[], rng: Rng, fuel: readonly number[], tracks: readonly Track[],
+  world: World3, footing: Footing, declared: readonly Scenery[], strewn: readonly Strewn[], rng: Rng, fuel: readonly number[],
+  tracks: readonly Track[],
 ): Scenery[] {
   const laid = new Map<number, Scenery>();
   const atStart = (cell: number) => nearStart(world, middleOf(cell).x, middleOf(cell).z, LYING_CLEAR_RADIUS);
@@ -600,7 +647,7 @@ function layScenery(
       && !tracks.some((track) => reachesTrack(track, x, z)) && !atStart(cell);
   };
   let places: Set<number> | undefined;
-  const mayStand = (cell: number) => (places ??= placesForHazard(world, [...world.terrain.height.keys()])).has(cell);
+  const mayStand = (cell: number) => (places ??= placesForHazard(world, footing, [...world.terrain.height.keys()])).has(cell);
   for (const { kind, count, area: [x0, x1, z0, z1] } of strewn) {
     const left: number[] = [];
     for (let z = z0; z <= z1; z++) {
@@ -615,7 +662,7 @@ function layScenery(
 }
 
 /** The connected cells of each footprint that still stand after the starts were cleared. */
-function listBuildings({ terrain, ground }: World3, footprint: Uint16Array): Building[] {
+function listBuildings({ terrain, ground }: World3, footprint: Uint16Array, points: ReadonlyMap<number, number>, openable: ReadonlySet<number>): Building[] {
   const buildings: Building[] = [];
   const seen = new Uint8Array(footprint.length);
   const part = (cell: number, of: number) => (
@@ -635,7 +682,8 @@ function listBuildings({ terrain, ground }: World3, footprint: Uint16Array): Bui
         cells.push(next);
       }
     }
-    buildings.push({ cells, collapsed: false });
+    const own = points.get(footprint[first]);
+    buildings.push({ cells, collapsed: false, ...(own !== undefined && { points: own }), ...(openable.has(footprint[first]) && { openable: true as const }) });
   }
   return buildings;
 }
@@ -650,9 +698,9 @@ function requireOwnIds(what: string, all: readonly { id: string }[]): void {
 }
 
 /** A declared hazard on a cell that it may not stand on is a mistake in the map too; one that is strewn keeps off those. */
-function requirePlaces(world: World3, hazards: readonly Scenery[]): void {
+function requirePlaces(world: World3, footing: Footing, hazards: readonly Scenery[]): void {
   if (hazards.length === 0) return;
-  const places = placesForHazard(world, hazards.map(({ cell }) => cell));
+  const places = placesForHazard(world, footing, hazards.map(({ cell }) => cell));
   const wrong = hazards.find(({ cell }) => !places.has(cell));
   if (wrong) throw new Error(`the map declares a ${wrong.kind} on cell ${wrong.cell}, near a start, off open ground or out of reach`);
 }
@@ -684,9 +732,10 @@ function layWater(world: World3, spans: readonly Span[], declared: ReadonlySet<n
 }
 
 export function generateMap(map: MapId, rng: Rng): GeneratedMap {
+  const builder = generatorOf(map)(rng);
   const {
-    world, footprint, starts, barrages, tracks, fuel: declared, scenery, strewn, landmarks, bigTree, keepClear, spans, deep, bridge,
-  } = generatorOf(map)(rng);
+    world, footprint, points, openable, starts, barrages, tracks, fuel: declared, scenery, strewn, landmarks, bigTree, keepClear, spans, deep, bridge,
+  } = builder;
   requireOwnIds('barrages', barrages);
   requireOwnIds('tracks', tracks);
   if (starts) world.starts = starts;
@@ -700,39 +749,80 @@ export function generateMap(map: MapId, rng: Rng): GeneratedMap {
     terrain.height[i] = ground[i] = start.height ?? OPEN_GROUND;
     terrain.crater[i] = 0;
   }
-  const drawbridge = bridge && layBridge(world, spans, bridge, (cell) => nearStart(world, middleOf(cell).x, middleOf(cell).z, SPAWN_CLEAR_RADIUS));
-  const buildings = listBuildings(world, footprint);
+  const isNearStart = (cell: number) => nearStart(world, middleOf(cell).x, middleOf(cell).z, SPAWN_CLEAR_RADIUS);
+  const drawbridge = bridge && layBridge(world, spans, bridge, isNearStart);
+  const roofed = laySlabs(world, builder, isNearStart);
+  renewRoof(terrain, roofed);
+  const passing = passingOf(world, bridge?.spans);
+  const barring = openable.size === 0 ? [] : [...footprint.keys()].filter((cell) => openable.has(footprint[cell]) && terrain.height[cell] > ground[cell]);
+  layLeads(world, roofed, passing, barring);
+  const landings = landingsOf(world);
+  if (landings.length > 0) world.landings = landings;
+  const footing = footingOf(terrain);
+  const harmOfStages = waysThrough(world, roofed, footing, passing, barring);
+  const why = roofed.some(({ drop, slabs = [] }) => drop || slabs.some(({ deck }) => deck)) ? harmOfStages() : null;
+  if (why) throw new Error(`the map has a ${roofed.some(({ drop }) => drop) ? 'drop table whose stages' : 'deck whose fall'} can ${why}`);
+  const held = heldBack(roofed);
+  const buildings = listBuildings(world, footprint, points, openable);
   if (bigTree !== undefined && isTree(world, bigTree)) world.bigTree = bigTree; // unless a start has cleared it away
   const named = Object.entries(landmarks).flatMap(([name, cell]) => {
     const building = buildings.find(({ cells }) => cells.includes(cell));
     return building ? [[name, building.cells] as const] : [];
   });
   const tanks = declared ?? [];
+  const raised = new Set(roofed.flatMap(({ holds = [] }) => holds)); // these are driven to over their decks, on which no cover stands
   const hazards = scenery.filter(({ kind }) => isHazard(kind));
-  requirePlaces(world, hazards); // before the cover, which leaves the ways to them open
+  requirePlaces(world, footing, hazards); // before the cover, which leaves the ways to them open
   let ways: Way[] | undefined;
   const cover = scatterCover(world, map, rng, {
-    taken: [...tanks, ...scenery.map(({ cell }) => cell), ...spans.flatMap(({ cells }) => cells)],
-    clear: new Set([...keepClear, ...tanks]),
-    ways: () => ways ??= [...waysTo(world, tanks), ...waysTo(world, hazards.map(({ cell }) => cell), HAZARD_HEIGHT)],
-  }, tracks);
+    taken: [...tanks, ...scenery.map(({ cell }) => cell), ...spans.flatMap(({ cells }) => cells), ...(terrain.roof?.slabs ?? []).flatMap(({ cells }) => cells), ...held],
+    clear: new Set([...keepClear, ...landings, ...tanks]),
+    isOpen: () => harmOfStages() === null && climbedOf(world, roofed) === undefined,
+    ways: () => ways ??= [...waysTo(world, footing, tanks.filter((cell) => !raised.has(cell))), ...waysTo(world, footing, hazards.map(({ cell }) => cell), HAZARD_HEIGHT)],
+  }, tracks, footing);
   for (const { cells } of cover) buildings.push({ cells, collapsed: false });
-  const fuel = declared ? [...new Set(declared)].sort((a, b) => a - b) : scatterFuel(world, rng, tracks);
-  const laid = layScenery(world, scenery, strewn, rng, fuel, tracks); // the last of its rolls
+  const before = buildings.length; // these are the last ones, so that all others have the places that they had without
+  buildings.push(...roofed.map((one) => ({
+    ...one, ...(one.rises && one.rises.by !== null && { rises: { ...one.rises, by: one.rises.by + before } }), ...(one.on !== undefined && { on: one.on + before }),
+    ...(one.leads && { leads: { ...one.leads, to: one.leads.to.map((to) => to + before) } }),
+  })));
+  renewRoof(terrain, buildings); // by their places in the whole list
+  footing.renew();
+  const fuel = declared ? [...new Set(declared)].sort((a, b) => a - b) : scatterFuel(world, footing, rng, tracks, new Set(held));
+  const laid = layScenery(world, footing, scenery, strewn, rng, fuel, tracks); // the last of its rolls
   return Object.assign(world, {
     cover, buildings, ...(barrages.length > 0 && { barrages }), ...(tracks.length > 0 && { tracks }), ...(drawbridge && { drawbridge }), fuel,
     ...(laid.length > 0 && { scenery: laid }), ...(named.length > 0 && { landmarks: Object.fromEntries(named) }),
   });
 }
 
-/** Tells whether a cell is on the deck of a span or beside one: no crater is deep there, so that the way onto it stays open. */
-export function nearDeck({ spans = [] }: Pick<World3, 'spans'>): (cell: number) => boolean {
+/** See World3.landings, with all decks up: right beside one, and no more than a block higher or lower. */
+function landingsOf({ terrain: { roof }, ground }: World3): number[] {
+  const top = roof?.decks?.top;
+  if (!top) return [];
+  const leadsOn = (cell: number, to: number) => top[to] > 0 && Math.abs(top[to] - ground[cell]) <= 1;
+  return [...top.keys()].filter((cell) => {
+    const x = cell % MAP_W;
+    return top[cell] === 0 && ((x > 0 && leadsOn(cell, cell - 1)) || (x < MAP_W - 1 && leadsOn(cell, cell + 1)) || leadsOn(cell, cell - MAP_W) || leadsOn(cell, cell + MAP_W));
+  });
+}
+
+/** What keeps the craters near it flat. */
+export type Bridged = Pick<World3, 'spans' | 'landings'>;
+
+/**
+ * Tells how deep a crater may be on a cell: one block on the deck of a span or beside one, so that the way onto it stays open. So too
+ * beside the ground that leads onto a deck, which itself is never dug: a deck may be a block higher already.
+ */
+export function deepestAt({ spans = [], landings = [] }: Bridged): (cell: number) => number {
   let decks: Set<number> | undefined; // most who ask for this never get to a crater
   return (cell) => {
-    decks ??= new Set(spans.flatMap(({ cells }) => cells));
-    if (decks.size === 0) return false;
+    decks ??= new Set([...spans.flatMap(({ cells }) => cells), ...landings]);
+    if (decks.size === 0) return LARGE_CRATER_DEPTH;
+    if (landings.includes(cell)) return 0;
     const [x, z] = [cell % MAP_W, Math.floor(cell / MAP_W)];
-    return [-1, 0, 1].some((dz) => [-1, 0, 1].some((dx) => inMap(x + dx, z + dz) && decks!.has(cell + dz * MAP_W + dx)));
+    const isBeside = [-1, 0, 1].some((dz) => [-1, 0, 1].some((dx) => inMap(x + dx, z + dz) && decks!.has(cell + dz * MAP_W + dx)));
+    return isBeside ? SHALLOW_CRATER_DEPTH : LARGE_CRATER_DEPTH;
   };
 }
 
@@ -741,16 +831,17 @@ export function nearDeck({ spans = [] }: Pick<World3, 'spans'>): (cell: number) 
  * ground, so repeated hits do not dig deeper, and the outer ring of a large
  * crater is one block deep: together this keeps every crater climbable.
  * Only a large one takes structures, but not the cells to `spare`; a smaller one may be given another radius.
- * The deck of a span is never dug, and beside one no crater is deep: see nearDeck().
+ * The deck of a span is never dug, and beside one no crater is deep: see deepestAt(). Nor is what a slab keeps from the
+ * explosion, which is at the height `y`: a crater takes no more than the blast gets to.
  */
 export function digCrater(
   world: World3, x: number, z: number, large: boolean, radius = large ? LARGE_CRATER_RADIUS : SMALL_CRATER_RADIUS,
-  spare: ReadonlySet<number> = new Set(),
+  spare: ReadonlySet<number> = new Set(), y = 0,
 ): number[] {
   const { terrain, ground } = world;
   const changed: number[] = [];
   const decks = new Set(world.spans?.flatMap(({ cells }) => cells));
-  const isByDeck = nearDeck(world);
+  const deepest = deepestAt(world);
   for (let cz = Math.max(0, Math.floor(z - radius)); cz <= Math.min(MAP_D - 1, Math.floor(z + radius)); cz++) {
     for (let cx = Math.max(0, Math.floor(x - radius)); cx <= Math.min(MAP_W - 1, Math.floor(x + radius)); cx++) {
       const cell = cz * MAP_W + cx;
@@ -758,7 +849,9 @@ export function digCrater(
       if (distance > radius || terrain.kind[cell] === Block.Water || decks.has(cell)) continue;
       const structure = terrain.height[cell] > ground[cell];
       if (structure && (!large || spare.has(cell))) continue;
-      const depth = large && distance <= radius - 1 && !isByDeck(cell) ? LARGE_CRATER_DEPTH : SHALLOW_CRATER_DEPTH;
+      if (isCovered(terrain, { x, y, z }, { ...middleOf(cell), y: surfaceOf(world, cell) })) continue;
+      const depth = Math.min(large && distance <= radius - 1 ? LARGE_CRATER_DEPTH : SHALLOW_CRATER_DEPTH, deepest(cell));
+      if (depth === 0) continue;
       const level = Math.max(1, ground[cell] - depth);
       terrain.height[cell] = Math.min(terrain.height[cell], level);
       terrain.kind[cell] = Block.Scorched;
@@ -795,7 +888,8 @@ function groundUnder({ terrain, ground }: World3, cell: number): Block {
 
 /**
  * Fells the trees within `radius` of an explosion, and the one on the cell `struck` by the shot
- * itself; returns their cells. As for a vehicle's hull, height counts only above or below the tree.
+ * itself; returns their cells. As for a vehicle's hull, height counts only above or below the tree. None is felled that a slab
+ * keeps it from, on the straight way to the nearest height of the tree.
  */
 export function fellTrees(world: World3, pos: Vec3, radius: number, struck: number | null): number[] {
   const { terrain, ground } = world;
@@ -812,7 +906,9 @@ export function fellTrees(world: World3, pos: Vec3, radius: number, struck: numb
       const cell = cz * MAP_W + cx;
       if (!isTree(world, cell)) continue;
       const vertical = Math.max(ground[cell] - pos.y, 0, pos.y - terrain.height[cell]);
-      if (trig.hypot(cx + 0.5 - pos.x, cz + 0.5 - pos.z, vertical) <= radius) fell(cell);
+      if (trig.hypot(cx + 0.5 - pos.x, cz + 0.5 - pos.z, vertical) > radius) continue;
+      const y = Math.min(terrain.height[cell], Math.max(ground[cell], pos.y));
+      if (!isCovered(terrain, pos, { ...middleOf(cell), y })) fell(cell);
     }
   }
   return felled;

@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Block, MAP_D, MAP_W, MUZZLE_SPEED } from '../src/contract';
 import type { MatchState, Obstacle, ShellId, Sim, SimEvent, Vec3, VehicleId, VehicleState } from '../src/contract';
+import { installTestRange, TEST_RANGE } from '../src/game/testrange';
 import { createDuel } from '../src/sim';
-import { comesNear, direction, flightAt, launchPoint, scale, traceShot, traceSword } from '../src/sim/ballistics';
+import { comesNear, direction, flightAt, launchPoint, scale, solvePitch, traceShot, traceSword } from '../src/sim/ballistics';
 import { drawShell, exactAim, reaches } from '../src/sim/computer';
 import { SHOCK_RADIUS } from '../src/sim/damage';
 import { distanceToHull, hitPart } from '../src/sim/hit';
 import type { PartHit } from '../src/sim/hit';
+import { MAPS } from '../src/sim/maps';
 import { OPEN_GROUND } from '../src/sim/maps/builder';
 import { createMatch } from '../src/sim/match';
 import { hitBefore, trample } from '../src/sim/obstacles';
@@ -622,6 +624,272 @@ describe('driving among standing swords', () => {
     };
     expect(bestOf(msLimit(20), median)).toBeLessThan(msLimit(20));
   });
+
+  // Hell reckons with the fall in the call that fires, and hard, which foresees nothing, in the step in which the match has it.
+  it.each(SMART)('%s decides a turn in which a roof falls in less than 10 ms, the fall and all', (mode) => {
+    const { make } = MAPS[TEST_RANGE];
+    installTestRange('marked');
+    const whole = MAPS[TEST_RANGE].make!;
+    MAPS[TEST_RANGE].make = (rng) => {
+      const b = whole(rng);
+      b.slabs[0].points = 1; // the tunnel
+      return b;
+    };
+    const slowest = () => {
+      const times: number[] = [];
+      for (let seed = 1; seed <= 80; seed++) {
+        const roll = mulberry32(seed * 7);
+        const pick = <T>(of: readonly T[]) => of[Math.floor(roll() * of.length)];
+        const sim = createMatch({
+          seed, map: TEST_RANGE, playerVehicle: pick(SELECTABLE), computerVehicle: pick(SELECTABLE), playerShell: pick(['shell', 'bomb1910', 'boulder'] as const), difficulty: mode,
+        }, mulberry32(seed));
+        const { state } = sim;
+        const { player, computer, terrain } = state;
+        Object.assign(computer, { x: 17 + roll() * 10, z: seed % 2 ? 4.8 + roll() * 3.4 : 12 + roll() * 4 }); // under it, or to the south of it
+        Object.assign(player, { x: 6 + roll() * 5, z: 4.8 + roll() * 3.4 }); // to the west of it, with its side in sight
+        for (const v of [player, computer]) refreshVehicle(v, terrain);
+        const goal = { x: 16, y: OPEN_GROUND + 4.5, z: 5 + roll() * 3 };
+        sim.endMove();
+        sim.setAim(Math.atan2(goal.x - player.x, goal.z - player.z), solvePitch(player, goal, false));
+        let most = 0;
+        const timed = <T>(act: () => T): T => {
+          const start = performance.now();
+          const done = act();
+          most = Math.max(most, performance.now() - start);
+          return done;
+        };
+        timed(() => sim.fire());
+        let fell = false;
+        for (let i = 0; i < 900 && state.phase !== 'over' && !(state.turn === 'computer' && state.phase === 'flight'); i++) {
+          fell = ofType(timed(() => sim.step(1 / 60, IDLE)), 'slabFell').length > 0 || fell;
+        }
+        if (fell) times.push(most);
+      }
+      expect(times.length).toBeGreaterThan(15);
+      times.sort((a, b) => a - b);
+      const at = (share: number) => times[Math.floor(times.length * share)];
+      return Math.max(at(0.9), 2 * at(0.5)); // the slowest ones are the machine being busy as often as not; a slow fall slows down all of them
+    };
+    try {
+      expect(bestOf(msLimit(10), slowest)).toBeLessThan(msLimit(10));
+    } finally {
+      MAPS[TEST_RANGE].make = make;
+    }
+  });
+
+  // On the raised road of the test range and under it, in all ways that the two can be there: also one from which the other can be dropped.
+  it.each(SMART)('%s decides a turn on a deck, under one and beside it in less than 10 ms, the fall and all', (mode) => {
+    const { make } = MAPS[TEST_RANGE];
+    installTestRange('marked');
+    const whole = MAPS[TEST_RANGE].make!;
+    MAPS[TEST_RANGE].make = (rng) => {
+      const b = whole(rng);
+      b.slabs.find(({ deck }) => deck)!.points = 1;
+      return b;
+    };
+    const slowest = () => {
+      const times: number[] = [];
+      const seen = { on: 0, under: 0, fell: 0 };
+      for (let seed = 1; seed <= 120; seed++) {
+        const roll = mulberry32(seed * 7);
+        const pick = <T>(of: readonly T[]) => of[Math.floor(roll() * of.length)];
+        const sim = createMatch({
+          seed, map: TEST_RANGE, playerVehicle: pick(SELECTABLE), computerVehicle: pick(SELECTABLE), playerShell: pick(['shell', 'bomb1910', 'boulder'] as const), difficulty: mode,
+        }, mulberry32(seed));
+        const { state } = sim;
+        const { terrain } = state;
+        const deck = terrain.roof!.decks!.of.find((of) => of >= 0)!;
+        // On it between the car and the truck, on the road under it, on a ramp, or in the open beside it.
+        const spots = [{ x: 5.8, z: 30 + roll() * 2, deck, y: 8 }, { x: 4.5 + roll() * 3, z: 31, y: OPEN_GROUND }, { x: 5.8, z: 25 + roll() * 2, y: 6 }, { x: 14 + roll() * 6, z: 22 + roll() * 9, y: OPEN_GROUND }];
+        const [mine, other] = [seed % 4, (seed + 1 + Math.floor(seed / 4) % 3) % 4];
+        for (const [v, spot] of [[state.computer, spots[mine]], [state.player, spots[other]]] as const) {
+          Object.assign(v, spot);
+          refreshVehicle(v, terrain);
+        }
+        seen.on += Number(state.computer.deck === deck);
+        seen.under += Number(mine === 1);
+        const goal = { x: 5.5, y: OPEN_GROUND + 5, z: 30.5 };
+        sim.endMove();
+        sim.setAim(Math.atan2(goal.x - state.player.x, goal.z - state.player.z), solvePitch(state.player, goal, seed % 3 === 0));
+        let most = 0;
+        const timed = <T>(act: () => T): T => {
+          const start = performance.now();
+          const done = act();
+          most = Math.max(most, performance.now() - start);
+          return done;
+        };
+        timed(() => sim.fire());
+        for (let i = 0; i < 900 && state.phase !== 'over' && !(state.turn === 'computer' && state.phase === 'flight'); i++) {
+          seen.fell += ofType(timed(() => sim.step(1 / 60, IDLE)), 'slabFell').filter(({ deckOf }) => deckOf !== undefined).length;
+        }
+        times.push(most);
+      }
+      expect(Object.entries(seen).filter(([, n]) => n < 10), JSON.stringify(seen)).toEqual([]);
+      times.sort((a, b) => a - b);
+      const at = (share: number) => times[Math.floor(times.length * share)];
+      return Math.max(at(0.9), 2 * at(0.5));
+    };
+    try {
+      expect(bestOf(msLimit(10), slowest)).toBeLessThan(msLimit(10));
+    } finally {
+      MAPS[TEST_RANGE].make = make;
+    }
+  });
+
+  // The slowest of six hundred such turns: up between the car and the truck, with the player on the only ramp and a deck that any shot drops.
+  it.each(SMART)('%s takes less than 20 ms for each step of the slowest turns on a deck, up to its shot', { retry: 2 }, (mode) => {
+    const { make } = MAPS[TEST_RANGE];
+    installTestRange('marked');
+    const whole = MAPS[TEST_RANGE].make!;
+    MAPS[TEST_RANGE].make = (rng) => {
+      const b = whole(rng);
+      b.slabs.find(({ deck }) => deck)!.points = 1;
+      return b;
+    };
+    const SCENES = [
+      [352, 'ballista', 'trebuchet', 'shell', 30.7, 25.42], [400, 'mortar', 'quarryback', 'shell', 31.27, 25.55], [100, 'mangonel', 'howitzer', 'bomb1910', 30.92, 25.02],
+    ] as const;
+    const WARM = 3;
+    const slowestOf = ([seed, playerVehicle, computerVehicle, playerShell, z, ramp]: (typeof SCENES)[number]) => {
+      const sim = createMatch({ seed: 5, map: TEST_RANGE, playerVehicle, computerVehicle, playerShell, difficulty: mode }, mulberry32(seed));
+      const { state } = sim;
+      const { player, computer, terrain } = state;
+      Object.assign(computer, { x: 5.8, z, deck: terrain.roof!.decks!.of.find((of) => of >= 0)!, y: 8 });
+      Object.assign(player, { x: 5.8, z: ramp, y: 7 });
+      for (const v of [player, computer]) refreshVehicle(v, terrain);
+      expect([computer.deck !== undefined, player.y]).toEqual([true, 7]);
+      let most = 0;
+      const timed = <T>(act: () => T): T => {
+        const start = performance.now();
+        const done = act();
+        most = Math.max(most, performance.now() - start);
+        return done;
+      };
+      const goal = { x: 5.5, y: OPEN_GROUND + 5, z: 30.5 };
+      sim.endMove();
+      sim.setAim(Math.atan2(goal.x - player.x, goal.z - player.z), solvePitch(player, goal, false));
+      timed(() => sim.fire());
+      const told: SimEvent[] = [];
+      const isDone = () => state.phase === 'over' || told.some((e) => (e.type === 'fired' || e.type === 'passed') && e.side === 'computer');
+      for (let i = 0; i < 1200 && !isDone(); i++) told.push(...timed(() => sim.step(1 / 60, IDLE)));
+      expect([seed, isDone(), state.phase === 'over']).toEqual([seed, true, false]);
+      return most;
+    };
+    try {
+      for (let i = 0; i < WARM; i++) SCENES.forEach(slowestOf); // at first, code that is still being compiled takes its own time
+      // The slowest of a set of runs stays under this when nothing else runs, but not beside the other tests, which slow down every one of them.
+      expect(Math.max(...SCENES.map((scene) => bestOf(msLimit(20), () => slowestOf(scene), 20)))).toBeLessThan(msLimit(20));
+    } finally {
+      MAPS[TEST_RANGE].make = make;
+    }
+  });
+
+  it.each(SMART)('%s decides a turn in which a ship comes down in its stages in less than 10 ms, one stage of it or all', (mode) => {
+    const { make } = MAPS[TEST_RANGE];
+    installTestRange('marked');
+    const slowest = () => {
+      const times: number[] = [];
+      for (let seed = 1; seed <= 80; seed++) {
+        const roll = mulberry32(seed * 7);
+        const pick = <T>(of: readonly T[]) => of[Math.floor(roll() * of.length)];
+        const playerShell = pick(['shell', 'bomb1910', 'bomb1910', 'boulder'] as const);
+        const sim = createMatch({
+          seed, map: TEST_RANGE, playerVehicle: pick(SELECTABLE), computerVehicle: pick(SELECTABLE), playerShell, difficulty: mode,
+        }, mulberry32(seed));
+        const { state } = sim;
+        const { player, computer, terrain, obstacles } = state;
+        Object.assign(computer, seed % 2 ? { x: 15 + roll() * 11, z: 33.8 + roll() * 3 } : { x: 15 + roll() * 11, z: 26 + roll() * 4 }); // under it, or to the north of it
+        Object.assign(player, { x: 34 + roll() * 6, z: 33.8 + roll() * 3 });
+        for (const v of [player, computer]) refreshVehicle(v, terrain);
+        const goal = { x: 17 + roll() * 7, y: 11, z: 34 + roll() * 3 };
+        const under = exactAim(player, { ...computer, x: goal.x, z: goal.z }, 'bomb1910', terrain, obstacles);
+        sim.endMove();
+        if (playerShell === 'bomb1910') sim.setAim(under.yaw, under.pitch);
+        else sim.setAim(Math.atan2(goal.x - player.x, goal.z - player.z), solvePitch(player, goal, false));
+        let most = 0;
+        const timed = <T>(act: () => T): T => {
+          const start = performance.now();
+          const done = act();
+          most = Math.max(most, performance.now() - start);
+          return done;
+        };
+        timed(() => sim.fire());
+        let fell = false;
+        for (let i = 0; i < 900 && state.phase !== 'over' && !(state.turn === 'computer' && state.phase === 'flight'); i++) {
+          fell = ofType(timed(() => sim.step(1 / 60, IDLE)), 'dropStage').length > 0 || fell;
+        }
+        if (fell) times.push(most);
+      }
+      expect(times.length).toBeGreaterThan(15);
+      times.sort((a, b) => a - b);
+      const at = (share: number) => times[Math.floor(times.length * share)];
+      return Math.max(at(0.9), 2 * at(0.5)); // as for the roof
+    };
+    try {
+      expect(bestOf(msLimit(10), slowest)).toBeLessThan(msLimit(10));
+    } finally {
+      MAPS[TEST_RANGE].make = make;
+    }
+  });
+
+  it('hell decides a turn in which it lets the ship fall on the player with a 1910 that rolls under it in less than 10 ms', () => {
+    const { make } = MAPS[TEST_RANGE];
+    installTestRange('marked');
+    type Inside = { bombAt(...of: unknown[]): { pos: Vec3 } | null; aimAtDrop(direct: number): { shell: ShellId } | null };
+    const inside = Tactician.prototype as unknown as Inside;
+    const { bombAt, aimAtDrop } = inside;
+    let end: { pos: Vec3 } | null = null; // of the last 1910 that was tried: of those for the ship, the one that it has taken
+    let rolled = false;
+    let bottom = 0; // of the ship as it chose
+    vi.spyOn(inside, 'bombAt').mockImplementation(function (this: Inside, ...of) {
+      return (end = bombAt.apply(this, of));
+    });
+    vi.spyOn(inside, 'aimAtDrop').mockImplementation(function (this: Inside, direct) {
+      const meant = aimAtDrop.call(this, direct);
+      const { roof } = (this as unknown as { state: MatchState }).state.terrain;
+      if (meant?.shell === 'bomb1910' && end) [rolled, bottom] = [end.pos.y < roof!.bottom[cellOf(end.pos.x, end.pos.z)], roof!.slabs[0].bottom];
+      return meant;
+    });
+    const slowest = () => {
+      const times: number[] = [];
+      for (let seed = 1; seed <= 60; seed++) {
+        const roll = mulberry32(seed * 11);
+        const pick = <T>(of: readonly T[]) => of[Math.floor(roll() * of.length)];
+        const sim = createMatch({
+          seed, map: TEST_RANGE, playerVehicle: pick(SELECTABLE), computerVehicle: pick(['howitzer', 'abrams', 'trebuchet', 'tiger2'] as const), playerShell: 'lance', difficulty: 'hell',
+        }, mulberry32(seed));
+        const { state } = sim;
+        Object.assign(state.player, { x: 16 + roll() * 10, z: 34 + roll() * 3 }); // under it
+        Object.assign(state.computer, { x: 33 + roll() * 10, z: 33.8 + roll() * 3 }); // to the east of it
+        for (const v of [state.player, state.computer]) refreshVehicle(v, state.terrain);
+        sim.endMove();
+        sim.setAim(-EAST, 0.9); // at the ship, off which a lance takes no point
+        sim.fire();
+        rolled = false;
+        let [most, isOnIt] = [0, false];
+        for (let i = 0; i < 2400 && !(state.phase === 'over' || (isOnIt && state.turn === 'player')); i++) {
+          const start = performance.now();
+          const events = sim.step(1 / 60, IDLE);
+          if (state.turn === 'computer') most = Math.max(most, performance.now() - start);
+          isOnIt ||= state.turn === 'computer';
+          if (rolled && state.computerShell === 'bomb1910' && ofType(events, 'dropStage').length > 0) {
+            expect(ofType(events, 'impact')[0].pos.y, `${seed}`).toBeLessThan(bottom); // it did go off lower than what then still hung
+            times.push(most);
+            break;
+          }
+        }
+      }
+      expect(times.length).toBeGreaterThan(15);
+      times.sort((a, b) => a - b);
+      const at = (share: number) => times[Math.floor(times.length * share)];
+      return Math.max(at(0.9), 2 * at(0.5)); // as for the roof
+    };
+    try {
+      expect(bestOf(msLimit(10), slowest)).toBeLessThan(msLimit(10));
+    } finally {
+      MAPS[TEST_RANGE].make = make;
+    }
+  });
 });
 
 describe('a turn of the computer', () => {
@@ -860,7 +1128,7 @@ describe('the aim preview and standing swords', () => {
       const last = points.at(-1)!;
       const right = id === 'trebuchet'
         ? [landing!, last].every((p) => p.x === told.x && p.y === told.y && p.z === told.z)
-        : landing === null && Math.hypot(last.x - half.x, last.y - half.y, last.z - half.z) < 1e-9;
+        : landing === null && Math.hypot(last.x - half.x, last.y - half.y, last.z - half.z) < 1e-6; // the side of a slab is told as far off as that
       if (!right) wrong.push(`${seed} ${id}`);
     }
     expect(changed).toBeGreaterThan(20);

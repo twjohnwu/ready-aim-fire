@@ -5,6 +5,7 @@ import type { TrainRun, VehicleState } from '../contract';
 import { GUARDED_ROUNDS, firstDraw, ROUND_TURNS, SALVO_TURNS } from './barrage';
 import type { Running, Scheduled } from './barrage';
 import { VEHICLES } from './data';
+import { isApart } from './deck';
 import { reachesTrack } from './maps/builder';
 import { randInt } from './rng';
 import type { Rng } from './rng';
@@ -76,7 +77,8 @@ export function pushedTo(world: World3, v: VehicleState, other: VehicleState, tr
 export function isClear({ terrain, ground }: World3, v: VehicleState, other: VehicleState, cx: number, cz: number): boolean {
   const { radius } = VEHICLES[v.id];
   const [x, z] = [cx + 0.5, cz + 0.5];
-  if (trig.hypot(x - other.x, z - other.z) < radius + VEHICLES[other.id].radius) return false;
+  const isBeside = trig.hypot(x - other.x, z - other.z) < radius + VEHICLES[other.id].radius;
+  if (isBeside && !isApart({ y: terrain.height[cz * MAP_W + cx] }, other)) return false;
   for (let nz = Math.max(0, Math.floor(z - radius)); nz <= Math.min(MAP_D - 1, Math.floor(z + radius)); nz++) {
     for (let nx = Math.max(0, Math.floor(x - radius)); nx <= Math.min(MAP_W - 1, Math.floor(x + radius)); nx++) {
       const cell = nz * MAP_W + nx;

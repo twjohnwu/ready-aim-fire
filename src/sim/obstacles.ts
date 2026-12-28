@@ -7,6 +7,7 @@ import type { Arena } from './damage';
 import { hitPart, sideReach } from './hit';
 import type { PartHit } from './hit';
 import { HAZARD_HEIGHT, HAZARDS } from './kinds';
+import { isCovered } from './roof';
 import * as trig from './trig';
 
 /** A square post about the middle of its cell, from the top of the column up: half its width, and its height. */
@@ -146,8 +147,8 @@ export function firstMet(state: Field, from: Vec3, to: Vec3, margin = 0): Met | 
   return obstacle && { obstacle, share, pos: { x: from.x + dx * share, y: from.y + dy * share, z: from.z + dz * share } };
 }
 
-/** The part of the vehicle at the end of a step, unless what was `met` on the way there came before the vehicle. */
-export function hitBefore(met: Met | null, v: VehicleState, p: Vec3, margin = 0): PartHit | null {
+/** The part of the vehicle at the end of a step, unless what was `met` on the way there, a slab too, came before the vehicle. */
+export function hitBefore(met: Pick<Met, 'pos'> | null, v: VehicleState, p: Vec3, margin = 0): PartHit | null {
   const part = hitPart(v, p, margin);
   return part && met && !hitPart(v, met.pos, margin) ? null : part;
 }
@@ -168,7 +169,7 @@ export function breakInBlast(arena: Arena, pos: Vec3, radius: number, by: Side |
     const dx = Math.max(Math.abs(pos.x - x) - half, 0);
     const dy = Math.max(base - pos.y, 0, pos.y - base - height);
     const dz = Math.max(Math.abs(pos.z - z) - half, 0);
-    if (trig.hypot(dx, dy, dz) <= radius) breakObstacle(arena, obstacle, 'blast', by);
+    if (trig.hypot(dx, dy, dz) <= radius && !isCovered(state.terrain, pos, { x, y: base, z })) breakObstacle(arena, obstacle, 'blast', by);
   }
 }
 

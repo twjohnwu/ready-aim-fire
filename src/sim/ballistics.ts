@@ -1,9 +1,11 @@
 import { GRAVITY, MUZZLE_SPEED } from '../contract';
 import type { Obstacle, ProjectileState, Terrain, Vec3, VehicleState } from '../contract';
 import { VEHICLES } from './data';
-import { hitPart, sideReach } from './hit';
+import { hitPart, REACH, sideReach } from './hit';
 import { firstMet, highestTop, hitBefore } from './obstacles';
 import type { Field, Met } from './obstacles';
+import { between, firstSlab } from './roof';
+import type { Touch } from './roof';
 import { isSolid } from './terrain';
 import * as trig from './trig';
 
@@ -50,7 +52,7 @@ export function launchPoint(
   while (free < muzzleLen) {
     free = Math.min(muzzleLen, free + MAX_STEP);
     const p = along(pivot, dir, free);
-    if (isSolid(terrain, p.x, p.y, p.z) || firstMet(field, from, p) || hitPart(target, p)) break;
+    if (isSolid(terrain, p.x, p.y, p.z) || firstSlab(terrain, from, between(from, p)) || firstMet(field, from, p) || hitPart(target, p)) break;
     from = p;
   }
   return from;
@@ -102,11 +104,13 @@ export function moveInAir(p: Moving, limit: number, whole = false): number {
 
 export interface TraceResult {
   time: number;
-  /** The last place: inside of what ended it, or on the edge of an obstacle. */
+  /** The last place: inside of what ended it, or on the edge of an obstacle or a slab. */
   pos: Vec3;
   hit: 'vehicle' | 'terrain' | 'none';
   /** Where it comes down by the rules, when the ground ended it: the place before it was inside. */
   down?: Vec3;
+  /** The slab that ended it, if one did. */
+  slab?: Touch;
 }
 
 /** Where a traced shot tells to have come down, by the rules of a match. */
@@ -114,6 +118,9 @@ export const landingOf = ({ pos, down }: TraceResult): Vec3 => down ?? pos;
 
 /** `split`: where the sword was at the top of its arc and how it moved; none when something ended it before. */
 export interface SwordTrace extends TraceResult { split?: Moving }
+
+/** Whether there is a slab to meet: a shot is then followed by the steps of the flight itself, as among obstacles. */
+const hangs = ({ roof }: Terrain): boolean => roof !== undefined && roof.slabs.length > 0;
 
 /**
  * Follows a ballistic shot until it touches something, falls off the map or runs out of time. An obstacle ends it
@@ -124,7 +131,7 @@ export function traceShot(
   from: Vec3, vel: Vec3, terrain: Terrain, target: VehicleState | null, maxTime = MAX_TIME,
   obstacles: readonly Obstacle[] = [], whole = false,
 ): TraceResult {
-  if (obstacles.length > 0) return traceTicks(from, vel, target, maxTime, { terrain, obstacles }, whole);
+  if (obstacles.length > 0 || hangs(terrain)) return traceTicks(from, vel, target, maxTime, { terrain, obstacles }, whole);
   let time = 0;
   let pos = from;
   while (time < maxTime) {
@@ -143,12 +150,12 @@ export function traceShot(
 export interface SwordRules {
   /** The velocities of those that leave the one that splits here. */
   arms(split: Moving): Vec3[];
-  /** One came down here: on the obstacle it met, or on the ground. */
-  down(pos: Vec3, met: Met | null): void;
+  /** One came down here: on the obstacle that it met, on a slab, or on the ground. */
+  down(pos: Vec3, met: Met | null, slab?: Touch): void;
 }
 
 /** One shot of a trial. `end`: null while it is in the air. */
-interface Flight { body: Moving; time: number; end: TraceResult['hit'] | null; down?: Vec3; split?: Moving }
+interface Flight { body: Moving; time: number; end: TraceResult['hit'] | null; down?: Vec3; slab?: Touch; split?: Moving }
 
 /**
  * The same by the very steps of a shot in the air, for a place that has to be the same to the last digit: a shot can fly
@@ -158,21 +165,35 @@ export function traceTicks(
   from: Vec3, vel: Vec3, target: VehicleState | null, maxTime: number, field: Field, whole: boolean,
 ): SwordTrace {
   const shot: Flight = { body: { pos: from, vel }, time: 0, end: null };
-  const clear = clearOf(field);
+  const clear = clearOf(field, target);
   while (!shot.end) flyTick(shot, target, maxTime, field, clear, whole);
   return traceOf(shot);
 }
 
-const traceOf = ({ body, time, end, down, split }: Flight): SwordTrace => (
-  { time, pos: body.pos, hit: end ?? 'none', down, split }
+const traceOf = ({ body, time, end, down, slab, split }: Flight): SwordTrace => (
+  { time, pos: body.pos, hit: end ?? 'none', down, slab, split }
 );
 
-/** Over this height no obstacle is looked for: most of a high arc. */
-const clearOf = (field: Field): number => highestTop(field) + 1e-6;
+/** The heights over which no obstacle is looked for, and nothing at all: most of a high arc. */
+interface Clear { posts: number; all: number }
+
+function clearOf(field: Field, target: VehicleState | null): Clear {
+  const { height, roof } = field.terrain;
+  const posts = highestTop(field) + 1e-6;
+  let all = Math.max(posts, roof && roof.slabs.length > 0 ? roof.box.y[1] : 0, target ? target.y + REACH : 0);
+  for (let cell = 0; cell < height.length; cell++) if (height[cell] > all) all = height[cell];
+  return { posts, all };
+}
+
+/** The slab that a step in the air comes to, unless what was `met` on it is there no later. `vel`: as the step began. */
+export function slabBefore(met: Met | null, terrain: Terrain, before: Vec3, vel: Vec3, used: number): Touch | null {
+  const slab = terrain.roof ? firstSlab(terrain, before, vel, used, GRAVITY) : null;
+  return slab && met && met.share <= slab.share ? null : slab;
+}
 
 /** Moves a shot on by one tick and returns the obstacle that it met, if that ended it. */
 function flyTick(
-  shot: Flight, target: VehicleState | null, maxTime: number, field: Field, clear: number, whole: boolean,
+  shot: Flight, target: VehicleState | null, maxTime: number, field: Field, clear: Clear, whole: boolean,
 ): Met | null {
   const { body } = shot;
   for (let left = TICK; left > 1e-9;) {
@@ -181,15 +202,25 @@ function flyTick(
       return null;
     }
     if (whole && !shot.split && isAtTop(body)) shot.split = { ...body };
-    const before = body.pos;
+    const { pos: before, vel } = body;
     const used = moveInAir(body, Math.min(left, maxTime - shot.time), whole && !shot.split);
     const { pos } = body;
     left -= used;
-    const met = before.y > clear && pos.y > clear ? null : firstMet(field, before, pos);
-    const hit = target && hitBefore(met, target, pos);
-    shot.time += met && !hit ? used * met.share : used;
+    if (before.y > clear.all && pos.y > clear.all) {
+      shot.time += used;
+      continue;
+    }
+    const post = before.y > clear.posts && pos.y > clear.posts ? null : firstMet(field, before, pos);
+    const slab = slabBefore(post, field.terrain, before, vel, used);
+    const met = slab ? null : post;
+    const hit = target && hitBefore(slab ?? met, target, pos);
+    shot.time += hit ? used : used * (slab ?? met ?? { share: 1 }).share;
     if (hit) shot.end = 'vehicle';
-    else if (met) {
+    else if (slab) {
+      body.pos = slab.pos;
+      shot.end = 'terrain';
+      shot.slab = slab;
+    } else if (met) {
       body.pos = met.pos;
       shot.end = 'terrain';
       return met;
@@ -206,7 +237,7 @@ function flyTick(
 export function traceSword(
   from: Vec3, vel: Vec3, terrain: Terrain, target: VehicleState, obstacles: readonly Obstacle[],
 ): SwordTrace {
-  if (obstacles.length > 0) return traceTicks(from, vel, target, MAX_TIME, { terrain, obstacles }, true);
+  if (obstacles.length > 0 || hangs(terrain)) return traceTicks(from, vel, target, MAX_TIME, { terrain, obstacles }, true);
   const climb = traceShot(from, vel, terrain, target, Math.max(0, vel.y) / GRAVITY);
   if (climb.hit !== 'none') return climb;
   const split = { pos: climb.pos, vel: { ...vel, y: Math.min(0, vel.y) } };
@@ -221,7 +252,7 @@ export function traceSword(
 export function traceSwords(from: Vec3, vel: Vec3, target: VehicleState, field: Field, rules: SwordRules): SwordTrace[] {
   const middle: Flight = { body: { pos: from, vel }, time: 0, end: null };
   const flights = [middle];
-  let clear = clearOf(field);
+  let clear = clearOf(field, target);
   while (flights.some(({ end }) => !end)) {
     for (const shot of [...flights]) { // those that a split adds start with the next tick
       if (shot.end) continue;
@@ -231,8 +262,8 @@ export function traceSwords(from: Vec3, vel: Vec3, target: VehicleState, field: 
         flights.push(...rules.arms(split).map((arm) => ({ body: { pos: split.pos, vel: arm }, time: 0, end: null })));
       }
       if (shot.end !== 'terrain') continue;
-      rules.down(shot.body.pos, met);
-      clear = clearOf(field);
+      rules.down(shot.body.pos, met, shot.slab);
+      clear = clearOf(field, target);
     }
   }
   return flights.map(traceOf);
@@ -244,8 +275,11 @@ export function traceBeam(from: Vec3, dir: Vec3, terrain: Terrain, target: Vehic
   let pos = from;
   while (distance < BEAM_RANGE) {
     distance = Math.min(BEAM_RANGE, distance + MAX_STEP);
+    const before = pos;
     pos = along(from, dir, distance);
-    if (hitPart(target, pos)) return { time: 0, pos, hit: 'vehicle' };
+    const slab = terrain.roof && firstSlab(terrain, before, between(before, pos));
+    if (hitBefore(slab ?? null, target, pos)) return { time: 0, pos, hit: 'vehicle' };
+    if (slab) return { time: 0, pos: slab.pos, hit: 'terrain', slab };
     if (isSolid(terrain, pos.x, pos.y, pos.z)) return { time: 0, pos, hit: 'terrain' };
     if (pos.y < 0) break;
   }

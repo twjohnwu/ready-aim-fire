@@ -378,18 +378,20 @@ describe('a building and the 1910 bombs of a Mangonel', () => {
     const hits = (events: SimEvent[]) => ofType(events, 'impact').map(({ pos }) => pos);
     const ON_ROOF = { x: 28.5, y: 8, z: 8.5 };
 
-    it('downtown, seed 1: goes off on the rubble, and digs there', () => {
+    it('on a roof, seed 2: goes off on the rubble, and digs there', () => {
+      town.rects = [[20, 8, 30, 24, 3]];
       const duel = createDuel({
-        playerVehicle: 'mangonel', computerVehicle: 'abrams', playerShell: 'bomb1910', seed: 1, map: 'downtown', pvp: { computerShell: 'shell' },
+        playerVehicle: 'mangonel', computerVehicle: 'abrams', playerShell: 'bomb1910', seed: 2, map: 'forest', pvp: { computerShell: 'shell' },
       });
       duel.endMove('player');
-      duel.setAim('player', 1.9, 0.415);
+      duel.setAim('player', 1.57, 0.2);
       duel.fire('player');
       const { height, crater } = duel.state.terrain;
       const events = land(duel);
-      const last = hits(events)[4];
+      const last = hits(events)[3];
       const cell = cellOf(last.x, last.z);
-      expect([Math.floor(last.x), Math.floor(last.z), last.y]).toEqual([41, 10, 3]);
+      expect(hits(events)[1].y).toBe(6); // the second goes off on the roof, and bites it away
+      expect([Math.floor(last.x), Math.floor(last.z), last.y]).toEqual([47, 20, 3]);
       expect([height[cell], crater[cell]]).toEqual([2, 1]);
     });
 

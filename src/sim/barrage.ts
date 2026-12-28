@@ -83,5 +83,7 @@ export function drawSalvo(world: World3, barrage: Running, turn: number, rng: Rn
   return { barrage: barrage.id, cells: cells.sort((a, b) => a - b), lands, hidden: barrage.hidden };
 }
 
-/** Where a shell that comes down on this cell goes off: in its middle on the ground, under what stands there. */
-export const placeOf = (world: World3, cell: number): Vec3 => ({ ...middleOf(cell), y: surfaceOf(world, cell) });
+/** Where a shell that comes down on this cell goes off: in its middle, on the slab over it or else on the ground, under what stands there. */
+export const placeOf = (world: World3, cell: number): Vec3 => (
+  { ...middleOf(cell), y: world.terrain.roof?.top[cell] || surfaceOf(world, cell) }
+);

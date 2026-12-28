@@ -5,6 +5,7 @@ import type {
   CreateRenderer, MatchState, Renderer, Side, SimEvent, Vec3, VehicleId, VehicleState,
 } from '../contract';
 import { VEHICLES } from '../sim/data';
+import { deckTop, isHeldUp, isOverDeck } from '../sim/deck';
 import { cracksOf } from '../sim/span';
 import { cellAt, inMap, middleOf } from '../sim/terrain';
 import type { Track } from '../sim/train';
@@ -21,13 +22,14 @@ import { DrawbridgeView } from './drawbridge';
 import { Dressing } from './dressing';
 import { Effects } from './effects';
 import { Firing, type FireCue } from './firing';
-import { footOf } from './foot';
+import { footOf, heldIn } from './foot';
 import { GroundMarks } from './ground';
 import { Hazards } from './hazards';
 import { DESTROY_AFTER } from './killscenes';
 import { Lights } from './lights';
 import { MapScene, type MapStage } from './mapscene';
 import { Markers } from './markers';
+import { Overhead } from './overhead';
 import { Plating } from './plating';
 import { Projectiles } from './projectiles';
 import { pickQuality } from './quality';
@@ -40,7 +42,7 @@ import { Sky } from './sky';
 import { HIT_BEAT, KILL_BEAT, SPLIT_SECONDS, Split } from './split';
 import { Surround } from './surround';
 import { Swords } from './swords';
-import type { TerrainView } from './terrain';
+import { DEBRIS_OF, type TerrainView } from './terrain';
 import { skyOf, THEMES } from './themes';
 import { Timber } from './timber';
 import { bigTreeOf, tracksOf } from './tracks';
@@ -89,6 +91,8 @@ const other = (side: Side): Side => (side === 'player' ? 'computer' : 'player');
 
 /** How long, and how far in blocks, a struck vehicle's model shakes. */
 const HIT_SECONDS = 0.3;
+/** And in which one that has lost its deck is seen to come down. */
+const DROP_SECONDS = 0.6;
 const HIT_SHAKE = 0.12;
 
 /** Dust off a building that cracks: at most about so many puffs, and their colour. */
@@ -137,9 +141,10 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   const plating = new Plating(res, pickQuality());
   const weather = new WeatherView(res, pickQuality());
   const lights = new Lights(res, pickQuality());
-  const hazards = new Hazards(res, fx, pickQuality());
+  const hazards = new Hazards(res, fx, pickQuality(), (cell) => overhead.topOver(cell));
   const mapped = new MapScene(res, fx);
   const bridge = new DrawbridgeView(res, fx, motionReduced);
+  const overhead = new Overhead(res, pickQuality() === 'high', fx, motionReduced);
   const waiting = new Waiting();
   let tracks: readonly Track[] = [];
   const rig = new CameraRig(terrain, surround, shots.shown);
@@ -153,12 +158,14 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     cuts.root, firing.root, marks.root, ground.mesh, weather.mesh, falling.root, timber.root, broken.root, shock.root,
     split.root, swords.root,
     plating.root, lights.root, hazards.root, mapped.shells, mapped.train, scenery.root, dressing.root,
-    war.root, bridge.root,
+    war.root, bridge.root, overhead.root,
   );
 
   let loaded = false;
   let time = 0;
   let aiming = false;
+  /** Where each vehicle that has lost its deck fell from, measured from where it is now, and for how many seconds it has been falling. */
+  const dropped: Record<Side, { by: Vec3; since: number } | null> = { player: null, computer: null };
   /** Seconds of shaking left on each vehicle. */
   const shaking: Record<Side, number> = { player: 0, computer: 0 };
   /** Vehicles that already got a blast in the events being handled. */
@@ -226,11 +233,10 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     return { x: v.x, y: v.y + VEHICLES[v.id].pivot[1] + lift, z: v.z };
   }
 
-  /** The vehicle nearest to a point. */
-  function sideAt(state: MatchState, x: number, z: number): Side {
-    const { player, computer } = state;
-    return Math.hypot(player.x - x, player.z - z) <= Math.hypot(computer.x - x, computer.z - z) ? 'player' : 'computer';
-  }
+  /** The floor for what is drawn about something at this height: the deck that that is on, or the ground. */
+  const floorOf = ({ terrain: t }: Pick<MatchState, 'terrain'>, level: number) => (x: number, z: number): number => (
+    inMap(x, z) && isOverDeck(t, cellAt(x, z), level) ? deckTop(t, cellAt(x, z)) : terrain.shownTop(t, x, z)
+  );
 
   /** Films the scene that has just begun. */
   function film(state: MatchState): void {
@@ -241,7 +247,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   /** Shows the thrown-back beam as a slow-motion scene; false if it has to be the plain effect. */
   function filmReflection(e: Extract<SimEvent, { type: 'beam' }>, state: MatchState): boolean {
     const side = other(e.side);
-    const floor = (x: number, z: number) => terrain.shownTop(state.terrain, x, z);
+    const floor = floorOf(state, state[side].y);
     // A match that ends here shows the final explosion instead.
     if (e.result !== 'reflected' || state.phase === 'over') return false;
     if (!cuts.reflect(e, state[side], state[e.side], floor)) return false;
@@ -253,7 +259,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   function filmInterception(side: Side, state: MatchState): boolean {
     if (filmed || killAhead) return false;
     const v = state[side];
-    const floor = (x: number, z: number) => terrain.shownTop(state.terrain, x, z);
+    const floor = floorOf(state, v.y);
     const shot = shots.stopped(state.projectiles, other(side), v.x, v.z);
     if (!shot || state.phase === 'over' || !cuts.intercept(shot, v, state[other(side)], floor)) return false;
     film(state);
@@ -264,7 +270,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   function filmDodge(side: Side, state: MatchState): void {
     if (filmed || killAhead || state.phase === 'over') return;
     const v = state[side];
-    const floor = (x: number, z: number) => terrain.shownTop(state.terrain, x, z);
+    const floor = floorOf(state, v.y);
     const shot = shots.stopped(state.projectiles, other(side), v.x, v.z, true);
     if (!shot) return;
     vehicles[side].update(v, 0, time); // the after-images stand where the rules have it now
@@ -282,7 +288,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     // The state already has the bike of a runner that was struck; the runner is still what is drawn.
     const id = vehicles[v.side].id ?? v.id;
     const victim = { ...v, id, hp: hurt.hpAfter + hurt.amount, maxHp: VEHICLES[id].maxHp };
-    const floor = (x: number, z: number) => terrain.shownTop(state.terrain, x, z);
+    const floor = floorOf(state, v.y);
     if (!shot || !cuts.kill(shot, victim, state[other(v.side)], floor)) return false;
     kill = effect;
     film(state);
@@ -296,8 +302,8 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     return { ...rest, player: at(player), computer: at(computer) };
   }
 
-  /** Where a fuel tank lies. */
-  const lyingAt = (state: MatchState, cell: number): Vec3 => ({ ...middleOf(cell), y: footOf(state.terrain, cell) });
+  /** Where a fuel tank lies: on a deck, or on the ground, as those of a deck do that has come down. */
+  const lyingAt = ({ terrain: t }: MatchState, cell: number): Vec3 => ({ ...middleOf(cell), y: isHeldUp(t, cell) ? deckTop(t, cell) : footOf(t, cell) });
 
   /** The hit has been seen: what was filmed gives way to the runner, unless the picture is on it already. */
   function filmSplit(side: Side, state: MatchState): void {
@@ -312,7 +318,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       const { event, begins } = due;
       const { player, computer } = drawnFrom(state);
       const now = { ...state, player, computer };
-      if (begins && event.type === 'transform') split.start(now[event.side], (x, z) => terrain.shownTop(state.terrain, x, z), beat);
+      if (begins && event.type === 'transform') split.start(now[event.side], floorOf(state, now[event.side].y), beat);
       else {
         handleOne(event, now);
         waiting.show(event, timber.shown);
@@ -331,12 +337,17 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   }
 
   /** Off the top of what has got cracks. */
-  function dust(cells: readonly number[]): void {
+  function dust(cells: readonly number[], top?: number): void {
     const stride = Math.ceil(cells.length / CRACK_CLOUDS);
     for (let k = 0; k < cells.length; k += stride) {
       const i = cells[k];
-      fx.haze((i % MAP_W) + 0.5, timber.shown.height[i] + 0.2, Math.floor(i / MAP_W) + 0.5, 0.7, CRACK_DUST, 1, 0.6, 0.7);
+      fx.haze((i % MAP_W) + 0.5, (top ?? timber.shown.height[i]) + 0.2, Math.floor(i / MAP_W) + 0.5, 0.7, CRACK_DUST, 1, 0.6, 0.7);
     }
+  }
+
+  /** Of the slab that was struck, as the rules or else the picture have it here, or of the terrain. */
+  function debrisAt({ terrain: t }: MatchState, pos: Vec3, kind = overhead.kindAt(pos)): readonly number[] {
+    return kind === null ? terrain.debrisAt(t, pos.x, pos.y, pos.z) : DEBRIS_OF[kind];
   }
 
   function handleOne(e: SimEvent, state: MatchState): void {
@@ -345,7 +356,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     switch (e.type) {
       case 'fired':
         beamLoaded = e.shell === 'beam';
-        firing.start(state[e.side], vehicles[e.side], (x, z) => terrain.shownTop(state.terrain, x, z));
+        firing.start(state[e.side], vehicles[e.side], floorOf(state, state[e.side].y));
         if (e.side === 'player') marks.newShot();
         rig.newShot();
         if (firing.shot) rig.stageGun(firing.shot, state);
@@ -360,15 +371,14 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         ray.cell = -1;
         // Molotov fireballs (the only molotov impacts with a radius) scatter after the landing.
         if (e.barrage === undefined && state.turn === 'player' && !(e.shell === 'molotov' && e.radius > 0)) marks.landed(pos);
-        if (e.on === 'vehicle') {
-          const side = sideAt(state, e.pos.x, e.pos.z);
-          struck[side] = true;
+        if (e.struck) {
+          struck[e.struck] = true;
           // A blade has no blast; the sparks and the damage's own debris show that it struck.
-          if (e.shell !== 'sword') fx.explode(e.pos, e.radius, VEHICLE_DEBRIS.get(state[side].id));
+          if (e.shell !== 'sword') fx.explode(e.pos, e.radius, VEHICLE_DEBRIS.get(e.vehicle ?? state[e.struck].id));
         } else if (e.shell === 'sword') {
-          fx.spray(pos, 8, 2.5, 0.14, [...terrain.debrisAt(state.terrain, pos.x, pos.y, pos.z)], 0.4, 9);
+          fx.spray(pos, 8, 2.5, 0.14, [...debrisAt(state, pos, e.slab)], 0.4, 9);
         } else {
-          fx.explode(pos, e.radius, terrain.debrisAt(state.terrain, pos.x, pos.y, pos.z));
+          fx.explode(pos, e.radius, debrisAt(state, pos, e.slab));
         }
         if (e.shell === 'molotov') fx.spray(e.pos, 30, 5, 0.3, [0xff8a1e, 0xffc23c], 0.9, 9);
         if (e.on === 'vehicle') fx.spray(e.pos, 20, 8, 0.14, [0xffffff, 0xffe08a], 0.4, 10);
@@ -407,7 +417,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         ray.z = e.to.z - e.from.z;
         haveStrike = true;
         if (!filmReflection(e, state)) fx.beam(e.from, e.to);
-        if (e.result === 'terrain') fx.explode(e.to, 1, terrain.debrisAt(state.terrain, e.to.x, e.to.y, e.to.z));
+        if (e.result === 'terrain') fx.explode(e.to, 1, debrisAt(state, e.to, e.slab));
         // The beam has no impact event; its end is where the shot landed.
         if (e.side === 'player' && e.result !== 'none') marks.landed(e.to);
         break;
@@ -459,6 +469,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         scenery.dug(timber.shown);
         after.crater(timber.shown, e.cells.filter((i) => timber.shown.crater[i] === 1));
         falling.dug(timber.shown, e.cells);
+        falling.rose(timber.shown, e.cells);
         break;
       case 'collapse':
         falling.collapse(timber.shown, e.cells);
@@ -474,6 +485,26 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         falling.bite(timber.shown, e.cells);
         fx.jolt(0.06);
         break;
+      case 'slabHit':
+        overhead.handle(e);
+        dust(e.cells, overhead.topOf(e.cells)); // the rules may be ahead
+        fx.jolt(0.06);
+        break;
+      case 'slabFell':
+        if (overhead.handle(e)) falling.drop(timber.shown, e);
+        hazards.remark();
+        break;
+      case 'droppedOff':
+        dropped[e.side] = motionReduced() ? null : { by: { x: e.from.x - e.to.x, y: e.from.y - e.to.y, z: e.from.z - e.to.z }, since: 0 };
+        break;
+      case 'dropStage': {
+        const { bare, broken: pieces } = overhead.stage(e, timber.shown);
+        if (bare.length > 0) terrain.leave(timber.shown, bare);
+        falling.collapse(timber.shown, [...pieces]);
+        hazards.remark();
+        fx.jolt(0.15);
+        break;
+      }
       case 'spanHit': {
         const span = state.spans?.find(({ cells }) => cells[0] === e.cells[0]);
         if (span) terrain.crack(timber.shown, cracksOf({ ...span, lost: span.points - e.left })); // the rules may be ahead
@@ -528,7 +559,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         broken.strike(state[e.side]);
         break;
       case 'shock':
-        shock.strike(e.pos, e.radius, (x, z) => terrain.shownTop(state.terrain, x, z));
+        shock.strike(e.pos, e.radius, floorOf(state, e.pos.y));
         fx.jolt(0.06);
         break;
       case 'split': {
@@ -602,15 +633,19 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       fog.color.setHex(skyColor);
       sun.color.setHex(sunColor);
       sun.intensity = strength;
+      hemi.color.setHex(theme.skylight ?? 0xffffff);
       hemi.groundColor.setHex(bounce);
       const seen = bridge.load(state);
-      terrain.load(seen, theme.look, [...state.cracked, ...(state.spans ?? []).flatMap(cracksOf)], [
-        ...dressing.load(state, bigTreeOf(state.map)), ...war.load(state, theme.war),
+      // The terrain renderer gets the picture's own copy, never the match's: it writes into what it draws (asGround()).
+      timber.load(seen, theme.look);
+      terrain.load(timber.shown, theme.look, [...state.cracked, ...(state.spans ?? []).flatMap(cracksOf)], [
+        ...dressing.load(state, bigTreeOf(state.map)), ...war.load(state, theme.war), ...overhead.load(state),
       ], state.deep);
       lights.load(seen, terrain, theme.look?.lights);
       surround.load(state.map, seen, state.deep);
       ground.load(seen);
       shaking.player = shaking.computer = 0;
+      dropped.player = dropped.computer = null;
       vehicles.player.build(state.player.id);
       vehicles.computer.build(state.computer.id);
       shots.clear();
@@ -633,9 +668,9 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       after.clear();
       sinking.load(state);
       falling.load(seen);
-      timber.load(seen, theme.look);
-      hazards.load({ ...state, terrain: timber.shown }, tracks);
-      scenery.load({ ...state, terrain: timber.shown });
+      const held = heldIn(state.terrain);
+      hazards.load({ ...state, terrain: timber.shown }, tracks, held);
+      scenery.load({ ...state, terrain: timber.shown }, held);
       aiming = false;
       aim.set(null);
       marks.clear();
@@ -685,6 +720,13 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         split.shift(v.side, vehicles[v.side].root.position);
         broken.lurch(v.side, vehicles[v.side].root.position);
         sinking.shift(v, vehicles[v.side].root);
+        const fall = dropped[v.side];
+        if (fall) {
+          fall.since += slow;
+          const left = 1 - (fall.since / DROP_SECONDS) ** 2; // faster and faster
+          if (left <= 0) dropped[v.side] = null;
+          else vehicles[v.side].root.position.add(point.set(fall.by.x, fall.by.y, fall.by.z).multiplyScalar(left));
+        }
         ground.drive(i, v, slow, fx);
       }
       plating.update(vehicles, slow);
@@ -701,6 +743,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       // Not the rules' own: that is ahead of the events a scene or a wind-up still holds back.
       terrain.clearView(timber.shown, barrel ? eye : null, look, player, computer);
       terrain.animate(timber.shown, dt); // real time: it also paces the chunk rebuilds
+      overhead.update([player, computer], barrel ? eye : null, look, slow);
       dressing.update(timber.shown, terrain, slow);
       war.update(timber.shown, terrain, slow);
       scenery.animate(slow);
@@ -791,7 +834,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     contextLost: () => lost,
     inScene: () => cuts.playing || split.playing || mapped.playing,
     windingUp: () => firing.windingUp,
-    collapsing: () => falling.collapsing,
+    collapsing: () => falling.collapsing || overhead.moving,
     moving: () => bridge.moving,
     settle: () => bridge.settle(),
     clearFalling() {
@@ -800,6 +843,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       split.cancel();
       scenery.settle();
       dressing.settle();
+      overhead.settle();
     },
     sceneAwaits: () => cuts.awaits ?? (split.awaits ? 'split' : mapped.awaits),
     waits: (event) => waiting.waits(event),
@@ -815,13 +859,14 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     },
 
     endScene() {
-      if (!cuts.playing && !firing.windingUp && !falling.collapsing && !split.playing && !mapped.playing && !waiting.any) return;
+      if (!cuts.playing && !firing.windingUp && !falling.collapsing && !overhead.moving && !split.playing && !mapped.playing && !waiting.any) return;
       if (split.playing) split.cancel(); // else only its pieces lie there
       mapped.cancel();
       given.length = 0;
       waiting.cut();
       falling.cancel();
       timber.cancel();
+      overhead.settle();
       cuts.cancel();
       for (const { root } of Object.values(vehicles)) root.position.set(0, 0, 0); // back from a dodge
       if (firing.windingUp) firing.cancel();

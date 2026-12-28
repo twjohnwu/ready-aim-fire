@@ -203,9 +203,10 @@ describe.each(['shell', 'boulder'] as const)('a building and a %s', (shell) => {
       expect(duel.save().lost).toEqual([3]);
     });
 
-    it('highway, seed 3: a cover object beside the vehicle that was hit', () => {
+    it('on a vehicle: a barrier beside it takes the point', () => {
+      town.rects = [[45, 25, 1, 3, 1]];
       const duel = createDuel({
-        playerVehicle: 'trebuchet', computerVehicle: 'quarryback', playerShell: shell, seed: 3, map: 'highway', pvp: { computerShell: 'shell' },
+        playerVehicle: 'trebuchet', computerVehicle: 'quarryback', playerShell: shell, seed: 3, map: 'forest', pvp: { computerShell: 'shell' },
       });
       Object.assign(duel.state.computer, { x: 43.9, z: 25.99 });
       const events = throwOnto(duel, 'player', [{ x: 44.79, y: 9, z: 25.99 }]);

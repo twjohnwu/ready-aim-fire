@@ -12,6 +12,7 @@ import { cellAt, digCrater, generateMap, MAP_IDS, pathExists, startsConnected } 
 import type { Building, GeneratedMap, World3 } from '../src/sim/terrain';
 import { createVehicle, distanceToCell, drive, refreshVehicle } from '../src/sim/vehicle';
 import { IDLE, msLimit, ofType, runUntil, stepWhile } from './helpers';
+import { range, RANGE } from './range';
 import { blastBuildings } from './town';
 
 /** Set to make every generated map one on which nothing can collapse. */
@@ -26,7 +27,10 @@ vi.mock('../src/sim/terrain', async (original) => {
     },
   };
 });
-afterEach(() => void (solid.on = false));
+afterEach(() => {
+  solid.on = false;
+  vi.restoreAllMocks();
+});
 
 type Rect = [x0: number, z0: number, w: number, d: number, rise: number];
 
@@ -106,29 +110,27 @@ describe('a building hit by the 1910 shell', () => {
     for (const { cells } of world.buildings.slice(1)) expect(up(world, cells)).toBe(cells.length);
   });
 
-  it('downtown: the lower ring and the core are one building', () => {
-    let stepped = 0;
-    for (const seed of [1, 2, 3, 4]) {
-      const world = generateMap('downtown', mulberry32(seed));
-      for (const { cells } of world.buildings) {
-        const heights = new Set(cells.map((c) => world.terrain.height[c]));
-        if (cells.length < 60 || heights.size < 2) continue;
-        stepped++;
-        const middle = cells.reduce((sum, c) => [sum[0] + (c % MAP_W), sum[1] + Math.floor(c / MAP_W)], [0, 0]);
-        const hit = structuredClone(world);
-        const { fallen } = blast(hit, middle[0] / cells.length + 0.5, middle[1] / cells.length + 0.5);
-        const rest = cells.filter((c) => hit.terrain.crater[c] === 0);
-        expect(fallen.find((f) => f.includes(rest[0]))?.sort()).toEqual(rest.sort());
-        for (const c of rest) expect(hit.terrain.height[c]).toBeLessThanOrEqual(3 + RUBBLE_MAX);
-      }
-    }
-    expect(stepped).toBeGreaterThan(4);
+  it('stepped back from a lower part, as one footprint on a map: the lower ring and the core are one building', () => {
+    range([], undefined, undefined, undefined, undefined, (builder) => {
+      const whole = builder.newFootprint();
+      builder.fill(44, 53, 4, 13, 9, Block.Concrete, whole);
+      builder.fill(46, 51, 6, 11, 15, Block.Concrete, whole);
+    });
+    const world = generateMap(RANGE, mulberry32(1));
+    const stepped = world.buildings.filter(({ cells }) => cells.includes(4 * MAP_W + 44) || cells.includes(6 * MAP_W + 46));
+    expect(stepped.map(({ cells }) => cells.length)).toEqual([100]);
+    const [{ cells }] = stepped;
+    expect(new Set(cells.map((c) => world.terrain.height[c]))).toEqual(new Set([9, 15]));
+    const { fallen } = blast(world, 49, 9);
+    const rest = cells.filter((c) => world.terrain.crater[c] === 0);
+    expect(fallen.find((f) => f.includes(rest[0]))?.sort()).toEqual(rest.sort());
+    for (const c of rest) expect(world.terrain.height[c]).toBeLessThanOrEqual(3 + RUBBLE_MAX);
   });
 
   it('every built cell above the ground belongs to exactly one building, trees and ground to none', () => {
     for (const map of MAP_IDS) {
       const { terrain, ground, buildings } = generateMap(map, mulberry32(3));
-      const cells = buildings.flatMap((b) => b.cells);
+      const cells = buildings.filter((b) => !b.rises).flatMap((b) => b.cells); // the others stand only later
       const built = [...terrain.height.keys()].filter((c) => terrain.height[c] > ground[c] && terrain.kind[c] !== Block.Leaf);
       expect(cells.sort((a, b) => a - b), map).toEqual(built);
     }
@@ -316,9 +318,9 @@ describe('matches full of 1910 shells', () => {
       falls += down.length;
       const now = ways();
       if (!now[0]) closed++;
-      // Whatever way is open over the bare footprint is open over the rubble.
+      // Whatever way is open over the bare footprint is open over the rubble. A crater that a later bomb of the same step dug there stays.
       const bare = structuredClone(state.terrain);
-      for (const { cells } of down) for (const c of cells) bare.height[c] = ground[c];
+      for (const { cells } of down) for (const c of cells) bare.height[c] = Math.min(bare.height[c], ground[c]);
       ways(bare).forEach((open, i) => { if (open) expect(now[i]).toBe(true); });
       for (const v of both) {
         // A drowned vehicle lies where its span fell: there is water under it, not a deck.

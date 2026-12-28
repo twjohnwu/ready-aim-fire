@@ -2,7 +2,7 @@
 // For scale: car() and tree() of outskirts.ts are 3 and 4 boxes, buildRooster() is 9.
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { bounds, type KitName, KIT, object, stamp } from '../src/render/kit';
+import { bounds, KIT, type KitName, NAVY, object, stamp } from '../src/render/kit';
 import { allParts } from '../src/render/kit/model';
 import type { Kit } from '../src/render/outskirts';
 import { Res } from '../src/render/res';
@@ -13,6 +13,7 @@ const BUDGETS = {
   battleship: [40, 14],
   coastalGun: [14, 8],
   riverBoat: [22, 7],
+  hangingShip: [42, 18],
 } satisfies Partial<Record<KitName, [number, number]>>;
 
 const EPS = 1e-6;
@@ -64,5 +65,17 @@ describe('the battleship', () => {
     const guns = bounds({ parts: model.parts.filter((p) => p.tag === 'barrel') });
     expect(guns.min.x).toBeLessThan(-3);
     expect(guns.max.x).toBeGreaterThan(3);
+  });
+});
+
+describe('the ship in the slings', () => {
+  it.each([true, false])('has two hangers that go up out of it, one forward and one aft, and cargo on its deck, all apart from the hull (fine: %s)', (fine) => {
+    const { parts } = KIT.hangingShip.build(fine);
+    const of = (tag?: string) => bounds({ parts: parts.filter((p) => p.tag === tag) });
+    expect([of('hanger aft').max.x < 0, of('hanger fore').min.x > 0, of('hanger aft').max.y, of('hanger fore').max.y]).toEqual([true, true, 10, 10]);
+    const hull = of();
+    expect([hull.min, hull.max]).toEqual([{ x: -NAVY.hangingShip.length / 2, y: 0, z: fine ? -2.5625 : -2.5 }, { x: 7, y: 4, z: fine ? 2.5625 : 2.5 }]);
+    const cargo = of('cargo');
+    expect([cargo.min.y, cargo.max.y <= 4, cargo.min.x > hull.min.x, cargo.max.x < hull.max.x]).toEqual([3.25, true, true, true]);
   });
 });

@@ -218,7 +218,7 @@ const LEVELS: Record<Difficulty, string> = {
 
 // ---------- the small buttons ----------
 
-const TROPHY = svg(16, 16, pixels(
+const CUP = [
   '...kkkkkkkkkk...',
   '...kyyyyyyyak...',
   'kkkkyyyyyyyakkkk',
@@ -234,26 +234,62 @@ const TROPHY = svg(16, 16, pixels(
   '....kyyyyyak....',
   '....kkkkkkkk....',
   '...kbbbbbbbbk...',
-  '...kkkkkkkkkk...'));
+  '...kkkkkkkkkk...'];
 
-/** The guidebook: closed, with its pages below. */
-const BOOK = svg(16, 16, pixels(
-  '...kkkkkkkkkkkk.',
-  '..kmrrrrrrrrrrk.',
-  '..kmrrrrrrrrrrk.',
-  '..kmrryyyyyyrrk.',
-  '..kmrrrrrrrrrrk.',
-  '..kmrryyyyyyrrk.',
-  '..kmrrrrrrrrrrk.',
-  '..kmrrrrrrrrrrk.',
-  '..kmrrrrrrrrrrk.',
-  '..kmrrrrrrrrrrk.',
-  '..kmrrrrrrrrrrk.',
-  '..kmkkkkkkkkkkk.',
-  '..kmwwwwwwwwwwk.',
-  '..kmcccccccccck.',
-  '..kmwwwwwwwwwwk.',
-  '...kkkkkkkkkkkk.'));
+/** The gold of the bowl in slanted stripes, two blocks wide: lit one after another, they are a band of light across it. */
+const GLEAM = Array.from({ length: 6 }, (_, stripe) => CUP.flatMap((row, y) => [...row].map((letter, x) => (
+  (letter === 'y' || letter === 'a') && x >= 4 && x <= 11 && y <= 7 && Math.floor((x + y - 5) / 2) === stripe ? box(x, y, 1, 1, WHITE) : ''
+))).join(''));
+
+/** One of several like parts, whose number css/art.css times it by. */
+const part = (name: string, i: number, ...shapes: string[]) => `<g class="${name}" style="--i:${i}">${shapes.join('')}</g>`;
+const sparkle = (x: number, y: number, colour: string) => box(x, y - 1, 1, 3, colour) + box(x - 1, y, 3, 1, colour);
+
+const TROPHY = svg(16, 16, pixels(...CUP),
+  ...GLEAM.map((stripe, i) => part('raf-gleam', i, stripe)),
+  part('raf-spark', 0, sparkle(1, 1, WHITE)), part('raf-spark', 1, sparkle(13, 10, '#ffe9a0')),
+  group('raf-cup-dot', box(11, 0, 5, 5, BLACK), box(12, 1, 3, 3, '#e0452f')));
+
+/** A page on its way over, hinged at the middle of the open book. */
+const LEAF = box(8, 3, 7, 10, BLACK) + box(8, 4, 6, 8, WHITE) + box(9, 6, 4, 1, '#c9c3b4') + box(9, 8, 4, 1, '#c9c3b4');
+
+/** The guidebook: closed, with its pages below; and open, which css/art.css shows in its place. */
+const BOOK = svg(16, 16,
+  group('raf-shut', pixels(
+    '...kkkkkkkkkkkk.',
+    '..kmrrrrrrrrrrk.',
+    '..kmrrrrrrrrrrk.',
+    '..kmrryyyyyyrrk.',
+    '..kmrrrrrrrrrrk.',
+    '..kmrryyyyyyrrk.',
+    '..kmrrrrrrrrrrk.',
+    '..kmrrrrrrrrrrk.',
+    '..kmrrrrrrrrrrk.',
+    '..kmrrrrrrrrrrk.',
+    '..kmrrrrrrrrrrk.',
+    '..kmkkkkkkkkkkk.',
+    '..kmwwwwwwwwwwk.',
+    '..kmcccccccccck.',
+    '..kmwwwwwwwwwwk.',
+    '...kkkkkkkkkkkk.')),
+  group('raf-spread', pixels(
+    '................',
+    '................',
+    '..kkkk....kkkk..',
+    'kkwwwwkkkkwwwwkk',
+    'krwwwwwkkwwwwwrk',
+    'krwcccwkkwcccwrk',
+    'krwwwwwkkwwwwwrk',
+    'krwcccwkkwcccwrk',
+    'krwwwwwkkwwwwwrk',
+    'krwcccwkkwcccwrk',
+    'krwwwwwkkwwwwwrk',
+    'krwwwwwkkwwwwwrk',
+    'krkkkkwkkwkkkkrk',
+    'kmrrrrkkkkrrrrmk',
+    '.kkkkk....kkkkk.',
+    '................')),
+  part('raf-leaf', 0, LEAF), part('raf-leaf', 1, LEAF));
 
 /** Both upright, with their middle at 6 16, and much longer than the gear is wide. */
 const WRENCH = pixels(
@@ -318,7 +354,9 @@ export function place(name: string, picture: string, parent: Element): (picture:
 
 const ART = { start: START, duel: DUEL, trophy: TROPHY, book: BOOK, gear: GEAR, info: INFO, ...LEVELS };
 
-/** Adds the picture to a button or a heading, which has its name as text or as a label. */
-export function draw(art: keyof typeof ART, parent: Element): void {
-  place(art, ART[art], parent);
+/** Adds the picture to a button or a heading, which has its name as text or as a label; returns the picture's node. */
+export function draw(art: keyof typeof ART, parent: Element): HTMLElement {
+  const node = el('span', `raf-art raf-art-${art}`, '', parent);
+  node.innerHTML = ART[art];
+  return node;
 }

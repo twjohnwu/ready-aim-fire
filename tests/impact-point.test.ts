@@ -3,19 +3,23 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Block, MAP_W } from '../src/contract';
 import type { MapId, ProjectileState, ShellId, SimEvent, Vec3 } from '../src/contract';
 import { createDuel } from '../src/sim';
+import { reachesSlab } from '../src/sim/collapse';
 import { BLAST_RADIUS } from '../src/sim/damage';
 import { distanceToHull } from '../src/sim/hit';
 import { createMatch } from '../src/sim/match';
 import type { Forecast } from '../src/sim/projectile';
 import { mulberry32 } from '../src/sim/rng';
+import { isCovered } from '../src/sim/roof';
 import { Tactician } from '../src/sim/tactics';
 import { generateMap, SMALL_CRATER_RADIUS } from '../src/sim/terrain';
 import { flyFirst, IDLE, land, ofType, runUntil } from './helpers';
 import { oldFarm } from './oldfield';
+import { RANGE, range } from './range';
 
 afterEach(() => vi.restoreAllMocks());
 
-const away = (cell: number, { x, z }: Vec3) => Math.hypot((cell % MAP_W) + 0.5 - x, Math.floor(cell / MAP_W) + 0.5 - z);
+const middle = (cell: number) => ({ x: (cell % MAP_W) + 0.5, z: Math.floor(cell / MAP_W) + 0.5 });
+const away = (cell: number, { x, z }: Vec3) => Math.hypot(middle(cell).x - x, middle(cell).z - z);
 const MAPS: MapId[] = ['highway', 'downtown', 'city', 'farm', 'warehouse'];
 
 /** The first shot of a match from the start, and the marker that the Trebuchet had for it. */
@@ -36,12 +40,17 @@ function shoot(shell: ShellId, map: MapId, seed: number, yaw: number, pitch: num
 }
 
 describe.each(['shell', 'boulder'] as const)('the place where a %s comes down', (shell) => {
-  it('highway, seed 1: is within 2 blocks of two cover objects, and both are damaged', () => {
-    const { duel, world, impact } = shoot(shell, 'highway', 1, 1.456, 0.13);
+  it('is within 2 blocks of two low walls, and both are damaged, but not one that is farther', () => {
+    range([], undefined, [], [], Block.Wood, (b) => {
+      b.fill(48, 48, 23, 25, 4, Block.Concrete);
+      b.fill(47, 49, 22, 22, 4, Block.Concrete);
+      b.fill(47, 49, 27, 27, 4, Block.Concrete);
+    });
+    const { duel, world, impact } = shoot(shell, RANGE, 1, 1.456, 0.13);
     const near = world.buildings.map(({ cells }) => Math.min(...cells.map((c) => away(c, impact!.pos))));
-    const reached = near.filter((blocks) => blocks <= SMALL_CRATER_RADIUS);
-    expect(Math.max(...reached)).toBeCloseTo(1.87, 2);
-    expect(duel.save().lost).toEqual(near.map((blocks) => (blocks <= SMALL_CRATER_RADIUS ? 1 : 0)));
+    // The first is the house of the range, far off; the walls follow from north to south.
+    expect(near.slice(1).map((blocks) => blocks.toFixed(2))).toEqual(['1.82', '1.05', '3.18']);
+    expect(duel.save().lost).toEqual([0, 1, 1, 0]);
   });
 
   it('is the middle of what it damages, digs and hurts, and where the marker was', () => {
@@ -61,7 +70,9 @@ describe.each(['shell', 'boulder'] as const)('the place where a %s comes down', 
 
       const { terrain } = duel.state;
       const damaged = duel.save().lost.map(Boolean);
-      const reached = world.buildings.map(({ cells }) => cells.some((c) => away(c, pos) <= SMALL_CRATER_RADIUS));
+      const reached = world.buildings.map(({ cells, rises, slabs = [] }) => (
+        (!rises && cells.some((c) => away(c, pos) <= SMALL_CRATER_RADIUS)) || slabs.some((slab) => reachesSlab(slab, pos, SMALL_CRATER_RADIUS))
+      ));
       // Water takes it, with the cell that it fell into.
       const wet = [...terrain.kind.keys()].some((c) => terrain.kind[c] === Block.Water && away(c, pos) < 1);
       if (!wet) expect(damaged, say).toEqual(reached);
@@ -72,6 +83,8 @@ describe.each(['shell', 'boulder'] as const)('the place where a %s comes down', 
         dug++;
         const open = [...terrain.height.keys()].filter((c) => (
           away(c, pos) <= SMALL_CRATER_RADIUS && world.terrain.height[c] <= world.ground[c] && world.terrain.kind[c] !== Block.Water
+          && !world.landings?.includes(c) // the way onto a deck is never dug
+          && !isCovered(world.terrain, pos, { ...middle(c), y: world.terrain.height[c] }) // nor what a slab keeps from the blast
         ));
         expect(crater, say).toEqual(open.filter((c) => !world.terrain.crater[c]));
       }

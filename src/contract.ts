@@ -45,6 +45,101 @@ export interface Terrain {
   kind: Uint8Array;
   /** 1 where the cell is a crater (slows vehicles by 2). */
   crater: Uint8Array;
+  /** What lies over the ground, a new object whenever that changes; left out on a map with nothing of the kind. */
+  roof?: Roof;
+}
+
+/** A slab over the ground, as a part of a building: whoever is under it drives and shoots there as anywhere. */
+export interface Slab {
+  readonly cells: readonly number[];
+  /** The heights of its underside and of its top. */
+  readonly bottom: number;
+  readonly top: number;
+  readonly kind: Block;
+  /** The model that it is drawn with when it comes down in stages, which one slab of that at most has; else plates of its kind. */
+  readonly model?: string;
+  /** Vehicles stand and drive on its top too, where they get onto it: see src/sim/deck.ts. */
+  readonly deck?: true;
+  /** It stands on a deck, as a car or a truck does, and is gone with that. */
+  readonly rides?: true;
+}
+
+/** One piece of what falls: under it is who has the middle of the hull on one of its cells, below its own `bottom`. */
+export interface FallPart {
+  readonly cells: readonly number[];
+  /** Infinity for what comes down under the open sky. */
+  readonly bottom: number;
+}
+
+/** A fall that is to come: that of a whole slab, or one stage of something that comes down in stages. */
+export interface Fall {
+  /** Who is under one of these is harmed. */
+  readonly parts: readonly FallPart[];
+  /** The points that are left until it comes. */
+  readonly left: number;
+  /** Any shot that strikes it takes a point too, and not only those that take them off buildings. */
+  readonly any?: true;
+  /** The damage; Infinity for all that a vehicle has left, 0 for none. */
+  readonly harm: number;
+  /** It is that of the deck of the building with this place in the list: who is on that falls with it, for FALL_DAMAGE. */
+  readonly deck?: number;
+  /** The ways off that deck: what tells which others fall with it. */
+  readonly leads?: Leads;
+  /**
+   * What a shot can strike now for a point of it, whichever slab this one is of: the cells of all its slabs that hang, and those of
+   * the columns of it that stand.
+   */
+  readonly on: readonly number[];
+  readonly columns: readonly number[];
+  /** It is a stage of something that comes down in stages. */
+  readonly staged?: true;
+}
+
+/** Something that comes down in stages, and how far it has come. */
+export interface Drop {
+  /** Its place in the list of the buildings, the same all match long: what tells two of a kind apart. */
+  readonly id: number;
+  readonly cells: readonly number[];
+  readonly stage: number;
+  readonly stages: number;
+  readonly model?: string;
+  /** What of it stands on the ground from its last fall on, up to `top`: what is drawn as the model, lying there. A hull may have kept it from that. */
+  readonly wreck?: { readonly cells: readonly number[]; readonly top: number; readonly stands: boolean };
+}
+
+/** Where one gets off a deck, by the widest vehicle and with no other deck left than the two that a way leads over: see layLeads(). */
+export interface Leads {
+  /** Onto the ground: the cells beside it onto which it leads; none when it does not. */
+  readonly ground: readonly number[];
+  /** Onto these decks, by their places in the list. */
+  readonly to: readonly number[];
+}
+
+/** The decks that hang, by the cell. */
+export interface Decks {
+  /** The height on which vehicles stand, 0 where there is no deck: what stands on it is a part of Roof.top alone. */
+  readonly top: Uint8Array;
+  /** The place of its building in the list, -1 where there is none. */
+  readonly of: Int16Array;
+  /** 1 where the fuel tank or the piece of scenery of the cell is on the deck, and not on the ground under that. */
+  readonly holds: Uint8Array;
+}
+
+/** The slabs that hang now. It follows from the points that the buildings have lost, and is not sent. */
+export interface Roof {
+  /** Per cell the underside and the top of the slab over it, 0 and 0 where there is none. */
+  readonly bottom: Uint8Array;
+  readonly top: Uint8Array;
+  /** Each with the points that its building starts with, and those that it has left until it falls. */
+  readonly slabs: readonly (Slab & { readonly points: number; readonly left: number })[];
+  /** What is to come down, of each building in the order of its stages. */
+  readonly falls: readonly Fall[];
+  /** The decks among them; left out when none hangs. */
+  readonly decks?: Decks;
+  /** Left out when nothing on the map comes down in stages. */
+  readonly drops?: readonly Drop[];
+  /** What holds all of them: from the lower coordinates of it to the upper ones. */
+  readonly box: Readonly<Record<'x' | 'y' | 'z', readonly [from: number, to: number]>>;
 }
 
 /** One box of a vehicle's blocky model, in hull-local space (forward = +z, up = +y, origin on the ground). */
@@ -93,7 +188,7 @@ export interface ShellDef {
 export interface VehicleState {
   side: Side;
   id: VehicleId;
-  x: number; z: number; y: number; // y = ground height under the centre
+  x: number; z: number; y: number; // y = the height of the ground under the centre, or of the deck that it is on
   heading: number; // hull yaw
   yaw: number; // turret yaw, absolute (not relative to the hull)
   pitch: number;
@@ -112,6 +207,8 @@ export interface VehicleState {
    * then 'immune' to another shock until the end of its next turn of its own.
    */
   paralysis: 'paralysed' | 'immune' | null;
+  /** The deck that it is on, by the place of its building in the list; there only while it is on one, and not on the ground. */
+  deck?: number;
 }
 
 export interface ProjectileState {
@@ -176,7 +273,7 @@ export interface BurningCell {
 }
 
 /** What small things of a map can be; the table of them is SCENERY in src/sim/kinds.ts. */
-export type SceneryKind = 'umbrella' | 'bush' | 'fence' | 'sheep' | 'cow' | 'rabbit' | HazardKind;
+export type SceneryKind = 'umbrella' | 'bush' | 'fence' | 'sheep' | 'cow' | 'rabbit' | 'forklift' | HazardKind;
 
 /** It is driven through and is no cover. A match has the hazards among them in MatchState.obstacles, which stop a shot. */
 export interface Scenery { kind: SceneryKind; cell: number }
@@ -312,9 +409,10 @@ export interface MatchState {
 /**
  * 'salvo': the blast of a shell that the map has fired; any other blast is of a side's shot. 'train': run over by one.
  * 'drowned': all that it had left, with no motorbike after it, as its bridge fell into deep water. 'bridge': it slid off a
- * drawbridge that opened, which never takes the last hit point.
+ * drawbridge that opened, which never takes the last hit point. 'crushed': a roof fell on it and took all that it had left, once.
+ * 'fell': something that hangs over it let a part of its load down on it, for less than that, or the deck that it was on fell with it.
  */
-export type DamageCause = 'direct' | 'blast' | 'salvo' | 'train' | 'burn' | 'reflect' | 'kill' | 'drowned' | 'bridge';
+export type DamageCause = 'direct' | 'blast' | 'salvo' | 'train' | 'burn' | 'reflect' | 'kill' | 'drowned' | 'bridge' | 'crushed' | 'fell';
 
 /** What broke an obstacle. */
 export type BreakCause = 'shot' | 'blast' | 'beam' | 'vehicle' | 'crater' | 'train';
@@ -325,9 +423,14 @@ export type SceneryCause = BreakCause | 'fire' | 'rubble';
 export type SimEvent =
   | { type: 'phase'; turn: Side; phase: Phase }
   | { type: 'fired'; side: Side; shell: ShellId; proc: boolean }
-  | { type: 'beam'; side: Side; from: Vec3; to: Vec3; result: 'vehicle' | 'terrain' | 'none' | 'reflected' }
-  /** `barrage`: it is a shell of this barrage of the map, and no side's shot. */
-  | { type: 'impact'; pos: Vec3; shell: ShellId; on: 'ground' | 'vehicle'; radius: number; barrage?: string }
+  /** `slab`: as for an impact. */
+  | { type: 'beam'; side: Side; from: Vec3; to: Vec3; result: 'vehicle' | 'terrain' | 'none' | 'reflected'; slab?: Block }
+  /**
+   * `barrage`: it is a shell of this barrage of the map, and no side's shot. `slab`: what the slab is of that it went off against or on.
+   * `struck`: whose vehicle it has hit, when it is on one: another may be right over that, or under it. `vehicle`: what that was as it was
+   * hit, which it may not be any more once all of the blast is told.
+   */
+  | { type: 'impact'; pos: Vec3; shell: ShellId; on: 'ground' | 'vehicle'; radius: number; barrage?: string; slab?: Block; struck?: Side; vehicle?: VehicleId }
   /** The map has fired at these cells; it lands with the turn that begins so many turns from now. Not told of a hidden salvo. */
   | { type: 'salvoAnnounced'; barrage: string; cells: number[]; turns: number }
   /** It lands now, a hidden one too: the impact of each shell, and what comes of it, follows. */
@@ -388,6 +491,21 @@ export type SimEvent =
   | { type: 'spanHit'; cells: number[]; left: number }
   /** A span has come down: its cells, also in the terrainChanged just before, are water from now on. */
   | { type: 'spanFell'; cells: number[] }
+  /** A slab over the ground has lost points and has so many left, at least one; it hangs, with all of its cells. */
+  | { type: 'slabHit'; cells: number[]; left: number }
+  /**
+   * One has come down from this height, and nothing hangs there any more: the ground of its cells, also in the terrainChanged just
+   * before, is rubble from now on, as high as it was, but for the craters. After it comes the damage of who was under it.
+   * `stage`: that of what it is a part of, whose dropStage follows; what then stands there is in the terrainChanged.
+   * `deckOf`: it was the deck of the building with this place in the list. `rides`: it stood on one, and harms and buries nothing.
+   */
+  | { type: 'slabFell'; cells: number[]; bottom: number; top: number; kind: Block; stage?: number; deckOf?: number; rides?: true }
+  /** After the slabFell of its deck, and before the damage of it: the vehicle has fallen to the ground. */
+  | { type: 'droppedOff'; side: Side; from: Vec3; to: Vec3 }
+  /** Something that hangs has come down by one more stage, the first one being 1: what fell on these cells, and its `parts` and its `harm` as in Fall. `drop`: the id of its Drop. */
+  | { type: 'dropStage'; drop: number; cells: number[]; parts: FallPart[]; stage: number; stages: number; harm: number; kind: Block; model?: string }
+  /** Fuel tanks have come down with it, and lie on these cells from now on. */
+  | { type: 'fuelDropped'; cells: number[] }
   /** After a spanFell: the vehicle that was on it has come out of the shallow water onto the bank. */
   | { type: 'ashore'; side: Side; from: Vec3; to: Vec3 }
   /** The drawbridge opens with the turn that begins so many turns from now. Not told of a hidden opening. */

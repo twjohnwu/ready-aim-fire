@@ -1,6 +1,6 @@
 // The spans of bridges and the deep water of a map. A span loses points by the table of the buildings (collapse.ts), but no
 // part of it: with none left all of it falls, and its cells are the water that was under it.
-import { Block, MAP_W } from '../contract';
+import { Block, MAP_D, MAP_W } from '../contract';
 import type { MatchState, Span, Vec3, VehicleState } from '../contract';
 import { distanceTo } from './bite';
 import { VEHICLES } from './data';
@@ -78,16 +78,56 @@ export function sink({ terrain }: World3, spans: readonly Span[]): void {
 }
 
 /**
- * Where a vehicle comes out of shallow water: the middle of the cell nearest to it on which it fits as one pushed by a train
- * does, and which `isFree`. Of two as near it is the first one. Null when there is none on the whole map.
+ * The cells of the ground on which a vehicle fits, by how far it is over that alone from the one that it is over: that one, those that are one
+ * step from it, two, and so on, each ring by the numbers of the cells. What is behind a wall comes as late as the way around that is long.
+ * Where it does not fit where it is, it gets to where it does over the others. After all of these it is from the nearest one of `cells` to which
+ * none of those ways leads, and so on until none is left.
+ */
+export function* landFrom({ terrain }: World3, v: VehicleState, cells: readonly number[]): Generator<number[]> {
+  const fits = standing(terrain, VEHICLES[v.id].radius);
+  const isFit = (cell: number) => fits(cell % MAP_W, Math.floor(cell / MAP_W));
+  const isDry = (cell: number) => terrain.kind[cell] !== Block.Water;
+  const known = new Set<number>();
+  for (let first: number | undefined = cellAt(v.x, v.z); first !== undefined; first = nearestTo(v, cells.filter((cell) => !known.has(cell) && isFit(cell))).at(0)) {
+    known.add(first);
+    for (let ring: number[] = [first]; ring.length > 0;) {
+      const fit = ring.filter(isFit);
+      if (fit.length > 0) yield fit.sort((a, b) => a - b);
+      const next: number[] = [];
+      for (const cell of ring) {
+        const x = cell % MAP_W;
+        const isOut = isFit(cell); // from there on only where it fits
+        for (const to of [...(x > 0 ? [cell - 1] : []), ...(x < MAP_W - 1 ? [cell + 1] : []), cell - MAP_W, cell + MAP_W]) {
+          if (to < 0 || to >= MAP_W * MAP_D || known.has(to) || Math.abs(terrain.height[to] - terrain.height[cell]) > 1 || !isDry(to) || (isOut && !isFit(to))) continue;
+          known.add(to);
+          next.push(to);
+        }
+      }
+      ring = next;
+    }
+  }
+}
+
+/** These cells, the one whose middle is the nearest first; of two as near the first one. */
+function nearestTo(v: Spot, cells: Iterable<number>): number[] {
+  const away = (cell: number) => trig.hypot(middleOf(cell).x - v.x, middleOf(cell).z - v.z);
+  return [...cells].sort((a, b) => away(a) - away(b) || a - b);
+}
+
+/** Whether a vehicle can be set down in the middle of a cell: where it fits as one pushed by a train does, and which `isFree`. */
+export function mayBeSetDown(world: World3, v: VehicleState, other: VehicleState, isFree: (spot: Spot) => boolean): (cell: number) => boolean {
+  const fits = standing(world.terrain, VEHICLES[v.id].radius);
+  return (cell) => {
+    const [x, z] = [cell % MAP_W, Math.floor(cell / MAP_W)];
+    return fits(x, z) && isClear(world, v, other, x, z) && isFree(middleOf(cell));
+  };
+}
+
+/**
+ * Where a vehicle comes out of shallow water, or down from a deck when no way from under that leads to a free place: the middle of the cell
+ * nearest to it on which it mayBeSetDown(). Of two as near it is the first one. Null when there is none on the whole map.
  */
 export function bankFor(world: World3, v: VehicleState, other: VehicleState, isFree: (spot: Spot) => boolean): Spot | null {
-  const fits = standing(world.terrain, VEHICLES[v.id].radius);
-  const away = (cell: number) => trig.hypot(middleOf(cell).x - v.x, middleOf(cell).z - v.z);
-  const cells = [...world.terrain.height.keys()].sort((a, b) => away(a) - away(b) || a - b);
-  const cell = cells.find((at) => {
-    const { x, z } = middleOf(at);
-    return fits(Math.floor(x), Math.floor(z)) && isClear(world, v, other, Math.floor(x), Math.floor(z)) && isFree({ x, z });
-  });
+  const cell = nearestTo(v, world.terrain.height.keys()).find(mayBeSetDown(world, v, other, isFree));
   return cell === undefined ? null : middleOf(cell);
 }

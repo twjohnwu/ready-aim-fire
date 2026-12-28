@@ -1,7 +1,7 @@
 // The messages two devices exchange, and the check of what the other one sends: it is not trusted.
 import {
-  Block, MAP_D, MAP_W, PITCH_MAX, PITCH_MIN, SUDDEN_DEATH_TURNS,
-  type Boat, type BurningCell, type Drawbridge, type MapId, type Obstacle, type Opening, type Phase, type Salvo, type Scenery, type ShellId, type Side, type Span, type Terrain,
+  Block, GRAVITY, MAP_D, MAP_W, PITCH_MAX, PITCH_MIN, SUDDEN_DEATH_TURNS,
+  type Boat, type BurningCell, type Drawbridge, type MapId, type Obstacle, type Opening, type Phase, type Salvo, type Scenery, type ShellId, type Side, type Slab, type Span, type Terrain,
   type TrainRun,
   type VehicleId, type VehicleState,
 } from '../contract';
@@ -9,21 +9,25 @@ import { type DuelConfig, mapOfDuel, SHELLS, VEHICLES, type Snapshot } from '../
 import { ROUND_TURNS, type Running, runningIn, SALVO_TURNS, type Scheduled, targetsOf } from '../sim/barrage';
 import { distanceTo } from '../sim/bite';
 import { BURNING_TURNS, isBurning, isGrass } from '../sim/burning';
-import { BUILDING_POINTS, isLeftOf, isWornFrom, pointsTaken, SHELL_POINTS, SPLIT_BOMB_POINTS } from '../sim/collapse';
+import { areStagesLeft, BOMB_POINTS, cellsOf, isHeldDown, isLeftOf, isWornFrom, pointsOf, pointsTaken, reachesSlab, RUBBLE_MAX, SHELL_POINTS, SPLIT_BOMB_POINTS } from '../sim/collapse';
+import { FALL_DAMAGE, isBarred } from '../sim/deck';
 import { BURN_TURNS, killChance, MAX_BURN_STACKS, otherSide, SHIELD_COOLDOWN } from '../sim/damage';
 import { BOATS_MAX, columnsOf, isAfloat, isOnMiddle, landingsOf, openIn } from '../sim/drawbridge';
 import { OPEN_TURNS, type ScheduledBridge } from '../sim/bridgeplan';
-import { fuelUnderTree } from '../sim/fuel';
+import { downBy, hangingOf, isUp, isWreckUp, stagedSince, stageOf, stagesAt, stagesBy, stagesOf, tanksSince, withLosses } from '../sim/drops';
+import { fuelUnderTree, mayFallOn } from '../sim/fuel';
 import { BEAM_COOLDOWN, SETTLE_TIME, SHELL_CHANGES } from '../sim/match';
-import { BOMB_FUSE, FIREBALLS, holdsSword, isOneThrow, mayHaveReached, PELLETS_MAX, SHOTS_MAX, thrownWith } from '../sim/projectile';
+import { BOMB_FUSE, FIREBALL_TIME, FIREBALLS, holdsSword, isOneThrow, mayHaveReached, partsDown, type Piece, PELLETS_MAX, SHOTS_MAX, thrownWith } from '../sim/projectile';
 import { isHazard, SCENERY } from '../sim/kinds';
 import { SPAN_POINTS_MAX } from '../sim/maps/builder';
+import { isUnderFall, renewRoof } from '../sim/roof';
 import { piecesOf, settled } from '../sim/scenery';
-import { isOnWater } from '../sim/span';
+import { SLAB_POINTS_MAX } from '../sim/slabplan';
+import { isDeep, isOnWater } from '../sim/span';
 import { CELL_MAX, isPacked, type PackedTerrain, unpackTerrain } from '../sim/snapshot';
-import { type Building, cellAt, type GeneratedMap, MAP_IDS, MEDIUM_CRATER_RADIUS, SMALL_CRATER_RADIUS, startsOf } from '../sim/terrain';
+import { type Building, cellAt, type GeneratedMap, inMap, LARGE_CRATER_RADIUS, MAP_IDS, MEDIUM_CRATER_RADIUS, middleOf, SMALL_CRATER_RADIUS, startsOf, surfaceOf } from '../sim/terrain';
 import { FIRST_TRAIN, isOnTrack } from '../sim/train';
-import { HAS_SHIELD, START_ENERGY } from '../sim/vehicle';
+import { distanceToCell, HAS_SHIELD, START_ENERGY } from '../sim/vehicle';
 import type { Wish } from './draw';
 import { areDrawn } from './openings';
 
@@ -100,7 +104,12 @@ const FLYING_MAX = SHOTS_MAX + FIREBALLS * CELLS;
 
 // What the rules can come to; a copy of a match outside of it is not one.
 const FAR = 200; // blocks beyond the map or up; no shot gets that far before it lands or explodes
-const SPEED_MAX = 100; // blocks / s along one axis: a fireball thrown down from the tallest roof stays below
+const SPEED_MAX = 100; // blocks / s along one axis, but for what falls
+/**
+ * Down: a fireball is thrown so that it falls from where its bottle broke, at most FAR up, to the ground below in FIREBALL_TIME, and
+ * goes on over the edge of the map.
+ */
+const FALL_MAX = Math.sqrt((FAR / FIREBALL_TIME - (GRAVITY * FIREBALL_TIME) / 2) ** 2 + 2 * GRAVITY * (FAR + 1));
 const TURN_MAX = 1e6; // radians: a hull turning on the spot adds up without end, but not to this
 const FUSE_LAG = 0.02; // s, a little over the one tick a 1910 shell's track may be ahead
 const ROUNDING = 1e-6;
@@ -133,7 +142,7 @@ const vehicle = keyOf(VEHICLES);
 const choosable: Check = (v) => vehicle(v) && VEHICLES[v as VehicleId].selectable;
 const place = shape({ x: within(-FAR, MAP_W + FAR), y: within(-1, FAR), z: within(-FAR, MAP_D + FAR) });
 const speed = within(-SPEED_MAX, SPEED_MAX);
-const velocity = shape({ x: speed, y: speed, z: speed });
+const velocity = shape({ x: speed, y: within(-FALL_MAX, SPEED_MAX), z: speed });
 const fuse = within(-ROUNDING, BOMB_FUSE);
 /** What of the scenery is among the obstacles, and all the rest of it. */
 const hazard: Check = (v) => typeof v === 'string' && isHazard(v);
@@ -169,7 +178,7 @@ const vehicleShape = (of: Side): Check => shape({
   yaw: within(-Math.PI, Math.PI), pitch: within(PITCH_MIN, PITCH_MAX), hp: num, maxHp: num,
   energy: within(0, START_ENERGY), speed: num, wheelsHit: list(bool), burnStacks: upTo(MAX_BURN_STACKS),
   burnTurnsLeft: upTo(BURN_TURNS), brokenDown: bool, pushed: bool, shieldTurns: orNull(upTo(SHIELD_COOLDOWN)),
-  paralysis: orNull(oneOf('paralysed', 'immune')),
+  paralysis: orNull(oneOf('paralysed', 'immune')), deck: maybe(upTo(CELLS)),
 });
 
 /** What depends on the kind of vehicle: it stands on the map, whole or damaged but never better than new. */
@@ -208,7 +217,7 @@ const snapshotShape = shape({
       track: maybe(shape({ body: shape({ pos: place, vel: velocity, fuse, rolling: bool }), from: place })),
     }), FLYING_MAX),
   }),
-  collapsed: places, lost: list(upTo(BUILDING_POINTS), CELLS), lostBefore: list(upTo(BUILDING_POINTS), CELLS),
+  collapsed: places, lost: list(upTo(SLAB_POINTS_MAX), CELLS), lostBefore: list(upTo(SLAB_POINTS_MAX), CELLS),
   spans: list(upTo(SPAN_POINTS_MAX), CELLS), spansBefore: list(upTo(SPAN_POINTS_MAX), CELLS),
   nextSalvos: list(upTo(MANY)), nextTrains: list(upTo(MANY)),
   nextOpening: maybe(orNull(upTo(MANY))), boatBefore: maybe(upTo(SPAN_POINTS_MAX)), skipped: maybe(orNull(upTo(MANY))),
@@ -229,6 +238,20 @@ function throwOf({ state: { projectiles }, shots }: Snapshot) {
   const payloads = shots.payloads.filter(({ fuel }) => fuel === undefined);
   const others = new Set(shots.payloads.flatMap(({ id, fuel }) => (fuel === undefined ? [] : [id])));
   return { payloads, projectiles: projectiles.filter(({ id }) => !others.has(id)) };
+}
+
+/** What of it is in the air, as isOneThrow() takes it. */
+function piecesOfThrow(snapshot: Snapshot): Piece[] {
+  const { payloads, projectiles } = throwOf(snapshot);
+  const kept = new Map(payloads.map((p) => [p.id, p]));
+  return projectiles.map(({ id, fragment }) => ({ fragment, whole: kept.get(id)?.whole === true, damage: kept.get(id)?.damage ?? 0 }));
+}
+
+/** How many parts of it have come down by now: see partsDown(). Any number once none is in the air, as nothing tells then how many there were. */
+function downOf(snapshot: Snapshot): number {
+  const { state } = snapshot;
+  const pieces = piecesOfThrow(snapshot);
+  return pieces.length === 0 ? Infinity : partsDown(state[state.turn].id, loadedIn(state), pieces) ?? Infinity;
 }
 
 /**
@@ -319,10 +342,7 @@ function areShotsWhole(snapshot: Snapshot): boolean {
   if (projectiles.length === 0) return true;
   const [first] = projectiles;
   const { id } = state[turn]; // a Runner that splits meanwhile fires as before
-  const pieces = projectiles.map((p) => ({
-    fragment: p.fragment, whole: kept.get(p.id)?.whole === true, damage: kept.get(p.id)?.damage ?? 0,
-  }));
-  if (!isOneThrow(id, first.shell, pieces)) return false;
+  if (!isOneThrow(id, first.shell, piecesOfThrow(snapshot))) return false;
   if (throws[0].length > 0 && first.shell !== 'molotov' && first.shell !== 'mjolnir') return false; // nothing else is once for a side
   if (first.shell === 'molotov' && !(['player', 'computer'] as const).every((of) => isLitRight(snapshot, of))) return false;
   return projectiles.every((p) => {
@@ -342,8 +362,8 @@ const loadedIn = ({ turn, playerShell, computerShell }: Snapshot['state']): Shel
   turn === 'player' ? playerShell : computerShell
 );
 
-/** Whether a building that had lost `before`, or a span that has `most`, can have lost `now` to one throw that takes so many points, or to none. */
-const isShare = (before: number, now: number, points: number, most = BUILDING_POINTS): boolean => (
+/** Whether a building or a span that has `most` and had lost `before` can have lost `now` to one throw that takes so many points, or to none. */
+const isShare = (before: number, now: number, points: number, most: number): boolean => (
   now === before || now === Math.min(most, before + points)
 );
 
@@ -352,28 +372,29 @@ const lossesOf = ({ lost, spans }: Snapshot): number[] => [...lost, ...spans];
 const lossesBefore = ({ lostBefore, spansBefore }: Snapshot): number[] => [...lostBefore, ...spansBefore];
 
 /**
- * A building is down exactly when it has no points left. What it has lost since the turn began is the share of this
- * turn's throw, and while that is in the air it has reached just the buildings that lost any. So it is with the spans and
- * the boat after them, but how many points one starts with only the map tells.
+ * What a building has lost since the turn began is no more than this turn's throw takes, and while that is in the air it has
+ * reached just the buildings that lost any. So it is with the spans and the boat after them. How many points one starts with, and
+ * so whether it is down, only the map tells, and also what any shot takes a point off.
  */
 function areBuildingsRight(snapshot: Snapshot): boolean {
-  const { state, shots: { throws, struck }, collapsed, lost, lostBefore, spans, spansBefore } = snapshot;
+  const { state, shots: { throws, struck }, lost, lostBefore, spans, spansBefore } = snapshot;
   const { payloads } = throwOf(snapshot);
-  const down = lost.flatMap((points, i) => (points === BUILDING_POINTS ? [i] : []));
-  if (down.length !== collapsed.length || down.some((i, k) => collapsed[k] !== i)) return false;
   if (struck.length !== throws.length || lostBefore.length !== lost.length || spansBefore.length !== spans.length) return false;
   const { id } = state[state.turn];
   const loaded = loadedIn(state);
-  const points = state.phase === 'flight' || state.phase === 'over' ? pointsTaken(id, loaded) : 0;
-  if (!lost.every((now, i) => isShare(lostBefore[i], now, points))) return false;
-  if (!spans.every((now, i) => now >= spansBefore[i] && now <= spansBefore[i] + points)) return false;
+  const taken = pointsTaken(id, loaded);
+  const points = state.phase === 'flight' || state.phase === 'over' ? Math.max(1, taken) : 0;
+  const before = lossesBefore(snapshot);
+  if (!lossesOf(snapshot).every((now, i) => now >= before[i] && now <= before[i] + points)) return false;
   if (!state.passage?.boat && (snapshot.boatBefore ?? 0) > 0) return false; // or it would have lost points, and be among those reached
   if (throws.length === 0) return true;
   const reached = struck.flat();
-  const before = [...lossesBefore(snapshot), snapshot.boatBefore ?? 0];
-  const damaged = [...lossesOf(snapshot), state.passage?.boat?.lost ?? 0].flatMap((now, i) => (now !== before[i] ? [i] : []));
+  const all = [...before, snapshot.boatBefore ?? 0];
+  const damaged = [...lossesOf(snapshot), state.passage?.boat?.lost ?? 0].flatMap((now, i) => (now !== all[i] ? [i] : []));
   if (reached.length !== damaged.length || damaged.some((i, k) => reached[k] !== i)) return false;
   if (reached.length === 0) return true;
+  // A sword that has split and a bottle go on in parts, whoever threw them.
+  if (taken === 0) return downOf(snapshot) > 0 || piecesOfThrow(snapshot).some(({ fragment }) => fragment);
   // A single shot is gone as it comes down: only the pellets of a Mangonel fly on after one of them has.
   if (id !== 'mangonel') return false;
   // The bombs all go off in the same tick, whoever has lost by the first of them.
@@ -454,6 +475,8 @@ interface Earlier {
   /** The shell of each side and the swaps that it had left; and whether the throw of that turn was made. */
   loaded: Record<Side, { shell: ShellId; left: number }>;
   thrown: boolean;
+  /** The match itself once the side whose turn it was had stopped: it stays there until the turn is over. Null before that, and at the beginning. */
+  stopped: Snapshot | null;
 }
 
 const pushedIn = (state: Snapshot['state']): Side[] => SIDES.filter((of) => state[of].pushed);
@@ -479,7 +502,7 @@ function earlierOf(then: Snapshot): Earlier {
     fuel: state.fuel, fuelLit: shots.fuelLit,
     broken: shots.fuel.map(({ cell, lit }) => ({ cell, lit, balls: ballsOf(cell, shots), by: breakerOf(cell, shots) })),
     burning: state.burning, scenery: state.scenery, harmed: state.harmed, openings, nextOpening, boat, boatBefore, sunk, skipped,
-    loaded: loadedOf(state), thrown: state.phase === 'flight' || state.phase === 'over',
+    loaded: loadedOf(state), thrown: state.phase === 'flight' || state.phase === 'over', stopped: state.phase === 'move' ? null : then,
   };
 }
 
@@ -490,54 +513,305 @@ const beginningOf = ({ terrain, buildings, fuel, scenery: laid, spans = [] }: Ge
     turnNumber: 1, spent: false, lost: none, lostBefore: none, terrain, obstacles, salvos: [], nextSalvos: null, split: [], done: [],
     trains: [], nextTrains: null, pushed: [],
     fuel, broken: [], fuelLit: [], burning: [], scenery, harmed: { player: 0, computer: 0 },
-    openings: [], boat: null, boatBefore: 0, sunk: 0, skipped: null, thrown: false,
+    openings: [], boat: null, boatBefore: 0, sunk: 0, skipped: null, thrown: false, stopped: null,
     loaded: { player: { shell: player.shell, left: SHELL_CHANGES }, computer: { shell: computer.shell, left: SHELL_CHANGES } },
   };
 };
 
+/** Whether a shell of a salvo that comes down on the cell `at` is near enough to a building or a span, whatever the height. */
+const isNear = (part: Parameters<typeof cellsOf>[0]) => (at: number): boolean => (
+  cellsOf(part).some((cell) => distanceTo(cell, [(at % MAP_W) + 0.5, Math.floor(at / MAP_W) + 0.5]) <= SMALL_CRATER_RADIUS)
+);
+
 /** How many of the salvos that landed as this turn began can have struck a building or a span, for all that was known `then`. */
-const salvosOn = ({ cells }: { cells: readonly number[] }, { salvos }: { salvos: readonly { lands: number; cells: readonly number[] }[] }, turnNumber: number): number => salvos.filter((salvo) => (
-  salvo.lands === turnNumber
-    && salvo.cells.some((at) => cells.some((cell) => distanceTo(cell, [(at % MAP_W) + 0.5, Math.floor(at / MAP_W) + 0.5]) <= SMALL_CRATER_RADIUS))
-)).length;
+const salvosOn = (
+  part: Parameters<typeof cellsOf>[0], { salvos }: { salvos: readonly { lands: number; cells: readonly number[] }[] }, turnNumber: number, reaches = isNear(part),
+): number => salvos.filter(({ lands, cells: at }) => lands === turnNumber && at.some(reaches)).length;
+
+/**
+ * The same for slabs, by the height too, of a shell that came down on the cell as this turn began: on the slab over that as long as
+ * it hung, or else on the ground. That was no lower than it is now, and no higher than it is, than it was `then`, or than rubble of a
+ * building that a crater has been dug in since: that of a slab is flat.
+ */
+const mayReach = ({ buildings, ground }: GeneratedMap, now: Terrain, { lostBefore }: Snapshot, then: Earlier, slabs: readonly Slab[]) => (at: number): boolean => {
+  const from = (y: number) => slabs.some((slab) => reachesSlab(slab, { ...middleOf(at), y }, SMALL_CRATER_RADIUS));
+  const over = buildings.flatMap((building, i) => (building.slabs?.some(({ cells }) => cells.includes(at)) ? [i] : [])); // a deck, and what stands on it
+  const topsOf = (lost: readonly number[]) => {
+    const down = downBy(buildings, lost);
+    return over.flatMap((i) => (down[i] ? [] : hangingOf(buildings[i], stagesAt(buildings[i], lost[i])).filter(({ cells }) => cells.includes(at)).map(({ top }) => top)));
+  };
+  if (topsOf(then.lost).some(from)) return true;
+  if (topsOf(lostBefore).length > 0) return false; // it hung until after the last salvo
+  const levels = [then.terrain, now].map((terrain) => surfaceOf({ terrain, ground }, at));
+  if (now.crater[at] && over.length === 0) levels.push(ground[at] + RUBBLE_MAX);
+  for (let y = Math.min(...levels); y <= Math.max(...levels); y++) if (from(y)) return true;
+  return false;
+};
+
+/** How far an explosion digs that takes so many points. */
+const CRATER_OF = new Map([[SHELL_POINTS, SMALL_CRATER_RADIUS], [SPLIT_BOMB_POINTS, MEDIUM_CRATER_RADIUS], [BOMB_POINTS, LARGE_CRATER_RADIUS]]);
 
 /**
  * The radii that the bite of a building can have been made with. The points that it took tell which, and they are known
  * when it was made this turn, in the turn of `then` with no salvo of the map since, or after the building had cracked.
  */
 function radiiOf(i: number, building: Building, { state, lostBefore }: Snapshot, then: Earlier, setup: MatchSetup): number[] {
-  if (setup.player.vehicle !== 'mangonel' && setup.computer.vehicle !== 'mangonel') return [SMALL_CRATER_RADIUS];
-  const bitten = BUILDING_POINTS - 1;
+  const bitten = pointsOf(building) - 1;
+  const bombs = [setup.player, setup.computer].map(({ vehicle }) => pointsTaken(vehicle, 'bomb1910')).filter((points) => points <= bitten);
+  if (bombs.length === 0) return [SMALL_CRATER_RADIUS];
   const had = lostBefore[i] < bitten ? lostBefore[i] : then.lost[i];
   const known = lostBefore[i] < bitten || had === bitten - 1
     || (had < bitten && state.turnNumber <= then.turnNumber + 1 && salvosOn(building, then, state.turnNumber) === 0);
-  if (!known) return [SMALL_CRATER_RADIUS, MEDIUM_CRATER_RADIUS];
-  return [bitten - had === SPLIT_BOMB_POINTS ? MEDIUM_CRATER_RADIUS : SMALL_CRATER_RADIUS];
+  return (known ? [bitten - had] : [...new Set([SHELL_POINTS, ...bombs])]).flatMap((points) => CRATER_OF.get(points) ?? []);
 }
 
 /**
- * Whether all buildings of the map are there, each with the damage that the points it has lost stand for, and those that
- * the throw in the air has reached on its way.
+ * Whether all buildings of the map are there, each down exactly when it has no points left, or is a deck with no way off or on one that is down, with the damage that those it has lost
+ * stand for, and those that the throw in the air has reached on its way. Nothing lies where a slab has fallen but the tanks that
+ * came down with it, those that are there where they may have fallen, and nobody who lives is inside of what rose there: a wreck is lifted.
  */
 function areBuildingsOf(world: GeneratedMap, now: Terrain, snapshot: Snapshot, then: Earlier, setup: MatchSetup): boolean {
-  const { state, lost, shots } = snapshot;
+  const { state, lost, shots, collapsed } = snapshot;
   const { buildings, spans = [] } = world;
   if (lost.length !== buildings.length || snapshot.spans.length !== spans.length) return false;
+  const fallen = downBy(buildings, lost).flatMap((isDown, i) => (isDown ? [i] : []));
+  if (!buildings.every((building, i) => lost[i] <= pointsOf(building)) || !isSame(collapsed, fallen)) return false;
+  const none = lost.map(() => 0);
+  const [buried, tanks] = [buriedSince(world, lost, none), tanksSince(buildings, lost, none)];
+  if (piecesOf(state).some(({ cell }) => buried.has(cell))) return false;
+  if (!state.fuel.every((cell) => (tanks.includes(cell) ? mayFallOn({ ...state, terrain: now, fuel: state.fuel.filter((other) => other !== cell) }, cell) : !buried.has(cell)))) return false;
+  const list = withLosses(buildings, lost);
+  const built = new Set(list.filter((building, i) => building.rises && !building.collapsed && isUp(list, building) && !mayBeClimbed(world, list, i, then))
+    .flatMap(({ cells, rises }) => cells.filter((cell) => now.height[cell] === rises!.height)));
+  if (SIDES.some((of) => state[of].hp > 0 && built.has(cellAt(state[of].x, state[of].z)))) return false;
   const down = sunkIn(world, snapshot);
-  const moved = fallenSince(world, lossesOf(snapshot), lossesBefore(snapshot)).length > 0; // the shooter too may have come ashore
-  return buildings.every((building, i) => (
-    down.has(building.cells[0]) || isLeftOf(world, building, lost[i], now, radiiOf(i, building, snapshot, then, setup))
-  ))
+  const moved = mayHaveDropped(world, lossesOf(snapshot), lossesBefore(snapshot)); // the shooter too may have come ashore
+  return list.every((building, i) => (building.drop ? areStagesLeft(world, list, building, now, (of) => radiiOf(of, buildings[of], snapshot, then, setup)) : building.rises !== undefined || (
+    down.has(building.cells[0]) || isLeftOf(world, building, building.collapsed ? pointsOf(building) : lost[i], now, radiiOf(i, building, snapshot, then, setup))
+  )))
     // A 1910 bomb bounces and rolls, and none is in the air by then.
-    && (loadedIn(state) === 'bomb1910' || moved || shots.struck.flat().every((i) => (
-      mayHaveReached(state[state.turn], throwOf(snapshot).projectiles, [...buildings, ...spans, ...(state.passage?.boat ? [state.passage.boat] : [])][i].cells, SMALL_CRATER_RADIUS)
+    && (loadedIn(state) === 'bomb1910' || pointsTaken(state[state.turn].id, loadedIn(state)) === 0 || moved || shots.struck.flat().every((i) => (
+      mayHaveReached(state[state.turn], throwOf(snapshot).projectiles, cellsOf([...buildings, ...spans, ...(state.passage?.boat ? [state.passage.boat] : [])][i]), SMALL_CRATER_RADIUS)
     )));
+}
+
+/**
+ * Whether somebody can have driven onto a dormant building since that rose, the one in this place of the list as withLosses() has it:
+ * from what may have been beside it since then and by now, one block lower or less. Another dormant one is that only once a stage has
+ * let it stand, and not when it was gone by then: when this one had yet to rise `then` it is no higher than it was. Rubble is piled up
+ * only where a building has come down.
+ */
+function mayBeClimbed({ terrain, ground }: GeneratedMap, buildings: readonly Building[], place: number, then: Earlier): boolean {
+  const { cells, rises } = buildings[place];
+  const own = new Set(cells);
+  const carrier = rises!.by ?? place;
+  const hadRisen = stagesAt(buildings[carrier], then.lost[carrier]) >= rises!.from;
+  const topOf = ({ rises: its, drop, collapsed }: Building, i: number, cell: number): number => {
+    const rubble = collapsed && !drop ? ground[cell] + RUBBLE_MAX : 0;
+    if (!its) return rubble;
+    const by = its.by ?? i;
+    if (stageOf(buildings[by]) < its.from || (by === carrier && (its.to <= rises!.from || rises!.to <= its.from))) return 0;
+    return Math.max(rubble, !hadRisen && stagesAt(buildings[by], then.lost[by]) >= its.from ? then.terrain.height[cell] : its.height);
+  };
+  const beside = new Set(cells.flatMap((cell) => [-1, 0, 1].flatMap((dz) => [-1, 0, 1].map((dx) => [(cell % MAP_W) + dx, Math.floor(cell / MAP_W) + dz])))
+    .filter(([x, z]) => inMap(x, z)).map(([x, z]) => z * MAP_W + x).filter((cell) => !own.has(cell)));
+  return [...beside].some((cell) => (
+    Math.max(terrain.height[cell], ...buildings.flatMap(({ slabs = [] }) => slabs.filter((slab) => slab.deck && slab.cells.includes(cell)).map(({ top }) => top)), ...buildings.map((building, i) => (building.cells.includes(cell) ? topOf(building, i, cell) : 0))) >= rises!.height - 1
+  ));
+}
+
+/** Those that are down by these losses, and were not by the earlier ones. */
+function downSince({ buildings }: GeneratedMap, now: readonly number[], then: readonly number[]): Building[] {
+  const [down, was] = [downBy(buildings, now), downBy(buildings, then)];
+  return buildings.filter((_, i) => down[i] && !was[i]);
+}
+
+/** The cells under the slabs that have fallen by these losses, and still hung by the earlier ones, and all where a stage has let something fall. */
+const buriedSince = (world: GeneratedMap, now: readonly number[], then: readonly number[]): Set<number> => new Set([
+  ...downSince(world, now, then).filter(({ slabs, drop, on }) => slabs && !drop && on === undefined).flatMap(cellsOf),
+  ...stagedSince(world.buildings, now, then).keys(),
+]);
+
+/** Of plain data, whose keys are in the same order. */
+const isSame = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * Whether each side is where its level says, on a map with decks: on a deck that hangs over its cell, at the height of that and on nothing
+ * that stands there, or else on the ground. On any other map there is no level to tell of. Nor is a hull over a rail of its deck that has always
+ * been there: only over one that came with the fall of the next deck may it stand, as it did before.
+ */
+function areLevelsOf(world: GeneratedMap, now: Terrain, { state, lost }: Snapshot): boolean {
+  if (!world.terrain.roof?.decks) return SIDES.every((of) => !('deck' in state[of]));
+  const { roof, height } = roofed(world, now, lost);
+  return SIDES.every((of) => {
+    const v = state[of];
+    const cell = cellAt(v.x, v.z);
+    if (!('deck' in v)) return v.y === height[cell];
+    return roof!.decks?.of[cell] === v.deck && v.y === roof!.decks!.top[cell] && roof!.top[cell] === v.y && !isOverRail(world, { ...now, roof }, lost, v);
+  });
+}
+
+/** What a hull may be nearer to a rail than where it got onto the deck: what it drives in one step, and half of what lies between two places tried. */
+const RAIL_SLACK = 0.15;
+const TRIED = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1];
+
+/**
+ * Whether a hull on a deck is over something that is in its way there now, and has been from the beginning but for what else stands on decks,
+ * and cannot have come over that. It can where it got onto the deck: from the side of the ground that leads there it was over the rail before
+ * that was one for it, and has come no nearer to it since. So there is a place on that edge from which all that it is over was as near.
+ */
+function isOverRail(world: GeneratedMap, now: Terrain, lost: readonly number[], v: VehicleState): boolean {
+  const { buildings, ground } = world;
+  const down = downBy(buildings, lost);
+  const first = { ...world.terrain };
+  renewRoof(first, buildings.map((building) => ({ ...building, collapsed: building.on !== undefined })));
+  const built = new Set(buildings.flatMap(({ cells }) => cells)); // what stood there has gone, or come, since
+  const riding = new Set(buildings.flatMap(({ on, slabs = [] }, i) => (on !== undefined && !down[i] ? slabs.flatMap(({ cells }) => cells) : [])));
+  const { radius } = VEHICLES[v.id];
+  const reach = Math.ceil(radius);
+  const over: { x: number; z: number; away: number }[] = [];
+  for (let z = Math.floor(v.z) - reach; z <= Math.floor(v.z) + reach; z++) {
+    for (let x = Math.floor(v.x) - reach; x <= Math.floor(v.x) + reach; x++) {
+      const away = distanceToCell(v.x, v.z, x, z);
+      if (!inMap(x, z) || away >= radius) continue;
+      const cell = z * MAP_W + x;
+      const isRail = (terrain: Terrain) => isBarred(terrain, cell, v.y, 1 + Math.floor(away), true);
+      if (isRail(now) && (riding.has(cell) || (!built.has(cell) && isRail(first)))) over.push({ x, z, away });
+    }
+  }
+  if (over.length === 0) return false;
+  const { top, of } = first.roof!.decks!;
+  /** Whether one gets onto a deck from one of these two cells beside each other to the other one, and is on another height or another kind of ground then. */
+  const isEdge = (a: number, b: number) => {
+    if (top[a] > 0 && top[b] > 0) return of[a] !== of[b] && top[a] !== top[b] && Math.abs(top[a] - top[b]) <= 1;
+    return top[a] + top[b] > 0 && Math.abs((top[a] || ground[a]) - (top[b] || ground[b])) <= 1;
+  };
+  const mayStart = (x: number, z: number) => over.every((one) => distanceToCell(x, z, one.x, one.z) <= one.away + RAIL_SLACK);
+  for (let z = Math.max(0, Math.floor(v.z) - 2 * reach); z <= Math.min(MAP_D - 1, Math.floor(v.z) + 2 * reach); z++) {
+    for (let x = Math.max(0, Math.floor(v.x) - 2 * reach); x <= Math.min(MAP_W - 1, Math.floor(v.x) + 2 * reach); x++) {
+      const cell = z * MAP_W + x;
+      if (x + 1 < MAP_W && isEdge(cell, cell + 1) && TRIED.some((share) => mayStart(x + 1, z + share))) return false;
+      if (z + 1 < MAP_D && isEdge(cell, cell + MAP_W) && TRIED.some((share) => mayStart(x + share, z + 1))) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Whether a side that cannot have moved has nothing left, or is the bike of what it was, once the shot of this turn has brought down a slab
+ * over it, or has lost what a stage takes, or what the fall with its deck does, and whether nothing but that fall has taken it off its deck.
+ * The one whose turn it is has not moved since it began to aim, as it was `then`; the other one may dodge, unless it could not drive by then.
+ * One that was on a span that has fallen since may have come ashore anywhere before that, but not from deep water: that takes all it has.
+ */
+function isCrushedRight(world: GeneratedMap, snapshot: Snapshot, then: Earlier): boolean {
+  const { buildings } = world;
+  const { state, lost } = snapshot;
+  const { stopped } = then;
+  if (!stopped || state.turnNumber !== then.turnNumber) return true;
+  const isAshore = ashoreSince(world, snapshot, then);
+  const down = downSince(world, lost, then.lost);
+  const [from, to] = [stagesBy(buildings, then.lost), stagesBy(buildings, lost)];
+  return SIDES.every((of) => {
+    const was = stopped.state[of];
+    const { hp, id, deck } = state[of];
+    if (of !== state.turn && (mayDrive(was) || id !== was.id)) return true;
+    if (isAshore(was)) return hp === 0 || !isDeep(world, was);
+    const isDropped = was.deck !== undefined && down.includes(buildings[was.deck]);
+    if (!isDropped && deck !== was.deck) return false;
+    const harm = buildings.reduce((sum, building, i) => (
+      stagesOf(building).slice(from[i], to[i]).filter((stage) => stage.harm > 0 && isUnderFall(stage, was)).reduce((all, stage) => all + stage.harm, sum)
+    ), isDropped ? FALL_DAMAGE : 0);
+    return harm === 0 || hp === 0 || hp <= was.hp - harm + ROUNDING || (was.id === 'runner' && id === 'runnerBike');
+  });
+}
+
+const mayDrive = ({ energy, brokenDown, paralysis }: VehicleState): boolean => energy > 0 && !brokenDown && paralysis !== 'paralysed';
+
+/** Whether this vehicle, as it was `then`, was on a span that has fallen since: no other one has come ashore. */
+function ashoreSince(world: GeneratedMap, snapshot: Snapshot, then: Earlier): (was: VehicleState) => boolean {
+  const cells = new Set(fallenSince(world, lossesOf(snapshot), then.lost).flatMap((span) => span.cells));
+  return ({ x, z }) => cells.has(cellAt(x, z));
+}
+
+/**
+ * Whether what a stage of this turn should have let stand, and is flat, can have been kept down: see isHeldDown(). By then it is known where the
+ * one whose turn it is was, and the other one if it could not drive. None of them did that who was too far off, or was lost to that stage or
+ * one before it of the same table; a Kamikaze Tank goes on as its bike. One that is down has stood: another boulder of the same throw broke it.
+ */
+function areHeldRight(world: GeneratedMap, now: Terrain, snapshot: Snapshot, then: Earlier): boolean {
+  const { state, lost } = snapshot;
+  const { stopped } = then;
+  if (!stopped || state.turnNumber !== then.turnNumber) return true;
+  const list = withLosses(world.buildings, lost);
+  const [from, to] = [stagesBy(world.buildings, then.lost), stagesBy(world.buildings, lost)];
+  const down = downSince(world, lost, then.lost);
+  const isAshore = ashoreSince(world, snapshot, then);
+  const isElsewhere = (of: Side, was: VehicleState) => (
+    isAshore(was) || (was.deck !== undefined && down.includes(world.buildings[was.deck])) || (of !== state.turn && mayDrive(was))
+  );
+  return list.every((building, i) => {
+    const { cells, rises } = building;
+    if (!rises) return true;
+    const by = rises.by ?? i;
+    if (rises.by !== null && building.collapsed) return true;
+    if (rises.from <= from[by] || rises.from > to[by] || !isUp(list, building) || cells.some((cell) => now.height[cell] >= rises.height)) return true;
+    const stages = stagesOf(world.buildings[by]).slice(from[by], rises.from);
+    const all = list.filter((other, k) => other.rises && (other.rises.by ?? k) === by && other.rises.from === rises.from).flatMap((other) => other.cells);
+    return SIDES.some((of) => {
+      const was = stopped.state[of];
+      if (was.hp === 0) return false;
+      if (isElsewhere(of, was)) return true;
+      const harm = stages.filter((stage) => stage.harm > 0 && isUnderFall(stage, was)).reduce((sum, stage) => sum + stage.harm, 0);
+      return isHeldDown([was], { cells: all }) && (was.id === 'runner' || harm < was.hp);
+    });
+  });
+}
+
+/** Whether nothing has changed since `then` if both are of the same turn and of before its shot, with nothing in the air: only the gun moves. */
+function isStillSince({ state, terrain, lost, spans }: Snapshot, { stopped, turnNumber }: Earlier): boolean {
+  if (!stopped || state.turnNumber !== turnNumber || state.phase !== 'aim' || stopped.state.phase !== 'aim' || stopped.state.projectiles.length > 0) return true;
+  const laid = (of: Snapshot['state']) => [
+    of.obstacles, of.fuel, of.burning, of.scenery, of.harmed, ...SIDES.map((side) => ({ ...of[side], yaw: 0, pitch: 0 })),
+  ];
+  return isSame([terrain.height, terrain.kind, terrain.crater, lost, spans], [stopped.terrain.height, stopped.terrain.kind, stopped.terrain.crater, stopped.lost, stopped.spans])
+    && isSame(laid(state), laid(stopped.state));
+}
+
+/**
+ * Whether a crater can have been dug since `then`: by a salvo that has landed, or by a throw of a shell that digs, some of which
+ * has come down.
+ */
+function mayBeDug(snapshot: Snapshot, then: Earlier): boolean {
+  const { state } = snapshot;
+  const { turn, turnNumber, phase } = state;
+  const turns = turnNumber - then.turnNumber;
+  if (turns > 1 || (turns === 1 && then.salvos.some(({ lands }) => lands === turnNumber))) return true;
+  const digs = (side: Side, shell: ShellId) => pointsTaken(state[side].id, shell) > 0;
+  const other = otherSide(turn);
+  if (turns === 1 && !then.spent && digs(other, loadedOf(state)[other].shell)) return true;
+  if ((phase !== 'flight' && phase !== 'over') || !digs(turn, loadedIn(state))) return false;
+  const { payloads } = throwOf(snapshot);
+  if (payloads.length === 0 || phase === 'over') return true;
+  // The bombs of a throw go off all at once.
+  return loadedIn(state) !== 'bomb1910' && payloads.length < thrownWith(state[turn].id, loadedIn(state), payloads[0].damage);
 }
 
 /** The spans that have no points left by these losses, and had some by the earlier ones. */
 const fallenSince = ({ buildings, spans = [] }: GeneratedMap, now: readonly number[], then: readonly number[]): Span[] => (
   spans.filter(({ points }, i) => now[buildings.length + i] === points && then[buildings.length + i] < points)
 );
+
+/** Whether a side may have come somewhere by nothing that it did: out of the water under a span that has fallen, or to the ground from a deck. */
+const mayHaveDropped = (world: GeneratedMap, now: readonly number[], then: readonly number[]): boolean => (
+  fallenSince(world, now, then).length > 0
+    || downSince(world, now, then).some(({ slabs }) => slabs?.some(({ deck }) => deck))
+);
+
+/** The cells whose tank or piece of scenery is on a deck that hangs, so that nothing of the ground there does anything to it. */
+function heldIn({ buildings }: GeneratedMap, { lost }: Snapshot): Set<number> {
+  const down = downBy(buildings, lost);
+  return new Set(buildings.flatMap(({ holds = [] }, i) => (down[i] ? [] : holds)));
+}
 
 /** The cells of all the spans that are down. */
 const sunkIn = (world: GeneratedMap, snapshot: Snapshot): Set<number> => (
@@ -564,16 +838,33 @@ function areSpansOf(world: GeneratedMap, now: Terrain, snapshot: Snapshot): bool
 }
 
 /** Whether the points that the buildings and the spans have lost can have come about since `then`. */
-function isDamagedSince({ buildings, spans = [] }: GeneratedMap, snapshot: Snapshot, then: Earlier): boolean {
+function isDamagedSince(world: GeneratedMap, now: Terrain, snapshot: Snapshot, then: Earlier): boolean {
+  const { buildings, spans = [] } = world;
   const { state } = snapshot;
   const [lost, lostBefore] = [lossesOf(snapshot), lossesBefore(snapshot)];
   const parts = [...buildings, ...spans];
-  const mostOf = (i: number) => (i < buildings.length ? BUILDING_POINTS : spans[i - buildings.length].points);
+  const mostOf = (i: number) => (i < buildings.length ? pointsOf(buildings[i]) : spans[i - buildings.length].points);
   const { turnNumber: turn, lost: had, lostBefore: first, spent } = then;
   const { turnNumber } = state;
   const thrown = pointsTaken(state[state.turn].id, loadedIn(state));
-  if (!lost.every((n, i) => isShare(lostBefore[i], n, thrown, mostOf(i)))) return false;
+  /** A throw that takes no points off buildings takes one where a stage asks for no more than to be struck. */
+  const sharesOf = (i: number, before: number, points: number) => (points === 0 && buildings[i]?.drop?.[stagesAt(buildings[i], before)]?.any ? 1 : points);
+  if (!lost.every((n, i) => isShare(lostBefore[i], n, sharesOf(i, lostBefore[i], thrown), mostOf(i)))) return false;
   if (turnNumber < turn) return false;
+  /** A deck can lose points only until it falls, though it may have some left, what stands on one as long as that hangs, and a dormant building only while it stands: what lets it rise has come by the one moment, and what crushes it had not by the other. */
+  const mayLose = (i: number, from: readonly number[], to: readonly number[]) => {
+    const { rises, on, leads } = buildings[i] ?? {};
+    if (on !== undefined || leads) return !downBy(buildings, from)[on ?? i];
+    if (!rises || rises.by === null) return true;
+    const carrier = buildings[rises.by];
+    return stagesAt(carrier, to[rises.by]) >= rises.from && stagesAt(carrier, from[rises.by]) < rises.to;
+  };
+  const ways = [[lostBefore, lost], turnNumber === turn ? [had, lost] : [had, lostBefore]];
+  if (!ways.every(([from, to]) => to.every((n, i) => n === from[i] || mayLose(i, from, to)))) return false;
+  /** Whether a shot had anything to strike `then` for the stages that are left: a slab that hung, or the wreck. That never comes back. */
+  const known = withLosses(buildings, had);
+  const isStruck = (i: number) => !buildings[i]?.drop || hangingOf(known[i]).length > 0 || isWreckUp(known, known[i], then.terrain);
+  if (!lost.every((n, i) => n === had[i] || isStruck(i))) return false;
   if (turnNumber === turn) return lostBefore.every((n, i) => n === first[i]) && lost.every((n, i) => (spent ? n === had[i] : n >= had[i]));
   if (turnNumber > turn + 1) return lostBefore.every((n, i) => n >= had[i]);
   // Only the throw of that turn lies between, and the salvos that landed after it. The side that threw still has the same shell.
@@ -581,10 +872,11 @@ function isDamagedSince({ buildings, spans = [] }: GeneratedMap, snapshot: Snaps
   const points = side === 'player' ? pointsTaken(computer.id, computerShell) : pointsTaken(player.id, playerShell);
   return lostBefore.every((n, i) => {
     if (n < had[i]) return false;
-    const most = n === had[i] ? 0 : salvosOn(parts[i], then, turnNumber);
+    const slabs = buildings[i]?.drop ? undefined : buildings[i]?.slabs;
+    const most = n === had[i] ? 0 : salvosOn(parts[i], then, turnNumber, slabs && mayReach(world, now, snapshot, then, slabs));
     for (let salvos = 0; salvos <= most; salvos++) {
       const before = Math.min(mostOf(i), had[i] + salvos * SHELL_POINTS); // in either order it comes to the same
-      if (n === before || (!spent && had[i] === first[i] && isShare(before, n, points, mostOf(i)))) return true;
+      if (n === before || (!spent && had[i] === first[i] && isShare(before, n, sharesOf(i, had[i], points), mostOf(i)))) return true;
     }
     return false;
   });
@@ -593,9 +885,13 @@ function isDamagedSince({ buildings, spans = [] }: GeneratedMap, snapshot: Snaps
 /** Whether the ground, the trees and the buildings can have come of what they were: see isWornFrom(). */
 function isTerrainOf(world: GeneratedMap, now: Terrain, snapshot: Snapshot, then: Earlier): boolean {
   const { lost } = snapshot;
-  const struck = world.buildings.flatMap(({ cells }, i) => (lost[i] > then.lost[i] && lost[i] >= BUILDING_POINTS - 1 ? cells : []));
+  const struck = world.buildings.flatMap((building, i) => (lost[i] > then.lost[i] && lost[i] >= pointsOf(building) - 1 && !building.drop ? building.cells : []));
   const sunk = fallenSince(world, lossesOf(snapshot), then.lost).flatMap(({ cells }) => cells);
-  return isWornFrom(world, then.terrain, now, new Set(struck), new Set(sunk), movingIn(world, snapshot.state));
+  if (!mayBeDug(snapshot, then) && now.crater.some((_, cell) => isDugSince(then.terrain, now, cell))) return false;
+  return isWornFrom(
+    world, then.terrain, now, new Set(struck), new Set(sunk), movingIn(world, snapshot.state), buriedSince(world, lost, then.lost),
+    stagedSince(world.buildings, lost, then.lost),
+  );
 }
 
 /** The drawbridge of this map, if it opens in this match. */
@@ -790,15 +1086,29 @@ function areOpeningsRight(
   ));
 }
 
-/** Whether each standing sword is on a cell that holds one, and was there before or can have been thrown since. */
-function areSwordsOf({ ground }: GeneratedMap, now: Terrain, { state }: Snapshot, then: Earlier): boolean {
+/** This terrain with the slabs that hang by these losses, which a copy does not tell of. */
+function roofed({ buildings }: GeneratedMap, now: Terrain, lost: readonly number[]): Terrain {
+  const terrain = { ...now };
+  renewRoof(terrain, withLosses(buildings, lost));
+  return terrain;
+}
+
+/**
+ * Whether each standing sword is on a cell that holds one, and was there before or can have been thrown since, by a throw some of
+ * which has come down. None is where a slab has fallen by the throw of this turn, as that has thrown none after it; one that fell
+ * as the turn began may have some on it, and so may one that swords themselves have brought down.
+ */
+function areSwordsOf(map: GeneratedMap, now: Terrain, snapshot: Snapshot, then: Earlier): boolean {
+  const { state, lost, lostBefore } = snapshot;
   const { phase, turn, turnNumber, playerShell, computerShell } = state;
   const isSword = ({ kind }: Obstacle) => kind === 'sword';
   const obstacles = state.obstacles.filter(isSword);
-  const world = { terrain: now, ground };
-  if (!obstacles.every(({ cell }) => holdsSword(world, { x: (cell % MAP_W) + 0.5, z: Math.floor(cell / MAP_W) + 0.5 }))) return false;
+  const world = { terrain: roofed(map, now, lost), ground: map.ground };
+  const buried = buriedSince(map, lost, lostBefore);
+  if (loadedIn(state) !== 'sword' && obstacles.some(({ cell }) => buried.has(cell))) return false;
+  if (!obstacles.every(({ cell }) => holdsSword(world, { x: (cell % MAP_W) + 0.5, z: Math.floor(cell / MAP_W) + 0.5 }, state.fuel))) return false;
   const turns = turnNumber - then.turnNumber;
-  const thrown = (phase === 'flight' || phase === 'over') && loadedIn(state) === 'sword' && (turns > 0 || !then.spent);
+  const thrown = (phase === 'flight' || phase === 'over') && loadedIn(state) === 'sword' && (turns > 0 || !then.spent) && downOf(snapshot) > 0;
   const thrownBefore = turns > 0 && !then.spent && (turn === 'player' ? computerShell : playerShell) === 'sword';
   if (turns > 1 || thrown || thrownBefore) return true;
   const stood = new Set(then.obstacles.filter(isSword).map(({ cell }) => cell));
@@ -877,7 +1187,7 @@ function areTrainsOf(world: GeneratedMap, { state, nextTrains }: Snapshot, then:
 function arePushedRight(world: GeneratedMap, snapshot: Snapshot, then: Earlier): boolean {
   const { state, hpLost } = snapshot;
   const { turnNumber: now, phase } = state;
-  const dropped = fallenSince(world, lossesOf(snapshot), then.lost).length > 0; // it may have come ashore since
+  const dropped = mayHaveDropped(world, lossesOf(snapshot), then.lost); // it may have come ashore since
   const pushed = pushedIn(state);
   const came = now - ((now + 1) % ROUND_TURNS); // the last turn as which began a train can have come
   if (then.turnNumber >= came) {
@@ -907,44 +1217,50 @@ const isLeftAlone = ({ barrages, tracks }: GeneratedMap, state: Snapshot['state'
 );
 
 /**
- * Whether each fuel tank lay there before, on ground that no crater was dug in since, and what they throw and light is of
+ * Whether each fuel tank lay there before, on ground that no crater was dug in since, or has come down there with a stage, and what they throw and light is of
  * some that no longer do. A tank keeps who broke it and whom it has lit for as long as it has fireballs in the air,
  * and throws no more of those once it is broken. One that has broken since was broken by a side, unless the map can have done
- * it. None is left where the big tree of the map has come down.
+ * it. None is left where the big tree of the map has come down, but under a slab.
  */
-function isFuelOf(world: GeneratedMap, now: Terrain, { state, shots }: Snapshot, then: Earlier): boolean {
+function isFuelOf(world: GeneratedMap, now: Terrain, snapshot: Snapshot, then: Earlier): boolean {
+  const { state, shots, lost } = snapshot;
   const { ground, bigTree } = world;
   const { fuel, turnNumber } = state;
-  if (fuelUnderTree({ terrain: now, ground, bigTree }, fuel).length > 0) return false;
-  if (!fuel.every((cell) => then.fuel.includes(cell) && !isDugSince(then.terrain, now, cell))) return false;
+  if (fuelUnderTree({ terrain: roofed(world, now, lost), ground, bigTree }, fuel).length > 0) return false;
+  const dropped = tanksSince(world.buildings, lost, then.lost);
+  const fellSince = tanksSince(world.buildings, lost, then.lost, true); // and those that a later stage has broken
+  const held = heldIn(world, snapshot);
+  if (!fuel.every((cell) => dropped.includes(cell) || (then.fuel.includes(cell) && (held.has(cell) || !isDugSince(then.terrain, now, cell))))) return false;
   const broken = new Map(then.broken.map((tank) => [tank.cell, tank]));
   if (!shots.fuel.every(({ cell, lit }) => {
-    if (then.fuel.includes(cell)) return breakerOf(cell, shots) !== undefined || !isLeftAlone(world, state);
+    if (then.fuel.includes(cell) || fellSince.includes(cell)) return breakerOf(cell, shots) !== undefined || !isLeftAlone(world, state);
     const was = broken.get(cell);
     return was !== undefined && breakerOf(cell, shots) === was.by && was.lit.every((side) => lit.includes(side)) && ballsOf(cell, shots).every((id) => was.balls.includes(id));
   })) return false;
   const known = turnNumber === then.turnNumber ? then.fuelLit : [];
-  const more = then.fuel.length > fuel.length || then.broken.length > 0;
+  const more = [...then.fuel, ...fellSince].some((cell) => !fuel.includes(cell)) || then.broken.length > 0;
   return known.every((side) => shots.fuelLit.includes(side)) && shots.fuelLit.every((side) => more || known.includes(side));
 }
 
 /**
  * Whether each piece of scenery was there before as the same kind, on ground that since then nothing has dug, buried or set
- * alight; a hazard, which is among the obstacles, as any other. As with the tanks, one that is gone may have been driven
+ * alight, unless a deck holds it over that; a hazard, which is among the obstacles, as any other. As with the tanks, one that is gone may have been driven
  * over, for all that is known without the inputs.
  */
-function isSceneryOf(now: Terrain, { state }: Snapshot, then: Earlier): boolean {
+function isSceneryOf(world: GeneratedMap, now: Terrain, snapshot: Snapshot, then: Earlier): boolean {
+  const { state } = snapshot;
+  const held = heldIn(world, snapshot);
   const was = new Map(piecesOf(then).map(({ cell, kind }) => [cell, kind]));
   const lit = new Set(state.burning.map(({ cell }) => cell));
   return piecesOf(state).every(({ cell, kind }) => (
-    was.get(cell) === kind && !lit.has(cell) && !isDugSince(then.terrain, now, cell)
-      && (now.kind[cell] !== Block.Rubble || then.terrain.kind[cell] === Block.Rubble)
+    was.get(cell) === kind && (held.has(cell) || (!lit.has(cell) && !isDugSince(then.terrain, now, cell)
+      && (now.kind[cell] !== Block.Rubble || then.terrain.kind[cell] === Block.Rubble)))
   ));
 }
 
 /**
  * Whether the animals that each side has harmed are as many as before or more, and no more of them than are gone since: the
- * map breaks some too, and so do who comes ashore from a span that has fallen and a drawbridge that opens. Where neither can have been, they are just as
+ * map breaks some too, and so do who comes ashore from a span that has fallen, or down with a deck, and a drawbridge that opens. Where neither can have been, they are just as
  * many. Before the shot of a turn only the side that drives can have harmed one.
  */
 function areHarmedSince(world: GeneratedMap, snapshot: Snapshot, then: Earlier): boolean {
@@ -955,24 +1271,26 @@ function areHarmedSince(world: GeneratedMap, snapshot: Snapshot, then: Earlier):
   const shot = turnNumber > then.turnNumber || phase === 'flight' || phase === 'over';
   const [harmed, gone] = [more('player') + more('computer'), animals(then) - animals(state)];
   const bridge = bridgeOf(world, state);
-  const byNobody = !isLeftAlone(world, state) || fallenSince(world, lossesOf(snapshot), then.lost).length > 0
+  const byNobody = !isLeftAlone(world, state) || mayHaveDropped(world, lossesOf(snapshot), then.lost)
     || (bridge !== undefined && firstOpening(bridge, then) <= turnNumber);
   return SIDES.every((of) => more(of) >= 0) && (shot || more(otherSide(turn)) === 0) && (byNobody ? harmed <= gone : harmed === gone);
 }
 
 /**
  * How many fireballs can have come down in the turn `lit`, for all that was known `then`: of tanks, and of a Molotov if one
- * may have been thrown.
+ * may have been thrown, but for what of that is in the air.
  */
-function fireballsIn(lit: number, { state, shots }: Snapshot, then: Earlier): number {
+function fireballsIn({ buildings }: GeneratedMap, lit: number, snapshot: Snapshot, then: Earlier): number {
+  const { state, lost } = snapshot;
   const { turnNumber: now, turn, phase, playerShell, computerShell, fuel } = state;
-  const tanks = then.fuel.length - fuel.length + then.broken.length;
+  const lay = new Set([...then.fuel, ...tanksSince(buildings, lost, then.lost, true)]);
+  const tanks = lay.size - fuel.length + then.broken.length;
   const by = (now - lit) % 2 === 0 ? turn : otherSide(turn);
   // A side has the shell that it threw last until its next turn.
   const threw = lit === now ? phase === 'flight' || phase === 'over' : true;
   const molotov = lit < now - 1 || (threw && (by === 'player' ? playerShell : computerShell) === 'molotov');
   const bottles = !molotov || (lit === then.turnNumber && then.spent) ? 0 : state[by].id === 'mangonel' ? PELLETS_MAX : 1;
-  return FIREBALLS * (tanks + bottles);
+  return FIREBALLS * tanks + Math.min(FIREBALLS * bottles, lit === now ? downOf(snapshot) : Infinity);
 }
 
 /**
@@ -981,7 +1299,7 @@ function fireballsIn(lit: number, { state, shots }: Snapshot, then: Earlier): nu
  * tank. Who was lit by it stands there still, unless it may have driven since.
  */
 function isGroundOf(world: GeneratedMap, now: Terrain, snapshot: Snapshot, then: Earlier): boolean {
-  const dropped = fallenSince(world, lossesOf(snapshot), then.lost).length > 0; // who was lit there may have come ashore since
+  const dropped = mayHaveDropped(world, lossesOf(snapshot), then.lost); // who was lit there may have come ashore since
   const { state, shots } = snapshot;
   const { burning, turn, turnNumber } = state;
   if (!burning.every(({ cell }) => isGrass(now, cell))) return false;
@@ -992,12 +1310,12 @@ function isGroundOf(world: GeneratedMap, now: Terrain, snapshot: Snapshot, then:
   if (!fresh.every(({ by }) => by !== undefined || !isLeftAlone(world, state))) return false;
   const turns = fresh.map(({ until }) => until - BURNING_TURNS);
   const count = (lit: number) => turns.filter((n) => n === lit).length;
-  if (!turns.every((lit) => lit >= then.turnNumber && count(lit) <= fireballsIn(lit, snapshot, then))) return false;
+  if (!turns.every((lit) => lit >= then.turnNumber && count(lit) <= fireballsIn(world, lit, snapshot, then))) return false;
   return shots.groundLit.every((of) => {
-    const { x, z, pushed } = state[of];
+    const { x, z, deck, pushed } = state[of];
     const mayHaveLeft = of !== turn && pushed && (state.phase === 'flight' || state.phase === 'over');
     const dug = of === turn && !isGrass(now, cellAt(x, z)); // by its own shot, after it stopped there
-    return isBurning(state, { x, z }) || mayHaveLeft || dug || dropped;
+    return isBurning(state, { x, z, deck }) || mayHaveLeft || dug || dropped;
   });
 }
 
@@ -1030,10 +1348,10 @@ export function isCopyOf(snapshot: Snapshot, setup: MatchSetup, map: MapId, worl
   const earlier = then ? earlierOf(then) : beginningOf(whole, setup);
   const now = unpacked(snapshot.terrain);
   return areBuildingsOf(whole, now, snapshot, earlier, setup) && areSpansOf(whole, now, snapshot) && isPassageOf(whole, now, snapshot, earlier, setup)
-    && isDamagedSince(whole, snapshot, earlier)
+    && isDamagedSince(whole, now, snapshot, earlier) && areLevelsOf(whole, now, snapshot) && isCrushedRight(whole, snapshot, earlier) && areHeldRight(whole, now, snapshot, earlier) && isStillSince(snapshot, earlier)
     && isTerrainOf(whole, now, snapshot, earlier) && areSwordsOf(whole, now, snapshot, earlier)
     && areSalvosOf(whole, snapshot, earlier) && areTrainsOf(whole, snapshot, earlier) && arePushedRight(whole, snapshot, earlier)
-    && isFuelOf(whole, now, snapshot, earlier) && isSceneryOf(now, snapshot, earlier) && areHarmedSince(whole, snapshot, earlier) && isGroundOf(whole, now, snapshot, earlier) && isSplitSince(snapshot, earlier);
+    && isFuelOf(whole, now, snapshot, earlier) && isSceneryOf(whole, now, snapshot, earlier) && areHarmedSince(whole, snapshot, earlier) && isGroundOf(whole, now, snapshot, earlier) && isSplitSince(snapshot, earlier);
 }
 
 const MESSAGES: Record<Message['t'], Record<string, Check>> = {
@@ -1065,6 +1383,16 @@ export function boundAim(yaw: number, pitch: number): [yaw: number, pitch: numbe
 }
 
 const boundAct = (a: Act): Act => (typeof a === 'object' && 'aim' in a ? { aim: boundAim(...a.aim) } : a);
+
+/**
+ * What a message with a copy of the host's match says of itself, null for any other message. Nothing of the copy is looked at, as readMessage()
+ * does, and that takes long: so one that nobody waits for can be refused before.
+ */
+export function headOfCopy(data: unknown): { m: number; n: number; e: number } | null {
+  if (typeof data !== 'object' || data === null) return null;
+  const { v, t, m, n, e } = data as Record<string, unknown>;
+  return v === PROTOCOL && t === 'snap' && count(m) && count(n) && count(e) ? { m: m as number, n: n as number, e: e as number } : null;
+}
 
 /** The message, 'version' when it is from another protocol, or null when it is not a valid one. */
 export function readMessage(data: unknown): Message | 'version' | null {

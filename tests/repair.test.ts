@@ -11,7 +11,7 @@ import { exactAim } from '../src/sim/computer';
 import { MEDIUM_CRATER_RADIUS, SMALL_CRATER_RADIUS, type Starts } from '../src/sim/terrain';
 import type { Track } from '../src/sim/train';
 import { stepWhile } from './helpers';
-import { cellOf, guns, HOUSE, line, RANGE, range } from './range';
+import { cellOf, guns, HOUSE, line, RANGE, range, TREE } from './range';
 import { copyOf, flatten, goneOf, put, rebuild } from './tamper';
 
 afterEach(() => void vi.restoreAllMocks());
@@ -175,12 +175,27 @@ describe('a repair of a tower that has been bitten', () => {
     expect(since((s) => crater(s, open + 1, 1))).toBe(true);
     expect(since((s) => put(s, 'kind', [open + 1], terrain.kind[open + 1] + 1))).toBe(false); // other ground
     expect(since((s) => put(s, 'height', [open + 1], ground[open + 1] + 1))).toBe(false);
-    const tree = terrain.kind.findIndex((kind, c) => kind === 7 && terrain.height[c] > ground[c]);
-    const fell = (s: Snapshot) => (put(s, 'height', [tree], ground[tree]), put(s, 'kind', [tree], 3));
+  });
+
+  it('is refused with leaves on the ground, or a tree that stands again', () => {
+    range([]);
+    const field = setupOf(1, RANGE, ['mangonel', 'shell'], ['howitzer', 'shell']);
+    const [pair, wood] = [pairOf(field), mapOf(field)];
+    const { ground } = wood;
+    pair.shot(pair.host, AWAY, 0.3);
+    pair.until(() => pair.host.rules.state.projectiles.length > 0);
+    const then = pair.copy();
+    const since = (change: (s: Snapshot) => void) => {
+      const s = structuredClone(then);
+      change(s);
+      return isCopyOf(s, field, RANGE, wood, then);
+    };
+    expect([wood.terrain.kind[TREE], since(() => {})]).toEqual([Block.Leaf, true]);
+    const fell = (s: Snapshot) => (put(s, 'height', [TREE], ground[TREE]), put(s, 'kind', [TREE], Block.Dirt));
     expect(since(fell)).toBe(true);
-    expect(since((s) => put(s, 'height', [tree], ground[tree]))).toBe(false); // leaves on the ground
+    expect(since((s) => put(s, 'height', [TREE], ground[TREE]))).toBe(false);
     fell(then);
-    expect(since((s) => rebuild(s, world, [tree]))).toBe(false);
+    expect(since((s) => rebuild(s, wood, [TREE]))).toBe(false);
   });
 
   it('is refused with a sword that nobody can have thrown, or on a cell that holds none', () => {

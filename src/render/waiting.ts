@@ -54,6 +54,8 @@ function changeOf(e: SimEvent, v: VehicleState): Partial<VehicleState> {
       return { energy: Math.min(START_ENERGY, v.energy + e.energy) };
     case 'pushed':
       return { x: e.to.x, y: e.to.y, z: e.to.z, pushed: true };
+    case 'droppedOff':
+      return { x: e.to.x, y: e.to.y, z: e.to.z, deck: undefined };
     case 'ashore':
     case 'slid':
       return { x: e.to.x, y: e.to.y, z: e.to.z };
@@ -169,7 +171,7 @@ export class Waiting {
       const lit = e.type === 'groundLit' ? e.cells.map((cell) => ({ cell, until: e.until })) : [];
       seen.burning = [...others, ...lit].sort((a, b) => a.cell - b.cell);
     } else if (e.type === 'terrainChanged') {
-      for (const side of SIDES) seen[side].y = shown.height[cellAt(seen[side].x, seen[side].z)];
+      for (const side of SIDES) if (seen[side].deck === undefined) seen[side].y = shown.height[cellAt(seen[side].x, seen[side].z)]; // on a deck it stays up
     } else {
       const side = sideOf(e);
       if (side) Object.assign(seen[side], changeOf(e, seen[side]));

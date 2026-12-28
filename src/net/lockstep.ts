@@ -218,13 +218,21 @@ export class Lockstep implements Sim {
       this.compare(n);
     } else if (this.role === 'guest') {
       const { n, e, s } = message;
-      if (!this.repairDue || e <= this.epoch || e > REPAIRS_MAX || Math.abs(n - this.tick) > REPAIR_WINDOW) return false;
-      if (n < this.agreed.tick) return false; // the host had come farther by then
+      if (!this.isCopyDue(n, e)) return false;
       const since = this.check(n, s);
       if (!since) return false;
       this.adopt(n, e, s, since);
     }
     return !this.broken;
+  }
+
+  /**
+   * Whether this device waits for a copy of the host's match, and for one of this tick and epoch: never on the host. This can be asked before
+   * anything of the copy itself is looked at, which takes long.
+   */
+  isCopyDue(n: number, e: number): boolean {
+    return this.role === 'guest' && this.repairDue && e > this.epoch && e <= REPAIRS_MAX && Math.abs(n - this.tick) <= REPAIR_WINDOW
+      && n >= this.agreed.tick; // the host had come so far by then
   }
 
   /**

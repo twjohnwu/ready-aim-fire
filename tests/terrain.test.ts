@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { Block, MAP_D, MAP_W } from '../src/contract';
+import { Block, type MapId, MAP_D, MAP_W } from '../src/contract';
 import { createSim } from '../src/sim';
 import { MAPS } from '../src/sim/maps';
+import { AVENUE, BUS, CROSS_STREETS } from '../src/sim/maps/downtown';
 import { mulberry32 } from '../src/sim/rng';
 import { cellAt, digCrater, generateMap, MAP_IDS, startsOf } from '../src/sim/terrain';
 import type { Start, World3 } from '../src/sim/terrain';
@@ -55,7 +56,7 @@ describe('maps', () => {
           }
         }
         const cells = reachable(world, player.x, player.z);
-        expect(cells.has(cellAt(computer.x, computer.z))).toBe(true);
+        expect(cells.has(cellAt(computer.x, computer.z))).toBe(map !== 'shanghai' && map !== 'highway'); // its banks are cut off until the ferry is a rule, and Highway's ramps by jams to shoot open
       }
     });
 
@@ -70,8 +71,8 @@ describe('maps', () => {
       for (const seed of SEEDS) {
         const world = generateMap(map, mulberry32(seed));
         const { terrain, ground, cover } = world;
-        // The forest has no cover objects: its trees are all there is. London is water but for its bridge, which takes none.
-        const bare = map === 'forest' || map === 'london';
+        // The forest has no cover objects: its trees are all there is. London is water but for its bridge, which takes none. New York and Highway lay all their own out.
+        const bare = map === 'forest' || map === 'london' || map === 'shanghai' || map === 'downtown' || map === 'highway';
         expect(cover.length).toBeGreaterThanOrEqual(bare ? 0 : 6);
         expect(cover.length).toBeLessThanOrEqual(bare ? 0 : 12);
         for (const { shape, cells } of cover) {
@@ -118,8 +119,9 @@ describe('maps', () => {
   }, 120_000);
 
   it('puts shipping containers on the maps that have them', () => {
-    const maps = MAP_IDS.filter((map) => MAPS[map].containers);
-    expect(maps).toEqual(['highway', 'warehouse', 'airport']);
+    // Highway is left out: its row still says so, but it strews no cover.
+    const maps = MAP_IDS.filter((map) => MAPS[map].containers && map !== 'highway');
+    expect(maps).toEqual(['warehouse', 'airport']);
     for (const map of maps) {
       const shapes = SEEDS.flatMap((seed) => generateMap(map, mulberry32(seed)).cover.map((c) => c.shape));
       expect(shapes).toContain('container');
@@ -150,22 +152,33 @@ describe('maps', () => {
     }
   });
 
-  it('downtown: stepped Concrete and glass towers 10 or more high, and a plaza', () => {
+  it('downtown: Concrete and glass towers 18 to 21 high, none of them on the avenue or on a cross street', () => {
     for (const seed of SEEDS) {
       const { terrain } = generateMap('downtown', mulberry32(seed));
       const tallest = (kind: Block) =>
         Math.max(...terrain.height.filter((_, i) => terrain.kind[i] === kind)) - 3;
       for (const kind of [Block.Metal, Block.Concrete]) {
-        expect(tallest(kind)).toBeGreaterThanOrEqual(10);
-        expect(tallest(kind)).toBeLessThanOrEqual(14);
+        expect(tallest(kind)).toBeGreaterThanOrEqual(18);
+        expect(tallest(kind)).toBeLessThanOrEqual(21);
       }
-      expect(terrain.kind.filter((k) => k === Block.Stone).length).toBeGreaterThanOrEqual(64);
+      // What stands in the streets is no higher than the bus, but for the beam that hangs over the avenue.
+      for (let z = 0; z < MAP_D; z++) {
+        for (let x = 0; x < MAP_W; x++) {
+          const street = (z >= AVENUE[0] && z <= AVENUE[1]) || CROSS_STREETS.some(([x0, x1]) => x >= x0 && x <= x1);
+          if (street) expect(terrain.height[z * MAP_W + x], `${x}, ${z}`).toBeLessThanOrEqual(3 + BUS.high);
+        }
+      }
     }
   });
 
-  it('starts the vehicles 44 blocks apart', () => {
-    const { player, computer } = createSim({ playerVehicle: 'abrams', playerShell: 'shell', seed: 1 }).state;
-    expect(computer.x - player.x).toBe(44);
+  // Where the vehicles stand, as each map lays it out; the first maps and those that declare no starts have the usual ones.
+  it.each<[MapId, number, number, number, number]>([
+    ['city', 10, 20, 54, 20], ['airport', 6.5, 19.5, 57.5, 20.5], ['downtown', 6.5, 20.5, 57.5, 20.5], ['dubai', 10.5, 20.5, 53.5, 20.5],
+    ['hongkong', 4.5, 20.5, 59.5, 19.5], ['paris', 10, 20, 54, 20], ['shanghai', 22.5, 33.5, 41.5, 6.5], ['taipei', 7.5, 19.5, 56.5, 20.5],
+    ['warehouse', 10.5, 20.5, 54.5, 29.5],
+  ])('%s: starts the vehicles at %d, %d and %d, %d', (map, x0, z0, x1, z1) => {
+    const { player, computer } = createSim({ playerVehicle: 'abrams', playerShell: 'shell', seed: 1, map }).state;
+    expect([player.x, player.z, computer.x, computer.z]).toEqual([x0, z0, x1, z1]);
   });
 
   it('draws every map', () => {
