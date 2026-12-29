@@ -1,6 +1,7 @@
 import { Block, MAP_D, MAP_W } from '../../contract';
 import { randInt } from '../rng';
 import type { Rng } from '../rng';
+import type { Track } from '../train';
 import { Builder, houses, OPEN_GROUND } from './builder';
 
 type Area = readonly [x0: number, x1: number, z0: number, z1: number];
@@ -8,6 +9,11 @@ type Area = readonly [x0: number, x1: number, z0: number, z1: number];
 /** The rows of the main road and the columns of the side road that crosses it, from and to. */
 export const MAIN_ROAD = [17, 22] as const;
 export const SIDE_ROAD = [29, 34] as const;
+/** The scooters that come off the bridge below the field and ride up the side road when its light turns green, a round after it is seen to, but on hell. */
+export const SCOOTERS: Track = {
+  id: 'scooters', kind: 'scooters', along: 'z', lanes: SIDE_ROAD, direction: -1, rounds: [2, 3],
+  modes: { hard: 'marked', hell: 'hidden', pvp: 'marked' },
+};
 /** The player at the left end of the main road, the computer at the right end. */
 const STARTS = { first: { x: 7.5, z: 19.5 }, second: { x: 56.5, z: 20.5 } };
 
@@ -63,6 +69,7 @@ export function taipei(rng: Rng): Builder {
   const b = new Builder(Block.Concrete);
   b.land(0, MAP_W - 1, ...MAIN_ROAD, OPEN_GROUND, Block.Road);
   b.land(...SIDE_ROAD, 0, MAP_D - 1, OPEN_GROUND, Block.Road);
+  b.tracks.push(SCOOTERS);
   b.starts = STARTS;
 
   for (const south of [false, true]) {

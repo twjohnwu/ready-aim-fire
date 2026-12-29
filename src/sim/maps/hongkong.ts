@@ -1,5 +1,6 @@
 import { Block, MAP_W } from '../../contract';
 import type { Rng } from '../rng';
+import type { Track } from '../train';
 import { Builder, houses, OPEN_GROUND } from './builder';
 
 type Area = readonly [x0: number, x1: number, z0: number, z1: number];
@@ -7,6 +8,11 @@ type Area = readonly [x0: number, x1: number, z0: number, z1: number];
 /** The street from west to east, and the rows of the tram track down it, on which both start. */
 export const STREET = [16, 23] as const;
 export const TRAM_LANES = [19, 20] as const;
+/** The tram: it rings its bell a round ahead, but on hell. */
+export const TRAM: Track = {
+  id: 'tram', kind: 'tram', along: 'x', lanes: TRAM_LANES, rounds: [3, 4],
+  modes: { easy: 'marked', hard: 'marked', hell: 'hidden', pvp: 'marked' },
+};
 const STARTS = { first: { x: 4.5, z: 20.5 }, second: { x: 59.5, z: 19.5 } };
 
 /** The open market among the flats, north of the street. */
@@ -57,7 +63,8 @@ const cellOf = (x: number, z: number) => z * MAP_W + x;
 
 /**
  * One narrow street with the tram track down it, tall flats and a market above it, shops, stalls and a side lane below, and
- * the harbour along the bottom. Signs hang across the street; a shot drops each, and it lies in the way beside the track.
+ * the harbour along the bottom. Signs hang across the street, and the tram runs under them; a shot drops each, and it lies in the way
+ * beside the track.
  */
 export function hongkong(rng: Rng): Builder {
   const b = new Builder(Block.Stone);
@@ -65,6 +72,7 @@ export function hongkong(rng: Rng): Builder {
   b.land(0, MAP_W - 1, ...TRAM_LANES, OPEN_GROUND, Block.Rail);
   for (const area of LANE) b.land(...area, OPEN_GROUND, Block.Concrete);
   b.land(0, MAP_W - 1, 36, 39, OPEN_GROUND - 1, Block.Water);
+  b.tracks.push(TRAM);
   b.starts = STARTS;
 
   for (const area of FLATS) houses(b, rng, area, { kinds: FLAT_KINDS, wide: [3, 5], high: [8, 12] });

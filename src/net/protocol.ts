@@ -26,7 +26,8 @@ import { SLAB_POINTS_MAX } from '../sim/slabplan';
 import { isDeep, isOnWater } from '../sim/span';
 import { CELL_MAX, isPacked, type PackedTerrain, unpackTerrain } from '../sim/snapshot';
 import { type Building, cellAt, type GeneratedMap, inMap, LARGE_CRATER_RADIUS, MAP_IDS, MEDIUM_CRATER_RADIUS, middleOf, SMALL_CRATER_RADIUS, startsOf, surfaceOf } from '../sim/terrain';
-import { FIRST_TRAIN, isOnTrack } from '../sim/train';
+import { earliestDraw, earliestRun, FIRST_TRAIN, isOnTrack, isShoveFrom, rulesOf, shovedTo, type Track } from '../sim/train';
+import { exactly } from '../sim/trig';
 import { distanceToCell, HAS_SHIELD, START_ENERGY } from '../sim/vehicle';
 import type { Wish } from './draw';
 import { areDrawn } from './openings';
@@ -452,6 +453,10 @@ interface Earlier {
   nextTrains: number[] | null;
   /** The sides that a train had pushed, and that had yet to lose a move for it. */
   pushed: Side[];
+  /** The two vehicles; not known of the beginning. */
+  vehicles: Record<Side, VehicleState> | null;
+  /** Nothing is in the air any more, not even from a fuel tank: nobody drives until the next turn begins. */
+  landed: boolean;
   /** The sides that had split, and those that the throw in the air was done with. */
   split: Side[];
   done: Side[];
@@ -497,7 +502,8 @@ function earlierOf(then: Snapshot): Earlier {
   return {
     turnNumber: state.turnNumber, spent,
     lost: lossesOf(then), lostBefore: lossesBefore(then), terrain: unpacked(terrain), obstacles: state.obstacles, salvos: state.salvos, nextSalvos,
-    trains: state.trains, nextTrains, pushed: pushedIn(state),
+    trains: state.trains, nextTrains, pushed: pushedIn(state), vehicles: { player: state.player, computer: state.computer },
+    landed: state.phase === 'flight' && state.projectiles.length === 0,
     split: SIDES.filter((of) => state[of].id === 'runnerBike'), done: shots.throws.flat(),
     fuel: state.fuel, fuelLit: shots.fuelLit,
     broken: shots.fuel.map(({ cell, lit }) => ({ cell, lit, balls: ballsOf(cell, shots), by: breakerOf(cell, shots) })),
@@ -511,7 +517,7 @@ const beginningOf = ({ terrain, buildings, fuel, scenery: laid, spans = [] }: Ge
   const { scenery, obstacles } = settled(laid);
   return {
     turnNumber: 1, spent: false, lost: none, lostBefore: none, terrain, obstacles, salvos: [], nextSalvos: null, split: [], done: [],
-    trains: [], nextTrains: null, pushed: [],
+    trains: [], nextTrains: null, pushed: [], vehicles: null, landed: false,
     fuel, broken: [], fuelLit: [], burning: [], scenery, harmed: { player: 0, computer: 0 },
     openings: [], boat: null, boatBefore: 0, sunk: 0, skipped: null, thrown: false, stopped: null,
     loaded: { player: { shell: player.shell, left: SHELL_CHANGES }, computer: { shell: computer.shell, left: SHELL_CHANGES } },
@@ -1168,10 +1174,11 @@ function areTrainsOf(world: GeneratedMap, { state, nextTrains }: Snapshot, then:
   const running = runningIn(world.tracks, state);
   const from = running.findIndex(({ id }) => id === run?.track);
   if (nextTrains.length !== running.length) return false;
-  if (run && (from < 0 || run.hidden !== running[from].hidden || run.arrives < FIRST_TRAIN)) return false;
+  if (run && (from < 0 || run.hidden !== running[from].hidden || run.arrives < earliestRun(running[from]))) return false;
+  if (run && run.direction !== (running[from].direction ?? run.direction)) return false;
   const due = then.nextTrains;
   const timely = running.every((track, i) => (
-    nextTrains[i] >= FIRST_TRAIN - SALVO_TURNS && isOnSchedule(track, state, nextTrains[i], i === from ? run.arrives : undefined, due && due[i])
+    nextTrains[i] >= earliestDraw(track) && isOnSchedule(track, state, nextTrains[i], i === from ? run.arrives : undefined, due && due[i])
   ));
   if (!timely || !due) return timely;
   const was = then.trains.find(({ arrives }) => arrives > now);
@@ -1182,7 +1189,8 @@ function areTrainsOf(world: GeneratedMap, { state, nextTrains }: Snapshot, then:
 
 /**
  * Whether those that cannot drive have been pushed by a train: it came as this turn began, or as the one before did for the
- * side that has the later turn of the round. Until it moves again such a vehicle is on the track, in the middle of a cell.
+ * side that has the later turn of the round. Until it moves again such a vehicle is on the track, in the middle of a cell if it was
+ * a train; what a tram can have done tells isShovedRight().
  */
 function arePushedRight(world: GeneratedMap, snapshot: Snapshot, then: Earlier): boolean {
   const { state, hpLost } = snapshot;
@@ -1190,19 +1198,71 @@ function arePushedRight(world: GeneratedMap, snapshot: Snapshot, then: Earlier):
   const dropped = mayHaveDropped(world, lossesOf(snapshot), then.lost); // it may have come ashore since
   const pushed = pushedIn(state);
   const came = now - ((now + 1) % ROUND_TURNS); // the last turn as which began a train can have come
+  const mayHaveDriven = (of: Side) => of === 'computer' && (now > came || phase === 'flight' || phase === 'over'); // it may dodge
   if (then.turnNumber >= came) {
     const still = then.pushed.filter((of) => of !== 'player' || now === came);
-    return pushed.length === still.length && pushed.every((of) => still.includes(of));
+    return pushed.length === still.length && pushed.every((of) => still.includes(of))
+      && (dropped || !runningIn(world.tracks, state).some((of) => rulesOf(of).pushes === 'shove') || pushed.every((of) => (
+        mayHaveDriven(of) || isSamePlace(state[of], then.vehicles![of])
+      )));
   }
-  if (pushed.length === 0) return true;
   const known = then.turnNumber >= came - SALVO_TURNS; // it was drawn by then
-  const tracks = runningIn(world.tracks, state)
-    .filter(({ id }) => !known || then.trains.some(({ track, arrives }) => track === id && arrives === came));
+  const tracks = runningIn(world.tracks, state).filter((of) => (
+    rulesOf(of).pushes && came >= earliestRun(of) && (!known || then.trains.some(({ track, arrives }) => track === of.id && arrives === came))
+  ));
+  const shoves = tracks.filter((of) => rulesOf(of).pushes === 'shove');
+  if (known && shoves.length > 0 && !dropped && !isShovedRight(world, snapshot, then, shoves[0], came, mayHaveDriven)) return false;
+  if (pushed.length === 0) return true;
   if (came < FIRST_TRAIN || tracks.length === 0 || (now === came ? !hpLost : pushed.includes('player'))) return false;
   return pushed.every((of) => {
     const { x, z } = state[of];
-    const mayHaveDriven = of === 'computer' && (now > came || phase === 'flight' || phase === 'over'); // it may dodge
-    return mayHaveDriven || dropped || (x % 1 === 0.5 && z % 1 === 0.5 && tracks.some((track) => isOnTrack(track, { x, z })));
+    const isMiddle = x % 1 === 0.5 && z % 1 === 0.5;
+    return mayHaveDriven(of) || dropped || tracks.some((track) => (isMiddle || shoves.includes(track)) && isOnTrack(track, { x, z }));
+  });
+}
+
+const isSamePlace = (a: VehicleState, b: VehicleState): boolean => a.x === b.x && a.z === b.z;
+
+/**
+ * Whether the tram that is known to have come over this track as the turn `came` began has left everybody where it can have. By the
+ * end of the turn before, when nobody drives any more, that is one place for each of those who were on the track, and all of them are held
+ * back; so is a side that had only stopped by then, or could not drive, and it is somewhere on the way that a shove goes. Before that
+ * they may have driven. Who is held back stays so until its next turn is over, wherever it dodges to.
+ */
+function isShovedRight(
+  world: GeneratedMap, snapshot: Snapshot, then: Earlier, track: Track, came: number, mayHaveDriven: (of: Side) => boolean,
+): boolean {
+  const { state } = snapshot;
+  const { vehicles, trains, landed, stopped } = then;
+  if (then.turnNumber !== came - 1 || !vehicles) return true;
+  const { direction } = trains.find(({ arrives }) => arrives === came)!;
+  // What a salvo of the same turn, or a bridge that opens, may have changed before the tram came is not known.
+  const isExact = landed && runningIn(world.barrages, state).length === 0 && !bridgeOf(world, state);
+  const terrain = isExact ? roofed(world, then.terrain, then.lost) : then.terrain;
+  /** Whether it was by then where the tram found it. */
+  const isKnown = (of: Side): boolean => isExact || (!bridgeOf(world, state) && (
+    of === 'computer' ? stopped !== null : !mayDrive(vehicles[of]) && state[of].id === vehicles[of].id
+  ));
+  /**
+   * It as it was when `whose` turn it was to be shoved. A Runner that has split since the turn before did so by a fire or the tram,
+   * and so before its own shove, as long as nobody has fired since; the other side goes by whether the tram has cost the bike anything.
+   */
+  const asThen = (of: Side, whose: Side): VehicleState[] => {
+    const [was, is] = [vehicles[of], state[of]];
+    const split = { ...was, id: is.id };
+    if (state.phase !== 'move' && state.phase !== 'aim') return [was, split];
+    return [whose !== of && is.hp === is.maxHp && isOnTrack(track, was) ? was : split];
+  };
+  return SIDES.every((of) => {
+    const [was, is] = [vehicles[of], state[of]];
+    if (is.hp === 0) return true;
+    if (isKnown(of) && (of === 'computer' || state.turnNumber === came) && is.pushed !== isOnTrack(track, was)) return false;
+    if (!is.pushed || mayHaveDriven(of)) return true;
+    if (!isExact) return !isKnown(of) || isShoveFrom(track, direction, was, is);
+    return asThen(of, of).some((v) => asThen(otherSide(of), of).some((other) => {
+      const { x, z } = shovedTo({ terrain, ground: world.ground }, v, other, track, direction);
+      return x === is.x && z === is.z;
+    }));
   });
 }
 
@@ -1211,9 +1271,9 @@ const isDugSince = (then: Terrain, now: Terrain, cell: number): boolean => (
   now.crater[cell] === 1 && (then.crater[cell] !== 1 || now.height[cell] < then.height[cell])
 );
 
-/** Whether the map sends nothing in this match: what breaks then is the doing of a side. */
+/** Whether the map sends nothing in this match that breaks anything: what breaks then is the doing of a side. */
 const isLeftAlone = ({ barrages, tracks }: GeneratedMap, state: Snapshot['state']): boolean => (
-  runningIn(barrages, state).length === 0 && runningIn(tracks, state).length === 0
+  runningIn(barrages, state).length === 0 && !runningIn(tracks, state).some((track) => rulesOf(track).breaks)
 );
 
 /**
@@ -1335,8 +1395,12 @@ function isSplitSince({ state, shots }: Snapshot, { turnNumber, split, done }: E
  * This looks for what is impossible in the copy; it does not prove that the match came to it. Rolls, places and what a
  * throw has done so far can all be possible and yet not be so. A guest is safe from that by Lockstep.reckonTo(), which
  * reckons the match again from the last moment both had alike. README.md lists every record and what checks it.
+ *
+ * All of it is reckoned with the digits of the match itself: else what only just fits there might not do so here.
  */
-export function isCopyOf(snapshot: Snapshot, setup: MatchSetup, map: MapId, world?: GeneratedMap, then?: Snapshot): boolean {
+export const isCopyOf = (...copy: Parameters<typeof canBeCopy>): boolean => exactly(() => canBeCopy(...copy));
+
+function canBeCopy(snapshot: Snapshot, setup: MatchSetup, map: MapId, world?: GeneratedMap, then?: Snapshot): boolean {
   const { state } = snapshot;
   const { player, computer, playerShell, computerShell, shellChangesLeft, computerChangesLeft = 0, turn } = state;
   if (state.map !== map

@@ -5,6 +5,7 @@ import type { MapId, Side } from '../contract';
 import type { UpdateOffer } from '../pwa/update';
 import { getLang, onLangChange, t, type MessageKey } from '../i18n';
 import type { Role } from '../net/link';
+import { tracksOf } from '../render/tracks';
 import type { AudioHandlers } from './audio';
 import { earnedLine } from './awards';
 import { createBannerSlot, type HitBanner } from './banner';
@@ -294,7 +295,10 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
       }
       if (kinds.includes('event')) banners.clear();
     },
-    showMap: (map) => toast(t(`map.${map}.name`), MAP_NAME_MS, 'match'),
+    showMap(map) {
+      hud.pushedBy(tracksOf(map).some(({ kind }) => kind === 'tram') ? 'tram' : 'train');
+      toast(t(`map.${map}.name`), MAP_NAME_MS, 'match');
+    },
     hitBanner: banners.show,
     awardNotice,
     showResult(winner, earned, loadout) {

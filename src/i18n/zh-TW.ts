@@ -27,6 +27,9 @@ export const zhTW = {
   ...vehicles,
   ...shells,
   ...maps,
+  // Shown under other names than the registry has; the ids stay.
+  'map.downtown.name': '紐約',
+  'map.warehouse.name': '港口',
 
   /** This language's part of the switch button label. */
   'lang.short': '中文',
@@ -200,6 +203,7 @@ export const zhTW = {
   'hud.paralysed': '麻痺',
   'hud.paralysedSelf': '麻痺：失去一回合',
   'hud.pushed': '被列車撞開，本回合無法移動',
+  'hud.pushed.tram': '被電車撞開，本回合無法移動',
   'hud.energy': '能量 {energy}',
   'hud.speed': '速度 {speed}',
   'hud.wheelsLost': '輪子受損 {lost}／{total}',
@@ -252,6 +256,8 @@ export const zhTW = {
   'banner.blast': '爆炸波及',
   'banner.salvo': '遭到砲擊',
   'banner.train': '列車撞擊',
+  'banner.tram': '電車撞擊',
+  'banner.scooters': '機車衝撞',
   'banner.bridge': '滑下橋面',
   'banner.drowned': '落水',
   'banner.crushed': '遭到壓毀',
@@ -271,6 +277,8 @@ export const zhTW = {
   'badge.blast': '爆',
   'badge.salvo': '砲',
   'badge.train': '撞',
+  'badge.tram': '電',
+  'badge.scooters': '機',
   'badge.bridge': '滑',
   'badge.drowned': '水',
   'badge.crushed': '壓',
@@ -293,6 +301,8 @@ export const zhTW = {
   'toast.paralysed': '{who}被麻痺了',
   'toast.turnSkipped': '{who}失去這回合',
   'toast.transform': '{who}{from}分離出{to}！',
+  'toast.tramAnnounced': '鈴聲響起：再過 {turns} 個回合電車會駛過街道',
+  'toast.scootersAnnounced': '綠燈亮起：再過 {turns} 個回合機車潮會衝過中間的馬路',
   'toast.bridgeAnnounced': '再過 {turns} 個回合橋會打開',
   'toast.bridgeSkipped': '這次橋不會打開',
   'toast.slabFell': '屋頂塌下來了',
@@ -427,6 +437,10 @@ export const zhTW = {
   'guide.case.train': '列車',
   'guide.case.train.body':
     '有些地圖鋪有鐵軌。預告之後，鐵軌旁的紅色警示燈閃爍、汽笛響起，再過 {turns} 個回合列車通過；最早在第 {first} 回合才會有車。車體中心位在軌道上的車輛會受到 {damage} 傷害（不受裝甲和技能減免），並沿著軌道被推開至少 {push} 格（前方沒有空位就留在原地）。只有真的被推開的車輛，下一次移動階段才無法行駛，但仍能先閃避、瞄準和開火。列車會撞毀軌道上的劍和燃料桶、撞倒樹木，建築和地面不受影響。有些列車不會預告。',
+  'guide.case.train.tram':
+    '香港跑的是電車：鈴聲響起後再過 {turns} 個回合駛過，造成 {damage} 傷害，並把車輛最多推開 {push} 格，途中有阻擋就停下。被撞到的車輛不論有沒有被推開，下一次移動階段都無法行駛。電車會撞毀的東西和列車一樣，並從招牌下方通過。',
+  'guide.case.train.scooters':
+    '台北有機車潮：路旁亮起綠燈後再過 {turns} 個回合，機車會沿著中間的馬路由下往上衝過，對路上的車輛造成 {damage} 傷害，不會推開車輛，也不會破壞任何東西。簡單難度不會出現。地獄難度下，機車潮和電車都不會預告。',
   'guide.case.water': '深水與橋',
   'guide.case.water.body':
     '戰車開不進水裡。橋的每一段像建築一樣扣點：{points} 點，有些大橋更多，也有少數打不斷。點數歸零，整段橋一起掉下去。底下是深水，橋上的戰車不管剩多少血都直接沉沒，神風坦克也不會留下神風機車；底下是淺水，就毫髮無傷爬上最近的岸。兩邊同時落水，算輪到的那一方贏。列車不會把戰車推進水裡，也不會推過水面。',

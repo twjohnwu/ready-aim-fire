@@ -1,7 +1,8 @@
 // A firing range in place of the farm: a map that declares barrages, tracks, and starts and fuel tanks of its own if asked to.
 import { vi } from 'vitest';
 import { Block, MAP_D, MAP_W } from '../src/contract';
-import type { Terrain } from '../src/contract';
+import type { MapId, MatchConfig, SimEvent, Terrain } from '../src/contract';
+import { createDuel, type Duel } from '../src/sim';
 import type { Barrage } from '../src/sim/barrage';
 import { MAPS } from '../src/sim/maps';
 import { Builder, type DrawbridgeStyle, type SlabStyle, type StageStyle } from '../src/sim/maps/builder';
@@ -225,3 +226,39 @@ export const guns = (cells: readonly number[], more: Partial<Barrage> = {}): Bar
 export const line = (more: Partial<Track> = {}): Track => ({
   id: 'line', along: 'x', lanes: [33, 35], rounds: [1, 1], modes: EVERYWHERE, ...more,
 });
+
+const STILL = { player: { x: 0, z: 0 }, computer: { x: 0, z: 0 } };
+
+/** Plays on until this is so, both sides shooting from where they are over the bottom edge of the map. */
+export function playUntil(duel: Duel, done: (duel: Duel) => boolean): SimEvent[] {
+  const { state } = duel;
+  const events: SimEvent[] = [];
+  for (let i = 0; !done(duel) && state.phase !== 'over'; i++) {
+    if (i > 60_000) throw new Error('never comes');
+    if (state.phase === 'move') {
+      const { turn } = state;
+      duel.endMove(turn);
+      duel.setAim(turn, 0, 1);
+      duel.fire(turn);
+    }
+    events.push(...duel.step(1 / 60, STILL));
+  }
+  return events;
+}
+
+/** A match between two on a map of its own, at the end of the turn before the first run on its track. */
+export function beforeRun(map: MapId, more: Partial<MatchConfig> = {}): Duel {
+  const duel = createDuel({
+    seed: 1, map, playerVehicle: 'abrams', computerVehicle: 'abrams', playerShell: 'lance', pvp: { computerShell: 'lance' }, ...more,
+  });
+  playUntil(duel, ({ state }) => (
+    state.trains[0]?.arrives === state.turnNumber + 1 && state.phase === 'flight' && state.projectiles.length === 0
+  ));
+  return duel;
+}
+
+/** What the turn that begins next brings. */
+export function nextTurn(duel: Duel): SimEvent[] {
+  const { turnNumber } = duel.state;
+  return playUntil(duel, ({ state }) => state.turnNumber > turnNumber);
+}

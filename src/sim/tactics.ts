@@ -28,7 +28,7 @@ import type { Rng } from './rng';
 import { blastReaches, isCovered, isUnderFall, topBelow } from './roof';
 import { isDeep, pointsLeft, spanAt } from './span';
 import { cellAt, inMap, isSolid, middleOf, LARGE_CRATER_RADIUS, MEDIUM_CRATER_RADIUS, SMALL_CRATER_RADIUS } from './terrain';
-import { isOnTrack } from './train';
+import { isOnTrack, rulesOf } from './train';
 import type { Track } from './train';
 import * as trig from './trig';
 import { canStand, distanceToCell, drive, refreshVehicle, START_ENERGY, steerFor } from './vehicle';
@@ -95,6 +95,9 @@ const LOST_TURN = 650; // HP that a lost turn is worth: a shot of 1000 that hits
 const DIRECTIONS = 16;
 const STOPS = [3, 6, 9, 12];
 const DRIVE_TIME = 3; // s
+const WAYS = 32; // directions it looks for a way out in, straight as well
+const WAY_STEP = 0.25; // blocks between the places on a way that it considers
+const NARROW_FARTHEST = 6; // blocks, of the closer look for a way out of a lane
 const STOP_MARGIN = 0.05; // blocks each way between where a drive ends and a weak roof: the steps of the match go by those of the picture
 const DODGE_RESERVE = 3 * DODGE_COST; // energy kept for three uses of the dodge skill
 // What a place is worth.
@@ -133,8 +136,6 @@ const DRIVE_TICK = 1 / 60; // s; as often the match looks what a vehicle has run
 const WHEEL_BONUS = 0.1; // of a shot's damage, for a wheel or track that still turns
 const DODGED = 1; // blocks driven during a flight that count as a dodge
 const SAME_WAY = 0.7; // cosine between two dodges
-const WAYS = 32; // directions it looks for a way out in, straight as well
-const WAY_STEP = 0.25; // blocks between the places on a way that it considers
 const EVADE_FARTHEST = 9; // blocks; out of the blast of the 1910 shell with room to spare
 const EVADE_MARGIN = 0.25; // blocks a shot has to miss by, where it drives to
 const KEEP_AWAY = 6; // blocks from the player, centre to centre
@@ -211,6 +212,8 @@ export class Tactician {
   private exact = new Map<ShellId, Aim>();
   /** The same for whether a shell brings down the roof that it is under. */
   private burials = new Map<ShellId, boolean>();
+  /** It is looking for a way out of the lane of a tram or of scooters: hard too then minds what comes down in stages over where that ends. */
+  private leavesLane = false;
 
   constructor(
     level: keyof typeof SKILLS, private readonly state: MatchState, private readonly rng: Rng,
@@ -410,26 +413,35 @@ export class Tactician {
   /**
    * The best place a straight drive leads to, or null when it is no better than where it stands. One under a weak roof is none,
    * and standing under one is worse than any that is not. When it can get to no other from there, it is the one of these, or where it
-   * stands, that is worth the most by worth(), as any place is.
+   * stands, that is worth the most by worth(), as any place is. Out of the lane of a tram or of scooters it also goes to one of these when
+   * there is no other out of that and what may fall there takes less than the run does. When that run would be its end, it also drives
+   * away the energy for the dodge skill to get out, if it does not get out with less.
    */
   planDrive(): Drive | null {
     const { computer } = this.state;
     const { wasHit } = this;
     this.wasHit = false;
-    if (computer.brokenDown || computer.pushed || !this.maySpend()) return null;
+    if (computer.brokenDown || computer.pushed) return null;
+    const isInLane = this.inTrainsWay(computer, true);
+    const isDoomed = isInLane && this.isEndedByRun();
+    if (!isDoomed && !this.maySpend()) return null;
 
     const nearest = Math.min(KEEP_AWAY, this.gap(computer));
     let best: Drive | null = null;
+    this.leavesLane = isInLane;
     const isWeak = this.isUnderWeakRoof(computer);
+    let isOut = !isInLane; // where the best one leads
     let bestWorth = isWeak ? -Infinity : this.worth(computer, wasHit) + this.skill.worthMoving;
     const underWeak: Parameters<typeof consider>[] = [];
     let isSafe = !this.isThreatened(computer);
     const ways: { places: [v: VehicleState, covered: number][]; isShort: boolean; input: DriveInput }[] = []; // when it flees
     const consider = (v: VehicleState, covered: number, input: DriveInput, mayBeWeak = true) => {
       const isWeakThere = this.isUnderWeakRoof(v);
-      if (this.skill.expert && this.gap(v) < nearest && (isWeakThere || !isWeak)) return; // rather that near than crushed
+      const leads = isInLane && !this.inTrainsWay(v); // out of it
+      // Rather that near than crushed, or run over.
+      if (this.skill.expert && this.gap(v) < nearest && !leads && (isWeakThere || !isWeak)) return;
       if (mayBeWeak && isWeakThere) {
-        if (isWeak) underWeak.push([{ ...v }, covered, input]);
+        if (isWeak || leads) underWeak.push([{ ...v }, covered, input]);
         return;
       }
       let worth = this.worth(v, wasHit, bestWorth - covered * PER_BLOCK) + covered * PER_BLOCK;
@@ -438,11 +450,12 @@ export class Tactician {
       if (worth <= bestWorth) return;
       const way = { ...input, distance: covered, time: DRIVE_TIME + 1 };
       if (mayBeWeak && this.stopsByWeakRoof(way)) {
-        if (isWeak) underWeak.push([{ ...v }, covered, input]);
+        if (isWeak || leads) underWeak.push([{ ...v }, covered, input]);
         return;
       }
       bestWorth = worth;
       best = way;
+      isOut = !isInLane || leads;
       isSafe = !this.isThreatened(v);
     };
     const flees = !isSafe;
@@ -478,11 +491,75 @@ export class Tactician {
         if (safe) consider(...safe, input);
       }
     }
+    if (!isOut) {
+      const narrow = this.narrowWays(isDoomed ? 0 : this.reserve());
+      const exits = narrow.flatMap(({ places, input }) => {
+        const safe = places.find(([v]) => !this.isThreatened(v) && this.around(v).every((there) => !this.isUnderWeakRoof(there)));
+        return safe ? [{ safe, input }] : [];
+      });
+      const isSpared = ({ safe: [v] }: (typeof exits)[number]) => v.energy >= this.reserve();
+      for (const { safe, input } of exits.filter(isSpared)) consider(...safe, input);
+      if (!isOut) for (const { safe, input } of exits.filter((exit) => !isSpared(exit))) consider(...safe, input);
+      if (!isOut) {
+        for (const { places, input } of narrow) {
+          const out = places.find(([v]) => !this.inTrainsWay(v));
+          if (out) underWeak.push([...out, input]);
+        }
+        const lesser = underWeak.filter(([v]) => !this.inTrainsWay(v) && this.harmOver(v) < this.harmOfRun());
+        if (lesser.length > 0) bestWorth = -Infinity;
+        for (const [v, covered, input] of lesser) consider(v, covered, input, false);
+      }
+    }
     if (isWeak && !best) {
       bestWorth = this.worth(computer, wasHit) + this.skill.worthMoving;
       for (const [v, covered, input] of underWeak) consider(v, covered, input, false);
     }
+    this.leavesLane = false;
     return best;
+  }
+
+  /**
+   * The places on short ways in twice as many directions, by smaller steps and also along what it slides on, for the exits that the wider
+   * look misses: as far as so much energy is left.
+   */
+  private narrowWays(reserve: number): { places: [v: VehicleState, covered: number][]; input: DriveInput }[] {
+    const { computer } = this.state;
+    return Array.from({ length: WAYS }, (_, i) => {
+      const input = steerFor(computer, (i * 2 * Math.PI) / WAYS);
+      const probe = { ...computer };
+      const places: [VehicleState, number][] = [];
+      let covered = 0;
+      for (let time = 0; time < DRIVE_TIME && covered < NARROW_FARTHEST;) {
+        const seconds = WAY_STEP / probe.speed;
+        const moved = this.go(probe, input, seconds);
+        if (moved === 0 || probe.energy < reserve) break;
+        covered += moved;
+        time += seconds;
+        places.push([{ ...probe }, covered]);
+      }
+      return { places, input };
+    });
+  }
+
+  /** What the run that is coming takes of whoever is in its lane. */
+  private harmOfRun(): number {
+    return Math.max(...this.state.trains.flatMap(({ track: id }) => this.tracks.filter((track) => track.id === id).map((track) => rulesOf(track).damage)));
+  }
+
+  /** Whether that takes the last hit points that it has, after the fire that takes its share as the same turn begins. */
+  private isEndedByRun(): boolean {
+    const { id, hp, burnStacks, burnTurnsLeft } = this.state.computer;
+    return hp - (burnTurnsLeft > 0 ? burnDamage(id, burnStacks) : 0) <= this.harmOfRun();
+  }
+
+  /** The most that something which the player can bring down would take of it here, or so near that it might stop there. */
+  private harmOver(v: VehicleState): number {
+    return Math.max(0, ...this.around(v).flatMap((there) => this.weakFalls(there)).map(({ harm }) => harm));
+  }
+
+  /** Whether it reckons with what comes down in stages. */
+  private get mindsDrops(): boolean {
+    return this.skill.knowsDrops || this.leavesLane;
   }
 
   /** What it can see coming that would hurt it here: a train, a salvo, the fire on the ground, a bridge that opens or falls, a roof that does. */
@@ -494,7 +571,7 @@ export class Tactician {
   private fallsOver(v: VehicleState, { roof } = this.state.terrain): Fall[] {
     return (roof?.falls ?? []).flatMap((fall) => {
       if (fall.deck !== undefined && fall.deck === v.deck) return [{ ...fall, harm: FALL_DAMAGE }];
-      return fall.harm > 0 && (this.skill.knowsDrops || !fall.staged) && isUnderFall(fall, v) ? [fall] : [];
+      return fall.harm > 0 && (this.mindsDrops || !fall.staged) && isUnderFall(fall, v) ? [fall] : [];
     });
   }
 
@@ -537,8 +614,12 @@ export class Tactician {
   }
 
   private weakOver(v: VehicleState, terrain = this.state.terrain): Fall | undefined {
-    return this.nextFalls(v, terrain).filter(({ deck }) => deck === undefined || deck === v.deck || this.skill.knowsDrops)
-      .find((over) => this.isWeak(over.left, over) || this.isWeak(over.left - SHELL_POINTS * this.salvosOn(over, terrain), over));
+    return this.weakFalls(v, terrain)[0];
+  }
+
+  private weakFalls(v: VehicleState, terrain = this.state.terrain): Fall[] {
+    return this.nextFalls(v, terrain).filter(({ deck }) => deck === undefined || deck === v.deck || this.mindsDrops)
+      .filter((over) => this.isWeak(over.left, over) || this.isWeak(over.left - SHELL_POINTS * this.salvosOn(over, terrain), over));
   }
 
   /**
@@ -554,7 +635,12 @@ export class Tactician {
       if (moved === 0) break;
       left -= moved;
     }
-    return [-STOP_MARGIN, STOP_MARGIN].some((dx) => [-STOP_MARGIN, STOP_MARGIN].some((dz) => this.isUnderWeakRoof(this.shifted(v, dx, dz))));
+    return this.around(v).some((there) => this.isUnderWeakRoof(there));
+  }
+
+  /** The vehicle at each corner of where it may come to a stop when this is where it is to. */
+  private around(v: VehicleState): VehicleState[] {
+    return [-STOP_MARGIN, STOP_MARGIN].flatMap((dx) => [-STOP_MARGIN, STOP_MARGIN].map((dz) => this.shifted(v, dx, dz)));
   }
 
   /** The vehicle so far beside its place, on the level that it would have there. */
@@ -624,10 +710,16 @@ export class Tactician {
     )));
   }
 
-  /** Whether a train that everyone can see coming would run over it here. It does not look at a hidden one. */
-  private inTrainsWay(v: VehicleState): boolean {
+  /**
+   * Whether a train that everyone can see coming would run over it here. It does not look at a hidden one, but the expert knows of
+   * those that RUNS lets it foresee. `noTrain`: only of a run that is something else.
+   */
+  private inTrainsWay(v: VehicleState, noTrain = false): boolean {
     return this.state.trains.some((run) => (
-      !run.hidden && this.tracks.some((track) => track.id === run.track && isOnTrack(track, v))
+      this.tracks.some((track) => (
+        (!run.hidden || (this.skill.expert && rulesOf(track).foresees)) && track.id === run.track
+          && !(noTrain && track.kind === undefined) && isOnTrack(track, v)
+      ))
     ));
   }
 

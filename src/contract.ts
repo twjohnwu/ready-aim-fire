@@ -199,7 +199,7 @@ export interface VehicleState {
   burnStacks: number; // 0..3
   burnTurnsLeft: number;
   brokenDown: boolean; // Tiger II: cannot move until its next turn
-  pushed: boolean; // by a train: cannot drive in its next move phase, that of a turn that has just begun included
+  pushed: boolean; // by a train or the tram: cannot drive in its next move phase, that of a turn that has just begun included
   /** Turns of the opponent for which the shields cannot reflect a beam: 0 = ready, null = no shields. */
   shieldTurns: number | null;
   /**
@@ -251,7 +251,10 @@ export interface Salvo {
   hidden: boolean;
 }
 
-/** A train on its way to one of the tracks of the map. */
+/** What runs over a track of the map: a train, the tram of Hong Kong, or the scooters of Taipei; train.ts has the rules of each. */
+export type RunKind = 'train' | 'tram' | 'scooters';
+
+/** A train, or whatever else runs there, on its way to one of the tracks of the map. */
 export interface TrainRun {
   /** The id of the track. */
   track: string;
@@ -259,7 +262,7 @@ export interface TrainRun {
   direction: 1 | -1;
   /** The turnNumber of the turn as which begins it runs over the whole track. */
   arrives: number;
-  /** Nobody is told: nothing is to show it, and the computer does not look at it. */
+  /** Nobody is told: nothing is to show it, and the computer does not look at it, but for one that it `foresees` (train.ts). */
   hidden: boolean;
 }
 
@@ -407,12 +410,12 @@ export interface MatchState {
 }
 
 /**
- * 'salvo': the blast of a shell that the map has fired; any other blast is of a side's shot. 'train': run over by one.
+ * 'salvo': the blast of a shell that the map has fired; any other blast is of a side's shot. A RunKind: run over by that.
  * 'drowned': all that it had left, with no motorbike after it, as its bridge fell into deep water. 'bridge': it slid off a
  * drawbridge that opened, which never takes the last hit point. 'crushed': a roof fell on it and took all that it had left, once.
  * 'fell': something that hangs over it let a part of its load down on it, for less than that, or the deck that it was on fell with it.
  */
-export type DamageCause = 'direct' | 'blast' | 'salvo' | 'train' | 'burn' | 'reflect' | 'kill' | 'drowned' | 'bridge' | 'crushed' | 'fell';
+export type DamageCause = 'direct' | 'blast' | 'salvo' | RunKind | 'burn' | 'reflect' | 'kill' | 'drowned' | 'bridge' | 'crushed' | 'fell';
 
 /** What broke an obstacle. */
 export type BreakCause = 'shot' | 'blast' | 'beam' | 'vehicle' | 'crater' | 'train';
@@ -435,11 +438,14 @@ export type SimEvent =
   | { type: 'salvoAnnounced'; barrage: string; cells: number[]; turns: number }
   /** It lands now, a hidden one too: the impact of each shell, and what comes of it, follows. */
   | { type: 'salvoLanded'; barrage: string; cells: number[] }
-  /** A train comes over this track with the turn that begins so many turns from now. Not told of a hidden one. */
-  | { type: 'trainAnnounced'; track: string; direction: TrainRun['direction']; turns: number }
+  /**
+   * A train comes over this track with the turn that begins so many turns from now. Not told of a hidden one. `kind`: what it is
+   * when it is no train.
+   */
+  | { type: 'trainAnnounced'; track: string; direction: TrainRun['direction']; turns: number; kind?: Exclude<RunKind, 'train'> }
   /** It runs over the track now, a hidden one too: what comes of it follows. */
-  | { type: 'trainPassed'; track: string; direction: TrainRun['direction'] }
-  /** After the damage: the train has pushed the vehicle along the track. */
+  | { type: 'trainPassed'; track: string; direction: TrainRun['direction']; kind?: Exclude<RunKind, 'train'> }
+  /** After the damage: the train or the tram has pushed the vehicle along the track; the tram also one that had no way to go, `to` where it was. */
   | { type: 'pushed'; side: Side; from: Vec3; to: Vec3 }
   | { type: 'damage'; side: Side; amount: number; cause: DamageCause; part: PartBox['role'] | null;
       crit: boolean; halved: boolean; hpAfter: number }

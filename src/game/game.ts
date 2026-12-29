@@ -437,7 +437,7 @@ export function startGame(
     if (match) sound.effect('splitStart');
   });
   renderer.onMapStage((stage) => {
-    if (match) sound.effect(stage === 'salvo' ? 'shellsFall' : 'trainRun');
+    if (match) sound.effect(stage === 'salvo' ? 'shellsFall' : `${stage}Run`);
   });
 
   /** Drops the current match, finished or not. */

@@ -49,7 +49,7 @@ const HIT_NEAR = 3;
 /** Angle of the close camera off the line from the shooter to the victim: a three-quarter view. */
 const HIT_ANGLE = 0.75;
 
-const NOT_OF_SHOT: ReadonlySet<DamageCause> = new Set(['burn', 'reflect', 'salvo', 'train', 'bridge']);
+const NOT_OF_SHOT: ReadonlySet<DamageCause> = new Set(['burn', 'reflect', 'salvo', 'train', 'tram', 'scooters', 'bridge']);
 
 /**
  * The vehicle to look at closely because of these events: the opponent of the turn owner, when the

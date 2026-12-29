@@ -132,3 +132,37 @@ describe('the grid of the map picker', () => {
     }
   });
 });
+
+// The CSS is not laid out here, so the width left for the heading is worked out from the rules that bear on it.
+describe('the heading of the choosing screens', () => {
+  const code = () => sheet().replace(/\/\*[\s\S]*?\*\//g, '');
+  const MEDIA = /@media[^{]*\{(?:[^{}]*\{[^{}]*\})*\s*\}/g;
+  /** The declarations of the rules whose selector list has exactly this one, outside every @media. */
+  const rule = (selector: string) => Object.fromEntries([...code().replace(MEDIA, '').matchAll(/([^{};]+)\{([^{}]*)\}/g)]
+    .filter(([, names]) => names.split(',').some((name) => name.trim() === selector))
+    .flatMap(([, , body]) => body.split(';').map((line) => line.split(/:(.*)/s).map((s) => s.trim())).filter(([name]) => name)));
+  const px = (value: string) => Number.parseFloat(value);
+
+  it.each([[480, 0], [568, 0], [844, 47]])('stays on one line and clear of Back and the gear at %s px wide', (width, side) => {
+    const head = rule('.raf-screen.raf-select .raf-menu-head');
+    const [, pad] = /^0 (\d+)px$/.exec(head.padding)!;
+    const [, edge] = /\+ (\d+)px\)$/.exec(rule('.raf-screen').padding)!;
+    const start = Number(edge) + Number(pad); // from the safe area, on either side
+    // Back: its offset in the corner and its widest.
+    const [, left] = /\+ (\d+)px\)$/.exec(rule('.raf-corner').left)!;
+    expect(start).toBeGreaterThanOrEqual(Number(left) + px(rule('.raf-tool')['max-width']) + 4);
+    // The gear: as wide as a button is at least, or as its picture with what is round it.
+    const [, right] = /\+ (\d+)px\)$/.exec(rule('.raf-screen:not([hidden]) ~ .raf-tools').right)!;
+    const gear = Math.max(px(rule('.raf-btn')['min-width']), px(rule('.raf-art-gear').width));
+    expect(start).toBeGreaterThanOrEqual(Number(right) + gear + 4);
+    // An h2 is one and a half times the text around it; 0.62 em for a Latin letter, 1 em for a Chinese one.
+    const size = 1.5 * px(rule('.raf')['font-size']);
+    for (const lang of ['en-US', 'zh-TW'] as const) {
+      setLang(lang);
+      for (const key of ['menu.pickVehicle', 'menu.pickShell'] as const) {
+        const ems = [...t(key)].reduce((sum, c) => sum + (c.charCodeAt(0) < 128 ? 0.62 : 1), 0);
+        expect(ems * size, `${lang} ${key}`).toBeLessThanOrEqual(width - 2 * side - 2 * start);
+      }
+    }
+  });
+});

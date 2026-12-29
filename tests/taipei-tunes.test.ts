@@ -167,6 +167,19 @@ describe('the tunes', () => {
     expect(tune().length).toBeGreaterThan(0);
   });
 
+  it.each(['won', 'lost', 'none'] as const)('are cut off as the result sounds (%s), and none starts until the next hush', async (result) => {
+    const { tune, sound, audio, notes } = await synth();
+    const played = tune().length;
+    audio.currentTime = 1; // well inside the tune
+    sound.outcome?.(result);
+    expect(notes().slice(0, played).filter((n) => n.until > 1.3)).toEqual([]);
+    expect(tune()).toEqual([]);
+    audio.currentTime = 60; // long after it would have ended
+    expect(tune()).toEqual([]);
+    sound.effect('hush');
+    expect(tune().length).toBeGreaterThan(0);
+  });
+
   it('go through the sound switch and volume', async () => {
     const half = await synth({ 'raf-sound-volume': '50' });
     const notes = half.tune();
@@ -228,7 +241,7 @@ function play(map: MapId, stored: Record<string, string> = {}) {
     frames(2);
   };
   frames(3);
-  return { sim, events, until, fake };
+  return { sim, events, until, frames, fake };
 }
 const tunes = () => seen.effects.filter((name) => name === 'truckTune').length;
 /** The pitches of the chime, which alone among the sounds has both waves at one pitch and time. */
@@ -260,6 +273,20 @@ describe('the garbage truck', () => {
     const before = tunes();
     until(3);
     expect(tunes()).toBe(before);
+  });
+
+  it('is cut off when the result comes, and does not begin again', () => {
+    const { sim, fake, frames } = play('taipei');
+    const tune = chimed(fake.notes());
+    // The match is decided as the tune of its first turn has just begun.
+    sim.state.phase = 'over';
+    sim.state.winner = 'computer';
+    frames(200); // past the wait for the result screen
+    const now = fake.audio.currentTime;
+    expect(now).toBeLessThan(Math.max(...tune.map((n) => n.until))); // as scheduled, it would sound on
+    const still = chimed(fake.notes()).filter((n) => n.until > now);
+    expect(still).toEqual([]);
+    expect(tunes()).toBe(1);
   });
 
   it('leaves the match as it is: the same digest with the sound on and off', () => {

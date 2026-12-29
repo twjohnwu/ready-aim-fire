@@ -136,9 +136,9 @@ describe('Taipei', () => {
     }
   }, 60_000);
 
-  it('runs no train and fires nothing at itself: the scooter wave waits for its rule', () => {
+  it('has the scooters on its side road alone, no train, and fires nothing at itself', () => {
     const b = taipei(mulberry32(1));
-    expect([b.tracks, b.barrages]).toEqual([[], []]);
+    expect([b.tracks.map(({ kind, lanes }) => [kind, lanes]), b.barrages]).toEqual([[['scooters', SIDE_ROAD]], []]);
   });
 
   it('is the same for the same seed, and others differ', () => {

@@ -55,6 +55,7 @@ export const GAITS: Record<VehicleId, Gait> = {
 /** How loud the other side's driving is beside the local player's. */
 const THEIRS = 0.6;
 const FADE = 0.08; // s, so that stopping does not click
+const TUNE_FADE = 0.2; // s for the truck's tune to go as the result sounds
 const FIRE_LEVEL = 0.12;
 
 /** Scenery that breaks is heard by what broke it: run over, burnt, or else blown apart. */
@@ -150,13 +151,13 @@ export interface Sound {
   play(events: SimEvent[], scene?: SceneSound | 'windUp', shooter?: VehicleId, place?: Place): void;
   /**
    * A moment no event stands for: 'deflect' as the beam strikes the barrier, 'shotDown' as the
-   * rooster bursts, 'fuse' while a 1910 shell rolls, 'shellsFall' and 'trainRun' as a salvo or a train of the
-   * map is seen to come, 'tollHigh' and 'tollLow' as a turn begins on a map with a bell tower ('strikeHigh' and
+   * rooster bursts, 'fuse' while a 1910 shell rolls, 'shellsFall', 'trainRun', 'tramRun' and 'scootersRun' as a salvo, or what
+   * runs over a track of the map, is seen to come, 'tollHigh' and 'tollLow' as a turn begins on a map with a bell tower ('strikeHigh' and
    * 'strikeLow' where it is a clock tower outside the field), 'clang' as that
    * comes down, 'truckTune' as a turn begins beside Taipei's garbage truck. 'hush' cuts off what is still to sound.
    */
   effect(
-    name: 'deflect' | 'shotDown' | 'fuse' | 'crackle' | 'splitStart' | 'splitBurst' | 'shellsFall' | 'trainRun'
+    name: 'deflect' | 'shotDown' | 'fuse' | 'crackle' | 'splitStart' | 'splitBurst' | 'shellsFall' | 'trainRun' | 'tramRun' | 'scootersRun'
       | 'tollHigh' | 'tollLow' | 'strikeHigh' | 'strikeLow' | 'clang' | 'truckTune' | 'hush',
   ): void;
   /** Once a frame: whether any ground burns, which crackles in a loop for as long. */
@@ -226,6 +227,9 @@ export function createSound(
   let nextToll = 0;
   /** Until when the garbage truck's tune sounds. */
   let tuneUntil = 0;
+  /** Its bus and notes, to cut it off by. */
+  let tuneBus: GainNode | null = null;
+  let tuneNotes: OscillatorNode[] = [];
   const brokenUntil = new Map<Breaking, number>();
 
   /** A refusal leaves the game silent; the next gesture tries again. */
@@ -411,7 +415,7 @@ export function createSound(
 
   /** `via` is a pitch to pass through at the given share of the way. */
   function tone(audio: AudioContext, type: OscillatorType, from: number, to: number,
-    level: number, seconds: number, shape: Shape = {}, via?: [number, number]): void {
+    level: number, seconds: number, shape: Shape = {}, via?: [number, number]): OscillatorNode {
     const start = audio.currentTime + (shape.at ?? 0);
     const osc = audio.createOscillator();
     osc.type = type;
@@ -422,6 +426,7 @@ export function createSound(
     count(osc, shape.into);
     osc.start(start);
     osc.stop(start + seconds);
+    return osc;
   }
 
   /** Filtered noise; no longer than the second of it there is. */
@@ -928,6 +933,40 @@ export function createSound(
     }
   }
 
+  /** A tram's bell, struck twice and twice again by a foot on the pedal. */
+  function tramBell(audio: AudioContext): void {
+    const into = bus(audio);
+    for (const at of [0, 0.16, 0.55, 0.71]) {
+      tone(audio, 'sine', 1318, 1312, 0.26, 0.45, { into, at });
+      tone(audio, 'sine', 3560, 3540, 0.09, 0.22, { into, at });
+      rumble(audio, 4200, 0.08, 0.02, { into, at }, 'highpass');
+    }
+  }
+
+  /** The tram goes by: the hum of its motors, lighter than a train, and its few wheels over the joints. */
+  function tramRun(audio: AudioContext, into: AudioNode): void {
+    rumble(audio, 340, 0.4, 1, { into, attack: 0.3, release: 0.2 });
+    rumble(audio, 340, 0.35, 0.9, { into, at: 0.7, attack: 0.15, release: 0.3 });
+    tone(audio, 'triangle', 150, 118, 0.16, 1.6, { into, attack: 0.3, release: 0.4 });
+    for (const at of [0.25, 0.33, 0.75, 0.83, 1.2, 1.28]) rumble(audio, 1700, 0.18, 0.03, { into, at }, 'bandpass');
+  }
+
+  /** Small engines that start off at a green light. */
+  function revs(audio: AudioContext): void {
+    const into = bus(audio);
+    [0, 0.18, 0.34].forEach((at, i) => {
+      tone(audio, 'sawtooth', 92 + i * 14, 210 + i * 22, 0.09, 0.5, { into, at, attack: 0.05, release: 0.15 });
+    });
+  }
+
+  /** The swarm goes by: a buzz of many small engines, none quite in tune, that falls as they pass. */
+  function scootersRun(audio: AudioContext, into: AudioNode): void {
+    [168, 181, 203, 226].forEach((hz, i) => {
+      tone(audio, 'sawtooth', hz, hz * 0.8, 0.07, 1.4, { into, at: i * 0.07, attack: 0.35, release: 0.45 });
+    });
+    rumble(audio, 900, 0.16, 1, { into, at: 0.2, attack: 0.4, release: 0.4 }, 'bandpass');
+  }
+
   const BREAKS: Record<Breaking, (audio: AudioContext, into: AudioNode) => void> = {
     /** A soft crunch underfoot. */
     runOver(audio, into) {
@@ -974,17 +1013,33 @@ export function createSound(
   function truckTune(audio: AudioContext): void {
     if (audio.currentTime < tuneUntil) return;
     const { unit, notes } = Math.random() < 0.5 ? TUNES.elise : TUNES.prayer;
-    const into = bus(audio);
+    const into = (tuneBus = bus(audio));
+    tuneNotes = [];
     let at = 0;
     for (const [note, units] of notes) {
       const seconds = units * unit;
       if (note !== '-') {
-        tone(audio, 'triangle', hzOf(note), hzOf(note), 0.16, seconds, { into, at });
-        tone(audio, 'square', hzOf(note), hzOf(note), 0.03, seconds, { into, at });
+        tuneNotes.push(
+          tone(audio, 'triangle', hzOf(note), hzOf(note), 0.16, seconds, { into, at }),
+          tone(audio, 'square', hzOf(note), hzOf(note), 0.03, seconds, { into, at }),
+        );
       }
       at += seconds;
     }
     tuneUntil = audio.currentTime + at;
+  }
+
+  /** The match is over: a tune under way fades out, and none starts before the next 'hush'. */
+  function cutTune(): void {
+    tuneUntil = Infinity;
+    if (!ctx || !tuneBus) return;
+    const end = ctx.currentTime + TUNE_FADE;
+    tuneBus.gain.setValueAtTime(1, ctx.currentTime);
+    tuneBus.gain.exponentialRampToValueAtTime(0.001, end);
+    // Also those that have yet to begin, which then are never heard.
+    for (const note of tuneNotes) note.stop(end);
+    tuneBus = null;
+    tuneNotes = [];
   }
 
   /** The bell strikes the ground, cracked: it no longer rings true. */
@@ -1025,6 +1080,8 @@ export function createSound(
     alarm,
     winch,
     horn,
+    tramBell,
+    revs,
     refill,
     tankBurst,
     fire(audio: AudioContext) {
@@ -1157,6 +1214,7 @@ export function createSound(
       if (audio) medal(audio, level);
     },
     outcome(result, awards = 0) {
+      cutTune();
       const audio = audible();
       if (audio) outcome(audio, result, awards);
     },
@@ -1175,6 +1233,7 @@ export function createSound(
           voice = undefined;
           launch = undefined;
         }
+        if (e.type === 'trainAnnounced' && e.kind) voice = e.kind === 'tram' ? 'tramBell' : 'revs';
         if (e.type === 'damage' && e.cause === 'drowned') voice = 'plunge';
         // Burn ticks have no hit sound of their own.
         if (voice && !(e.type === 'damage' && e.cause === 'burn')) wanted.add(voice);
@@ -1238,6 +1297,10 @@ export function createSound(
           return shellsFall(audio, (sceneBus ??= bus(audio)));
         case 'trainRun':
           return trainRun(audio, (sceneBus ??= bus(audio)));
+        case 'tramRun':
+          return tramRun(audio, (sceneBus ??= bus(audio)));
+        case 'scootersRun':
+          return scootersRun(audio, (sceneBus ??= bus(audio)));
         case 'tollHigh':
           return void toll(audio, TOLL_HIGH);
         case 'tollLow':

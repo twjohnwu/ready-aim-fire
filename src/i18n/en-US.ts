@@ -10,6 +10,9 @@ const maps = Object.fromEntries(
 
 export const enUS: Messages = {
   ...maps,
+  // Shown under other names than the registry has; the ids stay.
+  'map.downtown.name': 'New York',
+  'map.warehouse.name': 'Port',
   'vehicle.ballista.name': VEHICLES.ballista.nameEn,
   'vehicle.ballista.desc':
     'A nimble two-wheeled ballista. Shield soldiers can reflect the beam.\n20% instant kill with the Lance of Longinus.',
@@ -251,6 +254,7 @@ export const enUS: Messages = {
   'hud.paralysed': 'Paralysed',
   'hud.paralysedSelf': 'Paralysed: you lose a turn',
   'hud.pushed': 'Shoved by the train: no driving this turn',
+  'hud.pushed.tram': 'Shoved by the tram: no driving this turn',
   'hud.energy': 'Energy {energy}',
   'hud.speed': 'Speed {speed}',
   'hud.wheelsLost': 'Wheels lost: {lost} of {total}',
@@ -302,6 +306,8 @@ export const enUS: Messages = {
   'banner.blast': 'Blast damage',
   'banner.salvo': 'Shelled',
   'banner.train': 'Hit by train',
+  'banner.tram': 'Hit by tram',
+  'banner.scooters': 'Hit by scooters',
   'banner.bridge': 'Slid off the bridge',
   'banner.drowned': 'Drowned',
   'banner.crushed': 'Crushed',
@@ -320,6 +326,8 @@ export const enUS: Messages = {
   'badge.blast': '✸',
   'badge.salvo': '✹',
   'badge.train': '⇒',
+  'badge.tram': '⇉',
+  'badge.scooters': '⇶',
   'badge.bridge': '⌃',
   'badge.drowned': '≈',
   'badge.crushed': '▼',
@@ -342,6 +350,8 @@ export const enUS: Messages = {
   'toast.paralysed': '{who} vehicle is paralysed',
   'toast.turnSkipped': '{who} vehicle loses the turn',
   'toast.transform': '{who} {from} split off a {to}!',
+  'toast.tramAnnounced': 'The bell rings: a tram runs down the street in {turns} turns',
+  'toast.scootersAnnounced': 'Green light: scooters rush up the middle road in {turns} turns',
   'toast.bridgeAnnounced': 'The bridge opens in {turns} turns',
   'toast.bridgeSkipped': 'The bridge stays closed this time',
   'toast.slabFell': 'The roof comes down',
@@ -479,6 +489,10 @@ export const enUS: Messages = {
   'guide.case.train': 'Trains',
   'guide.case.train.body':
     'Some maps have rail tracks. After the warning, red lights blink along the track and a horn sounds, and the train passes {turns} turns later; no train comes before turn {first}. A vehicle whose hull has its middle on the track takes {damage} damage, whatever its armour or skill, and is shoved at least {push} blocks along the track (it stays if there is no room). Only a vehicle that was actually shoved cannot drive in its next move phase; it may still dodge before that, aim and fire. The train breaks swords and fuel tanks on the track and fells trees; buildings and the ground stay. Some trains are not announced.',
+  'guide.case.train.tram':
+    'Hong Kong has a tram instead. A bell rings {turns} turns ahead. It takes {damage} damage and shoves a vehicle up to {push} blocks, less if something is in the way; whoever it hits cannot drive in its next move phase, shoved or not. It breaks what a train breaks and passes under the signs.',
+  'guide.case.train.scooters':
+    'On Taipei scooters ride up the side road, {turns} turns after green lights come on along it. They take {damage} damage from a vehicle there, shove nobody and break nothing. They do not come on Easy. On Hell neither they nor the tram are announced.',
   'guide.case.water': 'Deep water and bridges',
   'guide.case.water.body':
     'No vehicle can drive into water. Bridge spans take damage as buildings do: {points} points, more on some big bridges, and a few never break. With no points left the whole span falls. Over deep water everyone on it drowns, whatever HP they have, and the Kamikaze Tank leaves no motorbike. Over shallow water they climb out unhurt on the nearest bank. If both drown, the side whose turn it is wins. A train never pushes a vehicle into water or across it.',

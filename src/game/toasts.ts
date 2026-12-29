@@ -1,5 +1,5 @@
 // Turns sim events into messages: hit banners, and short toasts for the rest.
-import type { MatchState, Side, SimEvent, VehicleId } from '../contract';
+import type { MatchState, RunKind, Side, SimEvent, VehicleId } from '../contract';
 import { t, type MessageKey } from '../i18n';
 import { wheelZone } from '../sim';
 import { BOATS_MAX } from '../sim/drawbridge';
@@ -33,7 +33,7 @@ type Ranked = [rank: number, banner: HitBanner];
 
 type Hit =
   | 'dodged' | 'blocked' | 'kill' | 'reflect' | 'blast'
-  | 'salvo' | 'train' | 'bridge' | 'drowned' | 'crushed' | 'fell' | 'dropped' | 'turret' | 'barrel' | 'track' | 'wheel' | 'body' | 'hit';
+  | 'salvo' | RunKind | 'bridge' | 'drowned' | 'crushed' | 'fell' | 'dropped' | 'turret' | 'barrel' | 'track' | 'wheel' | 'body' | 'hit';
 
 function ranked(rank: number, side: Side, tone: HitTone, hit: Hit, suffix = ''): Ranked {
   return [rank, {
@@ -57,7 +57,7 @@ function bannerFor(e: SimEvent, dropped: ReadonlySet<Side>, vehicleOf?: (side: S
   if (e.cause === 'reflect') return ranked(5, e.side, 'gold', 'reflect');
   if (e.cause === 'blast') return ranked(1, e.side, 'blast', 'blast');
   if (e.cause === 'salvo') return ranked(1, e.side, 'blast', 'salvo');
-  if (e.cause === 'train') return ranked(3, e.side, 'hull', 'train');
+  if (e.cause === 'train' || e.cause === 'tram' || e.cause === 'scooters') return ranked(3, e.side, 'hull', e.cause);
   if (e.cause === 'bridge') return ranked(3, e.side, 'hull', 'bridge');
   if (e.cause === 'fell') return ranked(3, e.side, 'hull', dropped.has(e.side) ? 'dropped' : 'fell');
   // Barrel hits are critical, and so is every direct hit on a mortar.
@@ -123,6 +123,8 @@ export function createAnnouncer(
         return t('toast.paralysed', { who });
       case 'turnSkipped':
         return t('toast.turnSkipped', { who });
+      case 'trainAnnounced': // a train is told by its horn and its lights
+        return e.kind ? t(`toast.${e.kind}Announced`, { turns: e.turns }) : null;
       case 'bridgeAnnounced':
         return t('toast.bridgeAnnounced', { turns: e.turns });
       case 'bridgeSkipped':

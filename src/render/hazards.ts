@@ -2,7 +2,7 @@
 // that lie on the ground, the marks of the salvos that are on their way, and the ground that burns. None of it is
 // decoration: low quality has all of it, with fewer flames to a cell.
 import * as THREE from 'three';
-import { MAP_D, MAP_W, type MatchState, type Terrain, type Vec3 } from '../contract';
+import { MAP_D, MAP_W, type MatchState, type RunKind, type Terrain, type Vec3 } from '../contract';
 import { BLAST_RADIUS } from '../sim/damage';
 import { FUEL_MAX } from '../sim/fuel';
 import { OPEN_GROUND } from '../sim/maps/builder';
@@ -23,6 +23,15 @@ const RED = 0xff2418;
 const LAMP_EVERY = 7;
 const LAMP_HEIGHT = 2.2;
 const MAX_LAMPS = 64;
+/**
+ * The colour of the lights, on and off, and whether its rails are laid here: those of the tram are in the ground of the map
+ * (Block.Rail), and scooters come as the traffic light turns green.
+ */
+const LIGHTS: Record<RunKind, { on: number; off: number; rails: boolean }> = {
+  train: { on: RED, off: 0x4a1512, rails: true },
+  tram: { on: RED, off: 0x4a1512, rails: false },
+  scooters: { on: 0x2cff6a, off: 0x0f4a22, rails: false },
+};
 /** Blinks a second. */
 const BLINK = 2.5;
 export const FLAMES: Record<Quality, number> = { high: 4, low: 2 };
@@ -52,6 +61,7 @@ export class Hazards {
   private burning: number[] = [];
   /** The id of the track that a train is announced for. */
   private warned = '';
+  private light = LIGHTS.train;
   private lampsAt: Vec3[] = [];
   private smokeIn = 0;
   private m = new THREE.Matrix4();
@@ -157,9 +167,9 @@ export class Hazards {
     for (const mark of this.marks) if (mark.visible) mark.scale.setScalar(BLAST_RADIUS.shell * (0.93 + 0.07 * pulse));
     // The two rows of lights take turns.
     const lit = Math.floor(time * BLINK * 2) % 2;
-    this.lamps.forEach((mesh, i) => (mesh.material as THREE.MeshBasicMaterial).color.setHex(i === lit ? RED : 0x4a1512));
+    this.lamps.forEach((mesh, i) => (mesh.material as THREE.MeshBasicMaterial).color.setHex(i === lit ? this.light.on : this.light.off));
     this.lampsAt.forEach((p, i) => {
-      if (i % 2 === lit) this.fx.glow.sprite(p.x, p.y, p.z, 2.6, RED, 0.8);
+      if (i % 2 === lit) this.fx.glow.sprite(p.x, p.y, p.z, 2.6, this.light.on, 0.8);
     });
     this.burn(time, dt);
   }
@@ -167,7 +177,8 @@ export class Hazards {
   private lay(terrain: Terrain): void {
     let n = 0;
     let slept = 0;
-    for (const { along, lanes: [first, last] } of this.tracks) {
+    for (const { along, lanes: [first, last], kind = 'train' } of this.tracks) {
+      if (!LIGHTS[kind].rails) continue;
       const length = along === 'x' ? MAP_W : MAP_D;
       const middle = (first + last + 1) / 2;
       const gauge = Math.min(1.7, (last - first + 1) * 0.55);
@@ -235,7 +246,8 @@ export class Hazards {
     let n = 0;
     const count = [0, 0];
     if (track) {
-      const { along, lanes: [first, last] } = track;
+      const { along, lanes: [first, last], kind = 'train' } = track;
+      this.light = LIGHTS[kind];
       for (let a = 1; a < (along === 'x' ? MAP_W : MAP_D) && n < MAX_LAMPS; a += LAMP_EVERY) {
         for (const across of [first + 0.1, last + 0.9]) {
           const [x, z] = along === 'x' ? [a + 0.5, across] : [across, a + 0.5];

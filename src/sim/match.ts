@@ -26,7 +26,7 @@ import type { Snapshot } from './snapshot';
 import { Tactician } from './tactics';
 import type { Drive } from './tactics';
 import { generateMap, MAP_IDS, startsOf } from './terrain';
-import { drawRun, firstRun } from './train';
+import { drawRun, firstRun, kindIn } from './train';
 import * as trig from './trig';
 import { createVehicle, drive } from './vehicle';
 
@@ -246,7 +246,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     const run = drawRun(due, turnNumber, rng);
     state.trains.push(run);
     const { track, direction, arrives } = run;
-    if (!run.hidden) arena.emit({ type: 'trainAnnounced', track, direction, turns: arrives - turnNumber });
+    if (!run.hidden) arena.emit({ type: 'trainAnnounced', track, direction, turns: arrives - turnNumber, ...kindIn(trackOf(run)) });
     nextTrains = nextTrains.map((next, i) => (next === turnNumber ? nextDraw(tracks[i], turnNumber, rng) : next));
   }
 

@@ -2,16 +2,17 @@
 // train runs over its track. The rules have decided it all already and wait: the events from the salvo or the train
 // on are shown as the shells strike, and as the train reaches what it hits, which is what the two cues say.
 import * as THREE from 'three';
-import { MAP_D, MAP_W, type MatchState, type Side, type SimEvent, type VehicleState } from '../contract';
+import { MAP_D, MAP_W, type MatchState, type RunKind, type Side, type SimEvent, type VehicleState } from '../contract';
 import { VEHICLES } from '../sim/data';
 import { OPEN_GROUND } from '../sim/maps/builder';
-import { placeAlong, type Track } from '../sim/train';
+import { placeAlong, RUNS, type Track } from '../sim/train';
 import { voxelGeometry } from './projectiles';
 import type { Res } from './res';
+import { buildRun, RUN_LENGTH } from './runs';
 import { heldUntil, type SceneFx, share } from './scene';
 import { ammoFrames } from './voxmodels/ammo';
 
-export type MapStage = 'salvo' | 'train';
+export type MapStage = 'salvo' | RunKind;
 
 /** Seconds before the first of the two begins, in which the camera rises to the top view. */
 export const LEAD = 0.35;
@@ -29,6 +30,8 @@ export const WAGONS = 4;
 const CAR = 4.2;
 const GAP = 0.5;
 export const TRAIN_LENGTH = (WAGONS + 1) * (CAR + GAP);
+/** From the front to the end of all that runs on a track. */
+const LENGTHS: Record<RunKind, number> = { train: TRAIN_LENGTH, ...RUN_LENGTH };
 /** How far off the field the train starts. */
 const RUN_UP = 2;
 
@@ -57,9 +60,10 @@ export class MapScene {
   private trainAt = 0;
   private length = 0;
   private stage: MapStage | null = null;
-  /** The two things of the picture that are its own. */
+  /** The two things of the picture that are its own; of the kinds of runs the one that comes is seen. */
   readonly shells: THREE.InstancedMesh;
   readonly train = new THREE.Group();
+  private readonly kinds: Record<RunKind, THREE.Group>;
   private places: { x: number; y: number; z: number }[] = [];
   /** A train that has reached what it hits: it and the vehicles it pushed go on to the end of the pass. */
   private after: Pass | null = null;
@@ -71,7 +75,9 @@ export class MapScene {
     this.shells = res.own(new THREE.InstancedMesh(res.own(voxelGeometry(ammoFrames('shell')[0])), res.voxel(), MAX_SHELLS));
     this.shells.frustumCulled = false; // instances change after the bounds are cached
     this.shells.count = 0;
-    buildTrain(res, this.train);
+    this.kinds = { train: new THREE.Group(), tram: buildRun(res, 'tram'), scooters: buildRun(res, 'scooters') };
+    buildTrain(res, this.kinds.train);
+    this.train.add(...Object.values(this.kinds));
     this.train.visible = false;
   }
 
@@ -128,9 +134,10 @@ export class MapScene {
       }
     }
     if (this.pass && this.t >= this.trainAt && !this.salvo) {
-      if (this.stage !== 'train') {
-        this.stage = 'train';
-        this.onBegin('train');
+      const kind = this.pass.track.kind ?? 'train';
+      if (this.stage !== kind) {
+        this.stage = kind;
+        this.onBegin(kind);
       }
       const along = this.run(this.pass);
       if (along >= this.pass.meets || this.t >= this.length) {
@@ -151,6 +158,7 @@ export class MapScene {
     if (!this.after || !push) return v;
     const { track: { along }, direction: sign } = this.after;
     const [from, to] = [push.from[along], push.to[along]];
+    if (from === to) return v; // a tram had no way to shove it
     const at = sign * Math.min(sign * to, Math.max(sign * from, sign * this.nose(this.after) + VEHICLES[v.id].radius));
     return { ...v, [along]: at, y: push.from.y + (push.to.y - push.from.y) * share(at, from, to) };
   }
@@ -181,22 +189,24 @@ export class MapScene {
   /** Where the front of the train is, as a coordinate along its track. */
   private nose(pass: Pass): number {
     const length = pass.track.along === 'x' ? MAP_W : MAP_D;
-    const run = share(this.t, this.trainAt, this.trainAt + PASS_SECONDS) * (length + TRAIN_LENGTH + 2 * RUN_UP) - RUN_UP;
+    const run = share(this.t, this.trainAt, this.trainAt + PASS_SECONDS) * (length + LENGTHS[pass.track.kind ?? 'train'] + 2 * RUN_UP) - RUN_UP;
     return pass.direction > 0 ? run : length - run;
   }
 
   /** Draws the train; returns how far its front has come from the edge it comes in at. */
   private run(pass: Pass): number {
-    const { track: { along, lanes: [first, last] }, direction } = pass;
+    const { track: { along, lanes: [first, last], kind = 'train' }, direction } = pass;
     const nose = this.nose(pass);
     const middle = (first + last + 1) / 2;
     this.train.visible = true;
+    for (const [of, model] of Object.entries(this.kinds)) model.visible = of === kind;
     if (along === 'x') this.train.position.set(nose, OPEN_GROUND, middle);
     else this.train.position.set(middle, OPEN_GROUND, nose);
     this.train.rotation.y = (along === 'x' ? Math.PI / 2 : 0) + (direction > 0 ? 0 : Math.PI);
-    this.train.scale.x = Math.min(1, (last - first + 1) / 3);
+    this.train.scale.x = kind === 'train' ? Math.min(1, (last - first + 1) / 3) : 1;
     const at = this.train.position;
-    this.fx.haze(at.x, at.y + 3.4, at.z, 0.8, 0x8c8884, 0.9, 0.7, 1.4);
+    if (kind === 'train') this.fx.haze(at.x, at.y + 3.4, at.z, 0.8, 0x8c8884, 0.9, 0.7, 1.4);
+    if (kind === 'scooters') this.fx.haze(at.x, at.y + 0.4, at.z, 0.5, 0x9a9a9a, 0.6, 0.5, 0.4);
     return direction > 0 ? nose : (along === 'x' ? MAP_W : MAP_D) - nose;
   }
 }
@@ -216,7 +226,7 @@ function meeting(
     }
   }
   for (const e of events) {
-    if (e.type === 'damage' && e.cause === 'train' && !pushed[e.side]) {
+    if (e.type === 'damage' && e.cause in RUNS && !pushed[e.side]) {
       met.push(fromEdge(placeAlong(track, state[e.side])) - VEHICLES[state[e.side].id].radius);
     }
   }

@@ -19,7 +19,7 @@ import type { Arena } from './damage';
 import { VEHICLES } from './data';
 import { carriedBy, dormantsOf, hangingOf, isDue, isUp, leftUntil, stageOf, stagesOf, strandedBy } from './drops';
 import { FALL_DAMAGE, isHeldUp, isLevelWith, isOnDeck } from './deck';
-import { raisedSpans } from './drawbridge';
+import { raisedSpans, raisedWalls } from './drawbridge';
 import { breakFuel, fuelAt, fuelInBeam, fuelInBlast, fuelUnderTree, mayFallOn, takeFuel } from './fuel';
 import { hitPart } from './hit';
 import type { PartHit } from './hit';
@@ -38,7 +38,7 @@ import {
   middleOf, SMALL_CRATER_RADIUS,
 } from './terrain';
 import type { Building, Spot } from './terrain';
-import { cellsOf, isOnTrack, placeAlong, pushedTo } from './train';
+import { cellsOf, isOnTrack, kindIn, placeAlong, pushedTo, rulesOf, shovedTo } from './train';
 import type { Track } from './train';
 import * as trig from './trig';
 import { refreshVehicle, setDown } from './vehicle';
@@ -289,18 +289,23 @@ export class Projectiles {
   /**
    * A train runs over the whole track at once, after nothing that could stop it. It hurts and pushes the vehicles in the order
    * in which it reaches them, which is before it breaks what else stands or lies on the track: a tree there is still in the
-   * way of one that is pushed, and a tank its to take. Nobody has won until the caller's batch is over.
+   * way of one that is pushed, and a tank its to take. Nobody has won until the caller's batch is over. Other kinds of runs do
+   * as much of this as RUNS has them do. What hangs over the track is out of reach of all of them.
    */
   runOver({ direction }: TrainRun, track: Track): void {
     const { state, world, emit } = this.arena;
     this.by = null;
-    emit({ type: 'trainPassed', track: track.id, direction });
+    const { damage, pushes, breaks } = rulesOf(track);
+    emit({ type: 'trainPassed', track: track.id, direction, ...kindIn(track) });
     const met = [state.player, state.computer].filter((v) => v.hp > 0 && isOnTrack(track, v))
       .sort((a, b) => direction * (placeAlong(track, a) - placeAlong(track, b)));
     for (const v of met) {
-      applyDamage(this.arena, v, BASE_DAMAGE.shell, 'train');
-      if (v.hp > 0) this.push(v, track, direction);
+      applyDamage(this.arena, v, damage, track.kind ?? 'train');
+      if (v.hp <= 0) continue;
+      if (pushes === 'clear') this.push(v, track, direction);
+      if (pushes === 'shove') this.shove(v, track, direction);
     }
+    if (!breaks) return;
     const cells = cellsOf(track, direction);
     breakOnCells(this.arena, cells, 'train');
     breakScenery(this.arena, cells, 'train', null);
@@ -318,6 +323,24 @@ export class Projectiles {
     v.pushed = true;
     setDown(v, state.terrain, to);
     emit({ type: 'pushed', side: v.side, from, to: { x: v.x, y: v.y, z: v.z } });
+    this.comeTo(v, from);
+  }
+
+  /** It may not drive, however little way there is for it, and stays on the level that it is on. */
+  private shove(v: VehicleState, track: Track, direction: TrainRun['direction']): void {
+    const { state, world, emit } = this.arena;
+    const { x, z } = shovedTo(world, v, state[otherSide(v.side)], track, direction, raisedWalls(state));
+    const from = { x: v.x, y: v.y, z: v.z };
+    v.pushed = true;
+    Object.assign(v, { x, z });
+    refreshVehicle(v, state.terrain);
+    emit({ type: 'pushed', side: v.side, from, to: { x, y: v.y, z } });
+    if (x !== from.x || z !== from.z) this.comeTo(v, from);
+  }
+
+  /** What there is for one that has been pushed from there: it goes through what lies on the way, and stops. */
+  private comeTo(v: VehicleState, from: Vec3): void {
+    const to = { x: v.x, z: v.z };
     driveThrough(this.arena, v, from, null); // as a sword, a hazard beside the track is left standing
     takeFuel(this.arena, v, [from, to]);
     this.stopOn(v);

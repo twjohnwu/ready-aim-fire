@@ -76,6 +76,11 @@
   text-align: center;
 }
 
+/* Choosing, there is only Back and the gear in the corners: room for those keeps the heading on one line. */
+.raf-screen.raf-select .raf-menu-head {
+  padding: 0 68px;
+}
+
 .raf-cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));

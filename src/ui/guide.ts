@@ -15,10 +15,12 @@ import { OPEN_TURNS } from '../sim/bridgeplan';
 import { BURNING_TURNS } from '../sim/burning';
 import { BOATS_MAX, SLIDE_DAMAGE } from '../sim/drawbridge';
 import { FUEL_ENERGY } from '../sim/fuel';
+import { MAPS } from '../sim/maps';
 import { SPAN_POINTS } from '../sim/maps/builder';
-import { FIRST_TRAIN, PUSH_LEAST } from '../sim/train';
+import { earliestRun, PUSH_LEAST, RUNS, SHOVE_MOST } from '../sim/train';
 import { BEAM_COOLDOWN, BREAKDOWN_CHANCE } from '../sim/match';
 import { FIREBALLS, PELLETS_MAX, PELLETS_MIN, swordsFrom } from '../sim/projectile';
+import { mulberry32 } from '../sim/rng';
 import {
   LARGE_CRATER_DEPTH, LARGE_CRATER_RADIUS, MEDIUM_CRATER_RADIUS, SHALLOW_CRATER_DEPTH, SMALL_CRATER_RADIUS,
 } from '../sim/terrain';
@@ -166,6 +168,15 @@ function buildingRows(): [MessageKey, string][] {
   ];
 }
 
+let trainsFrom: number | null = null;
+
+/** The first turn with which a train can come on any map, by the tracks that those lay; no tram and no scooters. */
+function firstTrain(): number {
+  trainsFrom ??= Math.min(...Object.values(MAPS).flatMap(({ make }) => make?.(mulberry32(1)).tracks ?? [])
+    .filter(({ kind }) => kind === undefined).map(earliestRun));
+  return trainsFrom;
+}
+
 function renderCases(body: HTMLElement): void {
   const degrees = (radians: number) => Math.round((radians * 180) / Math.PI);
   const cases: [MessageKey, MessageKey, Record<string, number>][] = [
@@ -192,7 +203,7 @@ function renderCases(body: HTMLElement): void {
       rounds: GUARDED_ROUNDS,
     }],
     ['guide.case.train', 'guide.case.train.body', {
-      turns: SALVO_TURNS, damage: BASE_DAMAGE.shell, push: PUSH_LEAST, first: FIRST_TRAIN,
+      turns: SALVO_TURNS, damage: BASE_DAMAGE.shell, push: PUSH_LEAST, first: firstTrain(),
     }],
     ['guide.case.water', 'guide.case.water.body', { points: SPAN_POINTS }],
     ['guide.case.roof', 'guide.case.roof.body', { points: SPAN_POINTS }],
@@ -211,6 +222,10 @@ function renderCases(body: HTMLElement): void {
     el('p', '', t(text, params), node);
     if (title === 'guide.case.crater') {
       el('p', '', t('guide.case.crater.mangonel', { radius: MEDIUM_CRATER_RADIUS, depth: SHALLOW_CRATER_DEPTH }), node);
+    }
+    if (title === 'guide.case.train') {
+      el('p', '', t('guide.case.train.tram', { turns: SALVO_TURNS, damage: RUNS.tram.damage, push: SHOVE_MOST }), node);
+      el('p', '', t('guide.case.train.scooters', { turns: SALVO_TURNS, damage: RUNS.scooters.damage }), node);
     }
     if (title === 'guide.case.buildings') table(node, buildingRows());
   }

@@ -9,7 +9,7 @@ import { BoxTerrain } from '../src/render/boxes';
 import { CameraRig } from '../src/render/camera';
 import { Res } from '../src/render/res';
 import { heldUntil } from '../src/render/scene';
-import { FIRST_TRAIN, PUSH_LEAST } from '../src/sim/train';
+import { PUSH_LEAST } from '../src/sim/train';
 import { BASE_DAMAGE, BLAST_RADIUS, BLAST_SHARE } from '../src/sim/damage';
 import { BURNING_TURNS } from '../src/sim/burning';
 import { FUEL_ENERGY } from '../src/sim/fuel';
@@ -223,7 +223,7 @@ describe('the guidebook', () => {
       t('guide.case.salvo.body', {
         turns: SALVO_TURNS, radius: BLAST_RADIUS.shell, damage: damage * BLAST_SHARE, points: SHELL_POINTS, rounds: GUARDED_ROUNDS,
       }),
-      t('guide.case.train.body', { turns: SALVO_TURNS, damage, push: PUSH_LEAST, first: FIRST_TRAIN }),
+      t('guide.case.train.body', { turns: SALVO_TURNS, damage, push: PUSH_LEAST, first: 7 }),
     ]) {
       expect(line).not.toMatch(/\{\w+\}|guide\./);
       expect(text).toContain(line);

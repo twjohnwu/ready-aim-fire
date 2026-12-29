@@ -26,6 +26,8 @@ export interface Hud {
   /** waiting: a scene holds the match, and what is pressed would be lost: the buttons are off. */
   update(view: HudView, waiting?: boolean): void;
   stick(): { x: number; y: number };
+  /** What pushes vehicles on the map of this match: it is named to one that cannot drive for it. */
+  pushedBy(kind: 'train' | 'tram'): void;
 }
 
 const DRIVE_KEYS: Record<string, [number, number]> = {
@@ -67,6 +69,7 @@ export function createHud(
   let blocked = false;
   let waiting = false;
   const held = new Set<string>();
+  let pusher: 'train' | 'tram' = 'train';
 
   // The contract's yaw grows toward +x, which is screen LEFT when looking along the barrel,
   // so turning right on screen is a negative yaw delta.
@@ -163,7 +166,8 @@ export function createHud(
   const showComputerParalysed = shownOf(
     translated(el('span', 'raf-paralysed', '', computer.box), 'hud.paralysed'),
   );
-  const showComputerPushed = shownOf(translated(el('span', 'raf-broken', '', computer.box), 'hud.pushed'));
+  const computerPushed = el('span', 'raf-broken', '', computer.box);
+  const showComputerPushed = shownOf(computerPushed);
   const updateComputerShield = shieldLine(computer.box);
 
   const status = el('div', 'raf-status', '', player.box);
@@ -176,7 +180,12 @@ export function createHud(
   const ownMovement = createMovement(ownEnergy);
   const showBroken = shownOf(translated(el('span', 'raf-broken', '', status), 'hud.brokenSelf'));
   const showParalysed = shownOf(translated(el('span', 'raf-paralysed', '', status), 'hud.paralysedSelf'));
-  const showPushed = shownOf(translated(el('span', 'raf-broken', '', status), 'hud.pushed'));
+  const pushed = el('span', 'raf-broken', '', status);
+  const showPushed = shownOf(pushed);
+  const namePusher = () => {
+    for (const node of [pushed, computerPushed]) node.textContent = t(pusher === 'tram' ? 'hud.pushed.tram' : 'hud.pushed');
+  };
+  localized(namePusher);
   const playerMovement = createMovement(status);
   const burn = el('span', 'raf-burn', '', status);
   const setBurn = textOf(burn);
@@ -472,6 +481,10 @@ export function createHud(
       showFighters();
     },
     update,
+    pushedBy(kind) {
+      pusher = kind;
+      namePusher();
+    },
     stick() {
       if (!active()) return { x: 0, y: 0 };
       let x = 0;
