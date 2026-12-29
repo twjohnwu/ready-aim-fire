@@ -9,7 +9,7 @@ import { BARGES, FERRY, OPENER, RIVER as BEYOND, TWIST } from '../src/render/the
 import { createDuel, createSim, VEHICLES, type Duel } from '../src/sim';
 import { OPEN_GROUND } from '../src/sim/maps/builder';
 import {
-  CAR, CLOCK, CLOCK_HEIGHT, OLD, PEARL, PEARL_BOTTOM, PEARL_POINTS, PEARL_TOP, PIERS, PLANE_COLUMNS, PLANE_ROW, RIVER, ROADS,
+  CAR, CLOCK, CLOCK_HEIGHT, CROSSING, FERRY as DECK, OLD, PEARL, PEARL_BOTTOM, PEARL_POINTS, PEARL_TOP, PIERS, PLANE_COLUMNS, PLANE_ROW, RIVER, ROADS,
   TANKS, TOWER_SIDE, TOWERS,
 } from '../src/sim/maps/shanghai';
 import { mulberry32 } from '../src/sim/rng';
@@ -50,15 +50,18 @@ function hit(duel: Duel, times: number, from = 0, spot: Spot = ONTO) {
 }
 
 describe('Shanghai', () => {
-  it('has deep water across the whole middle, with a wooden pier out from each bank and no bridge', () => {
+  it('has deep water across the whole middle, with a wooden pier out from each bank, the ferry at the old one and no bridge', () => {
     for (const seed of SEEDS) {
       const map = world(seed);
       const { terrain, deep = [], spans } = map;
       expect([spans, map.drawbridge]).toEqual([undefined, undefined]);
       for (const c of CELLS) {
         const wet = isRiver(c) && !onPier(c);
-        expect([terrain.kind[c] === Block.Water, deep.includes(c)], `${seed}: ${xOf(c)}, ${zOf(c)}`).toEqual([wet, wet]);
+        expect([terrain.kind[c] === Block.Water, deep.includes(c)], `${seed}: ${xOf(c)}, ${zOf(c)}`).toEqual([wet && !within(DECK)(c), wet]);
       }
+      const far: Area = [DECK[0], DECK[1], DECK[2] + CROSSING, DECK[3] + CROSSING];
+      expect([map.ferry?.places[0], map.ferry?.places.at(-1)]).toEqual([cellsOf(DECK), cellsOf(far)]);
+      expect([DECK[3] + 1, far[2] - 1]).toEqual([PIERS[1][2], PIERS[0][3]]); // it touches the one pier, and then the other
       for (const c of PIERS.flatMap(cellsOf)) expect([terrain.kind[c], terrain.height[c]]).toEqual([Block.Wood, OPEN_GROUND]);
     }
   });
@@ -76,11 +79,10 @@ describe('Shanghai', () => {
     }
   });
 
-  // To be turned round when the ferry is a rule: it is the only way across.
-  it('has no way for a vehicle from one bank to the other, and one along each bank for the widest', () => {
+  it('has the ferry as the only way from one bank to the other, and one along each bank for the widest', () => {
     for (const seed of SEEDS) {
       const map = world(seed);
-      expect(startsConnected(map), `seed ${seed}`).toBe(false);
+      expect([startsConnected(map), startsConnected({ ...map, ferry: undefined })], `seed ${seed}`).toEqual([true, false]);
       const { player, computer } = startsOf(map);
       for (const [start, rows] of [[player, ROADS[1]], [computer, ROADS[0]]] as const) {
         const from = cellAt(start.x, start.z);
@@ -222,7 +224,7 @@ describe('Shanghai', () => {
     expect(world(1).terrain.height).not.toEqual(world(2).terrain.height);
   });
 
-  it('is a clear night with the river on past the field, the tall towers above and the ferry moored', () => {
+  it('is a clear night with the river on past the field, the tall towers above and a boat moored', () => {
     const { weather, mood, look, land, dress, landmarks } = THEMES.shanghai;
     expect([weather, look?.weathering]).toEqual(['clear', undefined]);
     expect(mood[0] & 0xff).toBeLessThan(0x80); // a dark blue sky

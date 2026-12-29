@@ -58,6 +58,7 @@ function changeOf(e: SimEvent, v: VehicleState): Partial<VehicleState> {
       return { x: e.to.x, y: e.to.y, z: e.to.z, deck: undefined };
     case 'ashore':
     case 'slid':
+    case 'boarded':
       return { x: e.to.x, y: e.to.y, z: e.to.z };
     case 'transform': {
       const { maxHp, wheels } = VEHICLES[e.to];

@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { Block, type Difficulty, MAP_D, MAP_W } from '../src/contract';
-import { createSim, VEHICLES } from '../src/sim';
+import { createDuel, createSim, type Duel, VEHICLES } from '../src/sim';
 import { OPEN_GROUND } from '../src/sim/maps/builder';
 import {
-  BOULEVARD, dubai, GOLD_MARKET, LAKE, PROMENADES, SUPERCAR, TOWERS, VILLAS,
+  BOULEVARD, CAMEL_AREAS, CAMELS_PER_AREA, dubai, GOLD_MARKET, LAKE, PROMENADES, SUPERCAR, TANKS, TOWERS, VILLAS,
 } from '../src/sim/maps/dubai';
 import { mulberry32 } from '../src/sim/rng';
-import { generateMap, type GeneratedMap, pathExists, startsConnected, startsOf } from '../src/sim/terrain';
+import { generateMap, type GeneratedMap, nearStart, pathExists, startsConnected, startsOf } from '../src/sim/terrain';
+import { refreshVehicle } from '../src/sim/vehicle';
+import { ofType, throwOnto } from './helpers';
 import { playScript, SELECTABLE } from './script';
 
 const SEEDS = Array.from({ length: 30 }, (_, i) => i + 1);
@@ -114,6 +116,66 @@ describe('Dubai', () => {
         expect(map.fuel.some((c) => Math.hypot(xOf(c) + 0.5 - x, zOf(c) + 0.5 - z) <= 10)).toBe(true);
       }
     }
+  });
+
+  it('has 6 to 9 camels on the field, in the desert, off the ways, tanks and starts', () => {
+    const seen = new Set<number>();
+    const layouts = new Set<string>();
+    for (let seed = 1; seed <= 20; seed++) {
+      const map = world(seed);
+      const camels = map.scenery!.map(({ cell }) => cell);
+      expect(map.scenery!.every(({ kind }) => kind === 'camel'), `seed ${seed}`).toBe(true);
+      for (const area of CAMEL_AREAS) {
+        const here = camels.filter((c) => inArea(c, area)).length;
+        expect(here, `seed ${seed}`).toBeGreaterThanOrEqual(CAMELS_PER_AREA[0]);
+        expect(here, `seed ${seed}`).toBeLessThanOrEqual(CAMELS_PER_AREA[1]);
+      }
+      for (const c of camels) {
+        const say = `seed ${seed}: ${c}`;
+        expect(CAMEL_AREAS.some((area) => inArea(c, area)), say).toBe(true);
+        expect([map.terrain.height[c], map.terrain.kind[c]], say).toEqual([map.ground[c], Block.Sand]);
+        expect(nearStart(map, xOf(c) + 0.5, zOf(c) + 0.5, 5), say).toBe(false);
+        expect(TANKS.map(([x, z]) => cellOf(x, z)), say).not.toContain(c);
+        expect(PROMENADES.some(([a, b]) => zOf(c) >= a && zOf(c) <= b && xOf(c) >= 18), say).toBe(false);
+      }
+      expect(startsConnected(map), `seed ${seed}`).toBe(true);
+      seen.add(camels.length);
+      layouts.add(camels.join());
+    }
+    expect(seen.size).toBeGreaterThan(1);
+    expect(layouts.size).toBe(20);
+  });
+
+  const duelOn = (): Duel => createDuel({
+    seed: 1, map: 'dubai', playerVehicle: 'howitzer', computerVehicle: 'abrams', playerShell: 'shell', pvp: { computerShell: 'shell' },
+  });
+
+  it('has a camel fall when a vehicle drives over it, which it neither stops nor harms, and nobody is blamed', () => {
+    const duel = duelOn();
+    const { state } = duel;
+    // One with flat ground around it, to drive across.
+    const flat = (c: number) => [-2, -1, 0, 1, 2].every((dx) => [-1, 0, 1].every((dz) => state.terrain.height[c + dx + dz * MAP_W] === OPEN_GROUND));
+    const { cell } = state.scenery.find(({ cell: c }) => xOf(c) > 2 && flat(c))!;
+    Object.assign(state.player, { x: xOf(cell) - 1.5, z: zOf(cell) + 0.5 });
+    refreshVehicle(state.player, state.terrain);
+    const wheels = [...state.player.wheelsHit];
+    const events = Array.from({ length: 180 }, () => duel.step(1 / 60, { player: { x: 1, z: 0 }, computer: { x: 0, z: 0 } })).flat();
+    expect(ofType(events, 'sceneryBroken').filter((e) => e.cell === cell))
+      .toEqual([{ type: 'sceneryBroken', side: 'player', cell, kind: 'camel', cause: 'vehicle' }]);
+    expect(state.player.x).toBeGreaterThan(xOf(cell) + 1);
+    expect([state.player.hp, state.player.wheelsHit, state.harmed.player]).toEqual([state.player.maxHp, wheels, 0]);
+  });
+
+  it('has a camel fall when it is hit, which stops no shot and hurts nobody', () => {
+    const duel = duelOn();
+    const { state } = duel;
+    const { cell } = state.scenery[0];
+    const ground = state.terrain.height[cell];
+    const events = throwOnto(duel, 'player', [{ x: xOf(cell) + 0.5, y: 8, z: zOf(cell) + 0.5 }]);
+    expect(ofType(events, 'sceneryBroken').map((e) => e.cell)).toContain(cell);
+    // The shell went on through the camel to the ground it stood on.
+    expect(ofType(events, 'impact')[0].pos.y).toBeLessThanOrEqual(ground + 0.2);
+    expect([ofType(events, 'damage'), state.harmed.player]).toEqual([[], 0]);
   });
 
   it('is the same for the same seed', () => {

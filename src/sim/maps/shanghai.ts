@@ -7,8 +7,11 @@ type Area = readonly [x0: number, x1: number, z0: number, z1: number];
 
 /** The rows of the river, from and to: the new bank is above it and the old one below. */
 export const RIVER = [15, 24] as const;
-/** The wooden piers of the ferry, one out from each bank. Nothing crosses between them yet. */
-export const PIERS: readonly Area[] = [[30, 33, 15, 16], [30, 33, 23, 24]];
+/** The wooden piers of the ferry, one out from each bank: a cell long, so there is some way to go between them, and as wide as the widest vehicle needs. */
+export const PIERS: readonly Area[] = [[30, 34, 15, 15], [30, 34, 24, 24]];
+/** Its deck at the old bank, where it waits first, and how far it goes from there. */
+export const FERRY: Area = [30, 34, 19, 23];
+export const CROSSING = -3;
 /** The player on the old bank, the computer across the river on the new one. */
 const STARTS = { first: { x: 22.5, z: 33.5 }, second: { x: 41.5, z: 6.5 } };
 
@@ -47,7 +50,7 @@ const cellOf = (x: number, z: number) => z * MAP_W + x;
 
 /**
  * The old bank along the bottom with its stone fronts, clock tower, plane trees and old cars, the river across the middle, and the
- * new bank along the top with glass towers and the Pearl Tower. There is no bridge: the ferry that is to cross is not a rule yet.
+ * new bank along the top with glass towers and the Pearl Tower. There is no bridge: a ferry is the only way across.
  */
 export function shanghai(rng: Rng): Builder {
   const b = new Builder(Block.Concrete);
@@ -56,8 +59,9 @@ export function shanghai(rng: Rng): Builder {
   b.land(0, MAP_W - 1, RIVER[1] + 1, MAP_D - 1, OPEN_GROUND, Block.Stone);
   for (const rows of ROADS) b.land(0, MAP_W - 1, ...rows, OPEN_GROUND, Block.Road);
   for (const pier of PIERS) b.land(...pier, OPEN_GROUND, Block.Wood);
+  b.ferry(...FERRY, 'z', CROSSING, { kind: Block.Wood });
   b.starts = STARTS;
-  // No random cover: its cover is what is declared here, and with the banks cut off from each other none would be let stand.
+  // No random cover: its cover is what is declared here.
   for (let cell = 0; cell < MAP_W * MAP_D; cell++) b.keepClear.push(cell);
 
   for (const area of OLD) houses(b, rng, area, { kinds: [Block.Concrete], wide: [4, 5], high: [5, 7] });

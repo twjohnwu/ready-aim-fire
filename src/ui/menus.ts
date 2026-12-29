@@ -17,6 +17,7 @@ import type { Installer } from './install';
 import { shortLine, woodenLine } from './facts';
 import { renderGuide, type GuideTab } from './guide';
 import { createLevels } from './levels';
+import { createMapPictures } from './mappic';
 import { createBookIcon, createCupIcon } from './menu-icons';
 import { createPairing, type Pairing } from './pairing';
 import { createPictures, type AddPicture } from './pictures';
@@ -264,6 +265,7 @@ export function createMenus(
   /** The pictures of the guide and awards buttons, which go on beside Back of the screens that they open. */
   const book = createBookIcon();
   const cup = createCupIcon();
+  const mapPicture = createMapPictures();
   const screenIcon = (root: HTMLElement) => el('span', 'raf-menu-icon', '', root);
   function restIcons(): void {
     book.set('closed');
@@ -490,7 +492,7 @@ export function createMenus(
 
   const mapName = (map: MapId | null) => (map ? t(`map.${map}.name`) : t('random.name'));
 
-  /** A random map by itself, then a grid of every map there is, each with a place for a small picture of it. */
+  /** A random map by itself, then a grid of every map there is, each with a small picture of it. */
   function renderMaps(root: HTMLElement, chosen: MapId | null, choose: (map: MapId | null) => void): void {
     const box = el('div', 'raf-map-choice', '', root);
     box.setAttribute('role', 'group');
@@ -500,7 +502,8 @@ export function createMenus(
     const add = (id: MapId | null, className: string, parent: HTMLElement) => {
       const node = button(`${className}${id === shown ? ' raf-chosen' : ''}`, '', parent);
       node.disabled = forcedMap !== undefined;
-      el('span', 'raf-map-picture', '', node);
+      const picture = el('span', 'raf-map-picture', '', node);
+      if (id) mapPicture(picture, id);
       el('span', 'raf-map-name', mapName(id), node);
       node.setAttribute('aria-pressed', String(id === shown));
       onClick(node, () => {

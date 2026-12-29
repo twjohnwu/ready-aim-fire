@@ -1,7 +1,8 @@
 import { Block, MAP_D, MAP_W } from '../../contract';
+import type { Part } from '../kit/model';
 import { CROSSING_TANK, SIDE_ROAD, STALL_ROWS, STATIONS } from '../../sim/maps/taipei';
 import { building, CLEAR, G, hills, type Kit, mod, ringRoad, STEEL, town, townhouses, trees, TYRE } from '../outskirts';
-import { skin } from '../skins';
+import { type Skin, skin } from '../skins';
 import { clearOf, slab, solid, steps, type Theme, wheel } from './parts';
 
 const TOWER = { x: 52, z: -28 };
@@ -24,7 +25,10 @@ const CABINS = [skin(0xff5a5a, 0), skin(0x5ad0ff, 0), skin(0xffe066, 0)];
 const WIRE = skin(0x2b2b2e, 0);
 const LANTERN = skin(0xff4030, 0);
 const LAMP = skin(0xffe2a0, 0);
-const NEON = [0xff3b6b, 0x3bd8ff, 0xffd23b, 0x5aff8a].map((c) => skin(c, 0));
+const NEON_COLOURS = [0xff3b6b, 0x3bd8ff, 0xffd23b, 0x5aff8a];
+const NEON = NEON_COLOURS.map((c) => skin(c, 0));
+/** For whoever wins: from where on the tower the fireworks go up, and in the colours of the signs, lanterns and lamps (kit/sky.ts). */
+export const FIREWORKS = { from: { x: TOWER.x, y: G + 34.5, z: TOWER.z }, colours: [...NEON_COLOURS, 0xff4030, 0xffe2a0] };
 const SCOOTERS = [0xd8423a, 0x2f7fd0, 0xf4efe2, 0x2f9aa0].map((c) => skin(c, 0));
 const WALLS = [0xc9c2b4, 0xb9a48e, 0xa8b8b0];
 const SEGMENTS = 8;
@@ -63,12 +67,19 @@ function hotel(kit: Kit): void {
   solid(kit, x, z, y + 12, y + 13, 5, 2, GOLD);
 }
 
-/** The big wheel with coloured cabins, turned to face the field: the shared one with x and z swapped. It stands still. */
-function ferrisWheel(kit: Kit): void {
+/**
+ * The big wheel with coloured cabins, turned to face the field: the shared one with x and z swapped. Each of its boxes is
+ * handed to `take`, which is told whether it is of the legs, a cabin or else of what goes round.
+ */
+function layWheel(kit: Kit, take: (piece: 'leg' | 'cabin' | 'round', ...box: Parameters<Kit['box']>) => void): void {
   const { x, z, r } = WHEEL;
   const turned: Kit = {
     ...kit,
-    box: (x0, x1, y0, y1, z0, z1, side, roof, bottom) => kit.box(x + z0 - z, x + z1 - z, y0, y1, z + x0 - x, z + x1 - x, side, roof, bottom),
+    box: (x0, x1, y0, y1, z0, z1, side, roof, bottom) => {
+      // Only the legs stand wholly beside the wheel, and only the cabins are of their colour and that deep.
+      const piece = z0 > z + 0.5 ? 'leg' : side === CABINS[1] && z1 - z0 > 0.5 ? 'cabin' : 'round';
+      take(piece, x + z0 - z, x + z1 - z, y0, y1, z + x0 - x, z + x1 - x, side, roof, bottom);
+    },
     stops: (x0, x1, z0, z1, top, kind) => kit.stops(x + z0 - z, x + z1 - z, z + x0 - x, z + x1 - x, top, kind),
   };
   const y = kit.ground(x, z);
@@ -78,6 +89,30 @@ function ferrisWheel(kit: Kit): void {
     const a = (i / 24) * Math.PI * 2;
     slab(turned, x + Math.cos(a) * (r - 0.75), z - 0.375, y + r + 1.5 + Math.sin(a) * (r - 0.75), y + r + 1.875 + Math.sin(a) * (r - 0.75), 0.25, 0.125, CABINS[i % 3]);
   }
+}
+
+/** Of the wheel the scenery has the legs alone: the rest turns, and is drawn by kit/sky.ts. */
+function ferrisWheel(kit: Kit): void {
+  layWheel(kit, (piece, ...box) => {
+    if (piece === 'leg') kit.box(...box);
+  });
+}
+
+/** What turns of the wheel, measured from its hub, the cabins apart so that they can be kept upright. */
+export function turningWheel(fine: boolean): { hub: { x: number; y: number; z: number }; parts: Part[]; cabins: Part[] } {
+  const hub = { x: WHEEL.x, y: G + WHEEL.r + 1.5, z: WHEEL.z };
+  const parts: Part[] = [];
+  const cabins: Part[] = [];
+  const kit: Kit = {
+    fine, seed: 0, snow: false, chance: () => 0, ground: () => G, box: () => {}, flat: () => {}, stops: () => {},
+  };
+  layWheel(kit, (piece, x0, x1, y0, y1, z0, z1, side: Skin, roof = side) => {
+    if (piece === 'leg') return;
+    (piece === 'cabin' ? cabins : parts).push({
+      x0: x0 - hub.x, x1: x1 - hub.x, y0: y0 - hub.y, y1: y1 - hub.y, z0: z0 - hub.z, z1: z1 - hub.z, side, roof,
+    });
+  });
+  return { hub, parts, cabins };
 }
 
 /** A scooter with its rider, along the bridge. */

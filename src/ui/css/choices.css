@@ -223,8 +223,45 @@
 }
 
 /* The place for a small picture of the map; nothing to see until it has one. */
+.raf-map-picture {
+  display: block;
+  width: 100%;
+  max-width: 96px;
+  padding: 0 2px;
+}
+
 .raf-map-picture:empty {
   display: none;
+}
+
+/* One pixel of it to a cell of the map, left sharp. */
+.raf-map-picture canvas {
+  display: block;
+  width: 100%;
+  image-rendering: pixelated;
+}
+
+/* "Random" has no map to show: a plain tile of the same shape. */
+.raf-map-random .raf-map-picture:empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  aspect-ratio: 8 / 5;
+  padding: 0;
+  background: rgb(0 0 0 / 35%);
+}
+
+.raf-map-random .raf-map-picture::before {
+  content: '?';
+  font-size: 24px;
+}
+
+/* A low screen: smaller pictures, so that the vehicles are not pushed far down. */
+@media (max-height: 500px) {
+  .raf-map-picture {
+    max-width: 64px;
+  }
 }
 
 .raf-map-choice .raf-chosen {

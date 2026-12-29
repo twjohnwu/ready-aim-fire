@@ -57,6 +57,8 @@ const THEIRS = 0.6;
 const FADE = 0.08; // s, so that stopping does not click
 const TUNE_FADE = 0.2; // s for the truck's tune to go as the result sounds
 const FIRE_LEVEL = 0.12;
+/** Seconds an airliner takes to pass, which is as long as it is seen (`FLIGHT` in render/themes/hongkong.ts). */
+export const JET_SECONDS = 10;
 
 /** Scenery that breaks is heard by what broke it: run over, burnt, or else blown apart. */
 type Breaking = 'runOver' | 'blast' | 'fire';
@@ -154,11 +156,11 @@ export interface Sound {
    * rooster bursts, 'fuse' while a 1910 shell rolls, 'shellsFall', 'trainRun', 'tramRun' and 'scootersRun' as a salvo, or what
    * runs over a track of the map, is seen to come, 'tollHigh' and 'tollLow' as a turn begins on a map with a bell tower ('strikeHigh' and
    * 'strikeLow' where it is a clock tower outside the field), 'clang' as that
-   * comes down, 'truckTune' as a turn begins beside Taipei's garbage truck. 'hush' cuts off what is still to sound.
+   * comes down, 'truckTune' as a turn begins beside Taipei's garbage truck, 'jet' as an airliner sets out to pass over. 'hush' cuts off what is still to sound.
    */
   effect(
     name: 'deflect' | 'shotDown' | 'fuse' | 'crackle' | 'splitStart' | 'splitBurst' | 'shellsFall' | 'trainRun' | 'tramRun' | 'scootersRun'
-      | 'tollHigh' | 'tollLow' | 'strikeHigh' | 'strikeLow' | 'clang' | 'truckTune' | 'hush',
+      | 'tollHigh' | 'tollLow' | 'strikeHigh' | 'strikeLow' | 'clang' | 'truckTune' | 'jet' | 'hush',
   ): void;
   /** Once a frame: whether any ground burns, which crackles in a loop for as long. */
   burning(on: boolean): void;
@@ -230,6 +232,10 @@ export function createSound(
   /** Its bus and notes, to cut it off by. */
   let tuneBus: GainNode | null = null;
   let tuneNotes: OscillatorNode[] = [];
+  /** Likewise for the jet that passes. */
+  let jetUntil = 0;
+  let jetBus: GainNode | null = null;
+  let jetSources: AudioScheduledSourceNode[] = [];
   const brokenUntil = new Map<Breaking, number>();
 
   /** A refusal leaves the game silent; the next gesture tries again. */
@@ -398,6 +404,7 @@ export function createSound(
   function quiet(): void {
     for (const side of [...voices.keys()]) park(side);
     douse();
+    cutJet();
   }
 
   /** Gain that falls from level to silence over the given seconds, or swells first. */
@@ -898,6 +905,12 @@ export function createSound(
     }
   }
 
+  /** The horn of a ferry that casts off: one long, low note. */
+  function shipHorn(audio: AudioContext): void {
+    const into = bus(audio);
+    for (const hz of [147, 220]) tone(audio, 'sawtooth', hz, hz * 0.98, 0.16, 1.3, { into, attack: 0.08, release: 0.3 });
+  }
+
   /** A can emptied into the tank: three notes going up. */
   function refill(audio: AudioContext): void {
     const into = bus(audio);
@@ -1042,6 +1055,41 @@ export function createSound(
     tuneNotes = [];
   }
 
+  /** A jet passing over: a low roar and a whine that falls, which swell to the middle of the pass and fade. */
+  function jet(audio: AudioContext): void {
+    if (audio.currentTime < jetUntil) return;
+    const into = (jetBus = bus(audio));
+    const swell = { into, attack: JET_SECONDS / 2 };
+    jetSources = [[320, 0.7], [1100, 0.12]].map(([cutoff, level]) => {
+      const source = audio.createBufferSource();
+      source.buffer = noise;
+      source.loop = true; // the pass is longer than the noise there is
+      const filter = audio.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = cutoff;
+      source.connect(filter);
+      filter.connect(envelope(audio, level, JET_SECONDS, swell));
+      count(source, into);
+      source.start();
+      source.stop(audio.currentTime + JET_SECONDS);
+      return source;
+    });
+    jetSources.push(tone(audio, 'sawtooth', 96, 62, 0.07, JET_SECONDS, swell));
+    jetUntil = audio.currentTime + JET_SECONDS;
+  }
+
+  /** A jet under way fades out, and another may be heard. */
+  function cutJet(): void {
+    if (!ctx || !jetBus) return;
+    const end = ctx.currentTime + TUNE_FADE;
+    jetBus.gain.setValueAtTime(1, ctx.currentTime);
+    jetBus.gain.exponentialRampToValueAtTime(0.001, end);
+    for (const source of jetSources) source.stop(end);
+    jetBus = null;
+    jetSources = [];
+    jetUntil = 0;
+  }
+
   /** The bell strikes the ground, cracked: it no longer rings true. */
   function clang(audio: AudioContext): void {
     const into = bus(audio);
@@ -1080,6 +1128,7 @@ export function createSound(
     alarm,
     winch,
     horn,
+    shipHorn,
     tramBell,
     revs,
     refill,
@@ -1215,6 +1264,8 @@ export function createSound(
     },
     outcome(result, awards = 0) {
       cutTune();
+      cutJet();
+      jetUntil = Infinity; // none before the next 'hush'
       const audio = audible();
       if (audio) outcome(audio, result, awards);
     },
@@ -1234,6 +1285,7 @@ export function createSound(
           launch = undefined;
         }
         if (e.type === 'trainAnnounced' && e.kind) voice = e.kind === 'tram' ? 'tramBell' : 'revs';
+        if (e.type === 'ferryMoved' && e.leaves) voice = 'shipHorn';
         if (e.type === 'damage' && e.cause === 'drowned') voice = 'plunge';
         // Burn ticks have no hit sound of their own.
         if (voice && !(e.type === 'damage' && e.cause === 'burn')) wanted.add(voice);
@@ -1263,7 +1315,7 @@ export function createSound(
       if (name === 'hush') {
         quiet();
         for (const node of [...buses.keys()]) retire(node);
-        burningUntil = thunderUntil = thunkUntil = ringUntil = nextPop = nextTick = nextToll = tuneUntil = 0;
+        burningUntil = thunderUntil = thunkUntil = ringUntil = nextPop = nextTick = nextToll = tuneUntil = jetUntil = 0;
         brokenUntil.clear();
         return;
       }
@@ -1313,6 +1365,8 @@ export function createSound(
           return clang(audio);
         case 'truckTune':
           return truckTune(audio);
+        case 'jet':
+          return jet(audio);
       }
     },
     burning(on) {

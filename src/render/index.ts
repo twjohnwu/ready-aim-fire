@@ -19,6 +19,7 @@ import { CameraRig, hitVictim } from './camera';
 import { Falling } from './collapse';
 import { Cutscenes } from './cutscenes';
 import { DrawbridgeView } from './drawbridge';
+import { FerryView } from './ferry';
 import { Dressing } from './dressing';
 import { Effects } from './effects';
 import { Firing, type FireCue } from './firing';
@@ -39,6 +40,7 @@ import { SceneryView } from './scenery';
 import { Shock } from './shock';
 import { Sinking } from './sinking';
 import { Sky } from './sky';
+import { SkyShow } from './kit/sky';
 import { HIT_BEAT, KILL_BEAT, SPLIT_SECONDS, Split } from './split';
 import { Surround } from './surround';
 import { Swords } from './swords';
@@ -62,12 +64,14 @@ export interface SceneRenderer extends Renderer {
   windingUp(): boolean;
   /** True while a large building comes down; the rules have to wait for it. */
   collapsing(): boolean;
-  /** True until a drawbridge, its boat and who slides off it are seen where the rules have them; the controls of a turn have to wait. */
+  /** True until a drawbridge, its boat and who slides off it, or a ferry and who is aboard, are seen where the rules have them; the controls of a turn have to wait. */
   moving(): boolean;
   /** Puts them there at once. */
   settle(): void;
   /** Takes falling pieces and trees, and what is left of a runner, out of the picture at once. */
   clearFalling(): void;
+  /** Frees what only some maps have, the ferry and what moves in the sky, once no match is left to show it in. */
+  clearMap(): void;
   /** Ends a playing scene, a wind-up or a large collapse at once and blanks the picture until the next frame(). */
   endScene(): void;
   /** The cue the playing scene has yet to reach to show its result; null when there is none. */
@@ -82,6 +86,8 @@ export interface SceneRenderer extends Renderer {
   onSplitBegin(listener: () => void): void;
   /** `listener` hears a salvo's shells begin to fall, and a train begin to run, from within frame(). */
   onMapStage(listener: (stage: MapStage) => void): void;
+  /** `listener` hears the airliner of a map set out on a pass, from within frame(). */
+  onFlyover(listener: () => void): void;
 }
 
 /** A point farther than this from a struck vehicle was not where it was struck. */
@@ -141,9 +147,12 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   const plating = new Plating(res, pickQuality());
   const weather = new WeatherView(res, pickQuality());
   const lights = new Lights(res, pickQuality());
+  const skyShow = new SkyShow(res, pickQuality());
   const hazards = new Hazards(res, fx, pickQuality(), (cell) => overhead.topOver(cell));
   const mapped = new MapScene(res, fx);
   const bridge = new DrawbridgeView(res, fx, motionReduced);
+  const ferry = new FerryView(res, motionReduced);
+  terrain.afloat = (x, z) => ferry.topAt(x, z);
   const overhead = new Overhead(res, pickQuality() === 'high', fx, motionReduced);
   const waiting = new Waiting();
   let tracks: readonly Track[] = [];
@@ -158,7 +167,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     cuts.root, firing.root, marks.root, ground.mesh, weather.mesh, falling.root, timber.root, broken.root, shock.root,
     split.root, swords.root,
     plating.root, lights.root, hazards.root, mapped.shells, mapped.train, scenery.root, dressing.root,
-    war.root, bridge.root, overhead.root,
+    war.root, bridge.root, ferry.root, overhead.root, skyShow.root,
   );
 
   let loaded = false;
@@ -298,7 +307,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   /** The match with its vehicles as they are drawn. */
   function drawnFrom(state: MatchState): MatchState {
     const { player, computer, ...rest } = waiting.pictured(state, timber.shown);
-    const at = (v: VehicleState) => bridge.slide(waiting.holds(v.side) ? v : mapped.slide(v));
+    const at = (v: VehicleState) => ferry.ride(bridge.slide(waiting.holds(v.side) ? v : mapped.slide(v)));
     return { ...rest, player: at(player), computer: at(computer) };
   }
 
@@ -316,6 +325,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   function showDue(state: MatchState): void {
     for (let due = waiting.next(); due; due = waiting.next()) {
       const { event, begins } = due;
+      ferry.meet(event);
       const { player, computer } = drawnFrom(state);
       const now = { ...state, player, computer };
       if (begins && event.type === 'transform') split.start(now[event.side], floorOf(state, now[event.side].y), beat);
@@ -461,7 +471,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         break;
       case 'terrainChanged':
         timber.felled(
-          bridge.seen(e, state), haveStrike ? strike : null, (cell) => (cell === ray.cell ? ray : shots.course(state.projectiles, cell)),
+          ferry.seen(bridge.seen(e, state)), haveStrike ? strike : null, (cell) => (cell === ray.cell ? ray : shots.course(state.projectiles, cell)),
         );
         // As this event left it: the rules may be some craters ahead by now.
         terrain.update(timber.shown, e.cells);
@@ -528,6 +538,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         split.cancel();
         broken.clear();
         ended = true;
+        skyShow.celebrate();
         const wait = cuts.killing ? DESTROY_AFTER : 0;
         const v = state[other(e.winner)];
         const isGone = sinking.has(v.side);
@@ -594,6 +605,10 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       case 'slid':
         bridge.handle(e, timber.shown);
         break;
+      case 'ferryMoved':
+      case 'boarded':
+        ferry.handle(e, state);
+        break;
       case 'boatHit':
         fx.jolt(0.06);
         break;
@@ -635,13 +650,14 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       sun.intensity = strength;
       hemi.color.setHex(theme.skylight ?? 0xffffff);
       hemi.groundColor.setHex(bounce);
-      const seen = bridge.load(state);
+      const seen = ferry.load(state, bridge.load(state));
       // The terrain renderer gets the picture's own copy, never the match's: it writes into what it draws (asGround()).
       timber.load(seen, theme.look);
       terrain.load(timber.shown, theme.look, [...state.cracked, ...(state.spans ?? []).flatMap(cracksOf)], [
         ...dressing.load(state, bigTreeOf(state.map)), ...war.load(state, theme.war), ...overhead.load(state),
       ], state.deep);
       lights.load(seen, terrain, theme.look?.lights);
+      skyShow.load(state.map);
       surround.load(state.map, seen, state.deep);
       ground.load(seen);
       shaking.player = shaking.computer = 0;
@@ -703,6 +719,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         for (const { cell, ...column } of deck) for (const layer of ['height', 'kind', 'crater'] as const) timber.shown[layer][cell] = column[layer];
         terrain.update(timber.shown, deck.map(({ cell }) => cell));
       }
+      ferry.update(slow);
       // The rules stand still meanwhile, so nothing is lost by leaving the vehicles as they are drawn.
       const loading = firing.windingUp;
       const secret = beamLoaded && loading;
@@ -749,6 +766,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       scenery.animate(slow);
       sky.update(slow);
       surround.update(dt);
+      skyShow.update(dt);
       ground.update(slow);
       weather.update(camera, time);
       lights.update(timber.shown, terrain, time);
@@ -805,7 +823,10 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       );
       events.forEach((e, i) => {
         const parts = e.type === 'transform' && !ends(comes[i]);
-        if (i === at && comes[i] === null) killing = filmKill(events, state);
+        if (i === at && comes[i] === null) {
+          ferry.meet(e);
+          killing = filmKill(events, state);
+        }
         const bounces = cuts.bouncing && (
           e.type === 'shieldDown' || isOfBeam(e, i) || heldUntil('returned', [e]).length > 0
         );
@@ -835,8 +856,11 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     inScene: () => cuts.playing || split.playing || mapped.playing,
     windingUp: () => firing.windingUp,
     collapsing: () => falling.collapsing || overhead.moving,
-    moving: () => bridge.moving,
-    settle: () => bridge.settle(),
+    moving: () => bridge.moving || ferry.moving,
+    settle() {
+      bridge.settle();
+      ferry.settle();
+    },
     clearFalling() {
       falling.cancel();
       timber.cancel();
@@ -844,6 +868,10 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       scenery.settle();
       dressing.settle();
       overhead.settle();
+    },
+    clearMap() {
+      ferry.clear();
+      skyShow.clear();
     },
     sceneAwaits: () => cuts.awaits ?? (split.awaits ? 'split' : mapped.awaits),
     waits: (event) => waiting.waits(event),
@@ -853,6 +881,9 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     },
     onMapStage(listener) {
       mapped.onBegin = listener;
+    },
+    onFlyover(listener) {
+      skyShow.onPass = listener;
     },
     onSplitBegin(listener) {
       split.onBegin = listener;

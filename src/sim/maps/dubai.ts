@@ -34,6 +34,9 @@ const DUNES: readonly Area[] = [[1, 7, 2, 7], [13, 20, 1, 6], [1, 6, 32, 37], [1
 const PALMS: readonly (readonly [count: number, area: Area])[] = [
   [4, [1, 10, 8, 12]], [4, [1, 10, 27, 31]], [3, [17, 22, 14, 26]], [1, [46, 47, 14, 16]], [1, [46, 47, 24, 25]],
 ];
+/** Where camels stand, so many in each: in the desert, off the ways around the lake and clear of the player's start. */
+export const CAMEL_AREAS: readonly Area[] = [[1, 11, 1, 14], [1, 11, 26, 38], [16, 22, 15, 25]];
+export const CAMELS_PER_AREA = [2, 3] as const;
 /** What no cover stands on, so that neither way around the lake is closed: along each, and from each start to both. */
 const WAYS: readonly Area[] = [[12, 44, 6, 8], [12, 44, 31, 33], [12, 14, 9, 30], [42, 44, 9, 30]];
 /** Two fuel tanks on each side and one on the upper promenade. */
@@ -86,5 +89,7 @@ export function dubai(rng: Rng): Builder {
 
   const palm = (x: number, z: number) => b.fill(x, x, z, z, OPEN_GROUND + randInt(rng, 4, 5), Block.Leaf);
   for (const [count, area] of PALMS) strew(b, rng, count, area, 1, 1, palm);
+  // Laid out once all else is there, so that none stands in a palm, the cover, a tank or a start.
+  for (const area of CAMEL_AREAS) b.strewn.push({ kind: 'camel', count: randInt(rng, ...CAMELS_PER_AREA), area });
   return b;
 }

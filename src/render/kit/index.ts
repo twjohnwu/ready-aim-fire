@@ -62,7 +62,7 @@ export const KIT = {
   bush: of(bush, PROPS.bush, [1, 0.875, 1]),
   fence: of(fence, PROPS.fence, [1, 0.875, 1]),
   fenceCorner: of(fence, PROPS.fenceCorner, [1, 0.875, 1]),
-  cafeTable: of(cafeTable, PROPS.cafeTable, [1, 1.75, 1]),
+  cafeTable: of(cafeTable, PROPS.cafeTable, [1, 0.75, 1]),
   bellTower: of(bellTower, BUILDING_PRESETS.bellTower, [3, 9, 3]),
   windmill: of(windmill, BUILDING_PRESETS.windmill, [3, 7.5, 6]),
   barn: of(barn, BUILDING_PRESETS.barn, [6, 5, 4]),

@@ -63,6 +63,7 @@ export class Perspective {
     state.harmed = { player: rules.harmed.computer, computer: rules.harmed.player };
     state.beamCooldown = { player: rules.beamCooldown.computer, computer: rules.beamCooldown.player };
     state.burning = rules.burning.map((lit) => (lit.by ? { ...lit, by: otherSide(lit.by) } : lit));
+    if (rules.aboard) state.aboard = { ...rules.aboard, side: otherSide(rules.aboard.side) };
     state.projectiles = rules.projectiles.map((p) => {
       let shot = this.shots.get(p);
       if (!shot) this.shots.set(p, (shot = seenShot(p)));
@@ -76,6 +77,7 @@ export class Perspective {
     if (e.type === 'over') return { ...e, winner: otherSide(e.winner) };
     if (e.type === 'burn' && e.by) return { ...e, side: otherSide(e.side), by: otherSide(e.by) };
     if (e.type === 'impact') return e.struck ? { ...e, struck: otherSide(e.struck) } : e;
+    if (e.type === 'ferryMoved') return e.aboard ? { ...e, aboard: otherSide(e.aboard) } : e;
     return 'side' in e ? { ...e, side: otherSide(e.side) } : e;
   }
 }

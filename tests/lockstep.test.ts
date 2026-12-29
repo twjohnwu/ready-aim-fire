@@ -485,7 +485,7 @@ describe('a building that has been damaged', () => {
   const isTakenHere = (s: Snapshot) => isTaken(s) && isCopyOf(s, setup, 'downtown');
   /** The same with all damage from turns before this one. */
   const old = (s: Snapshot) => {
-    s.state.turnNumber = 5;
+    s.state.turnNumber = s.state.turn === 'player' ? 5 : 6;
     s.lostBefore = [...s.lost];
     s.shots.struck = s.shots.throws.map(() => []);
     return s;
@@ -741,10 +741,13 @@ describe('a building that has been damaged', () => {
           expect(accepted(s)).toBe(false);
           s.lostBefore[TOWER] = 1; // there was no turn before in which it could have been
           expect(accepted(s)).toBe(false);
-          s.state.turnNumber = 2; // nor could the other side's shot, had it been a lance
-          expect(accepted(s)).toBe(true);
+          // Nor could the other side's shot, had it been a lance, for who knows that it was whole as the turn of that began.
+          s.state.turnNumber = 3;
+          const start = createDuel(duelOf(opening)).save();
+          const whole: Snapshot = { ...start, state: { ...start.state, turnNumber: 2, turn: 'computer' } };
+          expect(isCopyOf(s, opening, 'downtown', undefined, whole)).toBe(true);
           s.state.computerShell = 'lance';
-          expect(isCopyOf(s, { ...opening, computer: { vehicle: 'howitzer', shell: 'lance' } }, 'downtown')).toBe(false);
+          expect(isCopyOf(s, { ...opening, computer: { vehicle: 'howitzer', shell: 'lance' } }, 'downtown', undefined, whole)).toBe(false);
         });
 
         it('is refused with a loss in an earlier turn that the two had agreed not to have been', () => {

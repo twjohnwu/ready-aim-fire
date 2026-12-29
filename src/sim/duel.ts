@@ -18,6 +18,7 @@ export function createDuel(config: DuelConfig): Duel {
   return {
     ...rules,
     step: (dt, drives) => exactly(() => rules.step(dt, drives)),
+    endMove: (side) => exactly(() => rules.endMove(side)),
     fire: (side) => exactly(() => rules.fire(side)),
     passTurn: (side) => exactly(() => rules.passTurn(side)),
     preview: (side) => exactly(() => rules.preview(side)),

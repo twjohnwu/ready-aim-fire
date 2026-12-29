@@ -9,6 +9,8 @@ import type { Quality } from '../src/render/quality';
 import { Res } from '../src/render/res';
 import type { Skin } from '../src/render/skins';
 import { THEMES } from '../src/render/themes';
+import { bounds, KIT } from '../src/render/kit';
+import { SceneryView } from '../src/render/scenery';
 import { JIB as CITY_JIB } from '../src/render/themes/newyork';
 import { JIB as PORT_JIB } from '../src/render/themes/warehouse';
 import { WarView } from '../src/render/war';
@@ -35,6 +37,33 @@ function stood(state: MatchState, quality: Quality = 'high') {
   for (const { name } of dressing.root.children) count[name] = (count[name] ?? 0) + 1;
   return { dressing, bare, count };
 }
+
+describe('the small things that are driven through', () => {
+  /** How many of each model are drawn. */
+  const drawn = (map: MapId, seed: number, quality: Quality) => {
+    const state = match(map, seed);
+    const view = new SceneryView(new Res(), { spray: () => {} }, quality);
+    view.load(state);
+    const meshes = view.root.children as THREE.InstancedMesh[];
+    return { state, count: Object.fromEntries(meshes.filter((mesh) => mesh.count > 0).map(({ name, count }) => [name, count])) };
+  };
+
+  it('are the camels of Dubai, on the field', () => {
+    for (const seed of SEEDS) for (const quality of QUALITIES) {
+      const { state, count } = drawn('dubai', seed, quality);
+      expect(state.scenery.length, `${seed}`).toBeGreaterThanOrEqual(6);
+      expect(count, `${seed}`).toEqual({ camel: state.scenery.length });
+    }
+  });
+
+  it('are the parasols of the cafés of Paris, not the beach umbrellas, and their tables with chairs', () => {
+    for (const seed of SEEDS) for (const quality of QUALITIES) {
+      expect(drawn('paris', seed, quality).count, `${seed}`).toEqual({ parasol: 16, cafeTable: 16 });
+    }
+    // The table has no parasol of its own, which would hide it beside the others.
+    expect(bounds(KIT.cafeTable.build()).max.y).toBeLessThanOrEqual(1);
+  });
+});
 
 describe('the cover that is drawn with models of the kit', () => {
   it.each([

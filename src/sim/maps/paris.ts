@@ -27,6 +27,8 @@ export const TREE_ROWS = [7, 32] as const;
 /** The café parasols, on the terraces before the houses. */
 export const PARASOL_COLUMNS = [3, 6, 9, 12, 51, 54, 57, 60] as const;
 export const PARASOL_ROWS = [5, 34] as const;
+/** The café tables with their chairs, one before each parasol, on the side of the lawn. */
+export const TABLE_ROWS = [6, 33] as const;
 export const TANKS = [[17, 20], [31, 20], [46, 20]] as const;
 
 const cellOf = (x: number, z: number) => z * MAP_W + x;
@@ -74,7 +76,10 @@ export function paris(rng: Rng): Builder {
     for (let x = 6; x <= 58; x += 4) b.fill(x, x, z, z, OPEN_GROUND + randInt(rng, 4, 5), Block.Leaf);
   }
   for (const z of PARASOL_ROWS) {
-    for (const x of PARASOL_COLUMNS) b.scenery.push({ kind: 'umbrella', cell: cellOf(x, z) });
+    for (const x of PARASOL_COLUMNS) b.scenery.push({ kind: 'parasol', cell: cellOf(x, z) });
+  }
+  for (const z of TABLE_ROWS) {
+    for (const x of PARASOL_COLUMNS) b.scenery.push({ kind: 'cafeTable', cell: cellOf(x, z) });
   }
   b.fuel = TANKS.map(([x, z]) => cellOf(x, z));
   return b;

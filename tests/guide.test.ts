@@ -288,6 +288,19 @@ describe('what the guidebook shows', () => {
     expect(TABLES[lang]['guide.case.buildings.body']).toMatch(lost);
   });
 
+  it('has the same guidebook texts in every language', () => {
+    const keys = (lang: Lang) => Object.keys(TABLES[lang]).filter((key) => key.startsWith('guide.')).sort();
+    for (const lang of LANGS) expect(keys(lang)).toEqual(keys('en-US'));
+  });
+
+  it.each([
+    ['en-US', ['camels', 'café tables and chairs', 'parasols'], /Camels do not count as animals/],
+    ['zh-TW', ['駱駝', '咖啡桌椅', '陽傘'], /不把駱駝算作動物/],
+  ] as const)('names in %s the harmless things of the later maps, and that a camel is no animal for the award', (lang, names, camel) => {
+    for (const name of names) expect(TABLES[lang]['guide.case.animals.body']).toContain(name);
+    expect(TABLES[lang]['guide.case.animals.body']).toMatch(camel);
+  });
+
   it('reads its figures from the rules', () => {
     const { tab, figure, screen } = open();
     const redraw = () => {

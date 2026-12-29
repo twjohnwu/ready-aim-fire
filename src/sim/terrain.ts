@@ -1,10 +1,11 @@
 import { Block, MAP_D, MAP_W } from '../contract';
-import type { Leads, MapId, Scenery, Side, Slab, Span, Terrain, Vec3 } from '../contract';
+import type { Ferry, Leads, MapId, Scenery, Side, Slab, Span, Terrain, Vec3 } from '../contract';
 import type { Barrage } from './barrage';
 import { layBridge } from './bridgeplan';
 import type { ScheduledBridge } from './bridgeplan';
 import { isBarred, isTooLow, lyingOn } from './deck';
 import { VEHICLES } from './data';
+import { layFerry, lowerFerry } from './ferryplan';
 import { footingOf, hullOf, WIDEST_RADIUS, WIDTHS } from './footing';
 import type { Footing } from './footing';
 import { HAZARD_HEIGHT, isHazard } from './kinds';
@@ -59,6 +60,8 @@ export interface World3 {
   deep?: readonly number[];
   /** The cells of ground from which vehicles get onto a deck, which no crater is dug in; left out when there are none. */
   landings?: readonly number[];
+  /** Left out when it has none. */
+  ferry?: Ferry;
 }
 
 /** The start of each side. */
@@ -396,10 +399,13 @@ const COVER_SPAWN_DISTANCE = SPAWN_CLEAR_RADIUS + 3;
  */
 export const COVER_CHECKS_MAX = 80;
 
-/** Whether the widest vehicle can drive from one start to the other. */
-export function startsConnected({ terrain, starts = USUAL_STARTS }: World3): boolean {
+/** Whether the widest vehicle can get from one start to the other: all of the lane of a ferry is a way. */
+export function startsConnected({ terrain, starts = USUAL_STARTS, ferry }: World3): boolean {
   const [start, goal] = [starts.first, starts.second].map(({ x, z }) => cellAt(x, z));
-  return pathExists(terrain, start, goal, WIDEST_RADIUS);
+  if (!ferry) return pathExists(terrain, start, goal, WIDEST_RADIUS);
+  const [height, kind] = [terrain.height.slice(), terrain.kind.slice()];
+  for (const cell of ferry.lane) [height[cell], kind[cell]] = [ferry.height, ferry.kind];
+  return pathExists({ ...terrain, height, kind }, start, goal, WIDEST_RADIUS);
 }
 
 /**
@@ -632,10 +638,11 @@ function placesForHazard(world: World3, footing: Footing, cells: readonly number
 
 /**
  * What the map has declared and, after that, what it has strewn: each piece on a free cell drawn from those of its area, or as
- * many as there are such cells. Of two declared for one cell it is the first; one at a start is cleared away as a tree is.
+ * many as there are such cells. Of two declared for one cell it is the first; one at a start is cleared away as a tree is. None is on
+ * the cells that are `taken`.
  */
 function layScenery(
-  world: World3, footing: Footing, declared: readonly Scenery[], strewn: readonly Strewn[], rng: Rng, fuel: readonly number[],
+  world: World3, footing: Footing, declared: readonly Scenery[], strewn: readonly Strewn[], rng: Rng, taken: readonly number[],
   tracks: readonly Track[],
 ): Scenery[] {
   const laid = new Map<number, Scenery>();
@@ -643,7 +650,7 @@ function layScenery(
   for (const one of declared) if (!laid.has(one.cell) && !atStart(one.cell)) laid.set(one.cell, one);
   const isFreeCell = (x: number, z: number) => {
     const cell = z * MAP_W + x;
-    return isOpenGround(world, x, z) && !laid.has(cell) && !fuel.includes(cell)
+    return isOpenGround(world, x, z) && !laid.has(cell) && !taken.includes(cell)
       && !tracks.some((track) => reachesTrack(track, x, z)) && !atStart(cell);
   };
   let places: Set<number> | undefined;
@@ -734,7 +741,7 @@ function layWater(world: World3, spans: readonly Span[], declared: ReadonlySet<n
 export function generateMap(map: MapId, rng: Rng): GeneratedMap {
   const builder = generatorOf(map)(rng);
   const {
-    world, footprint, points, openable, starts, barrages, tracks, fuel: declared, scenery, strewn, landmarks, bigTree, keepClear, spans, deep, bridge,
+    world, footprint, points, openable, starts, barrages, tracks, fuel: declared, scenery, strewn, landmarks, bigTree, keepClear, spans, deep, bridge, ferryPlan,
   } = builder;
   requireOwnIds('barrages', barrages);
   requireOwnIds('tracks', tracks);
@@ -751,6 +758,8 @@ export function generateMap(map: MapId, rng: Rng): GeneratedMap {
   }
   const isNearStart = (cell: number) => nearStart(world, middleOf(cell).x, middleOf(cell).z, SPAWN_CLEAR_RADIUS);
   const drawbridge = bridge && layBridge(world, spans, bridge, isNearStart);
+  if (ferryPlan) world.ferry = layFerry(world, ferryPlan, isNearStart, builder);
+  const lane = world.ferry?.lane ?? [];
   const roofed = laySlabs(world, builder, isNearStart);
   renewRoof(terrain, roofed);
   const passing = passingOf(world, bridge?.spans);
@@ -775,7 +784,7 @@ export function generateMap(map: MapId, rng: Rng): GeneratedMap {
   requirePlaces(world, footing, hazards); // before the cover, which leaves the ways to them open
   let ways: Way[] | undefined;
   const cover = scatterCover(world, map, rng, {
-    taken: [...tanks, ...scenery.map(({ cell }) => cell), ...spans.flatMap(({ cells }) => cells), ...(terrain.roof?.slabs ?? []).flatMap(({ cells }) => cells), ...held],
+    taken: [...tanks, ...scenery.map(({ cell }) => cell), ...spans.flatMap(({ cells }) => cells), ...(terrain.roof?.slabs ?? []).flatMap(({ cells }) => cells), ...held, ...lane],
     clear: new Set([...keepClear, ...landings, ...tanks]),
     isOpen: () => harmOfStages() === null && climbedOf(world, roofed) === undefined,
     ways: () => ways ??= [...waysTo(world, footing, tanks.filter((cell) => !raised.has(cell))), ...waysTo(world, footing, hazards.map(({ cell }) => cell), HAZARD_HEIGHT)],
@@ -788,8 +797,9 @@ export function generateMap(map: MapId, rng: Rng): GeneratedMap {
   })));
   renewRoof(terrain, buildings); // by their places in the whole list
   footing.renew();
-  const fuel = declared ? [...new Set(declared)].sort((a, b) => a - b) : scatterFuel(world, footing, rng, tracks, new Set(held));
-  const laid = layScenery(world, footing, scenery, strewn, rng, fuel, tracks); // the last of its rolls
+  const fuel = declared ? [...new Set(declared)].sort((a, b) => a - b) : scatterFuel(world, footing, rng, tracks, new Set([...held, ...lane]));
+  const laid = layScenery(world, footing, scenery, strewn, rng, [...fuel, ...lane], tracks); // the last of its rolls
+  if (world.ferry) lowerFerry(world, world.ferry);
   return Object.assign(world, {
     cover, buildings, ...(barrages.length > 0 && { barrages }), ...(tracks.length > 0 && { tracks }), ...(drawbridge && { drawbridge }), fuel,
     ...(laid.length > 0 && { scenery: laid }), ...(named.length > 0 && { landmarks: Object.fromEntries(named) }),
@@ -808,16 +818,16 @@ function landingsOf({ terrain: { roof }, ground }: World3): number[] {
 }
 
 /** What keeps the craters near it flat. */
-export type Bridged = Pick<World3, 'spans' | 'landings'>;
+export type Bridged = Pick<World3, 'spans' | 'landings' | 'ferry'>;
 
 /**
- * Tells how deep a crater may be on a cell: one block on the deck of a span or beside one, so that the way onto it stays open. So too
- * beside the ground that leads onto a deck, which itself is never dug: a deck may be a block higher already.
+ * Tells how deep a crater may be on a cell: one block on the deck of a span or beside one, so that the way onto it stays open, and beside
+ * the lane of a ferry. So too beside the ground that leads onto a deck, which itself is never dug: a deck may be a block higher already.
  */
-export function deepestAt({ spans = [], landings = [] }: Bridged): (cell: number) => number {
+export function deepestAt({ spans = [], landings = [], ferry }: Bridged): (cell: number) => number {
   let decks: Set<number> | undefined; // most who ask for this never get to a crater
   return (cell) => {
-    decks ??= new Set([...spans.flatMap(({ cells }) => cells), ...landings]);
+    decks ??= new Set([...spans.flatMap(({ cells }) => cells), ...landings, ...(ferry?.lane ?? [])]);
     if (decks.size === 0) return LARGE_CRATER_DEPTH;
     if (landings.includes(cell)) return 0;
     const [x, z] = [cell % MAP_W, Math.floor(cell / MAP_W)];
@@ -831,7 +841,7 @@ export function deepestAt({ spans = [], landings = [] }: Bridged): (cell: number
  * ground, so repeated hits do not dig deeper, and the outer ring of a large
  * crater is one block deep: together this keeps every crater climbable.
  * Only a large one takes structures, but not the cells to `spare`; a smaller one may be given another radius.
- * The deck of a span is never dug, and beside one no crater is deep: see deepestAt(). Nor is what a slab keeps from the
+ * The deck of a span or a ferry is never dug, and beside one no crater is deep: see deepestAt(). Nor is what a slab keeps from the
  * explosion, which is at the height `y`: a crater takes no more than the blast gets to.
  */
 export function digCrater(
@@ -840,7 +850,7 @@ export function digCrater(
 ): number[] {
   const { terrain, ground } = world;
   const changed: number[] = [];
-  const decks = new Set(world.spans?.flatMap(({ cells }) => cells));
+  const decks = new Set([...(world.spans ?? []).flatMap(({ cells }) => cells), ...(world.ferry?.lane ?? [])]);
   const deepest = deepestAt(world);
   for (let cz = Math.max(0, Math.floor(z - radius)); cz <= Math.min(MAP_D - 1, Math.floor(z + radius)); cz++) {
     for (let cx = Math.max(0, Math.floor(x - radius)); cx <= Math.min(MAP_W - 1, Math.floor(x + radius)); cx++) {

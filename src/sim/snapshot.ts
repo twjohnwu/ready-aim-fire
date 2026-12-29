@@ -9,10 +9,10 @@ export interface PackedTerrain { height: string; kind: string; crater: string }
 export interface Snapshot {
   terrain: PackedTerrain;
   /**
-   * Without the cracks, which follow from `lost`, the landmarks, the spans, the deep water and the drawbridge, which are those
-   * of the map, and the `fuel` of the projectiles, which is in `shots`.
+   * Without the cracks, which follow from `lost`, the landmarks, the spans, the deep water, the drawbridge and the ferry, which
+   * are those of the map, and the `fuel` of the projectiles, which is in `shots`.
    */
-  state: Omit<MatchState, 'terrain' | 'cracked' | 'landmarks' | 'spans' | 'deep' | 'drawbridge'>;
+  state: Omit<MatchState, 'terrain' | 'cracked' | 'landmarks' | 'spans' | 'deep' | 'drawbridge' | 'ferry'>;
   rng: number;
   hpLost: boolean;
   beamFired: boolean;

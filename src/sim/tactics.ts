@@ -18,8 +18,9 @@ import {
 } from './damage';
 import { VEHICLES } from './data';
 import { deckTop, FALL_DAMAGE, isApart, isOnDeck, levelAt } from './deck';
-import { isOnMiddle, raisedWalls } from './drawbridge';
+import { isOnMiddle } from './drawbridge';
 import { strandedBy } from './drops';
+import { deckNow, isHeld, restOf, wallsFor } from './ferry';
 import { bodyCentre, hitPart, partCentre, sideReach } from './hit';
 import { hitBefore, obstaclesNear, touchedBy, trample } from './obstacles';
 import { BOMB_FUSE, PELLET_PITCH_SPREAD, PELLET_YAW_SPREAD, predictBomb, swordsFrom, traceThrow } from './projectile';
@@ -257,7 +258,7 @@ export class Tactician {
 
   /** Drives a vehicle in the computer's place as the match would. Returns the distance covered. */
   private go(v: VehicleState, { x, z }: DriveInput, seconds: number, land = this.state.terrain): number {
-    return drive(v, this.state.player, land, x, z, seconds, undefined, raisedWalls(this.state));
+    return drive(v, this.state.player, land, x, z, seconds, undefined, wallsFor(this.state, 'computer'));
   }
 
   /** How it drives while the player's shot flies. `usual` is what the easy computer would do; `forecast` is of that shot: see Projectiles. */
@@ -987,11 +988,11 @@ export class Tactician {
    */
   private mayLeave(from: readonly { cells: readonly number[] }[], time: number): boolean {
     const { player, terrain } = this.state;
-    if (player.brokenDown || player.paralysis === 'paralysed') return false;
+    if (player.brokenDown || player.paralysis === 'paralysed' || isHeld(this.state, player)) return false;
     const reach = player.speed * time;
     const own = new Set(from.flatMap(({ cells }) => cells));
     if (!own.has(cellAt(player.x, player.z))) return true;
-    const walls = raisedWalls(this.state);
+    const walls = wallsFor(this.state, 'player');
     const nobody = { ...this.state.computer, x: -MAP_W, z: -MAP_D }; // that the other one is in its way counts for nothing: it can be gone by then
     // The shortest way by places half a block apart, the nearest first.
     const best = new Map<string, number>();
@@ -1408,12 +1409,14 @@ export class Tactician {
   private whereItWillBe(): VehicleState {
     const { player, computer, terrain } = this.state;
     const [a, b] = this.dodges.slice(-2);
-    if (!a || !b) return player;
+    if (!a || !b || isHeld(this.state, player)) return player;
     const [far, near] = [Math.hypot(a.x, a.z), Math.hypot(b.x, b.z)];
     if (Math.min(far, near) < DODGED || (a.x * b.x + a.z * b.z) / (far * near) < SAME_WAY) return player;
     const there = { ...player, energy: START_ENERGY }; // what is left of it is the player's secret
     const input = steerFor(there, Math.atan2(a.x + b.x, a.z + b.z));
-    drive(there, computer, terrain, input.x, input.z, (far + near) / 2 / there.speed, undefined, raisedWalls(this.state));
+    drive(there, computer, terrain, input.x, input.z, (far + near) / 2 / there.speed, undefined, wallsFor(this.state, 'player'), deckNow(this.state));
+    const spot = restOf(this.state, there);
+    if (spot) refreshVehicle(Object.assign(there, spot), terrain); // it was on the pier, or in a crater there
     return there;
   }
 

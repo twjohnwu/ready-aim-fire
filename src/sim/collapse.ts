@@ -126,14 +126,14 @@ const isDug = ({ height, kind }: Terrain, ground: Uint8Array, cell: number, deep
  * buildings that have been bitten or brought down since. Only there a column may rise, to the rubble of one that stood.
  * Under the slabs that have fallen since, `buried`, the ground is rubble as high as it was, but for the craters there.
  * And only what is `sunk`, the cells of the spans of bridges that have fallen since, has become water, whatever was on it.
- * The cells of `moving`, those of a drawbridge and its boats, are not looked at here. What stages have made of `staged` is for
+ * The cells of `moving`, those of a drawbridge and its boats, and of a ferry, are not looked at here. What stages have made of `staged` is for
  * areStagesLeft() to say, but for a crater that is gone: something has to have risen there.
  */
 export function isWornFrom(
-  { ground, spans, landings }: Pick<World3, 'ground' | keyof Bridged>, then: Terrain, now: Terrain, struck: ReadonlySet<number>, sunk: ReadonlySet<number> = new Set(),
+  { ground, spans, landings, ferry }: Pick<World3, 'ground' | keyof Bridged>, then: Terrain, now: Terrain, struck: ReadonlySet<number>, sunk: ReadonlySet<number> = new Set(),
   moving: ReadonlySet<number> = new Set(), buried: ReadonlySet<number> = new Set(), staged: ReadonlyMap<number, Staged> = new Map(),
 ): boolean {
-  const deepest = deepestAt({ spans, landings });
+  const deepest = deepestAt({ spans, landings, ferry });
   return now.height.every((height, cell) => {
     if (moving.has(cell)) return true;
     if (sunk.has(cell)) return now.kind[cell] === Block.Water;
@@ -163,11 +163,11 @@ export function isWornFrom(
  * nothing of the ground under it before it falls, and leaves flat rubble there; what stood on a deck leaves nothing.
  */
 export function isLeftOf(
-  { terrain: whole, ground, spans, landings }: World3, building: Building, lost: number, terrain: Terrain, radii: readonly number[],
+  { terrain: whole, ground, spans, landings, ferry }: World3, building: Building, lost: number, terrain: Terrain, radii: readonly number[],
 ): boolean {
   const { cells, slabs, on } = building;
   if (on !== undefined) return true;
-  const deepest = deepestAt({ spans, landings });
+  const deepest = deepestAt({ spans, landings, ferry });
   const isDown = (cell: number, rubble: number) => {
     const rise = terrain.height[cell] - ground[cell];
     if (!terrain.crater[cell]) return terrain.kind[cell] === Block.Rubble && rise >= 0 && rise <= rubble;
@@ -193,9 +193,9 @@ export function isLeftOf(
  * and with those what any other building does. `radiiOf`: as for isLeftOf(), of the building with this place.
  */
 export function areStagesLeft(
-  { ground, spans, landings }: World3, buildings: readonly Building[], carrier: Building, terrain: Terrain, radiiOf: (place: number) => readonly number[],
+  { ground, spans, landings, ferry }: World3, buildings: readonly Building[], carrier: Building, terrain: Terrain, radiiOf: (place: number) => readonly number[],
 ): boolean {
-  const deepest = deepestAt({ spans, landings });
+  const deepest = deepestAt({ spans, landings, ferry });
   const isDown = (cell: number, rubble: number) => (terrain.crater[cell]
     ? isDug(terrain, ground, cell, deepest)
     : terrain.kind[cell] === Block.Rubble && terrain.height[cell] >= ground[cell] && terrain.height[cell] <= ground[cell] + rubble);

@@ -16,6 +16,7 @@ import { createRenderer, type FireCue, type SceneCue, type SceneRenderer } from 
 import { createPortraits } from '../render/portraits';
 import { THEMES } from '../render/themes';
 import { createSim, landmarkStage } from '../sim';
+import { drivesFree, isHeld } from '../sim/ferry';
 import { isHazard } from '../sim/kinds';
 import { OPEN_GROUND } from '../sim/maps/builder';
 import { hasAnimals } from '../sim/scenery';
@@ -116,8 +117,8 @@ function hudView(state: MatchState): HudView {
   const dodging =
     state.turn === 'computer' && state.phase === 'flight' && state.projectiles.length > 0;
   const degrees = (radians: number) => (radians * 180) / Math.PI;
-  // A copy, with how it moves on the ground as it now is.
-  const watched = (v: VehicleState) => ({ ...v, movement: movementOf(v, state.terrain) });
+  // A copy, with how it moves on the ground as it now is. Aboard a ferry driving costs nothing, whatever is broken.
+  const watched = (v: VehicleState) => ({ ...v, movement: { ...movementOf(v, state.terrain), ...(drivesFree(state, v) && { energyFactor: 0 }) } });
   return {
     turn: state.turn,
     phase: state.phase,
@@ -129,8 +130,8 @@ function hudView(state: MatchState): HudView {
     computerShell: state.computerShell,
     yawDeg: ((degrees(me.yaw) % 360) + 360) % 360,
     pitchDeg: degrees(me.pitch),
-    // One that a train has pushed loses its next move, but may dodge before that.
-    canDrive: ((moving && !me.pushed) || dodging) && me.energy > 0 && !me.brokenDown && me.paralysis !== 'paralysed',
+    // One that a train has pushed loses its next move, but may dodge before that; on a ferry that is on its way nobody drives.
+    canDrive: ((moving && !me.pushed) || dodging) && !isHeld(state, me) && (me.energy > 0 || drivesFree(state, me)) && !me.brokenDown && me.paralysis !== 'paralysed',
     canAim: state.turn === 'player' && state.phase === 'aim',
     quietTurns: state.quietTurns ?? 0,
     beamCooldown: state.beamCooldown.player,
@@ -241,7 +242,7 @@ export function startGame(
   const live = (): Sim | null => (match && !match.hold.on && !renderer.contextLost() ? match.sim : null);
 
   /**
-   * A drawbridge or its boat is not yet seen where the rules have it, while somebody is to move and aim by what is seen. Not during
+   * A drawbridge or its boat, or a ferry, is not yet seen where the rules have it, while somebody is to move and aim by what is seen. Not during
    * a shot, in which a boat may go down: that would stand still in the air.
    */
   const isShifting = ({ sim: { state: { phase } } }: Match): boolean => (phase === 'move' || phase === 'aim') && renderer.moving();
@@ -436,6 +437,9 @@ export function startGame(
   renderer.onSplitBegin(() => {
     if (match) sound.effect('splitStart');
   });
+  renderer.onFlyover(() => {
+    if (match) sound.effect('jet');
+  });
   renderer.onMapStage((stage) => {
     if (match) sound.effect(stage === 'salvo' ? 'shellsFall' : `${stage}Run`);
   });
@@ -447,6 +451,7 @@ export function startGame(
     versus = null;
     renderer.endScene();
     renderer.clearFalling();
+    renderer.clearMap();
     renderer.setAimLine(null);
     sound.effect('hush');
     music.menu();
@@ -765,7 +770,11 @@ export function startGame(
     reveal(current); // what a scene that was cut off never showed
     const events = current.later.length > 0 ? current.later.splice(0) : advance(current, dt);
     const { state } = sim;
-    for (const e of events) if (e.type === 'pushed') current.wheels[e.side] = parked(state[e.side]); // it has not driven there
+    for (const e of events) {
+      // It has not driven there.
+      const moved = e.type === 'pushed' ? e.side : e.type === 'ferryMoved' ? e.aboard : undefined;
+      if (moved) current.wheels[moved] = parked(state[moved]);
+    }
     driving(current, dt);
     show(current, events);
     renderer.setView(viewMode(renderer.pictured(state)));

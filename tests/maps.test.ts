@@ -48,8 +48,8 @@ describe('every map in the registry', () => {
         const cell = cellAt(x, z);
         expect([terrain.height[cell], ground[cell], terrain.kind[cell] === Block.Water], say).toEqual([height, height, false]);
       }
-      // Shanghai's banks are cut off from each other: the ferry across is not a rule yet. Highway's ramps are, by jams that have to be shot open.
-      expect(startsConnected(world), `${say}: a way for the widest vehicle, so three wide as well`).toBe(map !== 'shanghai' && map !== 'highway');
+      // Highway's ramps are cut off from each other, by jams that have to be shot open. Between Shanghai's banks the ferry is the way.
+      expect(startsConnected(world), `${say}: a way for the widest vehicle, so three wide as well`).toBe(map !== 'highway');
       // The forest has no cover objects: its trees are all there is. London is water but for its bridge, which takes none. New York lays all its own out.
       const bare = map === 'forest' || map === 'highway' || map === 'london' || map === 'shanghai' || map === 'downtown';
       expect(cover.length, say).toBeGreaterThanOrEqual(bare ? 0 : 6);

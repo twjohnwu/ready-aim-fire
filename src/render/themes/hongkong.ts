@@ -26,6 +26,12 @@ const BAMBOO = skin(0xb89a52, 2);
 const RAIL = skin(0xaab4c0, 0);
 const TOWERS = [skin(0x9ab0c8, 0, Tile.Glass), skin(0x7c90a8, 0, Tile.Glass), skin(0xb8a888, 0, Tile.Deco)];
 const WALLS = [0xd8c8b8, 0xc4d0c8, 0xe0c0b0, 0xc8c8c0];
+/**
+ * The airliner that passes low now and then (kit/sky.ts), picture only. It flies the way of the street, over the back row
+ * of the tall flats, so that from above it never hides the street: its height (the lowest of it just under 18, over the tallest roof at 15), its row,
+ * how far past the ends of the field it comes and goes (a house out there stands 17 high), blocks a second, and seconds from one pass to the next.
+ */
+export const FLIGHT = { y: G + 16, z: 1, past: 110, speed: 28, every: [30, 60] } as const;
 
 /** Rows of lit windows as bands around a tower. */
 function lit(kit: Kit, x: number, z: number, y0: number, y1: number, half: number, step: number): void {

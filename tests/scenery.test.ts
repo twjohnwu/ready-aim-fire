@@ -352,7 +352,8 @@ describe('where it is laid out', () => {
       farm: { scenery: ['cow', 'fence', 'merino', 'sheep'], landmarks: ['windmill'] },
       forest: { scenery: ['bush', 'deer', 'rabbit'] },
       hongkong: { scenery: ['umbrella'] },
-      paris: { scenery: ['umbrella'] },
+      paris: { scenery: ['cafeTable', 'parasol'] },
+      dubai: { scenery: ['camel'] },
       tokyo: { bigTree: true },
       warehouse: { scenery: ['fence', 'forklift'] },
     };
@@ -422,7 +423,7 @@ describe('where it is laid out', () => {
 
   it('every kind is a row of the table', () => {
     for (const [kind, { name }] of Object.entries(SCENERY)) expect([kind, name.length > 0]).toEqual([kind, true]);
-    expect(Object.keys(SCENERY)).toEqual(['umbrella', 'bush', 'fence', 'sheep', 'cow', 'rabbit', 'forklift', 'merino', 'deer']);
+    expect(Object.keys(SCENERY)).toEqual(['umbrella', 'bush', 'fence', 'sheep', 'cow', 'rabbit', 'forklift', 'camel', 'parasol', 'cafeTable', 'merino', 'deer']);
   });
 
   it('random tanks and tracks: none lies on a track that the map has declared', () => {
@@ -722,7 +723,7 @@ describe('two devices', () => {
   }, 120_000);
 
   it.each<[string, (s: Snapshot) => void]>([
-    ['a kind that there is not', ({ state }) => Object.assign(state.scenery[0], { kind: 'camel' })],
+    ['a kind that there is not', ({ state }) => Object.assign(state.scenery[0], { kind: 'unicorn' })],
     ['a kind that is a word of the language', ({ state }) => Object.assign(state.scenery[0], { kind: 'toString' })],
     ['one off the map', ({ state }) => state.scenery.push({ kind: 'bush', cell: MAP_W * MAP_D })],
     ['a cell twice', ({ state }) => state.scenery.push(state.scenery.at(-1)!)],

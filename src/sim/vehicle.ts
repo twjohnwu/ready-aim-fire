@@ -141,6 +141,11 @@ export function distanceToCell(x: number, z: number, cx: number, cz: number): nu
   return trig.hypot(dx, dz);
 }
 
+/** Whether any of its hull is over one of these cells. */
+export const isHullOver = ({ id, x, z }: Pick<VehicleState, 'id' | 'x' | 'z'>, cells: readonly number[]): boolean => (
+  cells.some((cell) => distanceToCell(x, z, cell % MAP_W, Math.floor(cell / MAP_W)) < VEHICLES[id].radius)
+);
+
 export function canStand(v: VehicleState, other: VehicleState, terrain: Terrain, walls: readonly number[], x: number, z: number): boolean {
   const r = VEHICLES[v.id].radius;
   if (x < r || x > MAP_W - r || z < r || z > MAP_D - r) return false;
@@ -182,13 +187,16 @@ function turnTowards(from: number, to: number, maxTurn: number): number {
 /**
  * Drives for dt seconds towards (dx, dz), sliding along obstacles. Returns the distance covered; adds to `way` each place
  * that it has gone straight to. It climbs none of the `walls`, cells of upright halves of a drawbridge, however low they are.
+ * With any of its hull over `deck`, the cells of a ferry, it spends no energy; it stops as soon as it has come over that.
  */
 export function drive(
   v: VehicleState, other: VehicleState, terrain: Terrain, dx: number, dz: number, dt: number,
-  way?: { x: number; z: number }[], walls: readonly number[] = [],
+  way?: { x: number; z: number }[], walls: readonly number[] = [], deck: readonly number[] = [],
 ): number {
   const length = trig.hypot(dx, dz);
-  if (!Number.isFinite(length) || length < 1e-3 || v.brokenDown || v.paralysis === 'paralysed' || v.energy <= 0) return 0;
+  if (!Number.isFinite(length) || length < 1e-3 || v.brokenDown || v.paralysis === 'paralysed') return 0;
+  let isFree = isHullOver(v, deck);
+  if (v.energy <= 0 && !isFree) return 0;
 
   // A damaged side pulls the travel direction that way, and the hull follows it.
   const { drift, turnRate, energyPerBlock } = wheelEffects(v);
@@ -198,8 +206,8 @@ export function drive(
 
   let timeLeft = dt * Math.min(1, length);
   let covered = 0;
-  while (timeLeft > 1e-9 && v.energy > 0) {
-    const step = Math.min(DRIVE_STEP, v.speed * timeLeft, v.energy / energyPerBlock);
+  while (timeLeft > 1e-9 && (isFree || v.energy > 0)) {
+    const step = Math.min(DRIVE_STEP, v.speed * timeLeft, isFree ? Infinity : v.energy / energyPerBlock);
     timeLeft -= step / v.speed;
     const target = [[ux, uz], [ux, 0], [0, uz]]
       .map(([sx, sz]) => [v.x + sx * step, v.z + sz * step])
@@ -208,10 +216,13 @@ export function drive(
     const moved = trig.hypot(target[0] - v.x, target[1] - v.z);
     [v.x, v.z] = target;
     way?.push({ x: v.x, z: v.z });
-    const spent = moved * energyPerBlock;
+    const spent = isFree ? 0 : moved * energyPerBlock;
     v.energy = v.energy - spent < 1e-9 ? 0 : v.energy - spent;
     covered += moved;
     refreshVehicle(v, terrain);
+    const isOver = isHullOver(v, deck);
+    if (isOver && !isFree) break;
+    isFree = isOver;
   }
   return covered;
 }

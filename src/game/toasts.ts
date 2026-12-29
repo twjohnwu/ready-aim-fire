@@ -129,6 +129,8 @@ export function createAnnouncer(
         return t('toast.bridgeAnnounced', { turns: e.turns });
       case 'bridgeSkipped':
         return t('toast.bridgeSkipped');
+      case 'ferryMoved':
+        return e.leaves ? t('toast.ferryLeaves') : e.arrives ? t('toast.ferryArrives') : null;
       case 'slabFell': // what comes down in stages is told by its stage, and what stood on a deck by that
         if (e.rides || e.stage !== undefined) return null;
         return t(e.deckOf === undefined ? 'toast.slabFell' : 'toast.deckFell');

@@ -23,6 +23,9 @@ export const SCENERY: Record<SceneryKind, SceneryRow> = {
   cow: { name: 'Cow', model: 'cow', driven: true, hazard: false, animal: true },
   rabbit: { name: 'Rabbit', model: 'rabbit', driven: true, hazard: false, animal: true },
   forklift: { name: 'Forklift', model: 'forklift', driven: true, hazard: false, animal: false },
+  camel: { name: 'Camel', model: 'camel', driven: true, hazard: false, animal: false },
+  parasol: { name: 'Parasol', model: 'parasol', driven: true, hazard: false, animal: false },
+  cafeTable: { name: 'Café table', model: 'cafeTable', driven: true, hazard: false, animal: false },
   merino: { name: 'Merino sheep', model: 'merino', driven: true, hazard: true, animal: true },
   deer: { name: 'Deer', model: 'deer', driven: true, hazard: true, animal: true },
 };

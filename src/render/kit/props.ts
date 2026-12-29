@@ -117,7 +117,7 @@ export const PROPS = {
   bush: { leaves: [0x3c7c34, 0x4f9440], height: 0.75 },
   fence: { wood: 0x9c7a50, cap: 0xe6cf9a },
   fenceCorner: { wood: 0x9c7a50, cap: 0xe6cf9a, corner: true },
-  cafeTable: { top: 0xf4efe2, chairs: 0x2f6f52, parasol: SHADE },
+  cafeTable: { top: 0xf4efe2, chairs: 0x2f6f52 },
 } satisfies {
   umbrella: UmbrellaParams; parasol: UmbrellaParams; bush: BushParams; fence: FenceParams; fenceCorner: FenceParams;
   cafeTable: CafeTableParams;

@@ -8,12 +8,13 @@ import {
 import { drawSalvo, firstDraw, nextDraw, runningIn, SALVO_TURNS } from './barrage';
 import { douseGround, igniteOnGround } from './burning';
 import { crackedCells } from './collapse';
-import { BOATS_MAX, raisedWalls, runBridge } from './drawbridge';
+import { BOATS_MAX, runBridge } from './drawbridge';
 import { computerAim, drawShell, drawShellButBeam, drawVehicle, evadeDirection } from './computer';
 import type { Aim } from './computer';
 import { setStage } from './drops';
 import { damageBatch, endMatch, otherSide, reflectsBeam, tickBurn } from './damage';
 import type { Arena } from './damage';
+import { comeAboard, deckNow, isHeld, runFerry, stopAboard, wallsFor } from './ferry';
 import { takeFuel } from './fuel';
 import { SCENERY } from './kinds';
 import { touchedBy, trample } from './obstacles';
@@ -113,6 +114,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     ...(world.spans && { spans: world.spans }),
     ...(world.deep && { deep: world.deep }),
     ...(bridge && { drawbridge: bridge.bridge, passage: { openings: [], boat: null, sunk: 0 } }),
+    ...(world.ferry && { ferry: world.ferry, aboard: null }),
     cracked: [],
     playerShell: config.playerShell,
     shellChangesLeft: SHELL_CHANGES,
@@ -149,6 +151,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
         state.quietTurns = 0; // at once, so the countdown on the HUD is never stale
       }
       if (event.type === 'shieldDown') beamReflected = true;
+      if (event.type === 'transform') comeAboard(arena, state[event.side]); // the bike may be clear of a deck that its runner was still over
       if (event.type === 'sceneryBroken' && 'side' in event && SCENERY[event.kind].animal) state.harmed[event.side] += 1;
       tactician?.watch(event);
       events.push(event);
@@ -182,6 +185,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     projectiles.beginTurn();
     setPhase('move');
     if (runBridge(arena, starts, dueTracks())) skipped = state.turnNumber; // before all that may cost somebody the match
+    runFerry(arena);
     douseGround(arena);
     damageBatch(arena, () => {
       // First of all, so that it burns at once, with the other fires. What the map sends comes after what was there before.
@@ -319,7 +323,10 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
 
   /** The move of this vehicle is over, or its dodge: it matters where it is only if it has driven there. */
   function stop(v: VehicleState): void {
-    if (driven) projectiles.stopOn(v);
+    if (driven) {
+      stopAboard(arena, v);
+      projectiles.stopOn(v);
+    }
     driven = false;
   }
 
@@ -370,12 +377,18 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     if (aimTime >= COMPUTER_AIM_TIME) fireShot('computer', state.computerShell);
   }
 
+  function endDrive(v: VehicleState): void {
+    stop(v);
+    setPhase('aim');
+  }
+
   /** Drives, breaks what the vehicle has run into and takes the fuel it has come over. Returns the distance covered. */
   function driveOn(v: VehicleState, x: number, z: number, dt: number): number {
+    if (isHeld(state, v)) return 0;
     const from = { x: v.x, z: v.z };
     const way = [from];
     const { heading } = v;
-    const moved = drive(v, state[otherSide(v.side)], state.terrain, x, z, dt, way, raisedWalls(state));
+    const moved = drive(v, state[otherSide(v.side)], state.terrain, x, z, dt, way, wallsFor(state, v.side), deckNow(state));
     if (moved > 0) trample(arena, v);
     // It may only turn, against a wall: what it was against before is spared, as a train may have left it there.
     else if (v.heading !== heading) trample(arena, v, 'vehicle', v.side, touchedBy(state, { ...v, heading }));
@@ -383,6 +396,8 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
       driven = true;
       driveThrough(arena, v, from, v.side);
       takeFuel(arena, v, way);
+      // To come aboard is the end of its move; a dodge that led there goes no farther, as isHeld() has it.
+      if (comeAboard(arena, v) && state.phase === 'move') endDrive(v);
     }
     return moved;
   }
@@ -479,10 +494,10 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
 
   /**
    * All of the match but its terrain, what the map says of it for good (the names of buildings, deep water, where the spans
-   * are, the drawbridge), and what follows from the rest: cracks, and which shots are of a fuel tank.
+   * are, the drawbridge, the ferry), and what follows from the rest: cracks, and which shots are of a fuel tank.
    */
   function outline(): Omit<Snapshot, 'terrain'> {
-    const { terrain: _, cracked: __, landmarks: ___, spans: _____, deep: ______, drawbridge: _______, ...rest } = state;
+    const { terrain: _, cracked: __, landmarks: ___, spans: _____, deep: ______, drawbridge: _______, ferry: ________, ...rest } = state;
     return {
       state: { ...rest, projectiles: rest.projectiles.map(({ fuel: ____, ...p }) => p) }, rng: rng.state ?? 0, hpLost, beamFired, beamReflected, settleLeft, driven,
       shots: projectiles.save(),
@@ -509,8 +524,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     },
     endMove(side) {
       if (!isIn(side, 'move')) return false;
-      stop(state[side]);
-      setPhase('aim');
+      endDrive(state[side]);
       return true;
     },
     setAim(side, yaw, pitch) {

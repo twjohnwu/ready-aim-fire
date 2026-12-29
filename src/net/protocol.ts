@@ -1,7 +1,7 @@
 // The messages two devices exchange, and the check of what the other one sends: it is not trusted.
 import {
   Block, GRAVITY, MAP_D, MAP_W, PITCH_MAX, PITCH_MIN, SUDDEN_DEATH_TURNS,
-  type Boat, type BurningCell, type Drawbridge, type MapId, type Obstacle, type Opening, type Phase, type Salvo, type Scenery, type ShellId, type Side, type Slab, type Span, type Terrain,
+  type Aboard, type Boat, type BurningCell, type Drawbridge, type Ferry, type MapId, type Obstacle, type Opening, type Phase, type Salvo, type Scenery, type ShellId, type Side, type Slab, type Span, type Terrain,
   type TrainRun,
   type VehicleId, type VehicleState,
 } from '../contract';
@@ -15,7 +15,7 @@ import { BURN_TURNS, killChance, MAX_BURN_STACKS, otherSide, SHIELD_COOLDOWN } f
 import { BOATS_MAX, columnsOf, isAfloat, isOnMiddle, landingsOf, openIn } from '../sim/drawbridge';
 import { OPEN_TURNS, type ScheduledBridge } from '../sim/bridgeplan';
 import { downBy, hangingOf, isUp, isWreckUp, stagedSince, stageOf, stagesAt, stagesBy, stagesOf, tanksSince, withLosses } from '../sim/drops';
-import { fuelUnderTree, mayFallOn } from '../sim/fuel';
+import { FUEL_ENERGY, fuelUnderTree, mayFallOn } from '../sim/fuel';
 import { BEAM_COOLDOWN, SETTLE_TIME, SHELL_CHANGES } from '../sim/match';
 import { BOMB_FUSE, FIREBALL_TIME, FIREBALLS, holdsSword, isOneThrow, mayHaveReached, partsDown, type Piece, PELLETS_MAX, SHOTS_MAX, thrownWith } from '../sim/projectile';
 import { isHazard, SCENERY } from '../sim/kinds';
@@ -23,12 +23,13 @@ import { SPAN_POINTS_MAX } from '../sim/maps/builder';
 import { isUnderFall, renewRoof } from '../sim/roof';
 import { piecesOf, settled } from '../sim/scenery';
 import { SLAB_POINTS_MAX } from '../sim/slabplan';
+import { COURSE_TURNS, deckAt, FAR_PIER, ferryColumns, hasSailed, isDocked, pierAt, placeAt, spotAt } from '../sim/ferryplan';
 import { isDeep, isOnWater } from '../sim/span';
 import { CELL_MAX, isPacked, type PackedTerrain, unpackTerrain } from '../sim/snapshot';
 import { type Building, cellAt, type GeneratedMap, inMap, LARGE_CRATER_RADIUS, MAP_IDS, MEDIUM_CRATER_RADIUS, middleOf, SMALL_CRATER_RADIUS, startsOf, surfaceOf } from '../sim/terrain';
 import { earliestDraw, earliestRun, FIRST_TRAIN, isOnTrack, isShoveFrom, rulesOf, shovedTo, type Track } from '../sim/train';
-import { exactly } from '../sim/trig';
-import { distanceToCell, HAS_SHIELD, START_ENERGY } from '../sim/vehicle';
+import * as trig from '../sim/trig';
+import { distanceToCell, HAS_SHIELD, isHullOver, START_ENERGY } from '../sim/vehicle';
 import type { Wish } from './draw';
 import { areDrawn } from './openings';
 
@@ -167,6 +168,7 @@ const passage = shape({
   openings: list(shape({ opens: upTo(MANY), hidden: bool }), 2),
   boat: orNull(shape({ cells, lost: upTo(SPAN_POINTS_MAX) })), sunk: upTo(BOATS_MAX),
 });
+const aboard: Check = (v) => shape({ side, since: upTo(MANY) })(v);
 const packed = (max: number): Check => (v) => isPacked(v, CELLS, max);
 
 const act: Check = (v) => oneOf('endMove', 'fire', 'pass')(v) || shape({ shell })(v) || shape({ aim: pair })(v);
@@ -201,7 +203,7 @@ const snapshotShape = shape({
       id: upTo(MANY), owner: side, shell, pos: place, vel: velocity, proc: bool, fuse, rolling: bool, fragment: bool,
     }), FLYING_MAX),
     obstacles, salvos: list(salvo), trains: list(train, 1), fuel: cells, burning: burningCells,
-    scenery: sceneryPieces, passage: maybe(passage),
+    scenery: sceneryPieces, passage: maybe(passage), aboard: maybe(orNull(aboard)),
     playerShell: shell, shellChangesLeft: upTo(SHELL_CHANGES), computerShell: shell, winner: orNull(side),
     quietTurns: upTo(SUDDEN_DEATH_TURNS), harmed: shape({ player: upTo(CELLS), computer: upTo(CELLS) }),
     beamCooldown: shape({ player: upTo(BEAM_COOLDOWN), computer: upTo(BEAM_COOLDOWN) }),
@@ -224,8 +226,12 @@ const snapshotShape = shape({
   nextOpening: maybe(orNull(upTo(MANY))), boatBefore: maybe(upTo(SPAN_POINTS_MAX)), skipped: maybe(orNull(upTo(MANY))),
 });
 
-/** There is a winner exactly when the match is over, and by the HP it is that one. */
-function isDecidedRight({ player, computer, phase, winner, turn, quietTurns }: Snapshot['state']): boolean {
+/** The side whose turn this is: they take turns from the first one on, which 'player' has. */
+const sideIn = (turnNumber: number): Side => (turnNumber % ROUND_TURNS === 1 ? 'player' : 'computer');
+
+/** The turn is of the side that has it by its number. There is a winner exactly when the match is over, and by the HP it is that one. */
+function isDecidedRight({ player, computer, phase, winner, turn, turnNumber, quietTurns }: Snapshot['state']): boolean {
+  if (turnNumber < 1 || turn !== sideIn(turnNumber)) return false;
   if (phase !== 'over') return winner === null && player.hp > 0 && computer.hp > 0 && quietTurns < SUDDEN_DEATH_TURNS;
   if (winner === null) return false;
   const won = winner === 'player' ? player.hp : computer.hp;
@@ -477,6 +483,8 @@ interface Earlier {
   boatBefore: number;
   sunk: number;
   skipped: number | null;
+  /** Who was on the ferry. */
+  aboard: Aboard | null;
   /** The shell of each side and the swaps that it had left; and whether the throw of that turn was made. */
   loaded: Record<Side, { shell: ShellId; left: number }>;
   thrown: boolean;
@@ -508,6 +516,7 @@ function earlierOf(then: Snapshot): Earlier {
     fuel: state.fuel, fuelLit: shots.fuelLit,
     broken: shots.fuel.map(({ cell, lit }) => ({ cell, lit, balls: ballsOf(cell, shots), by: breakerOf(cell, shots) })),
     burning: state.burning, scenery: state.scenery, harmed: state.harmed, openings, nextOpening, boat, boatBefore, sunk, skipped,
+    aboard: state.aboard ?? null,
     loaded: loadedOf(state), thrown: state.phase === 'flight' || state.phase === 'over', stopped: state.phase === 'move' ? null : then,
   };
 }
@@ -519,7 +528,7 @@ const beginningOf = ({ terrain, buildings, fuel, scenery: laid, spans = [] }: Ge
     turnNumber: 1, spent: false, lost: none, lostBefore: none, terrain, obstacles, salvos: [], nextSalvos: null, split: [], done: [],
     trains: [], nextTrains: null, pushed: [], vehicles: null, landed: false,
     fuel, broken: [], fuelLit: [], burning: [], scenery, harmed: { player: 0, computer: 0 },
-    openings: [], boat: null, boatBefore: 0, sunk: 0, skipped: null, thrown: false, stopped: null,
+    openings: [], boat: null, boatBefore: 0, sunk: 0, skipped: null, aboard: null, thrown: false, stopped: null,
     loaded: { player: { shell: player.shell, left: SHELL_CHANGES }, computer: { shell: computer.shell, left: SHELL_CHANGES } },
   };
 };
@@ -720,7 +729,7 @@ function isCrushedRight(world: GeneratedMap, snapshot: Snapshot, then: Earlier):
   return SIDES.every((of) => {
     const was = stopped.state[of];
     const { hp, id, deck } = state[of];
-    if (of !== state.turn && (mayDrive(was) || id !== was.id)) return true;
+    if (of !== state.turn && (mayDrive(was, stopped.state.aboard) || id !== was.id)) return true;
     if (isAshore(was)) return hp === 0 || !isDeep(world, was);
     const isDropped = was.deck !== undefined && down.includes(buildings[was.deck]);
     if (!isDropped && deck !== was.deck) return false;
@@ -731,7 +740,10 @@ function isCrushedRight(world: GeneratedMap, snapshot: Snapshot, then: Earlier):
   });
 }
 
-const mayDrive = ({ energy, brokenDown, paralysis }: VehicleState): boolean => energy > 0 && !brokenDown && paralysis !== 'paralysed';
+/** Aboard a ferry it drives without energy too. */
+const mayDrive = ({ side: of, energy, brokenDown, paralysis }: VehicleState, on?: Aboard | null): boolean => (
+  (energy > 0 || on?.side === of) && !brokenDown && paralysis !== 'paralysed'
+);
 
 /** Whether this vehicle, as it was `then`, was on a span that has fallen since: no other one has come ashore. */
 function ashoreSince(world: GeneratedMap, snapshot: Snapshot, then: Earlier): (was: VehicleState) => boolean {
@@ -753,7 +765,7 @@ function areHeldRight(world: GeneratedMap, now: Terrain, snapshot: Snapshot, the
   const down = downSince(world, lost, then.lost);
   const isAshore = ashoreSince(world, snapshot, then);
   const isElsewhere = (of: Side, was: VehicleState) => (
-    isAshore(was) || (was.deck !== undefined && down.includes(world.buildings[was.deck])) || (of !== state.turn && mayDrive(was))
+    isAshore(was) || (was.deck !== undefined && down.includes(world.buildings[was.deck])) || (of !== state.turn && mayDrive(was, stopped.state.aboard))
   );
   return list.every((building, i) => {
     const { cells, rises } = building;
@@ -777,7 +789,7 @@ function areHeldRight(world: GeneratedMap, now: Terrain, snapshot: Snapshot, the
 function isStillSince({ state, terrain, lost, spans }: Snapshot, { stopped, turnNumber }: Earlier): boolean {
   if (!stopped || state.turnNumber !== turnNumber || state.phase !== 'aim' || stopped.state.phase !== 'aim' || stopped.state.projectiles.length > 0) return true;
   const laid = (of: Snapshot['state']) => [
-    of.obstacles, of.fuel, of.burning, of.scenery, of.harmed, ...SIDES.map((side) => ({ ...of[side], yaw: 0, pitch: 0 })),
+    of.obstacles, of.fuel, of.burning, of.scenery, of.harmed, of.aboard ?? null, ...SIDES.map((side) => ({ ...of[side], yaw: 0, pitch: 0 })),
   ];
   return isSame([terrain.height, terrain.kind, terrain.crater, lost, spans], [stopped.terrain.height, stopped.terrain.kind, stopped.terrain.crater, stopped.lost, stopped.spans])
     && isSame(laid(state), laid(stopped.state));
@@ -903,10 +915,10 @@ function isTerrainOf(world: GeneratedMap, now: Terrain, snapshot: Snapshot, then
 /** The drawbridge of this map, if it opens in this match. */
 const bridgeOf = ({ drawbridge }: GeneratedMap, state: Snapshot['state']) => runningIn(drawbridge ? [drawbridge] : [], state).at(0);
 
-/** The cells of its middle part and of the lane of its boats. */
+/** The cells of its middle part and of the lane of its boats, or of the lane of a ferry: no map has both. */
 function movingIn(world: GeneratedMap, state: Snapshot['state']): Set<number> {
   const running = bridgeOf(world, state);
-  if (!running) return new Set();
+  if (!running) return new Set(world.ferry?.lane);
   const { halves, boat } = running.bridge;
   return new Set([...halves.flatMap(({ span }) => world.spans![span].cells), ...boat.lane]);
 }
@@ -973,6 +985,223 @@ function isPassageOf(world: GeneratedMap, now: Terrain, snapshot: Snapshot, then
   const fates = fatesOf(world, running, snapshot, then, lasting.opens);
   const { began, sunk } = fates[place];
   return boatBefore < points ? began.has(boatBefore) : sunk.bySalvo || sunk.byThrow;
+}
+
+/** The bank that each cell is on, by a number for each: all land that hangs together without the ferry, however high it is. 0 where there is water. */
+function banksOf({ terrain }: GeneratedMap, { lane }: Ferry): Uint16Array {
+  const banks = new Uint16Array(MAP_W * MAP_D);
+  const isWet = Uint8Array.from(terrain.kind, (kind) => Number(kind === Block.Water));
+  for (const cell of lane) isWet[cell] = 1;
+  let count = 0;
+  for (let first = 0; first < banks.length; first++) {
+    if (isWet[first] || banks[first]) continue;
+    banks[first] = ++count;
+    for (const queue = [first]; queue.length > 0;) {
+      const cell = queue.pop()!;
+      const [x, z] = [cell % MAP_W, Math.floor(cell / MAP_W)];
+      for (let nz = z - 1; nz <= z + 1; nz++) {
+        for (let nx = x - 1; nx <= x + 1; nx++) {
+          const next = nz * MAP_W + nx;
+          if (!inMap(nx, nz) || isWet[next] || banks[next]) continue;
+          banks[next] = count;
+          queue.push(next);
+        }
+      }
+    }
+  }
+  return banks;
+}
+
+/**
+ * Whether the ferry of the map is where the turn has it, with nothing but water in the rest of its lane, and has just the one aboard who has
+ * any of its hull over the deck; no hull is over that water. Each side is where it can have come to by then: see isFerriedRight(). Who is aboard
+ * stands in the middle, unless it is on its way off right now, over no water. A map without a ferry has no record of it.
+ */
+function isFerryOf(world: GeneratedMap, now: Terrain, snapshot: Snapshot, then: Earlier, setup: MatchSetup): boolean {
+  const { ferry } = world;
+  const { state, driven } = snapshot;
+  const { aboard: on, turnNumber: turn, phase } = state;
+  if (!ferry || on === undefined) return !ferry && on === undefined;
+  if (turn < then.turnNumber || state.turn !== sideIn(turn)) return false; // all that follows goes by the two
+  if (!ferryColumns(ferry, turn).every(({ cell, height, kind }) => now.height[cell] === height && now.kind[cell] === kind && !now.crater[cell])) return false;
+  const deck = deckAt(ferry, turn);
+  const open = ferry.lane.filter((cell) => !deck.includes(cell));
+  if (!SIDES.every((of) => isHullOver(state[of], deck) === (on?.side === of) && !isHullOver(state[of], open))) return false;
+
+  // A sword that stood on it was lost as it sailed: one that is there has been thrown since.
+  const isThrown = (phase === 'flight' || phase === 'over') && loadedIn(state) === 'sword';
+  const isThrownBefore = !hasSailed(turn) && loadedOf(state)[otherSide(state.turn)].shell === 'sword';
+  const sailed = [turn - 1, turn].filter((t) => t > then.turnNumber && hasSailed(t)).length > 0 || turn > then.turnNumber + 1;
+  if (sailed && !isThrown && !isThrownBefore && state.obstacles.some(({ cell }) => ferry.lane.includes(cell))) return false;
+
+  if (!isFerriedRight(world, ferry, snapshot, then, setup)) return false;
+  if (!on) return true;
+  const { side: of, since } = on;
+  const v = state[of];
+  const spot = spotAt(ferry, turn);
+  if (v.x === spot.x && v.z === spot.z) return v.y === ferry.height && (since < turn || phase !== 'move'); // to come aboard ends the move
+  const isMoving = driven && since < turn && isDocked(turn) && (phase === 'move' ? of === state.turn : phase === 'flight' && of !== state.turn);
+  return isMoving && v.y === now.height[cellAt(v.x, v.z)] && !isHullOver(v, wetNear(now, v));
+}
+
+/**
+ * Where the two are, as far as a ferry has to do with it: the bank of each, 0 for the one that is aboard, whether that has come there in this turn,
+ * and who has got off it since the last known moment.
+ */
+interface Banks { at: Record<Side, number>; on: Side | null; fresh: boolean; rode: Record<Side, boolean> }
+
+/**
+ * So many courses of the ferry after any moment all is reached that ever is: to any Banks lead no more than two rides of each side and one more to
+ * be aboard, with two courses for each, and one to clear the deck first.
+ */
+const ALL_COURSES = 12;
+
+/** No map with a ferry comes near so many ways at once: a copy that does is refused rather than followed. */
+export const MOST_WAYS = 500;
+
+/** Each of these once, or null when they are more than anybody follows. */
+export function distinctWays(ways: readonly Banks[]): Banks[] | null {
+  const distinct = new Map(ways.map((way) => [JSON.stringify(way), way]));
+  return distinct.size > MOST_WAYS ? null : [...distinct.values()];
+}
+
+/**
+ * Whether both sides can have come to the banks that they are on, or aboard in the turn that is told, by one course of events since `then`: a
+ * side boards from the bank that it is on, at the pier of that and with nobody aboard, and gets off in a later turn at the pier where the ferry is
+ * then. In each turn the side whose turn it is drives first, and the other one dodges after that, if anything flew. The way to the deck, which is
+ * at the pier of its bank the first time, has cost energy, also of who has crossed since, and until then only the tanks of that bank can have given
+ * any; nothing after that costs any for certain. What cannot be told from the two moments counts as possible: a wrong refusal ends an honest match.
+ */
+function isFerriedRight(world: GeneratedMap, ferry: Ferry, snapshot: Snapshot, then: Earlier, setup: MatchSetup): boolean {
+  const { state, driven, lost } = snapshot;
+  const { aboard: on, turnNumber: turn, phase, fuel, quietTurns } = state;
+  const { aboard: was, vehicles, turnNumber: first } = then;
+  const banks = banksOf(world, ferry);
+  const bankAt = ({ x, z }: { x: number; z: number }) => banks[cellAt(x, z)];
+  const bankOf = (place: number) => banks[pierAt(ferry, place)[0]];
+  const starts = startsOf(world, setup.host);
+  const startOf = (of: Side) => vehicles?.[of] ?? { ...starts[of], id: setup[of].vehicle, energy: START_ENERGY };
+  const stays = on && was?.side === on.side && was.since === on.since ? on.side : null; // it has been aboard all the time
+  const gone = [...new Set([...then.fuel, ...tanksSince(world.buildings, lost, then.lost, true)])].filter((cell) => !fuel.includes(cell));
+
+  /** The last turn of its own that this side has lost by a shock; undefined when nothing tells of one. Who is immune has just lost the last one before. */
+  const lostBy = (of: Side): number | undefined => {
+    if (state[of].paralysis !== 'immune') return undefined;
+    if (sideIn(turn) !== of) return turn - 1;
+    // The turn that is told is the lost one only when the match has ended with that: one that is taken ends with nobody immune.
+    return phase === 'over' && quietTurns === SUDDEN_DEATH_TURNS ? turn : turn - ROUND_TURNS;
+  };
+  /** Whether this side was paralysed then, and still is in this turn: it is until the next turn of its own is over, which it loses. */
+  const isHeldSince = (of: Side, t: number): boolean => (
+    vehicles?.[of].paralysis === 'paralysed' && t <= first + (sideIn(first) === of ? ROUND_TURNS : 1)
+  );
+  /** Whether the side whose turn this was has lost it, as far as is known: then nobody drove in it, and nothing flew. */
+  const isLost = (t: number): boolean => lostBy(sideIn(t)) === t || (t > first && isHeldSince(sideIn(t), t));
+  /** What was fired in this turn, if anything: undefined when it is not known, as the side may have changed its shell since. */
+  const shellIn = (t: number): ShellId | undefined => {
+    const [had, has] = [then.loaded[sideIn(t)], loadedOf(state)[sideIn(t)]];
+    if (t >= turn - 1 || has.left === had.left) return has.shell;
+    return t === first && then.thrown ? had.shell : undefined;
+  };
+  /** Whether anything can have flown in this turn, so that the other side could dodge: a beam leaves nothing in the air but what a fuel tank throws. */
+  const isDodgeOffered = (t: number): boolean => shellIn(t) !== 'beam' || gone.length > 0 || then.broken.length > 0;
+
+  /** Whether this side can have driven in this turn, by what is known of it from then and now. */
+  const drives = (of: Side, t: number): boolean => {
+    const isOwn = sideIn(t) === of;
+    if (t === turn && !(isOwn ? phase !== 'move' || driven : phase === 'flight' || phase === 'over')) return false;
+    if (isLost(t) || isHeldSince(of, t) || (!isOwn && !isDodgeOffered(t))) return false;
+    // A breakdown is rolled for as its own turn begins, and lasts until the next one.
+    if (state[of].brokenDown && t >= (sideIn(turn) === of ? turn : turn - 1)) return false;
+    if (!vehicles) return true;
+    if (t === first) return mayDrive(vehicles[of], was) && (isOwn ? then.stopped === null : !then.landed);
+    return t > first + 1 || isOwn || !vehicles[of].brokenDown;
+  };
+  /**
+   * Whether this side can have come off the ferry in this turn without driving: a Runner that was on its way off, and could not go on, has split
+   * since, and its bike is clear of the deck where it stood.
+   */
+  const slipsOff = (of: Side, t: number): boolean => (
+    t === first && was?.side === of && vehicles?.[of].id === 'runner' && state[of].id === 'runnerBike'
+      && !isHullOver({ ...vehicles[of], id: 'runnerBike' }, deckAt(ferry, first))
+  );
+
+  /** How far it is at least from where this side was to the deck at the pier of its bank; nothing for who was aboard then. */
+  const wayOf = (of: Side): number => {
+    if (was?.side === of) return 0;
+    const start = startOf(of);
+    const away = [0, FAR_PIER].filter((place) => bankOf(place) === bankAt(start))
+      .flatMap((place) => ferry.places[place].map((cell) => distanceToCell(start.x, start.z, cell % MAP_W, Math.floor(cell / MAP_W))));
+    return away.length > 0 ? Math.max(0, Math.min(...away) - Math.max(VEHICLES[start.id].radius, VEHICLES[state[of].id].radius)) : 0;
+  };
+  /** How many of the tanks that are gone this side can have come over before it first boarded: those of its bank, no farther off than its energy and the others of them last. */
+  const tanksBefore = (of: Side): number => {
+    const start = startOf(of);
+    if (start.energy <= 0) return 0;
+    const near = gone.filter((cell) => banks[cell] === bankAt(start)).map((cell) => distanceToCell(start.x, start.z, cell % MAP_W, Math.floor(cell / MAP_W)))
+      .sort((a, b) => a - b);
+    const missed = near.findIndex((away, i) => away > start.energy + FUEL_ENERGY * i + ROUNDING);
+    return missed < 0 ? near.length : missed;
+  };
+  const [wayTo, tanksTo] = [{ player: wayOf('player'), computer: wayOf('computer') }, { player: tanksBefore('player'), computer: tanksBefore('computer') }];
+  /** Whether it can have driven to the deck at all: without energy it gets nowhere on land, not even to a fuel tank, unless it comes over one as it gets off. */
+  const boards = (of: Side, { rode }: Banks): boolean => {
+    const { energy } = startOf(of);
+    if (was?.side === of) return energy > 0 || gone.length > 0;
+    return rode[of] || (energy > 0 && energy + FUEL_ENERGY * tanksTo[of] >= wayTo[of] - ROUNDING);
+  };
+
+  /** All that can come of this once this side has driven, or has only come off, with the ferry at the pier of this bank. */
+  const drivenOn = (from: Banks, of: Side, bank: number, mayBoard: boolean): Banks[] => {
+    const all = [from];
+    if (from.on === of && !from.fresh) all.push({ at: { ...from.at, [of]: bank }, on: null, fresh: false, rode: { ...from.rode, [of]: true } });
+    if (!mayBoard) return all;
+    return [...all, ...all.filter((way) => way.on === null && way.at[of] === bank && boards(of, way)).map((way) => ({ ...way, at: { ...way.at, [of]: 0 }, on: of, fresh: true }))];
+  };
+  /** Whether it has no more energy than the way to the deck has left: each block costs at least one point. A fuel tank gives some back, but none to who stays aboard. */
+  const isPaid = (of: Side, { rode }: Banks): boolean => {
+    const [start, v] = [startOf(of), state[of]];
+    const wasOn = was?.side === of;
+    if (!wasOn && on?.side !== of && bankAt(v) === bankAt(start)) return true; // as far as anybody knows it has not been aboard
+    const tanks = stays === of ? 0 : wasOn || rode[of] ? gone.length : tanksTo[of];
+    return start.energy + FUEL_ENERGY * tanks - v.energy >= wayTo[of] - ROUNDING;
+  };
+  const isRight = (way: Banks): boolean => (
+    way.on === (on?.side ?? null) && (!on || way.fresh || stays !== null) && SIDES.every((of) => (of === way.on || way.at[of] === bankAt(state[of])) && isPaid(of, way))
+  );
+  const bankThen = (of: Side) => (was?.side === of ? 0 : bankAt(startOf(of)));
+  let ways: Banks[] = [{ at: { player: bankThen('player'), computer: bankThen('computer') }, on: was?.side ?? null, fresh: was?.since === first, rode: { player: false, computer: false } }];
+  if (!stays) {
+    // From the turn in which one boarded who is still there nobody else can have come aboard.
+    const last = on ? on.since : turn;
+    if (last < first || last > turn) return false;
+    const allBy = first + ALL_COURSES * COURSE_TURNS;
+    const spare = COURSE_TURNS * Math.max(0, Math.floor((last - allBy) / COURSE_TURNS) - 1); // the turn may claim to be far off
+    for (let t = first; t <= last; t += t === allBy ? 1 + spare : 1) {
+      if (t > first) ways = ways.map((way) => ({ ...way, fresh: false }));
+      if (!isDocked(t)) continue;
+      const bank = bankOf(placeAt(t));
+      for (const of of [sideIn(t), otherSide(sideIn(t))]) {
+        const mayBoard = drives(of, t);
+        if (!mayBoard && !slipsOff(of, t)) continue;
+        const distinct = distinctWays(ways.flatMap((way) => drivenOn(way, of, bank, mayBoard)));
+        if (!distinct) return false;
+        ways = distinct;
+      }
+    }
+  }
+  return ways.some(isRight);
+}
+
+/** The cells of water that are near enough for a hull at this place to be over them. */
+function wetNear({ kind }: Terrain, { x, z }: VehicleState): number[] {
+  const wet: number[] = [];
+  for (let cz = Math.floor(z) - 2; cz <= Math.floor(z) + 2; cz++) {
+    for (let cx = Math.floor(x) - 2; cx <= Math.floor(x) + 2; cx++) {
+      if (inMap(cx, cz) && kind[cz * MAP_W + cx] === Block.Water) wet.push(cz * MAP_W + cx);
+    }
+  }
+  return wet;
 }
 
 /** What a boat can have come to in one turn of its opening: the points that it had lost as the throw of that was to come, still afloat, and what can have sunk it. */
@@ -1398,7 +1627,7 @@ function isSplitSince({ state, shots }: Snapshot, { turnNumber, split, done }: E
  *
  * All of it is reckoned with the digits of the match itself: else what only just fits there might not do so here.
  */
-export const isCopyOf = (...copy: Parameters<typeof canBeCopy>): boolean => exactly(() => canBeCopy(...copy));
+export const isCopyOf = (...copy: Parameters<typeof canBeCopy>): boolean => trig.exactly(() => canBeCopy(...copy));
 
 function canBeCopy(snapshot: Snapshot, setup: MatchSetup, map: MapId, world?: GeneratedMap, then?: Snapshot): boolean {
   const { state } = snapshot;
@@ -1412,6 +1641,7 @@ function canBeCopy(snapshot: Snapshot, setup: MatchSetup, map: MapId, world?: Ge
   const earlier = then ? earlierOf(then) : beginningOf(whole, setup);
   const now = unpacked(snapshot.terrain);
   return areBuildingsOf(whole, now, snapshot, earlier, setup) && areSpansOf(whole, now, snapshot) && isPassageOf(whole, now, snapshot, earlier, setup)
+    && isFerryOf(whole, now, snapshot, earlier, setup)
     && isDamagedSince(whole, now, snapshot, earlier) && areLevelsOf(whole, now, snapshot) && isCrushedRight(whole, snapshot, earlier) && areHeldRight(whole, now, snapshot, earlier) && isStillSince(snapshot, earlier)
     && isTerrainOf(whole, now, snapshot, earlier) && areSwordsOf(whole, now, snapshot, earlier)
     && areSalvosOf(whole, snapshot, earlier) && areTrainsOf(whole, snapshot, earlier) && arePushedRight(whole, snapshot, earlier)

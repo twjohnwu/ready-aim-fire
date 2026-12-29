@@ -101,6 +101,16 @@ export interface BridgePlan extends Pick<Scheduled, 'rounds' | 'modes'> {
   boat: Required<BoatStyle>;
 }
 
+/** What a ferry is like; its deck lies at the height of open ground unless told otherwise. */
+export interface FerryStyle { kind: Block; height?: number }
+
+/** What the map has declared of its ferry. */
+export interface FerryPlan extends Required<FerryStyle> {
+  area: readonly [x0: number, x1: number, z0: number, z1: number];
+  along: 'x' | 'z';
+  by: number;
+}
+
 export class Builder {
   readonly world: World3;
   /** Which structure each cell was built as; 0 for ground and trees. */
@@ -131,6 +141,8 @@ export class Builder {
   readonly spans: Span[] = [];
   /** See drawbridge(). */
   bridge?: BridgePlan;
+  /** See ferry(). */
+  ferryPlan?: FerryPlan;
   /** What hangs over its ground; see slab(). */
   readonly slabs: (Slab & { points?: number })[] = [];
   /** See on(). */
@@ -211,6 +223,16 @@ export class Builder {
       along, rounds, modes, area: [x0, x1, z0, z1], spans: [length - 2, length - 1],
       boat: { length: BOAT_LENGTH, points: SPAN_POINTS, ...boat },
     };
+  }
+
+  /**
+   * A ferry that takes one vehicle at a time over water. x0..x1 and z0..z1, both ends included, are its deck at the first pier, and at the
+   * second one that is `by` cells farther along the axis; one to a map. Every check of the map takes it for a way. What else it asks for
+   * tells layFerry() in ferryplan.ts.
+   */
+  ferry(x0: number, x1: number, z0: number, z1: number, along: 'x' | 'z', by: number, { kind, height = OPEN_GROUND }: FerryStyle): void {
+    if (this.ferryPlan) throw new Error('a map can have one ferry');
+    this.ferryPlan = { area: [x0, x1, z0, z1], along, by, kind, height };
   }
 
   /**

@@ -101,7 +101,7 @@ describe('the table of the kinds', () => {
 
   it('says of each what the design says', () => {
     const of = (field: 'driven' | 'hazard' | 'animal') => Object.entries(SCENERY).filter(([, row]) => row[field]).map(([kind]) => kind);
-    expect(of('driven')).toEqual(['umbrella', 'fence', 'sheep', 'cow', 'rabbit', 'forklift', 'merino', 'deer']);
+    expect(of('driven')).toEqual(['umbrella', 'fence', 'sheep', 'cow', 'rabbit', 'forklift', 'camel', 'parasol', 'cafeTable', 'merino', 'deer']);
     expect(of('hazard')).toEqual(['merino', 'deer']);
     expect(of('animal')).toEqual(['sheep', 'cow', 'rabbit', 'merino', 'deer']);
     expect(HAZARDS).toEqual(['merino', 'deer']);

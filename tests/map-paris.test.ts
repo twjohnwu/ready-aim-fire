@@ -6,7 +6,7 @@ import { LOUVRE, PYRAMID, SEINE, TOWER } from '../src/render/themes/paris';
 import { createDuel, createSim, VEHICLES, type Duel } from '../src/sim';
 import { OPEN_GROUND } from '../src/sim/maps/builder';
 import {
-  ARC, ATTIC, BITES, CORNERS, HAUNCH, LAWN, PARASOL_COLUMNS, PARASOL_ROWS, PASSAGE, PIERS, STOREYS, TANKS, TREE_ROWS, VAULT,
+  ARC, ATTIC, BITES, CORNERS, HAUNCH, LAWN, PARASOL_COLUMNS, PARASOL_ROWS, PASSAGE, PIERS, STOREYS, TABLE_ROWS, TANKS, TREE_ROWS, VAULT,
 } from '../src/sim/maps/paris';
 import { mulberry32 } from '../src/sim/rng';
 import { HEADROOM } from '../src/sim/roof';
@@ -187,14 +187,51 @@ describe('Paris', () => {
     }
   });
 
-  it('has houses of one height in the four corners, rows of trees along the lawn and parasols before the houses', () => {
+  it('has houses of one height in the four corners, rows of trees along the lawn and cafés before the houses', () => {
     for (const seed of SEEDS) {
       const map = world(seed);
       for (const c of CORNERS.flatMap(cellsOf)) expect(map.terrain.height[c] - OPEN_GROUND).toBe(STOREYS);
       for (const z of TREE_ROWS) expect(cellsOf([0, MAP_W - 1, z, z]).filter((c) => isTree(map, c))).toHaveLength(14);
-      const parasols = map.scenery!.filter(({ kind }) => kind === 'umbrella').map(({ cell }) => cell);
-      expect(sorted(parasols)).toEqual(sorted(PARASOL_ROWS.flatMap((z) => PARASOL_COLUMNS.map((x) => cellOf(x, z)))));
+      const of = (wanted: string) => sorted(map.scenery!.filter(({ kind }) => kind === wanted).map(({ cell }) => cell));
+      const rows = (all: readonly number[]) => sorted(all.flatMap((z) => PARASOL_COLUMNS.map((x) => cellOf(x, z))));
+      expect([of('parasol'), of('cafeTable')]).toEqual([rows(PARASOL_ROWS), rows(TABLE_ROWS)]);
+      expect(map.scenery).toHaveLength(32);
+      for (const { cell } of map.scenery!) expect([map.terrain.height[cell], map.terrain.roof!.top[cell]]).toEqual([OPEN_GROUND, 0]);
     }
+  });
+
+  it('keeps the ways from start to start open with its cafés, for 50 seeds', () => {
+    for (let seed = 1; seed <= 50; seed++) {
+      const map = world(seed);
+      expect(startsConnected(map), `seed ${seed}`).toBe(true);
+      expect(map.scenery, `seed ${seed}`).toHaveLength(32);
+    }
+  }, 60_000);
+
+  it('has a table and a parasol fall when a vehicle drives over them, which they neither stop nor harm', () => {
+    const duel = duelOn();
+    const { state } = duel;
+    // Up the first column, which has no tree before it, to the houses.
+    const x = PARASOL_COLUMNS[0];
+    put(state.player, x + 0.5, 10.5, duel);
+    const wheels = [...state.player.wheelsHit];
+    const events = Array.from({ length: 240 }, () => duel.step(1 / 60, { player: { x: 0, z: -1 }, computer: { x: 0, z: 0 } })).flat();
+    expect(ofType(events, 'sceneryBroken')).toEqual([[TABLE_ROWS[0], 'cafeTable'], [PARASOL_ROWS[0], 'parasol']].map(([z, kind]) => (
+      { type: 'sceneryBroken', side: 'player', cell: cellOf(x, z as number), kind, cause: 'vehicle' }
+    )));
+    expect(state.player.z).toBeLessThan(TABLE_ROWS[0] + 0.5); // on past the middle of the table
+    expect([state.player.hp, state.player.wheelsHit]).toEqual([state.player.maxHp, wheels]);
+  });
+
+  it.each(['parasol', 'cafeTable'] as const)('has a %s fall when it is hit, which is no cover', (kind) => {
+    const duel = duelOn();
+    const row = kind === 'parasol' ? PARASOL_ROWS[0] : TABLE_ROWS[0];
+    const cell = cellOf(PARASOL_COLUMNS[1], row);
+    const events = throwOnto(duel, 'player', [{ x: xOf(cell) + 0.5, y: 8, z: row + 0.5 }]);
+    expect(ofType(events, 'sceneryBroken').map((e) => e.cell)).toContain(cell);
+    // The shell went on through it to the ground.
+    expect(ofType(events, 'impact')[0].pos.y).toBeLessThanOrEqual(OPEN_GROUND + 0.2);
+    expect(ofType(events, 'damage')).toEqual([]);
   });
 
   it('is the same for the same seed, and others differ', () => {

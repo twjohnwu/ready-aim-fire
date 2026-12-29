@@ -78,6 +78,8 @@ export function groundUnder(t: Terrain, i: number): { height: number; kind: Bloc
 
 export abstract class TerrainView {
   readonly group = new THREE.Group();
+  /** The height of what floats over the water at a place, as a ferry does; null where nothing does. */
+  afloat: (x: number, z: number) => number | null = () => null;
   /** True where the surface is voxels, so marks on the ground follow it voxel by voxel. */
   abstract readonly fine: boolean;
   readonly buildings = new Buildings();
@@ -204,6 +206,7 @@ export abstract class TerrainView {
 
   /** Debris colours for a blast at a point: of the column there, or of the wall it struck. */
   debrisAt(t: Terrain, x: number, y: number, z: number): readonly number[] {
+    if (this.afloat(x, z) !== null) return DEBRIS_OF[Block.Wood];
     let i = this.cellAt(x, z);
     if (t.height[i] < y - 0.6) {
       for (let n = 0; n < 4; n++) {
@@ -226,6 +229,8 @@ export abstract class TerrainView {
 
   /** Height the column at a point is drawn at right now. */
   shownTop(t: Terrain, x: number, z: number): number {
+    const deck = this.afloat(x, z);
+    if (deck !== null) return deck;
     const drawn = this.surface(t, x, z);
     const h = drawn < 0 ? terrainTop(t, x, z) : drawn;
     return this.isCut(x, z) ? Math.min(h, this.cutLevel) : h;

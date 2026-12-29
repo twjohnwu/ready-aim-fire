@@ -276,7 +276,7 @@ export interface BurningCell {
 }
 
 /** What small things of a map can be; the table of them is SCENERY in src/sim/kinds.ts. */
-export type SceneryKind = 'umbrella' | 'bush' | 'fence' | 'sheep' | 'cow' | 'rabbit' | 'forklift' | HazardKind;
+export type SceneryKind = 'umbrella' | 'bush' | 'fence' | 'sheep' | 'cow' | 'rabbit' | 'forklift' | 'camel' | 'parasol' | 'cafeTable' | HazardKind;
 
 /** It is driven through and is no cover. A match has the hazards among them in MatchState.obstacles, which stop a shot. */
 export interface Scenery { kind: SceneryKind; cell: number }
@@ -354,6 +354,26 @@ export interface Drawbridge {
   };
 }
 
+/** The ferry of a map: a piece of level ground that goes to and fro between two piers, one place on with each turn of a crossing. It never changes. */
+export interface Ferry {
+  /** The axis that it goes along. */
+  readonly along: 'x' | 'z';
+  /** Its deck, which is as high as the piers. */
+  readonly height: number;
+  readonly kind: Block;
+  /** All cells that it ever covers, in their order, and the height of the water of each. */
+  readonly lane: readonly number[];
+  readonly under: readonly number[];
+  /** Its cells at each place, in their order: at the first pier, on the water, at the second one. Which one it has tells placeAt() in src/sim/ferryplan.ts. */
+  readonly places: readonly (readonly number[])[];
+}
+
+/** Who is on the ferry: the side that has any of its hull over the deck, and the turnNumber of the turn in which it came there. */
+export interface Aboard {
+  readonly side: Side;
+  readonly since: number;
+}
+
 export interface MatchState {
   map: MapId;
   terrain: Terrain;
@@ -390,6 +410,9 @@ export interface MatchState {
   /** The drawbridge, when the map has one that opens in this match; else both are left out. It never changes. */
   drawbridge?: Drawbridge;
   passage?: Passage;
+  /** The ferry, when the map has one, and who is aboard, null for nobody; else both are left out. */
+  ferry?: Ferry;
+  aboard?: Aboard | null;
   /** The standing cells of the buildings that are damaged: they are drawn with cracks. */
   cracked: number[];
   playerShell: ShellId;
@@ -529,6 +552,14 @@ export type SimEvent =
   | { type: 'boatSunk'; cells: number[]; sunk: number }
   /** After a bridgeOpened, and after the damage of it: the vehicle has slid off the middle part onto the road beside it. */
   | { type: 'slid'; side: Side; from: Vec3; to: Vec3 }
+  /**
+   * The ferry has come from these cells to those, which are in the terrainChanged just before, with who is aboard. `leaves`: it has cast
+   * off from a pier; `arrives`: it is at one now. `aboard`: who has come with it, to the middle of the cells `to`, for the picture: by the time
+   * that this is shown the ferry may have sailed again.
+   */
+  | { type: 'ferryMoved'; from: number[]; to: number[]; leaves?: true; arrives?: true; aboard?: Side }
+  /** The vehicle has come aboard, or has stopped on the deck, and stands in the middle of that now. */
+  | { type: 'boarded'; side: Side; from: Vec3; to: Vec3 }
   /** A fuel tank has gone with the ground under it: nothing burns. */
   | { type: 'fuelLost'; cell: number }
   | { type: 'over'; winner: Side };
