@@ -1,7 +1,7 @@
 // The sandstorm of a map: the sky and the air turn to sand, a little while it is on its way and nobody is spared once it is there.
 // Drawn from the state: a hidden one is not seen before it begins.
 import * as THREE from 'three';
-import type { MatchState } from '../contract';
+import { MAP_D, MAP_W, type MatchState } from '../contract';
 import { isStormy } from '../sim/sandstorm';
 import type { Quality } from './quality';
 import type { Res } from './res';
@@ -16,6 +16,11 @@ const SKY_SHARE = 0.85;
 const DIMMED = 0.45;
 /** Seconds in which all of it comes or goes. */
 const EASE = 2.5;
+/** From high above: a veil of sand over all of the field, thin enough to see through, at a height over everything that stands. */
+const VEIL = 0.22;
+const VEIL_HIGH = 24;
+/** It reaches so far past the field. */
+const VEIL_PAST = 16;
 
 /** What it turns to sand, and as it is without that. */
 export interface Air { sky: Sky; fog: THREE.Fog; sun: THREE.DirectionalLight }
@@ -27,11 +32,19 @@ export class StormView {
   private clear = { colour: new THREE.Color(), light: 1, kind: 'haze' as SkyKind };
   private colour = new THREE.Color();
   private sand = new THREE.Color(SAND);
+  private veil: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
 
-  constructor(res: Res, private air: Air, quality: Quality) {
+  /** `still`: motion is to be reduced, so the sand hangs in the air. */
+  constructor(res: Res, private air: Air, quality: Quality, private still: () => boolean = () => false) {
     this.dust = new WeatherView(res, quality);
     this.mesh = this.dust.mesh;
     this.mesh.name = 'sandstorm';
+    this.veil = new THREE.Mesh(res.box, res.own(new THREE.MeshBasicMaterial({ color: SAND, transparent: true, depthWrite: false })));
+    this.veil.name = 'veil';
+    this.veil.scale.set(MAP_W + 2 * VEIL_PAST, 0.01, MAP_D + 2 * VEIL_PAST);
+    this.veil.position.set(MAP_W / 2, VEIL_HIGH, MAP_D / 2);
+    this.veil.visible = false;
+    this.mesh.add(this.veil);
   }
 
   /** The most of it that this state has. */
@@ -56,7 +69,9 @@ export class StormView {
       this.level = to > this.level ? Math.min(to, this.level + dt / EASE) : Math.max(to, this.level - dt / EASE);
       this.draw();
     }
-    if (this.level > 0) this.dust.update(camera, time);
+    // From the barrel the air itself has turned to sand.
+    this.veil.visible = (camera as THREE.OrthographicCamera).isOrthographicCamera === true;
+    if (this.level > 0) this.dust.update(camera, this.still() ? 0 : time);
   }
 
   private draw(): void {
@@ -67,5 +82,6 @@ export class StormView {
     sun.intensity = clear.light * (1 - level * DIMMED);
     this.mesh.visible = level > 0;
     this.dust.strength(level);
+    this.veil.material.opacity = VEIL * level;
   }
 }

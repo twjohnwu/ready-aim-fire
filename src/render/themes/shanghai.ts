@@ -1,8 +1,10 @@
 // Shanghai at night: the river across the field and on past it, the tall towers of the new bank behind the top one, the old city's
 // roofs behind the bottom one. The ferry and the barges lie moored out on the river: they are part of the picture only.
 import { Block, MAP_D, MAP_W } from '../../contract';
-import { PEARL } from '../../sim/maps/shanghai';
+import { FALLEN, PEARL } from '../../sim/maps/shanghai';
 import { KIT, placed, stamp } from '../kit';
+import { type Part, Parts } from '../kit/model';
+import { LANDMARKS } from '../kit/landmarks';
 import { G, type Kit, ringRoad, town, townhouses } from '../outskirts';
 import { skin } from '../skins';
 import { Tile } from '../textures';
@@ -77,6 +79,104 @@ function boats(kit: Kit): void {
   }
 }
 
+/** The colours of the Pearl Tower at night: brighter than those of the kit, which the dim moon leaves nearly black. */
+const PINK = 0xe8609a;
+const PALE = 0xe4e8f0;
+const GLOW = 0xfff0c0;
+const ROSE = 0xffa8cc;
+const CYAN = 0x8ae8ff;
+/** The shaded sides of the fallen sphere, and the grey of the rings about the fallen shafts. */
+const SHADE = 0xa83c6c;
+const RING = 0x8a9098;
+/** How thick the lit seams on its roof are. */
+const SEAM = 0.0625;
+
+/** Lit bands round the spheres and lit edges up the legs and the shafts of the standing tower, about its middle. */
+function lights(fine: boolean): Part[] {
+  const parts = new Parts();
+  /** A ring of light on the four faces of a layer of a sphere, `half` wide. */
+  const ring = (y: number, half: number, color: number) => {
+    const out = half + 0.0625;
+    for (const [w, d] of fine ? [[out, half * 0.625], [half * 0.625, out]] : [[half, half]]) parts.slab(0, 0, y, y + 0.1875, w, d, color, color, 'lit');
+  };
+  ring(5.8125, 1.75, ROSE);
+  ring(7.4375, 1.75, GLOW);
+  ring(11.9375, 1.375, ROSE);
+  ring(14.4375, 0.5, GLOW);
+  // Up the middle shaft and the mast, and up each leg.
+  for (const [x, z] of fine ? [[-0.5, -0.375], [0.5, -0.375], [0, 0.5]] : [[0, 0]]) {
+    parts.slab(x, z, 9, 11, fine ? 0.0625 : 0.5625, 0.25, CYAN, CYAN, 'lit');
+  }
+  parts.slab(0, 0, 14.875, 16, 0.125, 0.125, GLOW, GLOW, 'lit');
+  for (const x of [-1, 1]) for (const z of [-1, 1]) {
+    for (const [y0, y1, at] of [[0, 1.75, 1.8125], [1.75, 3.5, 1.4375], [3.5, 4.75, 1.0625]]) parts.slab(x * at, z * (at + 0.1875), y0, y1, 0.0625, 0.0625, CYAN, CYAN, 'lit');
+  }
+  return parts.list;
+}
+
+function tower(fine: boolean): Part[] {
+  const { pearl } = LANDMARKS.pearlTower;
+  const built = KIT.pearlTower.build(fine).parts;
+  const bright = new Parts();
+  for (const p of built) {
+    const is = p.side === skin(pearl, 1) ? PINK : p.side === skin(LANDMARKS.pearlTower.concrete, 1) ? PALE : null;
+    if (is === null) bright.list.push(p);
+    else bright.box(p.x0, p.x1, p.y0, p.y1, p.z0, p.z1, is, is, p.tag);
+  }
+  return [...bright.list, ...lights(fine)];
+}
+
+/** The great sphere where it came to lie, squashed into the four by two cells of the rules: stepped round, a lit band about it. */
+function sphere(fine: boolean): Part[] {
+  const [[x0, x1, z0, z1], high] = [FALLEN[0][0], FALLEN[0][1]];
+  const [x, z] = [(x0 + x1 + 1) / 2, (z0 + z1 + 1) / 2];
+  const parts = new Parts();
+  const [dark, light] = [SHADE, PINK];
+  const layers: [number, number, number, number, number][] = [ // y0, y1, half along x, half along z, colour
+    [0, 0.5, 1, 0.625, dark], [0.5, 1.25, 1.5, 0.875, dark], [1.25, 2.75, 2, 0.9375, light], [2.75, 3.5, 1.5, 0.8125, light], [3.5, high - SEAM, 1, 0.625, ROSE],
+  ];
+  for (const [y0, y1, w, d, color] of layers) parts.slab(x, z, y0, y1, w, d, color, color, 'pearl');
+  // Windows along both sides, and lit seams on the steps and over the top, which show from high above.
+  for (const at of fine ? [-1.25, 0, 1.25] : [0]) parts.slab(x + at, z, 1.875, 2.125, 0.25, 1, GLOW, GLOW, 'lit');
+  for (const s of [-1, 1]) parts.box(x + s * 1.75 - 0.0625, x + s * 1.75 + 0.0625, 2.75, 2.8125, z - 0.75, z + 0.75, ROSE, ROSE, 'lit');
+  // The top of the roof: the lit seams and what is left of the roof around them, side by side, so that no two faces lie in one another.
+  const roof = (ax: number, bx: number, az: number, bz: number, color: number, tag: string) => {
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      parts.box(x + Math.min(sx * ax, sx * bx), x + Math.max(sx * ax, sx * bx), high - SEAM, high, z + Math.min(sz * az, sz * bz), z + Math.max(sz * az, sz * bz), color, color, tag);
+    }
+  };
+  roof(0, 0.125, 0, 0.625, GLOW, 'lit');
+  if (fine) {
+    roof(0.125, 0.875, 0, 0.0625, GLOW, 'lit');
+    roof(0.125, 0.875, 0.0625, 0.625, ROSE, 'pearl');
+    roof(0.875, 1, 0, 0.625, ROSE, 'pearl');
+  } else roof(0.125, 1, 0, 0.625, ROSE, 'pearl');
+  return parts.list;
+}
+
+/** The shafts where they came to lie: three round columns along the bank, two below and one on them, rings about them and the small sphere at the end. */
+function shafts(fine: boolean): Part[] {
+  const [[x0, x1, z0, z1], high] = [FALLEN[1][0], FALLEN[1][1]];
+  const [end, z] = [x1 + 1, (z0 + z1 + 1) / 2];
+  const parts = new Parts();
+  const half = high / 2;
+  /** A column along x, round in section. */
+  const column = (at: number, y: number, wide: number, color: number) => {
+    parts.box(x0, end - 1.25, y + 0.1875, y + half - 0.1875, at - wide, at + wide, color, color, 'shaft');
+    parts.box(x0, end - 1.25, y, y + half, at - wide + 0.1875, at + wide - 0.1875, color, color, 'shaft');
+  };
+  column(z - 0.5625, 0, 0.4375, PALE);
+  column(z + 0.5625, 0, 0.4375, PALE);
+  column(z, half, 0.5, PALE);
+  parts.box(x0 + 0.25, end - 1.75, high - 0.0625, high, z - 0.0625, z + 0.0625, CYAN, CYAN, 'lit');
+  for (const at of fine ? [x0 + 0.5, x0 + 2] : [x0 + 1]) parts.box(at, at + 0.25, 0, half + 0.0625, z - 1, z + 1, RING, RING, 'shaft');
+  // The upper sphere, at the far end.
+  parts.box(end - 1.5, end, 0.5, half + 0.5, z - 1, z + 1, PINK, PINK, 'pearl');
+  parts.box(end - 1.25, end - 0.25, 0, high, z - 0.625, z + 0.625, PINK, ROSE, 'pearl');
+  parts.box(end - 1.5, end, 1.375, 1.625, z - 1, z + 1, GLOW, GLOW, 'lit');
+  return parts.list;
+}
+
 const streets = town((x) => x >= 16 && x < 48 && Math.floor(x) % 10 === 0);
 /** The river and its embankments, on past both sides of the field. */
 const WATERFRONT = [-300, 400, RIVER.z0 - PROMENADE, RIVER.z1 + PROMENADE] as const;
@@ -90,8 +190,13 @@ export const shanghai: Theme = {
   shells: [{
     area: PEARL,
     rises: true, // the slab ends at the lower sphere
-    parts: (fine) => placed(KIT.pearlTower.build(fine).parts, (PEARL[0] + PEARL[1] + 1) / 2, G, (PEARL[2] + PEARL[3] + 1) / 2),
+    parts: (fine) => placed(tower(fine), (PEARL[0] + PEARL[1] + 1) / 2, G, (PEARL[2] + PEARL[3] + 1) / 2),
   }],
+  toppled: [
+    { area: FALLEN[0][0], kind: FALLEN[0][2], core: SHADE, parts: sphere },
+    { area: FALLEN[1][0], kind: FALLEN[1][2], core: RING, parts: shafts },
+  ],
+  lowLight: 1.9,
   weather: 'clear',
   sky: 'haze',
   landmarks: [{ ...TWIST, top: G + 46 }, { ...OPENER, top: G + 38 }],

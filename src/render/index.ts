@@ -34,6 +34,7 @@ import { Lights } from './lights';
 import { FountainView } from './fountain';
 import { MapEvents } from './mapevents';
 import { StormView } from './sandstorm';
+import { ToppledView } from './toppled';
 import { MapScene, type MapStage } from './mapscene';
 import { Markers } from './markers';
 import { Overhead } from './overhead';
@@ -96,6 +97,8 @@ export interface SceneRenderer extends Renderer {
   onFlyover(listener: () => void): void;
 }
 
+/** How strong the light from the sky is. */
+const SKY_LIGHT = 1.6;
 /** A point farther than this from a struck vehicle was not where it was struck. */
 const HIT_REACH = 4;
 
@@ -124,7 +127,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   const scene = new THREE.Scene();
   const fog = new THREE.Fog(THEMES.city.mood[0], 500, 900);
   scene.fog = fog;
-  const hemi = new THREE.HemisphereLight(0xffffff, 0x666666, 1.6);
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x666666, SKY_LIGHT);
   const sun = new THREE.DirectionalLight(0xffffff, 2);
   sun.position.set(-0.5, 1, 0.35);
 
@@ -152,7 +155,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   const swords = new Swords(res, fx, pickQuality());
   const plating = new Plating(res, pickQuality());
   const weather = new WeatherView(res, pickQuality());
-  const storm = new StormView(res, { sky, fog, sun }, pickQuality());
+  const storm = new StormView(res, { sky, fog, sun }, pickQuality(), motionReduced);
   const lights = new Lights(res, pickQuality());
   const skyShow = new SkyShow(res, pickQuality());
   const hazards = new Hazards(res, fx, pickQuality(), (cell) => overhead.topOver(cell));
@@ -162,10 +165,11 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   const bridge = new DrawbridgeView(res, fx, motionReduced);
   const ferry = new FerryView(res, motionReduced);
   const barges = new BargesView(res, motionReduced);
+  const toppled = new ToppledView(res, pickQuality() === 'high');
   terrain.afloat = (x, z) => ferry.topAt(x, z) ?? barges.topAt(x, z);
   terrain.afloatKind = (x, z) => (barges.topAt(x, z) === null ? Block.Wood : Block.Metal);
   const hydrants = new HydrantView(res, fx, pickQuality(), motionReduced);
-  const helicopters = new HelicopterView(res, fx, motionReduced);
+  const helicopters = new HelicopterView(res, fx, motionReduced, (cell) => timber.shown.height[cell]);
   mapped.dropsFrom = (place) => helicopters.dropsFrom(place);
   const overhead = new Overhead(res, pickQuality() === 'high', fx, motionReduced);
   const waiting = new Waiting();
@@ -181,7 +185,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     cuts.root, firing.root, marks.root, ground.mesh, weather.mesh, falling.root, timber.root, broken.root, shock.root,
     split.root, swords.root,
     plating.root, lights.root, hazards.root, mapped.shells, mapped.train, scenery.root, dressing.root,
-    war.root, bridge.root, ferry.root, barges.root, overhead.root, skyShow.root, mapEvents.root, storm.mesh, fountain.root, hydrants.root, helicopters.root,
+    war.root, bridge.root, ferry.root, barges.root, toppled.root, overhead.root, skyShow.root, mapEvents.root, storm.mesh, fountain.root, hydrants.root, helicopters.root, helicopters.shadows,
   );
 
   let loaded = false;
@@ -485,7 +489,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         break;
       case 'terrainChanged':
         timber.felled(
-          helicopters.seen(barges.seen(ferry.seen(bridge.seen(e, state)))), haveStrike ? strike : null, (cell) => (cell === ray.cell ? ray : shots.course(state.projectiles, cell)),
+          toppled.seen(helicopters.seen(barges.seen(ferry.seen(bridge.seen(e, state))))), haveStrike ? strike : null, (cell) => (cell === ray.cell ? ray : shots.course(state.projectiles, cell)),
         );
         // As this event left it: the rules may be some craters ahead by now.
         terrain.update(timber.shown, e.cells);
@@ -696,10 +700,13 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       fog.color.setHex(skyColor);
       sun.color.setHex(sunColor);
       sun.intensity = strength;
-      storm.load(state, skyColor, strength, skyOf(theme));
+      const lift = pickQuality() === 'low' ? (theme.lowLight ?? 1) : 1;
+      sun.intensity = strength * lift;
+      hemi.intensity = SKY_LIGHT * lift;
+      storm.load(state, skyColor, sun.intensity, skyOf(theme));
       hemi.color.setHex(theme.skylight ?? 0xffffff);
       hemi.groundColor.setHex(bounce);
-      const seen = helicopters.load(state, barges.load(state, ferry.load(state, bridge.load(state))));
+      const seen = toppled.load(state, helicopters.load(state, barges.load(state, ferry.load(state, bridge.load(state)))));
       const laid = state.helicopters ? { ...state, terrain: seen } : state; // its wrecks are no part of what the map has laid out
       // The terrain renderer gets the picture's own copy, never the match's: it writes into what it draws (asGround()).
       timber.load(seen, theme.look);
@@ -937,6 +944,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       ferry.clear();
       barges.clear();
       helicopters.clear();
+      toppled.clear();
       skyShow.clear();
     },
     sceneAwaits: () => cuts.awaits ?? (split.awaits ? 'split' : mapped.awaits),

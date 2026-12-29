@@ -31,6 +31,18 @@ export interface Shell {
   cracks?: 'top' | 'walls';
 }
 
+/** A piece of a building as it lies once it has fallen, in place of the plain columns that the rules raise there. */
+export interface Toppled {
+  /** Its cells, x0, x1, z0, z1. */
+  area: readonly [number, number, number, number];
+  /** The block of its columns in the rules: a cell that holds another, as the rubble of one destroyed, is none of it. */
+  kind: Block;
+  /** The colour of what is seen of a cell where the model itself does not reach as high as the column. */
+  core: number;
+  /** Where on the map, up from open ground, as high as the columns are. */
+  parts(fine: boolean): Part[];
+}
+
 /** An aircraft of the airport, told by the shape of its columns (dressing.ts). */
 export interface Craft {
   model: 'fighterJet' | 'helicopter';
@@ -54,6 +66,9 @@ export interface Theme extends Outskirts {
   stands?: Partial<Record<Block, 'barn' | 'mill' | 'bus' | 'cab' | 'supercar' | 'stall' | 'garbage'>>;
   craft?: readonly Craft[];
   shells?: readonly Shell[];
+  toppled?: readonly Toppled[];
+  /** In low quality the sun and the sky light are so many times as strong: without textures a night map runs together. */
+  lowLight?: number;
   /** The colour of the light from the sky, white when left out: on a night map it is what darkens the ground. */
   skylight?: number;
   /** This map tolls as each turn begins, from a tower outside the field (game.ts). */

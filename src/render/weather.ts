@@ -23,6 +23,8 @@ interface Kind {
   spin: number;
   opacity: number;
   colors: number[];
+  /** From high above, so much longer again, and turned the way they drift: streaks. */
+  streak?: number;
 }
 
 const KINDS: Record<Exclude<Weather, 'clear'>, Kind> = {
@@ -44,7 +46,7 @@ const KINDS: Record<Exclude<Weather, 'clear'>, Kind> = {
   },
   sandstorm: { // that of a match, see sandstorm.ts
     count: 300, size: [0.5, 0.05, 0.12], fall: 0.4, drift: [17, 5], wobble: 0.5, spin: 0, opacity: 0.75,
-    colors: [0xd8a868, 0xc08a4c, 0xe6c08a],
+    colors: [0xd8a868, 0xc08a4c, 0xe6c08a], streak: 3,
   },
 };
 
@@ -53,10 +55,14 @@ const BOX: [number, number, number] = [30, 14, 30];
 const AHEAD = 11;
 /** Flakes are drawn larger from high above. */
 const TOP_SIZE = 1.8;
+const UP = new THREE.Vector3(0, 1, 0);
 
-/** Fixed noise in [0, 1) per particle and axis. */
+/** Fixed noise in [0, 1) per particle and axis. Mixed twice: with one product alone the axes follow each other, and all particles lie on lines. */
 function seed(i: number, axis: number): number {
-  return ((Math.imul(i * 3 + axis + 1, 2654435761) >>> 8) % 4096) / 4096;
+  let h = Math.imul(i * 3 + axis + 1, 2654435761);
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return ((h ^ (h >>> 16)) >>> 20) / 4096;
 }
 
 const wrap = (value: number, size: number) => ((value % size) + size) % size;
@@ -117,7 +123,8 @@ export class WeatherView {
       z0 = camera.position.z + this.forward.z * AHEAD - deep / 2;
     }
     const grow = top ? TOP_SIZE : 1;
-    this.size.set(kind.size[0] * grow, kind.size[1] * grow, kind.size[2] * grow);
+    const streak = top ? kind.streak : undefined;
+    this.size.set(kind.size[0] * grow * (streak ?? 1), kind.size[1] * grow, kind.size[2] * grow);
     for (let i = 0; i < this.count; i++) {
       const phase = seed(i, 0) * Math.PI * 2 + time * 1.7;
       const x = seed(i, 0) * wide + kind.drift[0] * time + Math.sin(phase) * kind.wobble;
@@ -127,6 +134,7 @@ export class WeatherView {
       const spin = kind.spin * (time + seed(i, 1) * 9);
       this.turn.setFromEuler(this.euler.set(Math.sin(spin) * 0.9, spin * 0.6, Math.cos(spin) * 0.7));
       if (kind.spin === 0) this.turn.identity();
+      if (streak) this.turn.setFromAxisAngle(UP, -Math.atan2(kind.drift[1], kind.drift[0]));
       this.m.compose(this.at, this.turn, this.size);
       this.mesh.setMatrixAt(i, this.m);
     }

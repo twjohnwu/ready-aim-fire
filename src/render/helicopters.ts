@@ -8,6 +8,7 @@ import { cellsOfWreck, HOVER, standingWrecks, WRECK_POINTS } from '../sim/helico
 import { middleOf, OPEN_GROUND as GROUND } from '../sim/terrain';
 import type { Effects } from './effects';
 import { AIRCRAFT, helicopter, object } from './kit';
+import { type Model, Parts } from './kit/model';
 import type { Res } from './res';
 
 /** Seconds that one takes to fly to its place, and to come down once it is hit. */
@@ -22,8 +23,18 @@ const SWAY = 0.12;
 const SWAY_SECONDS = 2.6;
 /** Where the great rotor sits on its mast; all of the kit's model from this height up turns. */
 const HUB = { x: 0.25, y: 1.75, z: 0 };
-/** Burnt paint, darker with each point that a wreck has lost, and the smoke over it. */
-const BURNT = [0x5c5a3e, 0x47442f, 0x323026];
+/** Scorched paint and rust, darker with each point that a wreck has lost, and the smoke over it: not the black of the burnt planes. */
+const BURNT = [0xc0662a, 0x9a4c1e, 0x74381a];
+/** The blades that broke off, which lie flat over the wreck's place. */
+const BLADE = 0xc8b48a;
+/** The disc that a turning rotor seems to be, and the shadow of what hovers. */
+const DISC = 0xdff2ff;
+const DISC_RADIUS = 2.375;
+const SHADOW_RADIUS = 1.75;
+/** The shadow falls so far aside, as of a low sun: straight under it, it would be hidden from high above. */
+export const SHADOW_ASIDE = 1.75;
+/** So far over the ground that neither is in the other. */
+const SHADOW_UP = 0.03;
 const SOOT = 0x26282a;
 const SMOKE = 0x3a3533;
 const SMOKE_SECONDS = 0.35;
@@ -37,19 +48,33 @@ interface Flyer {
   cell: number;
   model: THREE.Group;
   rotor: THREE.Object3D;
+  shadow: THREE.Mesh;
   /** From where it flies here, and since when; null while it hovers. */
   way: { from: Vec3; since: number } | null;
 }
 
 /** One that has been hit: until it is down its wreck is not seen. */
-interface Fall { model: THREE.Group; rotor: THREE.Object3D; from: Vec3; to: Vec3; since: number; wreck: THREE.Group | null }
+interface Fall { model: THREE.Group; rotor: THREE.Object3D; shadow: THREE.Mesh; from: Vec3; to: Vec3; since: number; wreck: THREE.Group | null }
 
 const ease = (k: number) => k * k * (3 - 2 * k);
 const over = (cell: number): Vec3 => ({ ...middleOf(cell), y: HOVER });
 const isUnder = (part: { y0: number; y1: number }) => part.y0 < HUB.y || part.y1 > HUB.y + 0.0625;
 
+/** Two blades of the great rotor, broken and askew, over what is left. */
+function brokenBlades(): Model {
+  const parts = new Parts();
+  parts.box(-2.25, -0.25, 1.5, 1.625, -0.1875, 0.0625, BLADE, BLADE, 'blade');
+  parts.box(0.25, 2, 1.25, 1.375, 0.0625, 0.3125, BLADE, BLADE, 'blade');
+  parts.box(-0.125, 0.125, 1.375, 1.5, 0.375, 2.25, BLADE, BLADE, 'blade');
+  parts.box(0.0625, 0.3125, 0.0625, 0.1875, -2.375, -1, BLADE, BLADE, 'blade');
+  return { parts: parts.list };
+}
+
 export class HelicopterView {
   readonly root = new THREE.Group();
+  /** On the ground under each that is in the air. */
+  readonly shadows = new THREE.Group();
+  private flat: { geometry: THREE.CircleGeometry; rim: THREE.RingGeometry; disc: THREE.Material; edge: THREE.Material; shadow: THREE.Material } | null = null;
   private flyers: Flyer[] = [];
   private falls: Fall[] = [];
   /** The wrecks that stand, by their first cell, and all of their cells. */
@@ -58,25 +83,30 @@ export class HelicopterView {
   /** The place of the helicopter that has dropped the bomb for this cell. */
   private dropped = new Map<number, number>();
   /** Made with the first match that has any, and shared by all of them. */
-  private kit: { whole: THREE.Group; rotor: THREE.Group; burnt: THREE.Group[] } | null = null;
+  private kit: { whole: THREE.Group; rotor: THREE.Group; burnt: THREE.Group[]; blades: THREE.Group } | null = null;
   private time = 0;
   private smoked = 0;
 
-  /** `still`: motion is to be reduced, so everything is at its place at once and no rotor turns. */
-  constructor(private res: Res, private fx: Pick<Effects, 'explode' | 'haze' | 'jolt'>, private still: () => boolean = () => false) {
+  /** `still`: motion is to be reduced, so everything is at its place at once and no rotor turns. `floor`: the height of a cell as the picture has it by now. */
+  constructor(
+    private res: Res, private fx: Pick<Effects, 'explode' | 'haze' | 'jolt'>, private still: () => boolean = () => false,
+    private floor: (cell: number) => number | undefined = () => GROUND,
+  ) {
     this.root.name = 'helicopters';
+    this.shadows.name = 'shadows';
   }
 
   /** Frees the models; there are none until the next match. */
   clear(): void {
     this.root.clear();
+    this.shadows.clear();
     this.flyers = [];
     this.falls = [];
     this.wrecks.clear();
     this.standing.clear();
     this.dropped.clear();
     if (!this.kit) return;
-    for (const model of [this.kit.whole, this.kit.rotor, ...this.kit.burnt]) {
+    for (const model of [this.kit.whole, this.kit.rotor, this.kit.blades, ...this.kit.burnt]) {
       model.traverse((node) => {
         if (node instanceof THREE.Mesh) this.res.release(node.geometry as THREE.BufferGeometry);
       });
@@ -94,6 +124,7 @@ export class HelicopterView {
       whole: object(this.res, { parts: parts.filter(isUnder) }),
       rotor: object(this.res, { parts: parts.filter((part) => !isUnder(part)).map((part) => ({ ...part, x0: part.x0 - HUB.x, x1: part.x1 - HUB.x, y0: 0, y1: part.y1 - HUB.y })) }),
       burnt: BURNT.map((body) => object(this.res, { parts: helicopter({ body, dark: SOOT }).parts.filter(isUnder) })),
+      blades: object(this.res, brokenBlades()),
     };
     for (const { cell } of helicopters.up) this.add(cell, null);
     for (const wreck of helicopters.wrecks) if (wreck.lost < WRECK_POINTS && wreck.at !== null) this.lay(wreck.at, cellsOfWreck(wreck), wreck.lost);
@@ -153,6 +184,7 @@ export class HelicopterView {
         this.falls = this.falls.filter((fall) => {
           if (fall.wreck !== wreck) return true;
           fall.model.removeFromParent();
+          fall.shadow.removeFromParent();
           return false;
         });
         this.fx.explode({ x, y: y + 0.6, z }, 1.5, DEBRIS);
@@ -198,10 +230,26 @@ export class HelicopterView {
     const model = this.kit.whole.clone();
     const rotor = this.kit.rotor.clone();
     rotor.position.set(HUB.x, HUB.y, HUB.z);
+    this.flat ??= {
+      geometry: this.res.own(new THREE.CircleGeometry(1, 12).rotateX(-Math.PI / 2)),
+      rim: this.res.own(new THREE.RingGeometry(0.86, 1, 24, 1, 0, Math.PI * 1.5).rotateX(-Math.PI / 2)), // open, so that it is seen to turn
+      edge: this.res.own(new THREE.MeshBasicMaterial({ color: DISC, opacity: 0.8, transparent: true, depthWrite: false, side: THREE.DoubleSide })),
+      disc: this.res.own(new THREE.MeshBasicMaterial({ color: DISC, opacity: 0.28, transparent: true, depthWrite: false, side: THREE.DoubleSide })),
+      shadow: this.res.own(new THREE.MeshBasicMaterial({ color: 0x000000, opacity: 0.45, transparent: true, depthWrite: false })),
+    };
+    const disc = new THREE.Mesh(this.flat.geometry, this.flat.disc);
+    disc.name = 'disc';
+    disc.scale.setScalar(DISC_RADIUS);
+    disc.add(new THREE.Mesh(this.flat.rim, this.flat.edge));
+    rotor.add(disc);
+    const shadow = new THREE.Mesh(this.flat.geometry, this.flat.shadow);
+    shadow.name = 'shadow';
+    shadow.scale.setScalar(SHADOW_RADIUS);
+    this.shadows.add(shadow);
     model.add(rotor);
     model.rotation.y = TURN;
     this.root.add(model);
-    const one: Flyer = { cell, model, rotor, way: null };
+    const one: Flyer = { cell, model, rotor, shadow, way: null };
     this.flyers.push(one);
     this.comeFrom(one, from);
   }
@@ -230,28 +278,30 @@ export class HelicopterView {
     wreck.clear();
     const model = this.kit.burnt[Math.min(lost, BURNT.length - 1)].clone();
     model.rotation.x = 0.14 * (lost + 1); // it leans over, and more with each hit
-    wreck.add(model);
+    wreck.add(model, this.kit.blades.clone());
   }
 
   private down(from: number, at: number | null, cells: readonly number[]): void {
     const i = this.flyers.findIndex(({ cell }) => cell === from);
     const wreck = at === null ? null : this.lay(at, cells, 0);
     if (i < 0) return;
-    const [{ model, rotor }] = this.flyers.splice(i, 1);
+    const [{ model, rotor, shadow }] = this.flyers.splice(i, 1);
+    rotor.getObjectByName('disc')?.removeFromParent();
     const { x, y, z } = model.position;
     if (wreck) wreck.visible = false;
     const ends = middleOf(at ?? from);
-    const fall: Fall = { model, rotor, from: { x, y, z }, to: { ...ends, y: GROUND }, since: 0, wreck };
+    const fall: Fall = { model, rotor, shadow, from: { x, y, z }, to: { ...ends, y: GROUND }, since: 0, wreck };
     if (this.drop(fall, this.still() ? FALL_SECONDS : 0)) this.falls.push(fall);
   }
 
   /** Moves one on that falls; false once it is down. */
   private drop(fall: Fall, dt: number): boolean {
-    const { model, rotor, from, to, wreck } = fall;
+    const { model, rotor, shadow, from, to, wreck } = fall;
     fall.since += dt;
     const k = Math.min(1, fall.since / FALL_SECONDS);
     if (k >= 1) {
       model.removeFromParent();
+      shadow.removeFromParent();
       if (wreck) wreck.visible = true;
       this.fx.explode({ x: to.x, y: to.y + 0.8, z: to.z }, 2, DEBRIS);
       this.fx.jolt(0.09);
@@ -260,15 +310,25 @@ export class HelicopterView {
     model.position.set(from.x + (to.x - from.x) * k, from.y + (to.y - from.y) * k * k, from.z + (to.z - from.z) * k);
     model.rotation.set(0.5 * k, TURN + 4 * k * k, 0);
     rotor.rotation.y += dt * SPIN * Math.PI;
+    this.cast(shadow, model);
     this.fx.haze(model.position.x, model.position.y + 1.2, model.position.z, 0.6, SMOKE, 0.8, 0.7, 0.6);
     return true;
   }
 
-  private pose({ cell, model, way }: Flyer, sways = false): void {
+  private pose({ cell, model, shadow, way }: Flyer, sways = false): void {
     const { x, y, z } = over(cell);
     const left = way ? 1 - ease(Math.min(1, way.since / FLY_SECONDS)) : 0;
     const by = way ? { x: way.from.x - x, y: way.from.y - y, z: way.from.z - z } : { x: 0, y: 0, z: 0 };
     const sway = sways ? SWAY * Math.sin((this.time / SWAY_SECONDS + (cell % 7) / 7) * 2 * Math.PI) : 0;
     model.position.set(x + by.x * left, y + by.y * left + sway * (1 - left), z + by.z * left);
+    this.cast(shadow, model);
+  }
+
+  /** Lays the shadow aside of what casts it, on the ground that is there. */
+  private cast(shadow: THREE.Mesh, { position }: THREE.Group): void {
+    const [x, z] = [position.x + SHADOW_ASIDE, position.z + SHADOW_ASIDE];
+    const onMap = x >= 0 && x < MAP_W && z >= 0 && z < MAP_D;
+    const floor = onMap ? this.floor(Math.floor(z) * MAP_W + Math.floor(x)) : undefined;
+    shadow.position.set(x, (floor ?? GROUND) + SHADOW_UP, z);
   }
 }

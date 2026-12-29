@@ -46,6 +46,8 @@ interface Hanging {
   material: THREE.MeshLambertMaterial;
   /** What it is a part of the picture of, in place of plates. */
   shell?: Shell;
+  /** For the parts of a shell that are lit from within (tag 'lit'), which no light of the map darkens. */
+  glow?: THREE.MeshBasicMaterial;
 }
 
 const shaded = (color: number, by: number) => new THREE.Color(color).multiplyScalar(by).getHex();
@@ -98,6 +100,7 @@ export class Overhead {
         model: new THREE.Group(), shell: slab.deck || slab.rides ? undefined : this.shells.find((shell) => isIn(slab, shell)),
       }
     ));
+    for (const one of this.hanging) if (one.shell) one.glow = this.res.own(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true }));
     for (const { shell, slab } of this.hanging) if (shell && slab.left < slab.points) this.damaged.add(shell);
     // All that hang have lost points once the one that has the most left has.
     for (const shell of this.damaged) {
@@ -171,11 +174,12 @@ export class Overhead {
       one.update(dt, this.fx);
       if (one.done) this.drop(one);
     }
-    for (const { slab, material } of [...this.hanging, ...this.hung]) {
+    for (const { slab, material, glow } of [...this.hanging, ...this.hung] as Hanging[]) {
       const isFaded = vehicles.some((v) => isUnder(slab, v)) || (eye !== null && isInTheWay(slab, eye, at));
       const step = ((1 - GHOST_OPACITY) * dt) / FADE_SECONDS;
       material.opacity = isFaded ? Math.max(GHOST_OPACITY, material.opacity - step) : Math.min(1, material.opacity + step);
       material.depthWrite = material.opacity === 1; // else it would hide what is drawn after it
+      if (glow) [glow.opacity, glow.depthWrite] = [material.opacity, material.depthWrite];
     }
   }
 
@@ -201,15 +205,22 @@ export class Overhead {
     one.model = this.build(one);
   }
 
-  private build({ slab, material, shell }: Hanging): THREE.Group {
+  private build({ slab, material, shell, glow }: Hanging): THREE.Group {
     const isDamaged = shell !== undefined && this.damaged.has(shell);
-    const model = object(this.res, {
-      parts: shell ? this.shellParts(slab, shell, isDamaged)
-        : slab.deck ? deckParts(slab, this.ground, (cell) => this.leadsOn(slab, cell)) : slab.rides ? riderParts(slab, this.fine) : partsOf(slab),
-    });
+    const parts = shell ? this.shellParts(slab, shell, isDamaged)
+      : slab.deck ? deckParts(slab, this.ground, (cell) => this.leadsOn(slab, cell)) : slab.rides ? riderParts(slab, this.fine) : partsOf(slab);
+    const lit = glow ? parts.filter(({ tag }) => tag === 'lit') : [];
+    const model = object(this.res, { parts: lit.length > 0 ? parts.filter(({ tag }) => tag !== 'lit') : parts });
     model.name = shell ? 'shell' : slab.deck ? 'deck' : slab.rides ? 'rider' : 'slab';
     material.color.setHex(isDamaged ? DARKENED : 0xffffff);
     model.traverse((node) => void (node instanceof THREE.Mesh && (node.material = material)));
+    if (lit.length > 0) {
+      glow!.color.setHex(isDamaged ? DARKENED : 0xffffff);
+      const windows = object(this.res, { parts: lit }).children[0] as THREE.Mesh;
+      windows.material = glow!;
+      windows.name = 'lit';
+      model.add(windows);
+    }
     this.root.add(model);
     return model;
   }
@@ -255,9 +266,10 @@ export class Overhead {
     this.hung = this.hung.filter((other) => other !== one);
   }
 
-  private discard({ model, material }: Hanging): void {
+  private discard({ model, material, glow }: Hanging): void {
     this.clear(model);
     this.res.release(material);
+    if (glow) this.res.release(glow);
   }
 }
 
