@@ -5,6 +5,7 @@ import { Lockstep } from '../src/net/lockstep';
 import { Perspective } from '../src/net/perspective';
 import { distinctWays, duelOf, isCopyOf, mapOf, type MatchSetup, MOST_WAYS, PROTOCOL, readMessage, type SyncMessage } from '../src/net/protocol';
 import { createDuel, createSim, type Duel, type Snapshot, VEHICLES } from '../src/sim';
+import { visitAt } from '../src/sim/bargeplan';
 import { exactAim } from '../src/sim/computer';
 import { otherSide } from '../src/sim/damage';
 import { drivesFree, mayBoard, wallsFor } from '../src/sim/ferry';
@@ -1083,6 +1084,22 @@ describe('matches with a ferry on two devices', () => {
       else to = middle;
     }
     for (const heading of [from, to]) for (const off of [1e-6, -1e-6]) expect(ended(heading, off), `${heading} ${off}`).toEqual(ended(heading, 0));
+  });
+
+  it('sail as ever with barges on both sides of the lane, and take a vehicle across between them', () => {
+    const duel = boarded();
+    const { state } = duel;
+    const ferry = state.ferry!;
+    const passed: boolean[] = [];
+    for (let turn = 2; turn <= 14; turn++) {
+      until(duel, turn);
+      const isThere = visitAt(state.barges!, turn) !== null;
+      passed.push(isThere);
+      expect(state.barges!.cells.every((cell) => (state.terrain.kind[cell] === Block.Metal) === isThere), `${turn}`).toBe(true);
+      expect(deckAt(ferry, turn).every((cell) => state.terrain.kind[cell] === ferry.kind), `${turn}`).toBe(true);
+      expect([state.aboard?.side, { x: state.player.x, z: state.player.z }], `${turn}`).toEqual(['player', spotAt(ferry, turn)]);
+    }
+    expect(new Set(passed).size).toBe(2);
   });
 
   it('show the guest itself aboard, not the other one', () => {

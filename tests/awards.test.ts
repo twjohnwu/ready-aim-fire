@@ -1,14 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Sim, SimEvent } from '../src/contract';
+import type { Sim, SimEvent, VehicleId } from '../src/contract';
 import { addCounts, forPvp, loadAwards, loadCounts, resetAwards } from '../src/awards/store';
 import { AWARDS, awardName, awardNeed, heldLevel, levelOf } from '../src/awards/table';
 import { createLedger, createTally, type Delta, type MatchFacts } from '../src/awards/tally';
 import { setLang, TABLES, type Lang } from '../src/i18n';
 import type { SceneRenderer } from '../src/render';
+import { createDuel } from '../src/sim';
 import { exactAim } from '../src/sim/computer';
 import { SHELLS, VEHICLES } from '../src/sim/data';
+import { OPEN_GROUND } from '../src/sim/maps/builder';
+import { PEARL_POINTS, PEARL_TOP } from '../src/sim/maps/shanghai';
+import { refreshVehicle } from '../src/sim/vehicle';
 import { SHELL_ORDER } from '../src/ui/shell-order';
-import { ofType, rig, shoot } from './helpers';
+import { IDLE, ofType, rig, shoot, stepWhile, throwAt, throwOnto } from './helpers';
 
 /** The game with its whole overlay, on stand-ins for the GPU and the page. */
 vi.mock('../src/game/sound', () => ({
@@ -212,6 +216,41 @@ describe('counting', () => {
     expect(add).toMatchObject({ 'vehicle.runner': 1, 'vehicle.runnerBike': 1, 'won.easy.runner': 1 });
     expect(add).not.toHaveProperty(['healthy.easy']);
     expect(add).not.toHaveProperty(['won.easy.runnerBike']);
+  });
+
+  it('counts no bike as driven that was crushed together with its Runner, and all that both of them had as damage of the other side', () => {
+    const played = (player: VehicleId, computer: VehicleId) => {
+      const duel = createDuel({ seed: 1, map: 'shanghai', playerVehicle: player, computerVehicle: computer, playerShell: 'shell', pvp: { computerShell: 'shell' } });
+      const { state } = duel;
+      const counter = createTally({ vehicle: player, computerVehicle: computer, mode: 'pvp' });
+      const onto = { x: 25, y: OPEN_GROUND + PEARL_TOP + 0.6, z: 9 }; // of the Pearl Tower
+      for (let n = 0; n < PEARL_POINTS - 1; n++) throwOnto(duel, n % 2 ? 'computer' : 'player', [onto]);
+      if (computer === 'runner') throwOnto(duel, 'computer', []); // at nothing, so that the last one is of the player
+      const runner = player === 'runner' ? state.player : state.computer;
+      Object.assign(runner, { x: 31.5, z: 8.5 }); // between the pieces that it falls in
+      refreshVehicle(runner, state.terrain);
+      throwAt(duel, player === 'runner' ? 'computer' : 'player', [onto]);
+      counter.count([{ type: 'fired', side: state.turn, shell: 'shell', proc: false }], FACTS);
+      const [sum, events]: [Delta, SimEvent[]] = [{ add: {}, min: {} }, []];
+      stepWhile(() => state.phase !== 'over', () => {
+        const step = duel.step(1 / 60, { player: IDLE, computer: IDLE });
+        events.push(...step);
+        for (const [key, n] of Object.entries(counter.count(step, FACTS).add)) sum.add[key] = (sum.add[key] ?? 0) + n;
+      });
+      expect(events.filter(({ type }) => type === 'damage' || type === 'transform').map(({ type }) => type)).toEqual(['damage', 'transform', 'damage']);
+      return sum.add;
+    };
+    const lost = played('runner', 'howitzer');
+    expect(lost).toMatchObject({ losses: 1, 'vehicle.runner': 1 });
+    expect(lost).not.toHaveProperty(['vehicle.runnerBike']);
+    expect(played('howitzer', 'runner')).toMatchObject({ wins: 1, damage: VEHICLES.runner.maxHp + VEHICLES.runnerBike.maxHp });
+  });
+
+  it('counts a bike as driven that is crushed later than it split off', () => {
+    const counter = createTally({ vehicle: 'runner', computerVehicle: 'abrams', mode: 'pvp' });
+    const crushed: SimEvent = { type: 'damage', side: 'player', amount: 1, cause: 'crushed', part: null, crit: false, halved: false, hpAfter: 0 };
+    counter.count([crushed, { type: 'transform', side: 'player', to: 'runnerBike' }], FACTS);
+    expect(counter.count([crushed, { type: 'over', winner: 'computer' }], FACTS).add).toMatchObject({ 'vehicle.runner': 1, 'vehicle.runnerBike': 1 });
   });
 
   it('takes back what a repair replaces, and counts what it brings', () => {

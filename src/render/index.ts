@@ -1,6 +1,6 @@
 // Three.js scene of one match. The game calls frame() every tick; rendering happens there.
 import * as THREE from 'three';
-import { MAP_W } from '../contract';
+import { Block, MAP_W } from '../contract';
 import type {
   CreateRenderer, MatchState, Renderer, Side, SimEvent, Vec3, VehicleId, VehicleState,
 } from '../contract';
@@ -19,6 +19,7 @@ import { CameraRig, hitVictim } from './camera';
 import { Falling } from './collapse';
 import { Cutscenes } from './cutscenes';
 import { DrawbridgeView } from './drawbridge';
+import { BargesView } from './barges';
 import { FerryView } from './ferry';
 import { Dressing } from './dressing';
 import { Effects } from './effects';
@@ -64,13 +65,13 @@ export interface SceneRenderer extends Renderer {
   windingUp(): boolean;
   /** True while a large building comes down; the rules have to wait for it. */
   collapsing(): boolean;
-  /** True until a drawbridge, its boat and who slides off it, or a ferry and who is aboard, are seen where the rules have them; the controls of a turn have to wait. */
+  /** True until a drawbridge, its boat and who slides off it, or a ferry and who is aboard, or barges, are seen where the rules have them; the controls of a turn have to wait. */
   moving(): boolean;
   /** Puts them there at once. */
   settle(): void;
   /** Takes falling pieces and trees, and what is left of a runner, out of the picture at once. */
   clearFalling(): void;
-  /** Frees what only some maps have, the ferry and what moves in the sky, once no match is left to show it in. */
+  /** Frees what only some maps have, the ferry, the barges and what moves in the sky, once no match is left to show it in. */
   clearMap(): void;
   /** Ends a playing scene, a wind-up or a large collapse at once and blanks the picture until the next frame(). */
   endScene(): void;
@@ -152,7 +153,9 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   const mapped = new MapScene(res, fx);
   const bridge = new DrawbridgeView(res, fx, motionReduced);
   const ferry = new FerryView(res, motionReduced);
-  terrain.afloat = (x, z) => ferry.topAt(x, z);
+  const barges = new BargesView(res, motionReduced);
+  terrain.afloat = (x, z) => ferry.topAt(x, z) ?? barges.topAt(x, z);
+  terrain.afloatKind = (x, z) => (barges.topAt(x, z) === null ? Block.Wood : Block.Metal);
   const overhead = new Overhead(res, pickQuality() === 'high', fx, motionReduced);
   const waiting = new Waiting();
   let tracks: readonly Track[] = [];
@@ -167,7 +170,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     cuts.root, firing.root, marks.root, ground.mesh, weather.mesh, falling.root, timber.root, broken.root, shock.root,
     split.root, swords.root,
     plating.root, lights.root, hazards.root, mapped.shells, mapped.train, scenery.root, dressing.root,
-    war.root, bridge.root, ferry.root, overhead.root, skyShow.root,
+    war.root, bridge.root, ferry.root, barges.root, overhead.root, skyShow.root,
   );
 
   let loaded = false;
@@ -471,7 +474,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         break;
       case 'terrainChanged':
         timber.felled(
-          ferry.seen(bridge.seen(e, state)), haveStrike ? strike : null, (cell) => (cell === ray.cell ? ray : shots.course(state.projectiles, cell)),
+          barges.seen(ferry.seen(bridge.seen(e, state))), haveStrike ? strike : null, (cell) => (cell === ray.cell ? ray : shots.course(state.projectiles, cell)),
         );
         // As this event left it: the rules may be some craters ahead by now.
         terrain.update(timber.shown, e.cells);
@@ -609,6 +612,21 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       case 'boarded':
         ferry.handle(e, state);
         break;
+      case 'bargesCame':
+      case 'bargesLeft':
+        barges.handle(e);
+        break;
+      case 'stackHit':
+        barges.handle(e);
+        fx.jolt(0.06);
+        break;
+      case 'stackGone':
+        barges.handle(e);
+        for (const cell of barges.beside(e.cells)) {
+          const { x, z } = middleOf(cell);
+          fx.land({ x, y: timber.shown.height[cell] + 0.2, z }, 'shell', true, []);
+        }
+        break;
       case 'boatHit':
         fx.jolt(0.06);
         break;
@@ -629,6 +647,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       case 'salvoAnnounced': // the marks, the lights and the fires are drawn from the state in frame()
       case 'trainAnnounced':
       case 'bridgeAnnounced':
+      case 'bargesAnnounced':
       case 'bridgeSkipped': // its lights go out by the state
       case 'trainPassed': // the train and what it pushes are the map scene's
       case 'pushed':
@@ -650,7 +669,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       sun.intensity = strength;
       hemi.color.setHex(theme.skylight ?? 0xffffff);
       hemi.groundColor.setHex(bounce);
-      const seen = ferry.load(state, bridge.load(state));
+      const seen = barges.load(state, ferry.load(state, bridge.load(state)));
       // The terrain renderer gets the picture's own copy, never the match's: it writes into what it draws (asGround()).
       timber.load(seen, theme.look);
       terrain.load(timber.shown, theme.look, [...state.cracked, ...(state.spans ?? []).flatMap(cracksOf)], [
@@ -720,6 +739,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         terrain.update(timber.shown, deck.map(({ cell }) => cell));
       }
       ferry.update(slow);
+      barges.update(slow);
       // The rules stand still meanwhile, so nothing is lost by leaving the vehicles as they are drawn.
       const loading = firing.windingUp;
       const secret = beamLoaded && loading;
@@ -856,10 +876,11 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     inScene: () => cuts.playing || split.playing || mapped.playing,
     windingUp: () => firing.windingUp,
     collapsing: () => falling.collapsing || overhead.moving,
-    moving: () => bridge.moving || ferry.moving,
+    moving: () => bridge.moving || ferry.moving || barges.moving,
     settle() {
       bridge.settle();
       ferry.settle();
+      barges.settle();
     },
     clearFalling() {
       falling.cancel();
@@ -871,6 +892,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     },
     clearMap() {
       ferry.clear();
+      barges.clear();
       skyShow.clear();
     },
     sceneAwaits: () => cuts.awaits ?? (split.awaits ? 'split' : mapped.awaits),

@@ -1,6 +1,8 @@
 import { Block, MAP_D, MAP_W } from '../contract';
 import type { Ferry, Leads, MapId, Scenery, Side, Slab, Span, Terrain, Vec3 } from '../contract';
 import type { Barrage } from './barrage';
+import { layBarges } from './bargeplan';
+import type { ScheduledBarges } from './bargeplan';
 import { layBridge } from './bridgeplan';
 import type { ScheduledBridge } from './bridgeplan';
 import { isBarred, isTooLow, lyingOn } from './deck';
@@ -382,6 +384,8 @@ export interface GeneratedMap extends World3 {
   tracks?: readonly Track[];
   /** Left out when the map has none. */
   drawbridge?: ScheduledBridge;
+  /** Left out when the map has none. */
+  barges?: ScheduledBarges;
   /** The cells of its fuel tanks, in their order. */
   fuel: number[];
   /** The small things that are driven through, in the order of their cells; left out when there are none. */
@@ -741,7 +745,7 @@ function layWater(world: World3, spans: readonly Span[], declared: ReadonlySet<n
 export function generateMap(map: MapId, rng: Rng): GeneratedMap {
   const builder = generatorOf(map)(rng);
   const {
-    world, footprint, points, openable, starts, barrages, tracks, fuel: declared, scenery, strewn, landmarks, bigTree, keepClear, spans, deep, bridge, ferryPlan,
+    world, footprint, points, openable, starts, barrages, tracks, fuel: declared, scenery, strewn, landmarks, bigTree, keepClear, spans, deep, bridge, ferryPlan, bargePlan,
   } = builder;
   requireOwnIds('barrages', barrages);
   requireOwnIds('tracks', tracks);
@@ -759,6 +763,7 @@ export function generateMap(map: MapId, rng: Rng): GeneratedMap {
   const isNearStart = (cell: number) => nearStart(world, middleOf(cell).x, middleOf(cell).z, SPAWN_CLEAR_RADIUS);
   const drawbridge = bridge && layBridge(world, spans, bridge, isNearStart);
   if (ferryPlan) world.ferry = layFerry(world, ferryPlan, isNearStart, builder);
+  const barges = bargePlan && layBarges(world, bargePlan, world.ferry, builder);
   const lane = world.ferry?.lane ?? [];
   const roofed = laySlabs(world, builder, isNearStart);
   renewRoof(terrain, roofed);
@@ -801,7 +806,7 @@ export function generateMap(map: MapId, rng: Rng): GeneratedMap {
   const laid = layScenery(world, footing, scenery, strewn, rng, [...fuel, ...lane], tracks); // the last of its rolls
   if (world.ferry) lowerFerry(world, world.ferry);
   return Object.assign(world, {
-    cover, buildings, ...(barrages.length > 0 && { barrages }), ...(tracks.length > 0 && { tracks }), ...(drawbridge && { drawbridge }), fuel,
+    cover, buildings, ...(barrages.length > 0 && { barrages }), ...(tracks.length > 0 && { tracks }), ...(drawbridge && { drawbridge }), ...(barges && { barges }), fuel,
     ...(laid.length > 0 && { scenery: laid }), ...(named.length > 0 && { landmarks: Object.fromEntries(named) }),
   });
 }

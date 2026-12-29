@@ -9,10 +9,10 @@ export interface PackedTerrain { height: string; kind: string; crater: string }
 export interface Snapshot {
   terrain: PackedTerrain;
   /**
-   * Without the cracks, which follow from `lost`, the landmarks, the spans, the deep water, the drawbridge and the ferry, which
-   * are those of the map, and the `fuel` of the projectiles, which is in `shots`.
+   * Without the cracks, which follow from `lost`, the landmarks, the spans, the deep water, the drawbridge, the ferry and the
+   * barges, which are those of the map, and the `fuel` of the projectiles, which is in `shots`.
    */
-  state: Omit<MatchState, 'terrain' | 'cracked' | 'landmarks' | 'spans' | 'deep' | 'drawbridge' | 'ferry'>;
+  state: Omit<MatchState, 'terrain' | 'cracked' | 'landmarks' | 'spans' | 'deep' | 'drawbridge' | 'ferry' | 'barges'>;
   rng: number;
   hpLost: boolean;
   beamFired: boolean;
@@ -42,6 +42,8 @@ export interface Snapshot {
   nextOpening?: number | null;
   boatBefore?: number;
   skipped?: number | null;
+  /** Of a match with barges, and only of one: what each of their stacks had lost as the turn began. */
+  stacksBefore?: readonly number[];
 }
 
 const CELL_BASE = 48; // '0', the first of a run of printable characters

@@ -9,7 +9,7 @@ import { createMatch } from '../src/sim/match';
 import { MAPS } from '../src/sim/maps';
 import { Builder as BuilderOf, type Builder } from '../src/sim/maps/builder';
 import { isHeldDown } from '../src/sim/collapse';
-import { isUp } from '../src/sim/drops';
+import { isFinal, isUp } from '../src/sim/drops';
 import { predictBomb, Projectiles, type Forecast } from '../src/sim/projectile';
 import { mulberry32 } from '../src/sim/rng';
 import { isUnderFall } from '../src/sim/roof';
@@ -93,7 +93,12 @@ describe('the ship of a map', () => {
       expect([map, (terrain.roof?.drops ?? []).length > 0, buildings.some(({ stage, rises }) => stage !== undefined || rises)]).toEqual([map, isStaged, isStaged]);
       return isStaged;
     });
-    expect(staged).toEqual(['downtown', 'warehouse', 'paris', 'hongkong']);
+    expect(staged).toEqual(['downtown', 'warehouse', 'paris', 'shanghai', 'hongkong']);
+  });
+
+  it('kills for good, a Runner with its bike, only where a map lets something land beside what hung, as the tower of Shanghai', () => {
+    const final = MAP_IDS.filter((map) => generateMap(map, mulberry32(3)).buildings.some(({ drop = [] }) => drop.some(isFinal)));
+    expect(final).toEqual(['shanghai']);
   });
 
   it('comes down in its three stages by three shells, with what each leaves there', () => {

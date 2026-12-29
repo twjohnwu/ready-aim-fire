@@ -1,23 +1,31 @@
-import { describe, expect, it } from 'vitest';
-import { Block, type Difficulty, MAP_D, MAP_W, PITCH_MAX, PITCH_MIN, type VehicleState } from '../src/contract';
+import { describe, expect, it, vi } from 'vitest';
+import { Block, type Difficulty, MAP_D, MAP_W, PITCH_MAX, PITCH_MIN, type SimEvent, type VehicleId, type VehicleState } from '../src/contract';
 import type { Kit } from '../src/render/outskirts';
 import { BoxTerrain } from '../src/render/boxes';
 import { Lights, MAX_BULBS } from '../src/render/lights';
 import { Res } from '../src/render/res';
 import { THEMES } from '../src/render/themes';
 import { BARGES, FERRY, OPENER, RIVER as BEYOND, TWIST } from '../src/render/themes/shanghai';
+import { duelOf, isCopyOf, mapOf, type MatchSetup } from '../src/net/protocol';
 import { createDuel, createSim, VEHICLES, type Duel } from '../src/sim';
+import { isHarmedBy } from '../src/sim/drops';
+import { wallsFor } from '../src/sim/ferry';
+import { FAR_PIER, ferryColumns, placeAt } from '../src/sim/ferryplan';
+import { WIDTHS } from '../src/sim/footing';
 import { OPEN_GROUND } from '../src/sim/maps/builder';
 import {
-  CAR, CLOCK, CLOCK_HEIGHT, CROSSING, FERRY as DECK, OLD, PEARL, PEARL_BOTTOM, PEARL_POINTS, PEARL_TOP, PIERS, PLANE_COLUMNS, PLANE_ROW, RIVER, ROADS,
+  CAR, CLOCK, CLOCK_HEIGHT, CROSSING, FALLEN, FERRY as DECK, OLD, PEARL, PEARL_BOTTOM, PEARL_POINTS, PEARL_TOP, PIERS, PLANE_COLUMNS, PLANE_ROW, RIVER, ROADS,
   TANKS, TOWER_SIDE, TOWERS,
 } from '../src/sim/maps/shanghai';
+import { type Forecast, Projectiles } from '../src/sim/projectile';
 import { mulberry32 } from '../src/sim/rng';
 import { HEADROOM } from '../src/sim/roof';
+import { Tactician } from '../src/sim/tactics';
 import { cellAt, generateMap, isTree, nearStart, pathExists, startsConnected, startsOf } from '../src/sim/terrain';
-import { refreshVehicle } from '../src/sim/vehicle';
-import { IDLE, ofType, type Spot, throwOnto } from './helpers';
+import { canStand, createVehicle, drive, refreshVehicle } from '../src/sim/vehicle';
+import { IDLE, ofType, type Spot, stepWhile, throwAt, throwOnto } from './helpers';
 import { playScript, SELECTABLE } from './script';
+import { copyOf, flatten } from './tamper';
 
 const SEEDS = Array.from({ length: 20 }, (_, i) => i + 1);
 const WIDEST = Math.max(...Object.values(VEHICLES).map((v) => v.radius));
@@ -47,6 +55,29 @@ function hit(duel: Duel, times: number, from = 0, spot: Spot = ONTO) {
   const events: ReturnType<typeof throwOnto> = [];
   for (let n = from; n < from + times; n++) events.push(...throwOnto(duel, n % 2 === 0 ? 'player' : 'computer', [spot]));
   return events;
+}
+
+/**
+ * Where the widest vehicle can drive to from where one stands, by the rule of the match and by quarters of a block: beside what has fallen
+ * its way goes along the edges of cells and not over their middles, by which `footingOf()` goes. `by`: only over such places.
+ */
+function waysOf(terrain: Duel['state']['terrain'], start: VehicleState, by: (place: readonly [x: number, z: number]) => boolean = () => true) {
+  const id = SELECTABLE.find((one) => VEHICLES[one].radius === WIDEST)!;
+  const v = createVehicle(start.side, id, terrain);
+  const gone = { ...v, x: -50, z: -50 };
+  const keyOf = (x: number, z: number) => z * 4 * MAP_W * 4 + x * 4;
+  const seen = new Set([keyOf(start.x, start.z)]);
+  const queue: [x: number, z: number][] = [[start.x, start.z]];
+  for (const [x, z] of queue) {
+    Object.assign(v, { x, z });
+    refreshVehicle(v, terrain);
+    for (const [toX, toZ] of [[x + 0.25, z], [x - 0.25, z], [x, z + 0.25], [x, z - 0.25]]) {
+      if (toX < 0 || toZ < 0 || toX > MAP_W || toZ > MAP_D || seen.has(keyOf(toX, toZ)) || !by([toX, toZ]) || !canStand(v, gone, terrain, [], toX, toZ)) continue;
+      seen.add(keyOf(toX, toZ));
+      queue.push([toX, toZ]);
+    }
+  }
+  return (x: number, z: number) => seen.has(keyOf(x, z));
 }
 
 describe('Shanghai', () => {
@@ -142,6 +173,263 @@ describe('Shanghai', () => {
     expect(ofType(last, 'damage').map(({ side, cause }) => [side, cause])).toEqual([['computer', 'crushed']]);
     expect(duel.state.computer.hp).toBe(0);
     for (const c of cellsOf(PEARL)) expect([duel.state.terrain.height[c], duel.state.terrain.kind[c]]).toEqual([OPEN_GROUND, Block.Rubble]);
+  });
+
+  it('falls along its bank, in two pieces of 3 points that lie there as cover with a way for the widest on both sides', () => {
+    const duel = duelOn();
+    const { state } = duel;
+    expect(FALLEN.flatMap(([area]) => cellsOf(area)).map((c) => state.terrain.height[c]).every((height) => height === OPEN_GROUND)).toBe(true);
+    const events = hit(duel, 6);
+    expect(ofType(events, 'slabFell')).toHaveLength(1);
+    for (const [area, height, kind] of FALLEN) {
+      for (const c of cellsOf(area)) expect([state.terrain.height[c], state.terrain.kind[c]], `${c}`).toEqual([OPEN_GROUND + height, kind]);
+      expect([area[0] > PEARL[1], area[2] >= PEARL[2], area[3] <= PEARL[3]]).toEqual([true, true, true]);
+    }
+    expect(state.stacks!.length).toBeGreaterThan(0);
+    const { player, computer } = state;
+    // On the side of the river, and on that of the edge of the map.
+    const isBeside = ([x]: readonly [number, number]) => x >= FALLEN[0][0][0] && x <= FALLEN[1][0][1] + 1;
+    expect(waysOf(state.terrain, computer, (at) => !isBeside(at) || at[1] > 9.5)(20, 8.5)).toBe(true);
+    expect(waysOf(state.terrain, computer, (at) => !isBeside(at) || at[1] < 9.5)(20, 8.5)).toBe(true);
+    expect([player.hp, computer.hp]).toEqual([player.maxHp, computer.maxHp]);
+    // Each is a building of its own from now on.
+    const [first] = FALLEN;
+    const spot = { x: first[0][0] + 2, y: OPEN_GROUND + first[1] + 0.6, z: first[0][2] + 1.5 };
+    hit(duel, 3, 0, spot);
+    expect(cellsOf(first[0]).every((c) => state.terrain.height[c] < OPEN_GROUND + first[1])).toBe(true);
+    expect(cellsOf(FALLEN[1][0]).every((c) => state.terrain.height[c] === OPEN_GROUND + FALLEN[1][1])).toBe(true);
+  });
+
+  it('leaves the widest vehicle its way from each start to the ferry at the pier of that bank once it has fallen', () => {
+    expect(WIDTHS[0]).toBe(WIDEST);
+    for (const seed of SEEDS) {
+      const duel = duelOn(seed);
+      const { player, computer, terrain, ferry } = duel.state;
+      hit(duel, 6);
+      for (const [area, height] of FALLEN) expect(cellsOf(area).every((c) => terrain.height[c] === OPEN_GROUND + height), `seed ${seed}`).toBe(true);
+      for (const [start, place, middle] of [[player, 0, 21], [computer, FAR_PIER, 18]] as const) {
+        const docked = { ...terrain, height: terrain.height.slice(), kind: terrain.kind.slice() };
+        const turn = [1, 2, 3, 4, 5, 6, 7, 8].find((n) => placeAt(n) === place)!;
+        for (const { cell, height, kind } of ferryColumns(ferry!, turn)) [docked.height[cell], docked.kind[cell]] = [height, kind];
+        const goes = waysOf(docked, start);
+        // Onto the middle of the deck, and to both ends of its bank, past what has fallen.
+        for (const [x, z] of [[32.5, middle + 0.5], [16.5, start === player ? 32 : 13], [46.5, start === player ? 32 : 13]]) {
+          expect(goes(x, z), `seed ${seed}: ${start.side} to ${x}, ${z}`).toBe(true);
+        }
+      }
+    }
+  });
+
+  it.each(['hard', 'hell'] as const)('leaves the computer of %s with the widest vehicle a way past what has fallen that it finds by itself', (level) => {
+    const id = SELECTABLE.find((one) => VEHICLES[one].radius === WIDEST)!;
+    for (const seed of SEEDS) {
+      const duel = createDuel({ seed, map: 'shanghai', playerVehicle: 'howitzer', computerVehicle: id, playerShell: 'shell', pvp: { computerShell: 'shell' } });
+      hit(duel, 6);
+      const { pvp: _, ...rest } = duel.state;
+      const state = { ...rest, difficulty: level };
+      // From beside its eastern end, along the bank, to where it has a shot at the player.
+      put(state.player, 27.5, 3, duel);
+      put(state.computer, 38.5, 12.5, duel);
+      Object.assign(state.computer, { energy: 100, brokenDown: false });
+      expect(FALLEN.every(([[, x1, , z1]]) => x1 < 38.5 && z1 < 12.5), 'it stands past the end of both').toBe(true);
+      const way = new Tactician(level, state, mulberry32(1)).planDrive();
+      expect(way, `seed ${seed}`).not.toBeNull();
+      drive(state.computer, state.player, state.terrain, way!.x, way!.z, way!.distance / state.computer.speed, undefined, wallsFor(state, 'computer'));
+      expect(state.computer.x, `seed ${seed}`).toBeLessThan(FALLEN[0][0][0]);
+    }
+  });
+
+  it('kills whose hull is in the gap between its two pieces, so that both of them come to lie there', () => {
+    const duel = duelOn();
+    const { state } = duel;
+    put(state.computer, 31.5, 8.5, duel);
+    expect(FALLEN.flatMap(([area]) => cellsOf(area)).includes(cellAt(31.5, 8.5))).toBe(false);
+    const setup: MatchSetup = {
+      seed: 1, map: 'shanghai', host: 'player', delay: 6, player: { vehicle: 'howitzer', shell: 'shell' }, computer: { vehicle: 'abrams', shell: 'shell' },
+    };
+    hit(duel, 5);
+    throwOnto(duel, 'computer', []); // at nothing, so that the last one is of the player
+    const events = hit(duel, 1);
+    expect(ofType(events, 'damage').map(({ side, cause }) => [side, cause])).toEqual([['computer', 'crushed']]);
+    for (const [area, height] of FALLEN) expect(cellsOf(area).every((c) => state.terrain.height[c] === OPEN_GROUND + height)).toBe(true);
+    expect([state.phase, state.winner]).toEqual(['over', 'player']);
+    expect(isCopyOf(copyOf(duel), setup, 'shanghai', mapOf(setup))).toBe(true);
+  });
+
+  it.each(SELECTABLE)('lets no %s that lives on keep its pieces from coming to lie there, nor the bike of a Runner', (id) => {
+    const duel = createDuel({ seed: 1, map: 'shanghai', playerVehicle: 'howitzer', computerVehicle: id, playerShell: 'shell', pvp: { computerShell: 'shell' } });
+    const { state } = duel;
+    const copy = copyOf(duel);
+    copy.lost[world(1).buildings.findIndex(({ drop }) => drop)] = PEARL_POINTS - 1;
+    let [killed, spared] = [0, 0];
+    for (let x = 25; x <= 38; x += 0.5) {
+      for (const z of [6, 6.5, 8.5, 11, 12.5]) {
+        duel.load(structuredClone(copy));
+        put(state.computer, x, z, duel);
+        hit(duel, 1);
+        const lies = FALLEN.every(([area, height]) => cellsOf(area).every((c) => state.terrain.height[c] === OPEN_GROUND + height));
+        expect(lies, `${x}, ${z}: ${state.computer.hp}`).toBe(true);
+        expect([state.computer.maxHp, 0], `${x}, ${z}`).toContain(state.computer.hp);
+        if (state.computer.hp === 0) killed++;
+        else spared++;
+      }
+    }
+    expect([killed > 20, spared > 20]).toEqual([true, true]);
+  });
+
+  const RUNNER: MatchSetup = {
+    seed: 1, map: 'shanghai', host: 'player', delay: 6, player: { vehicle: 'howitzer', shell: 'shell' }, computer: { vehicle: 'runner', shell: 'shell' },
+  };
+  /** The tower with its last point left, a shell of the player in the air over it, and a Runner that cannot drive at this place. */
+  function lastShot({ x, z }: { x: number; z: number }): Duel {
+    const duel = createDuel(duelOf(RUNNER));
+    hit(duel, 5);
+    throwOnto(duel, 'computer', []);
+    put(duel.state.computer, x, z, duel);
+    Object.assign(duel.state.computer, { energy: 0 });
+    throwAt(duel, 'player', [ONTO]);
+    return duel;
+  }
+
+  it.each([['in the gap between its pieces', 31.5, 8.5], ['where the sphere comes to lie', 28.5, 9], ['where the shafts do', 34, 9], ['under what hangs', 24.5, 8.5]] as const)(
+    'takes both lives of a Runner %s, and a copy in which that goes on as a bike is refused', (_, x, z) => {
+      const duel = lastShot({ x, z });
+      const { state } = duel;
+      const before = copyOf(duel);
+      const events: SimEvent[] = [];
+      stepWhile(() => state.phase === 'flight', () => events.push(...duel.step(1 / 60, { player: IDLE, computer: IDLE })));
+      expect(ofType(events, 'damage').map(({ side, cause }) => [side, cause])).toEqual([['computer', 'crushed'], ['computer', 'crushed']]);
+      expect([state.phase, state.winner, state.computer.id, state.computer.hp]).toEqual(['over', 'player', 'runnerBike', 0]);
+      for (const [area, height] of FALLEN) expect(cellsOf(area).every((c) => state.terrain.height[c] === OPEN_GROUND + height)).toBe(true);
+      const map = mapOf(RUNNER);
+      const after = copyOf(duel);
+      for (const then of [undefined, before]) expect(isCopyOf(after, RUNNER, 'shanghai', map, then)).toBe(true);
+      const bike = structuredClone(after);
+      Object.assign(bike.state, { phase: 'flight', winner: null });
+      Object.assign(bike.state.computer, { hp: VEHICLES.runnerBike.maxHp });
+      expect(isCopyOf(bike, RUNNER, 'shanghai', map, before), 'a bike that lives on').toBe(false);
+      flatten(bike, map, FALLEN.flatMap(([area]) => cellsOf(area)));
+      for (const then of [undefined, before]) expect(isCopyOf(bike, RUNNER, 'shanghai', map, then), 'and holds both pieces down').toBe(false);
+    },
+  );
+
+  it('spares a Mortar that stands clear of the sphere, but nearer to it than the hull of a wider vehicle could', () => {
+    const duel = createDuel({ seed: 1, map: 'shanghai', playerVehicle: 'howitzer', computerVehicle: 'mortar', playerShell: 'shell', pvp: { computerShell: 'shell' } });
+    const { state } = duel;
+    hit(duel, 5);
+    throwOnto(duel, 'computer', []);
+    put(state.computer, 28.5, 11.2, duel);
+    expect(ofType(hit(duel, 1), 'damage')).toEqual([]);
+    expect([state.phase === 'over', state.computer.hp]).toEqual([false, state.computer.maxHp]);
+    for (const [area, height] of FALLEN) expect(cellsOf(area).every((c) => state.terrain.height[c] === OPEN_GROUND + height)).toBe(true);
+  });
+
+  it.each(Object.keys(VEHICLES) as VehicleId[])('kills a %s just where its own hull is in the way of a piece, in the match, as foretold and in a copy, and who lives can drive on', (id) => {
+    const { radius } = VEHICLES[id];
+    const setup: MatchSetup = { ...RUNNER, computer: { vehicle: id === 'runnerBike' ? 'runner' : id, shell: 'shell' } };
+    const map = mapOf(setup);
+    const duel = createDuel(duelOf(setup));
+    const { state } = duel;
+    hit(duel, 5);
+    throwOnto(duel, 'computer', []);
+    Object.assign(state.computer, { id, hp: VEHICLES[id].maxHp, maxHp: VEHICLES[id].maxHp, wheelsHit: Array(VEHICLES[id].wheels).fill(false) });
+    throwAt(duel, 'player', [ONTO]);
+    const flying = structuredClone(duel.save());
+    const { step } = Projectiles.prototype;
+    let foretold: Forecast | null = null;
+    vi.spyOn(Projectiles.prototype, 'step').mockImplementation(function (this: Projectiles, dt) {
+      if (!foretold && state.projectiles.length > 0) {
+        foretold = {} as Forecast; // its own steps are none of the match
+        foretold = this.forecast(1 / 60);
+      }
+      step.call(this, dt);
+    });
+    const lies = (terrain: Duel['state']['terrain']) => FALLEN.every(([area, height, kind]) => cellsOf(area).every((c) => terrain.height[c] === OPEN_GROUND + height && terrain.kind[c] === kind));
+    const wrong: string[] = [];
+    let [killed, near] = [0, 0];
+    for (let x = PEARL[1] + 1 - 2; x <= FALLEN[1][0][1] + 1 + 2.25; x += 0.25) {
+      for (let z = FALLEN[0][0][2] - 2.25; z <= FALLEN[0][0][3] + 1 + 2.25; z += 0.25) {
+        duel.load(structuredClone(flying));
+        put(state.computer, x, z, duel);
+        state.computer.energy = 0; // so that a copy tells where it was
+        const before = copyOf(duel);
+        const was = { ...state.computer };
+        foretold = null;
+        stepWhile(() => state.projectiles.length > 0, () => duel.step(1 / 60, { player: IDLE, computer: IDLE }));
+        const away = Math.min(...FALLEN.map(([[x0, x1, z0, z1]]) => Math.hypot(Math.max(x0 - x, 0, x - x1 - 1), Math.max(z0 - z, 0, z - z1 - 1))));
+        const isUnder = within(PEARL)(cellAt(x, z));
+        const isDead = isUnder || away < radius;
+        const { falls, after } = foretold as unknown as Forecast;
+        const note = (what: string, is: boolean) => {
+          if (!is) wrong.push(`${x}, ${z}: ${what}`);
+        };
+        note('killed or not', (state.computer.hp === 0) === isDead && (isDead || state.computer.hp === state.computer.maxHp));
+        note('foretold', falls.length === 1 && isHarmedBy({ ...falls[0], harm: Infinity }, was) === isDead);
+        note('both pieces', lies(state.terrain) && lies(after));
+        const copy = copyOf(duel);
+        note('its copy', isCopyOf(copy, setup, 'shanghai', map, before));
+        if (isDead) {
+          killed++;
+          const alive = structuredClone(copy);
+          Object.assign(alive.state, { phase: 'flight', winner: null });
+          alive.state.computer.hp = 1;
+          note('a copy in which it lives', !isCopyOf(alive, setup, 'shanghai', map, before));
+          continue;
+        }
+        if (away < WIDEST) near++;
+        // As one that comes there from elsewhere may stand there, over nothing that is in its way.
+        const v = { ...state.computer, energy: 100 };
+        const gone = { ...state.player, x: -50, z: -50 };
+        note('stands clear', canStand({ ...v, x: -20, z: -20 }, gone, state.terrain, [], x, z));
+        const ways = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]].map(([dx, dz]) => drive({ ...v }, gone, state.terrain, dx, dz, 2 / v.speed));
+        note('drives on', Math.max(...ways) > 1.9);
+      }
+    }
+    vi.restoreAllMocks();
+    expect(wrong).toEqual([]);
+    expect([killed > 300, near > 10 || radius === WIDEST], `${killed}, ${near}`).toEqual([true, true]);
+  }, 60_000);
+
+  it('is foretold with both pieces lying there, whether a Runner of the player is in the gap or not', () => {
+    for (const x of [31.5, 12]) {
+      const setup: MatchSetup = { ...RUNNER, player: RUNNER.computer, computer: RUNNER.player };
+      const duel = createDuel(duelOf(setup));
+      hit(duel, 5);
+      throwOnto(duel, 'computer', []);
+      put(duel.state.player, x, 8.5, duel);
+      throwAt(duel, 'player', [ONTO]);
+      const { step } = Projectiles.prototype;
+      let foretold: Forecast | null = null;
+      const spy = vi.spyOn(Projectiles.prototype, 'step').mockImplementationOnce(function (this: Projectiles, dt) {
+        foretold = this.forecast(dt);
+        step.call(this, dt);
+      });
+      duel.step(1 / 60, { player: IDLE, computer: IDLE });
+      spy.mockRestore();
+      const { after, falls } = foretold as unknown as Forecast;
+      for (const [area, height] of FALLEN) expect(cellsOf(area).map((c) => after.height[c]), `${x}`).toEqual(cellsOf(area).map(() => OPEN_GROUND + height));
+      expect(falls.map(({ lands }) => lands)).toEqual([true]);
+    }
+  });
+
+  it('is feared by the computer wherever a hull would be in the way of its pieces, and no farther off', () => {
+    const sim = createSim({ playerVehicle: 'howitzer', computerVehicle: 'abrams', playerShell: 'shell', map: 'shanghai', seed: 1, difficulty: 'hell' });
+    const { state } = sim;
+    Object.assign(state.computer, { x: 31.5, z: 8.5 });
+    refreshVehicle(state.computer, state.terrain);
+    const drop = state.terrain.roof!.falls.find(({ staged }) => staged)!;
+    expect(isHarmedBy(drop, state.computer)).toBe(true);
+    for (const [x, z, is] of [[31.5, 10.5, true], [31.5, 11.5, true], [31.5, 11.6, false], [25, 11.4, false], [38, 8.5, false]] as const) {
+      expect(isHarmedBy(drop, { ...state.computer, x, z }), `${x}, ${z}`).toBe(is);
+    }
+  });
+
+  it.each(FALLEN.map(([area]) => area))('kills who is where it comes to lie: columns %i to %i', (x0, x1, z0, z1) => {
+    const duel = duelOn();
+    put(duel.state.computer, (x0 + x1 + 1) / 2, (z0 + z1 + 1) / 2, duel);
+    const events = hit(duel, 6);
+    expect(ofType(events, 'damage').map(({ side, cause }) => [side, cause])).toEqual([['computer', 'crushed']]);
+    expect(duel.state.computer.hp).toBe(0);
   });
 
   /** A shot that flies level and fast to the east, three blocks on from here, through this place. */

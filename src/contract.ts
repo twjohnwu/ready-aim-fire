@@ -374,6 +374,29 @@ export interface Aboard {
   readonly since: number;
 }
 
+/**
+ * The barges of a map in this match, stacked with containers: columns of the terrain that are there for a round, now and then. Which rounds
+ * tells visitAt() in src/sim/bargeplan.ts, by the seed. It never changes.
+ */
+export interface Barges {
+  /** Nobody is told before they come. */
+  readonly hidden: boolean;
+  readonly seed: number;
+  /** From one visit to the next. */
+  readonly rounds: readonly [least: number, most: number];
+  /** The cells of each barge, and of each stack on one. */
+  readonly hulls: readonly (readonly number[])[];
+  readonly stacks: readonly (readonly number[])[];
+  /** The cells of all barges, in their order, and the height of the water of each. */
+  readonly cells: readonly number[];
+  readonly under: readonly number[];
+  /** The height of a barge where nothing is stacked, and of the top of a stack. */
+  readonly deck: number;
+  readonly top: number;
+  /** What a stack has as they come. */
+  readonly points: number;
+}
+
 export interface MatchState {
   map: MapId;
   terrain: Terrain;
@@ -413,6 +436,9 @@ export interface MatchState {
   /** The ferry, when the map has one, and who is aboard, null for nobody; else both are left out. */
   ferry?: Ferry;
   aboard?: Aboard | null;
+  /** The barges, when the map has some that come in this match, and what each of their stacks has lost in this visit, 0 while they are away; else both are left out. */
+  barges?: Barges;
+  stacks?: readonly number[];
   /** The standing cells of the buildings that are damaged: they are drawn with cracks. */
   cracked: number[];
   playerShell: ShellId;
@@ -560,6 +586,15 @@ export type SimEvent =
   | { type: 'ferryMoved'; from: number[]; to: number[]; leaves?: true; arrives?: true; aboard?: Side }
   /** The vehicle has come aboard, or has stopped on the deck, and stands in the middle of that now. */
   | { type: 'boarded'; side: Side; from: Vec3; to: Vec3 }
+  /** The barges come with the turn that begins so many turns from now. Not told of hidden ones. */
+  | { type: 'bargesAnnounced'; turns: number }
+  /** They are there now, with all of their stacks, or gone, hidden ones too: their cells are in the terrainChanged just before. */
+  | { type: 'bargesCame' }
+  | { type: 'bargesLeft' }
+  /** The stack with this place in Barges.stacks has lost points and has so many left, at least one. */
+  | { type: 'stackHit'; stack: number; left: number }
+  /** It has none left and is gone: these cells, also in a terrainChanged just before, are the deck of the barge from now on. */
+  | { type: 'stackGone'; stack: number; cells: number[] }
   /** A fuel tank has gone with the ground under it: nothing burns. */
   | { type: 'fuelLost'; cell: number }
   | { type: 'over'; winner: Side };

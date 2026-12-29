@@ -10,6 +10,8 @@ export const OPEN_GROUND = 3;
 /** Top of a decorated Christmas tree: no other tree on a map that has them is as tall, which tells them apart. */
 export const CHRISTMAS_TREE = OPEN_GROUND + 7;
 
+type Area = readonly [x0: number, x1: number, z0: number, z1: number];
+
 /** So many small things of one kind at random places of an area, both ends of each side included. */
 export interface Strewn { kind: SceneryKind; count: number; area: readonly [x0: number, x1: number, z0: number, z1: number] }
 
@@ -111,6 +113,15 @@ export interface FerryPlan extends Required<FerryStyle> {
   by: number;
 }
 
+/** What barges are like: how high the deck of each is and the top of its stacks, and when they come (see bargeplan.ts); a stack has the points of a building unless told otherwise. */
+export interface BargeStyle extends Pick<Scheduled, 'rounds' | 'modes'> { deck?: number; top: number; points?: number }
+
+/** What the map has declared of its barges: the cells of each hull, and those of each stack. */
+export interface BargePlan extends Required<BargeStyle> {
+  hulls: readonly (readonly number[])[];
+  stacks: readonly (readonly number[])[];
+}
+
 export class Builder {
   readonly world: World3;
   /** Which structure each cell was built as; 0 for ground and trees. */
@@ -143,6 +154,8 @@ export class Builder {
   bridge?: BridgePlan;
   /** See ferry(). */
   ferryPlan?: FerryPlan;
+  /** See barges(). */
+  bargePlan?: BargePlan;
   /** What hangs over its ground; see slab(). */
   readonly slabs: (Slab & { points?: number })[] = [];
   /** See on(). */
@@ -233,6 +246,15 @@ export class Builder {
   ferry(x0: number, x1: number, z0: number, z1: number, along: 'x' | 'z', by: number, { kind, height = OPEN_GROUND }: FerryStyle): void {
     if (this.ferryPlan) throw new Error('a map can have one ferry');
     this.ferryPlan = { area: [x0, x1, z0, z1], along, by, kind, height };
+  }
+
+  /**
+   * Barges with stacks on them that lie in the water for one round, now and then: the areas of the hulls and those of the stacks, both ends
+   * of each side included. One row of them to a map. What else it asks for tells layBarges() in bargeplan.ts.
+   */
+  barges(hulls: readonly Area[], stacks: readonly Area[], { deck = OPEN_GROUND, points = SPAN_POINTS, ...style }: BargeStyle): void {
+    if (this.bargePlan) throw new Error('a map can have one row of barges');
+    this.bargePlan = { hulls: hulls.map((area) => cellsIn(...area)), stacks: stacks.map((area) => cellsIn(...area)), deck, points, ...style };
   }
 
   /**

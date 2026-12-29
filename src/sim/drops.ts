@@ -1,7 +1,8 @@
 // What comes down in stages: the table that the map has laid out for a building with slabs (slabplan.ts), and what follows from the
 // points that it has lost. Buildings that the map keeps back for a stage, the dormant ones, stand only from that one on.
-import type { Block, Drop, Fall, FallPart, Leads, Slab, Terrain } from '../contract';
-import { pointsOf } from './collapse';
+import type { Block, Drop, Fall, FallPart, Leads, Slab, Terrain, VehicleState } from '../contract';
+import { isUnderHull, pointsOf } from './collapse';
+import { isUnderFall } from './roof';
 import type { Building } from './terrain';
 
 /** What one stage does as it comes about. */
@@ -12,7 +13,7 @@ export interface Stage {
   any?: true;
   /** The slabs that fall, by their places in the building's list. */
   slabs: readonly number[];
-  /** The damage to a vehicle under one of its `parts`: 0 for none, Infinity for all it has. */
+  /** The damage to a vehicle under one of its `parts`: 0 for none, Infinity for all it has. Whom that is tells isHarmedBy(). */
   harm: number;
   parts: readonly FallPart[];
   /** All cells on which something falls or rises. */
@@ -98,6 +99,31 @@ export function dormantsOf(buildings: readonly Building[], carrier: Building, wh
 export const isWreckUp = (buildings: readonly Building[], building: Building, { height }: Pick<Terrain, 'height'>): boolean => (
   building.rises !== undefined && isUp(buildings, building) && building.cells.every((cell) => height[cell] === building.rises!.height)
 );
+
+/**
+ * Whether a stage kills for good: one that lets something come down under the open sky, beside what hung. Whom it harms has nothing left to go
+ * on as, so that no bike of a Runner is left in its way. Where all that rises is under what falls a Runner goes on as its bike.
+ */
+export const isFinal = ({ parts, harm }: Pick<Fall, 'parts' | 'harm'>): boolean => harm === Infinity && parts.some(({ bottom }) => bottom === Infinity);
+
+/**
+ * Whether what comes down under the open sky in a stage that kills lands on this vehicle: by its own hull, and not by the widest there is as
+ * in isHeldDown(). So whoever lives on stands clear of it, and nobody in a gap between two pieces does.
+ */
+export const isLandedOn = (fall: Pick<Fall, 'parts' | 'harm'>, v: VehicleState): boolean => (
+  isFinal(fall) && v.hp > 0 && fall.parts.some(({ cells, bottom }) => bottom === Infinity && cells.some((cell) => isUnderHull([v], cell)))
+);
+
+/**
+ * Whether nobody can ever keep what rises on these cells down as this stage comes: all of it lands under the open sky, where it kills for good
+ * whose hull is in its way.
+ */
+export const isNeverHeld = (stage: Pick<Fall, 'parts' | 'harm'>, cells: readonly number[]): boolean => (
+  isFinal(stage) && cells.every((cell) => stage.parts.some((part) => part.bottom === Infinity && part.cells.includes(cell)))
+);
+
+/** Whom a stage, or a fall that is to come, harms: who is under any piece of it, or where one lands. */
+export const isHarmedBy = (fall: Pick<Fall, 'parts' | 'harm'>, v: VehicleState): boolean => isUnderFall(fall, v) || isLandedOn(fall, v);
 
 /** What of a building is to come down: see Fall. One hit can bring on several stages, so all of them have the same to be struck. */
 export function fallsOf(buildings: readonly Building[], building: Building, terrain: Pick<Terrain, 'height'>): Fall[] {

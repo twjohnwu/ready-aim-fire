@@ -80,6 +80,8 @@ export abstract class TerrainView {
   readonly group = new THREE.Group();
   /** The height of what floats over the water at a place, as a ferry does; null where nothing does. */
   afloat: (x: number, z: number) => number | null = () => null;
+  /** What it is made of there, for what a blast throws up: a ferry is of wood. */
+  afloatKind: (x: number, z: number) => Block = () => Block.Wood;
   /** True where the surface is voxels, so marks on the ground follow it voxel by voxel. */
   abstract readonly fine: boolean;
   readonly buildings = new Buildings();
@@ -206,7 +208,7 @@ export abstract class TerrainView {
 
   /** Debris colours for a blast at a point: of the column there, or of the wall it struck. */
   debrisAt(t: Terrain, x: number, y: number, z: number): readonly number[] {
-    if (this.afloat(x, z) !== null) return DEBRIS_OF[Block.Wood];
+    if (this.afloat(x, z) !== null) return DEBRIS_OF[this.afloatKind(x, z)];
     let i = this.cellAt(x, z);
     if (t.height[i] < y - 0.6) {
       for (let n = 0; n < 4; n++) {

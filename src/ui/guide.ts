@@ -228,6 +228,7 @@ function renderCases(body: HTMLElement): void {
       el('p', '', t('guide.case.train.scooters', { turns: SALVO_TURNS, damage: RUNS.scooters.damage }), node);
     }
     if (title === 'guide.case.water') el('p', '', t('guide.case.water.ferry'), node);
+    if (title === 'guide.case.water') el('p', '', t('guide.case.water.barges', { turns: SALVO_TURNS }), node);
     if (title === 'guide.case.buildings') table(node, buildingRows());
   }
 }

@@ -5,6 +5,8 @@ import type {
 import {
   direction, flightAt, landingOf, launchPoint, MAX_TIME, scale, TICK, traceBeam, traceShot, traceTicks,
 } from './ballistics';
+import { bargesOf } from './bargeplan';
+import { runBarges } from './barges';
 import { drawSalvo, firstDraw, nextDraw, runningIn, SALVO_TURNS } from './barrage';
 import { douseGround, igniteOnGround } from './burning';
 import { crackedCells } from './collapse';
@@ -95,6 +97,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
   const starts = startsOf(world, config.firstSeat);
   const placed = settled(world.scenery);
   const [bridge] = runningIn(world.drawbridge ? [world.drawbridge] : [], { difficulty: config.difficulty ?? 'easy', ...(config.pvp && { pvp: true }) });
+  const [barges] = runningIn(world.barges ? [world.barges] : [], { difficulty: config.difficulty ?? 'easy', ...(config.pvp && { pvp: true }) });
   const state: MatchState = {
     map,
     terrain: world.terrain,
@@ -115,6 +118,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     ...(world.deep && { deep: world.deep }),
     ...(bridge && { drawbridge: bridge.bridge, passage: { openings: [], boat: null, sunk: 0 } }),
     ...(world.ferry && { ferry: world.ferry, aboard: null }),
+    ...(barges && { barges: bargesOf(barges, config.seed), stacks: barges.layout.stacks.map(() => 0) }),
     cracked: [],
     playerShell: config.playerShell,
     shellChangesLeft: SHELL_CHANGES,
@@ -141,6 +145,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
   let nextTrains = tracks.map((track) => firstRun(track, rng));
   let nextOpening = bridge ? firstDraw(bridge, rng) : null;
   let boatBefore = 0; // as lostBefore, for the boat
+  let stacksBefore: readonly number[] = state.stacks ?? []; // as lostBefore, for the stacks of the barges
   let skipped: number | null = null; // the turn as which began the last opening that was skipped
   const tactician = config.pvp || state.difficulty === 'easy' ? null : new Tactician(state.difficulty, state, rng, world.ground, world.tracks);
   const arena: Arena = {
@@ -186,6 +191,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     setPhase('move');
     if (runBridge(arena, starts, dueTracks())) skipped = state.turnNumber; // before all that may cost somebody the match
     runFerry(arena);
+    runBarges(arena);
     douseGround(arena);
     damageBatch(arena, () => {
       // First of all, so that it burns at once, with the other fires. What the map sends comes after what was there before.
@@ -198,6 +204,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     lostBefore = pointsLost();
     spansBefore = spansLost();
     boatBefore = boatLost();
+    stacksBefore = state.stacks ?? [];
     if (isOver()) return;
     drawSalvos();
     drawTrain();
@@ -473,7 +480,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
 
     const vel = scale(dir, MUZZLE_SPEED);
     if (full && shell === 'bomb1910') {
-      const path = predictBomb(from, vel, foe, terrain, obstacles);
+      const path = predictBomb(from, vel, foe, terrain, obstacles, state.barges);
       return { points: path, landing: path[path.length - 1] };
     }
     const maxTime = shell === 'bomb1910' ? BOMB_FUSE : undefined;
@@ -494,16 +501,17 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
 
   /**
    * All of the match but its terrain, what the map says of it for good (the names of buildings, deep water, where the spans
-   * are, the drawbridge, the ferry), and what follows from the rest: cracks, and which shots are of a fuel tank.
+   * are, the drawbridge, the ferry, the barges), and what follows from the rest: cracks, and which shots are of a fuel tank.
    */
   function outline(): Omit<Snapshot, 'terrain'> {
-    const { terrain: _, cracked: __, landmarks: ___, spans: _____, deep: ______, drawbridge: _______, ferry: ________, ...rest } = state;
+    const { terrain: _, cracked: __, landmarks: ___, spans: _____, deep: ______, drawbridge: _______, ferry: ________, barges: _________, ...rest } = state;
     return {
       state: { ...rest, projectiles: rest.projectiles.map(({ fuel: ____, ...p }) => p) }, rng: rng.state ?? 0, hpLost, beamFired, beamReflected, settleLeft, driven,
       shots: projectiles.save(),
       collapsed: world.buildings.flatMap(({ collapsed }, i) => (collapsed ? [i] : [])),
       lost: pointsLost(), lostBefore, spans: spansLost(), spansBefore, nextSalvos, nextTrains,
       ...(state.passage && { nextOpening: state.passage.sunk >= BOATS_MAX ? null : nextOpening, boatBefore, skipped }),
+      ...(state.stacks && { stacksBefore }),
     };
   }
 
@@ -559,7 +567,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
       unpackTerrain(snapshot.terrain, state.terrain);
       Object.assign(state, snapshot.state);
       ({ hpLost, beamFired, beamReflected, settleLeft, driven, lostBefore, spansBefore, nextSalvos, nextTrains } = snapshot);
-      ({ nextOpening = null, boatBefore = 0, skipped = null } = snapshot);
+      ({ nextOpening = null, boatBefore = 0, skipped = null, stacksBefore = [] } = snapshot);
       rng.state = snapshot.rng;
       projectiles.load(snapshot.shots);
       world.buildings.forEach((building, i) => {

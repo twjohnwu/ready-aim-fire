@@ -12,6 +12,12 @@ export const PIERS: readonly Area[] = [[30, 34, 15, 15], [30, 34, 24, 24]];
 /** Its deck at the old bank, where it waits first, and how far it goes from there. */
 export const FERRY: Area = [30, 34, 19, 23];
 export const CROSSING = -3;
+/** The barges, end to end across the middle of the river but for the lane of the ferry and a column on each side of that. */
+export const BARGES: readonly Area[] = [[1, 14, 18, 21], [15, 28, 18, 21], [36, 49, 18, 21], [50, 63, 18, 21]];
+/** Three stacks of containers on each, side by side. */
+export const STACKS: readonly Area[] = BARGES.flatMap(([x0]) => [1, 5, 9].map((at): Area => [x0 + at, x0 + at + 3, 19, 20]));
+/** Their top over open ground: a flat shot from bank to bank does not get over that, a high one does. */
+export const STACK_HEIGHT = 5;
 /** The player on the old bank, the computer across the river on the new one. */
 const STARTS = { first: { x: 22.5, z: 33.5 }, second: { x: 41.5, z: 6.5 } };
 
@@ -29,7 +35,7 @@ export const TOWERS = [
 ] as const;
 export const TOWER_SIDE = 4;
 
-/** The Pearl Tower: a slab that a vehicle drives under. It falls as a whole. */
+/** The Pearl Tower: a slab that a vehicle drives under. It falls as a whole, along its bank to the east, and lies there as cover: see pearl(). */
 export const PEARL: Area = [23, 26, 7, 10];
 export const PEARL_POINTS = 6;
 /** Its underside and its top, over open ground. */
@@ -49,8 +55,24 @@ export const TANKS = [[33, 6], [19, 12], [30, 33], [45, 31]] as const;
 const cellOf = (x: number, z: number) => z * MAP_W + x;
 
 /**
+ * What lies there then, broken in two, by how high over open ground: the great sphere, and the shafts with the rest. With an open cell between
+ * them nobody gets from the rubble of the one onto the other.
+ */
+export const FALLEN: readonly (readonly [area: Area, height: number, kind: Block])[] = [
+  [[27, 30, 8, 9], 4, Block.Brick], [[32, 35, 8, 9], 3, Block.Concrete],
+];
+
+/** Who is under it, or where it comes to lie, is killed. */
+function pearl(b: Builder): void {
+  const tower = b.slab(...PEARL, { kind: Block.Brick, bottom: OPEN_GROUND + PEARL_BOTTOM, top: OPEN_GROUND + PEARL_TOP });
+  const lying = FALLEN.map(([area, height, kind]) => b.dormant(...area, { kind, height: OPEN_GROUND + height }));
+  b.drop([{ points: PEARL_POINTS, falls: [tower], harm: 'kill', stands: lying }]);
+}
+
+/**
  * The old bank along the bottom with its stone fronts, clock tower, plane trees and old cars, the river across the middle, and the
- * new bank along the top with glass towers and the Pearl Tower. There is no bridge: a ferry is the only way across.
+ * new bank along the top with glass towers and the Pearl Tower. There is no bridge: a ferry is the only way across. Barges
+ * lie in the middle of the river now and then.
  */
 export function shanghai(rng: Rng): Builder {
   const b = new Builder(Block.Concrete);
@@ -60,6 +82,8 @@ export function shanghai(rng: Rng): Builder {
   for (const rows of ROADS) b.land(0, MAP_W - 1, ...rows, OPEN_GROUND, Block.Road);
   for (const pier of PIERS) b.land(...pier, OPEN_GROUND, Block.Wood);
   b.ferry(...FERRY, 'z', CROSSING, { kind: Block.Wood });
+  // From one visit to the next.
+  b.barges(BARGES, STACKS, { top: OPEN_GROUND + STACK_HEIGHT, rounds: [2, 3], modes: { easy: 'marked', hard: 'marked', hell: 'hidden', pvp: 'marked' } });
   b.starts = STARTS;
   // No random cover: its cover is what is declared here.
   for (let cell = 0; cell < MAP_W * MAP_D; cell++) b.keepClear.push(cell);
@@ -67,7 +91,7 @@ export function shanghai(rng: Rng): Builder {
   for (const area of OLD) houses(b, rng, area, { kinds: [Block.Concrete], wide: [4, 5], high: [5, 7] });
   b.fill(...CLOCK, OPEN_GROUND + CLOCK_HEIGHT, Block.Concrete);
   for (const [x, z] of TOWERS) b.fill(x, x + TOWER_SIDE - 1, z, z + TOWER_SIDE - 1, OPEN_GROUND + randInt(rng, 9, 13), Block.Metal);
-  b.slab(...PEARL, { kind: Block.Brick, bottom: OPEN_GROUND + PEARL_BOTTOM, top: OPEN_GROUND + PEARL_TOP, points: PEARL_POINTS });
+  pearl(b);
 
   for (const at of CARS) {
     const x = at + randInt(rng, 0, 1);

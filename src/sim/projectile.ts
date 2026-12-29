@@ -1,12 +1,13 @@
 import { Block, GRAVITY, MAP_D, MAP_W, MUZZLE_SPEED } from '../contract';
 import type {
-  FallPart, MatchState, Obstacle, ProjectileState, Salvo, SceneryCause, ShellId, Side, SimEvent, Span, Terrain, TrainRun, Vec3, VehicleId, VehicleState,
+  Barges, FallPart, MatchState, Obstacle, ProjectileState, Salvo, SceneryCause, ShellId, Side, SimEvent, Span, Terrain, TrainRun, Vec3, VehicleId, VehicleState,
 } from '../contract';
 import {
   direction, gunPivot, isAtTop, launchPoint, MAX_STEP, moveInAir, scale, slabBefore, TICK, traceBeam, traceShot, traceSword,
   traceSwords,
 } from './ballistics';
 import type { Moving, SwordTrace } from './ballistics';
+import { bargeCells, bargeContact, strikeStacks } from './barges';
 import { boatCells, strikeBoat } from './boat';
 import { placeOf } from './barrage';
 import { douseGround, igniteOnGround, isBurning, lightGround } from './burning';
@@ -17,7 +18,7 @@ import {
 } from './damage';
 import type { Arena } from './damage';
 import { VEHICLES } from './data';
-import { carriedBy, dormantsOf, hangingOf, isDue, isUp, leftUntil, stageOf, stagesOf, strandedBy } from './drops';
+import { carriedBy, dormantsOf, hangingOf, isDue, isFinal, isHarmedBy, isNeverHeld, isUp, leftUntil, stageOf, stagesOf, strandedBy } from './drops';
 import { FALL_DAMAGE, isHeldUp, isLevelWith, isOnDeck } from './deck';
 import { raisedSpans, raisedWalls } from './drawbridge';
 import { breakFuel, fuelAt, fuelInBeam, fuelInBlast, fuelUnderTree, mayFallOn, takeFuel } from './fuel';
@@ -29,7 +30,7 @@ import {
 import type { Field, Met } from './obstacles';
 import { HAZARD_HEIGHT } from './kinds';
 import { randInt } from './rng';
-import { between, blastReaches, firstSlab, hasRoom, isSheltered, isUnderFall, renewRoof, topBelow } from './roof';
+import { between, blastReaches, firstSlab, hasRoom, isSheltered, renewRoof, topBelow } from './roof';
 import type { Touch } from './roof';
 import { breakScenery, driveThrough, piecesOf, sceneryInBlast } from './scenery';
 import { bankFor, isDeep, landFrom, mayBeSetDown, pointsLeft, sink, strikeSpans } from './span';
@@ -85,8 +86,8 @@ interface Payload {
   /** Of such a fireball: the side whose shot broke the tank, or another one that did; none when the map did. */
   by?: Side;
   /**
-   * The buildings this throw has reached, by their place in the generated list, and the spans and the boat, by theirs were
-   * they at the end of that list. Shared by all its pellets.
+   * The buildings this throw has reached, by their place in the generated list, and the spans, the boat and the stacks on barges, by
+   * theirs were they at the end of that list. Shared by all its pellets.
    */
   struck: Set<number>;
   /** Mjölnir only: it was dodged and flies on, past that vehicle. */
@@ -111,7 +112,7 @@ export interface ShotsRecord {
   nextId: number;
   /** The sides each throw is done with, one list for each; a payload names its throw by index. */
   throws: Side[][];
-  /** The buildings each throw has reached, and after them the spans and the boat, one list for each throw. */
+  /** The buildings each throw has reached, and after them the spans, the boat and the stacks on barges, one list for each throw. */
   struck: number[][];
   /** The fuel tanks that have fireballs in the air: where each lay, and the sides that it has set on fire. */
   fuel: { cell: number; lit: Side[] }[];
@@ -166,9 +167,10 @@ export interface Forecast {
   /**
    * What falls in a step, each piece as in Fall: a roof, or the cells over deep water of a span. Who is under it then, at the height
    * that its `land` has there, is lost. `harm`: it is a stage that does no more damage than that. `deck`: it was the deck of the building
-   * with this place in the list, and who was on it has come to the ground for FALL_DAMAGE.
+   * with this place in the list, and who was on it has come to the ground for FALL_DAMAGE. `lands`: some of it kills whose hull is in its way: see
+   * isLandedOn().
    */
-  falls: ({ step: number; parts: readonly FallPart[]; harm?: number; deck?: number } & Foreseen)[];
+  falls: ({ step: number; parts: readonly FallPart[]; harm?: number; deck?: number; lands?: true } & Foreseen)[];
   /** The stages whose dormant buildings rise or not by where the hull of the computer then is, in their order. */
   rises: Rising[];
 }
@@ -188,7 +190,7 @@ export class Projectiles {
   private groundLit = new Set<Side>();
   /** Set in a forecast, which takes the vehicles out of the way of the shots: where they are, for the rubble and for what falls. */
   private parked: readonly VehicleState[] | null = null;
-  /** Whether a hull keeps the dormant buildings of a stage from rising now. A forecast has an answer of its own. */
+  /** Whether a hull keeps the dormant buildings of a stage from rising now, where any can: see isNeverHeld(). A forecast has an answer of its own. */
   private isHeld = (rising: readonly Building[], lost: readonly VehicleState[]): boolean => (
     isHeldDown(this.vehicles().filter((v) => !lost.includes(v)), { cells: rising.flatMap((building) => building.cells) })
   );
@@ -225,13 +227,13 @@ export class Projectiles {
   }
 
   /**
-   * All the bombs of a Mangonel go off in the same step: each does what it does, in their order, and then the winner is told. So
-   * it is with its shells while a slab hangs: one may crush the one side, and the next one the other.
+   * All the bombs of a Mangonel go off in the same step, but for those that a barge sets off: each does what it does, in their order, and
+   * then the winner is told. So it is with its shells while a slab hangs: one may crush the one side, and the next one the other.
    */
   step(dt: number): void {
-    const { projectiles, terrain: { roof } } = this.arena.state;
+    const { projectiles, terrain: { roof }, barges } = this.arena.state;
     const hangs = roof !== undefined && roof.slabs.length > 0;
-    if (!projectiles.some((p) => (p.shell === 'bomb1910' ? isSpent(p.fuse - dt) : hangs && this.isOfVolley(p)))) return this.stepAll(dt);
+    if (!projectiles.some((p) => (p.shell === 'bomb1910' ? barges !== undefined || isSpent(p.fuse - dt) : hangs && this.isOfVolley(p)))) return this.stepAll(dt);
     this.volley = true;
     damageBatch(this.arena, () => this.stepAll(dt));
     this.volley = false;
@@ -431,7 +433,8 @@ export class Projectiles {
       if (event.type === 'dropStage') {
         land = null; // and something else may be due there
         const { harm, parts } = event;
-        if (harm > 0) result.falls.push({ step: result.passes.length - 1, parts, ...(harm < Infinity && { harm }), land: now() });
+        const lands = isFinal(event);
+        if (harm > 0) result.falls.push({ step: result.passes.length - 1, parts, ...(harm < Infinity && { harm }), ...(lands && { lands }), land: now() });
         result.impacts.at(-1)!.land = now();
       }
       if (event.type !== 'impact') return;
@@ -724,7 +727,7 @@ export class Projectiles {
    */
   private breakGround(at: Vec3, radius: number, points: number, reached: Set<number>, digs = true, inAir = false): number[] {
     const { state, world, emit } = this.arena;
-    const spare = new Set([...standingCells(world, this.buildings), ...boatCells(state)]);
+    const spare = new Set([...standingCells(world, this.buildings), ...boatCells(state), ...bargeCells(state)]);
     const crater = digs ? digCrater(world, at.x, at.z, radius === LARGE_CRATER_RADIUS, radius, spare, at.y) : [];
     const { cracked, bitten, fallen, roofs } = strikeBuildings(
       world, this.buildings, at, radius, points, reached, this.vehicles(),
@@ -747,6 +750,7 @@ export class Projectiles {
       else emit({ type: 'spanHit', cells: [...span.cells], left: pointsLeft(span) });
     }
     strikeBoat(this.arena, this.buildings.length + spans.length, at, radius, points, reached);
+    strikeStacks(this.arena, this.buildings.length + spans.length + 1, at, radius, points, reached);
     return bared;
   }
 
@@ -800,8 +804,8 @@ export class Projectiles {
   /**
    * The next stage of each of these. All that stands or lies where something falls, or goes, is broken, the dormant buildings of the
    * stage rise, all of them whole or none at all, which who is lost to that very stage does not hinder, its fuel tanks come down where they may lie by then, and then whoever is under it is
-   * hurt, or loses all that it has: the opponent of the side whose turn it is first. Of a vehicle that the stage kills, the motorbike
-   * that may be left has the next stage of the same blast fall on it as well.
+   * hurt, or loses all that it has, and so is whose hull is in the way of what lands under the open sky (isHarmedBy()): the opponent of the side whose turn it is first. Of a vehicle that the stage kills, the motorbike
+   * that may be left has the next stage of the same blast fall on it as well, and none is left by a stage that isFinal().
    * With a deck goes what stands on it, and each other one that has no way off without it, as if that had lost its points too. Who is on it comes to the ground, before what is under it is hurt.
    */
   private dropStage(due: readonly Building[]): number[] {
@@ -832,12 +836,13 @@ export class Projectiles {
     crush(world, sunk);
     const under = new Set([...fallOnto(world, [{ cells }]), ...sunk]);
     const hurt = sides.flatMap((v) => {
-      const stage = v.hp > 0 && !riders.some((one) => one.v === v) ? fallen.find((one) => one.stage.harm > 0 && isUnderFall(one.stage, v))?.stage : undefined;
-      return stage ? [{ v, stage, isLost: v.id !== 'runner' && stage.harm >= v.hp }] : [];
+      const stage = v.hp > 0 && !riders.some((one) => one.v === v) ? fallen.find((one) => one.stage.harm > 0 && isHarmedBy(one.stage, v))?.stage : undefined;
+      return stage ? [{ v, stage, isLost: (v.id !== 'runner' || isFinal(stage)) && stage.harm >= v.hp }] : [];
     });
     for (const { stage, rising } of fallen) {
       if (rising.length === 0) continue;
-      const isHeld = this.isHeld(rising, hurt.filter((one) => one.isLost && one.stage === stage).map(({ v }) => v)); // all of them or none: see isHeldDown()
+      const isHeld = !isNeverHeld(stage, rising.flatMap((building) => building.cells))
+        && this.isHeld(rising, hurt.filter((one) => one.isLost && one.stage === stage).map(({ v }) => v)); // all of them or none: see isHeldDown()
       for (const building of rising) {
         if (!isHeld) rise(world, building);
         for (const cell of building.cells) under.add(cell);
@@ -865,7 +870,11 @@ export class Projectiles {
       emit({ type: 'fuelDropped', cells: tanks });
     }
     for (const { v, from } of riders) this.dropOff(v, from, fallen.find(({ stage }) => stage.cells.includes(cellAt(from.x, from.z)))!.stage.cells);
-    for (const { v, stage: { harm } } of hurt) applyDamage(this.arena, v, harm === Infinity ? v.hp : harm, harm === Infinity ? 'crushed' : 'fell');
+    for (const { v, stage } of hurt) {
+      const { harm } = stage;
+      applyDamage(this.arena, v, harm === Infinity ? v.hp : harm, harm === Infinity ? 'crushed' : 'fell');
+      if (v.hp > 0 && isFinal(stage)) applyDamage(this.arena, v, v.hp, 'crushed'); // the bike that was left of it
+    }
     return fuel;
   }
 
@@ -1064,7 +1073,9 @@ export class Projectiles {
     p.fuse = Math.max(0, p.fuse - dt);
     while (body.fuse > p.fuse + 1e-9) {
       track.from = body.pos;
-      tickBomb(body, state[otherSide(p.owner)], state, this.arena, look);
+      if (!tickBomb(body, state[otherSide(p.owner)], state, this.arena, look)) continue;
+      p.pos = body.pos; // where predictBomb() ends too
+      return this.explodeBomb(p, true);
     }
     // The body is up to one tick ahead: show the point in between.
     const behind = Math.max(0, p.fuse - body.fuse) / TICK;
@@ -1078,7 +1089,8 @@ export class Projectiles {
     if (isSpent(p.fuse)) this.explodeBomb(p);
   }
 
-  private explodeBomb(p: ProjectileState): void {
+  /** `atBarge`: it has struck one, which it breaks at whatever height, and as on anything built it digs nothing. */
+  private explodeBomb(p: ProjectileState, atBarge = false): void {
     const { state, world, emit } = this.arena;
     const radius = BLAST_RADIUS.bomb1910;
     // The bombs of a Mangonel hurt as far, but dig less.
@@ -1091,9 +1103,9 @@ export class Projectiles {
     const riders = onDecks(caught.victims);
     const { x, y, z } = p.pos;
     const isOver = inMap(x, z) && isSheltered(state.terrain, cellAt(x, z), y); // on a slab, or in the air over one
-    const inAir = y - topBelow(state.terrain, x, y, z) > crater;
+    const inAir = !atBarge && y - topBelow(state.terrain, x, y, z) > crater;
     const dug = !inAir || state.terrain.roof
-      ? this.breakGround(p.pos, crater, this.pointsOf(p), payload.struck, !isOver && !inAir, inAir) : [];
+      ? this.breakGround(p.pos, crater, this.pointsOf(p), payload.struck, !isOver && !inAir && !atBarge, inAir) : [];
     let broken: number[] = [];
     this.hurt(() => {
       const crushed = this.dropSlabs();
@@ -1175,6 +1187,15 @@ export function mayHaveReached(
     const off = along * ahead + across * aside > 0 ? across * ahead - along * aside : away;
     return off <= radius + EDGE;
   });
+}
+
+/**
+ * The same of its 1910 bombs, those of them that have gone off before the others, which have so much of their fuse left. One bounces off
+ * walls and slides off hulls, any way, so just how far it can have come tells: that never makes it faster.
+ */
+export function mayBombHaveReached({ id, x, z }: VehicleState, fuse: number, cells: readonly number[], radius: number): boolean {
+  const farthest = VEHICLES[id].muzzleLen + MUZZLE_SPEED * Math.max(0, BOMB_FUSE - fuse) + radius + EDGE;
+  return cells.some((cell) => trig.hypot(middleOf(cell).x - x, middleOf(cell).z - z) <= farthest);
 }
 
 /** How many swords one becomes as it splits. */
@@ -1286,15 +1307,19 @@ function newBomb(from: Vec3, vel: Vec3): BombBody {
   return { pos: { ...from }, vel: { ...vel }, fuse: BOMB_FUSE, rolling: false };
 }
 
+/** What a 1910 shell can come against. The barges of the map, when it has some, set it off. */
+type BombField = Field & { barges?: Barges };
+
 /** Where a 1910 shell will be on every tick until it explodes, if the target stays where it is. */
 export function predictBomb(
-  from: Vec3, vel: Vec3, target: VehicleState, terrain: Terrain, obstacles: readonly Obstacle[] = [],
+  from: Vec3, vel: Vec3, target: VehicleState, terrain: Terrain, obstacles: readonly Obstacle[] = [], barges?: Barges,
 ): Vec3[] {
   const body = newBomb(from, vel);
   const path = [body.pos];
   while (body.fuse > 1e-9) {
-    tickBomb(body, target, { terrain, obstacles }, null);
+    const isSetOff = tickBomb(body, target, { terrain, obstacles, barges }, null);
     path.push(body.pos);
+    if (isSetOff) break;
   }
   return path;
 }
@@ -1302,25 +1327,30 @@ export function predictBomb(
 /** Told of every look for a vehicle in the air, as `Projectiles` is. */
 type BombLook = (pos: Vec3, met: Pass['met']) => void;
 
-/** With an arena, of whose state `field` is a part, it breaks the swords that it meets; a prediction has none. */
-function tickBomb(b: BombBody, target: VehicleState, field: Field, arena: Arena | null, look?: BombLook): void {
+/**
+ * With an arena, of whose state `field` is a part, it breaks the swords that it meets; a prediction has none. Returns whether it has struck
+ * a barge or a stack on one, by which it goes off right there, where it has come to that: it would roll off into the river.
+ */
+function tickBomb(b: BombBody, target: VehicleState, field: BombField, arena: Arena | null, look?: BombLook): boolean {
   let left = Math.min(TICK, b.fuse);
   while (left > 1e-9) {
     const before = b.rolling ? b.pos : null;
-    const used = b.rolling ? rollBomb(b, left, target, field.terrain) : flyBomb(b, left, target, field, arena, look);
+    const [used, isSetOff] = b.rolling ? [rollBomb(b, left, target, field.terrain), false] : flyBomb(b, left, target, field, arena, look);
     left -= used;
     b.fuse -= used;
+    if (isSetOff) return true;
     // Rolling, it breaks what it touches and rolls on.
     if (b.rolling && arena) breakMet(arena, rollingCentre(before ?? b.pos), rollingCentre(b.pos), 'shot', BOMB_RADIUS, otherSide(target.side));
   }
+  return false;
 }
 
 const rollingCentre = ({ x, y, z }: Vec3): Vec3 => ({ x, y: y + BOMB_RADIUS, z });
 
-/** One collision step; a sword met on it is where the shell comes down, and the step ends there. */
+/** One collision step; a sword met on it is where the shell comes down, and the step ends there. Tells how long it was, and whether it has struck a barge. */
 function flyBomb(
-  b: BombBody, limit: number, target: VehicleState, field: Field, arena: Arena | null, look?: BombLook,
-): number {
+  b: BombBody, limit: number, target: VehicleState, field: BombField, arena: Arena | null, look?: BombLook,
+): [used: number, isAtBarge: boolean] {
   const { terrain } = field;
   const { pos: before, vel } = b;
   const used = moveInAir(b, limit);
@@ -1328,6 +1358,11 @@ function flyBomb(
   const slab = slabBefore(post, terrain, before, vel, used);
   let met = slab ? null : post;
   look?.(b.pos, slab ?? met);
+  const contact = field.barges ? bargeContact(field, before, b.pos) : null;
+  if (contact && contact.share <= (slab ?? met ?? contact).share) { // first of all that it meets, and it does not bounce off that before
+    b.pos = contact.pos;
+    return [used * contact.share, true];
+  }
   if (hitBefore(slab ?? met, target, b.pos)) {
     const away = trig.atan2(before.x - target.x, before.z - target.z);
     b.vel = scale(direction(away, 0), HULL_SLIDE);
@@ -1337,7 +1372,7 @@ function flyBomb(
   } else if (slab?.face === 'top') {
     b.pos = slab.pos;
     comeDown(b, slab.top);
-    return used * slab.share;
+    return [used * slab.share, false];
   } else if (slab) { // against its underside, from where it falls, or against its side
     b.pos = before;
     b.vel = slab.face === 'bottom' ? { ...b.vel, y: 0 } : { x: b.vel.x * WALL_BOUNCE, y: b.vel.y, z: b.vel.z * WALL_BOUNCE };
@@ -1351,11 +1386,11 @@ function flyBomb(
       b.vel = { x: b.vel.x * WALL_BOUNCE, y: b.vel.y, z: b.vel.z * WALL_BOUNCE };
     }
   }
-  if (!met) return used;
+  if (!met) return [used, false];
   if (arena) breakObstacle(arena, met.obstacle, 'shot', otherSide(target.side));
   b.pos = met.pos;
   comeDown(b, terrain.height[met.obstacle.cell]); // the place is on its edge, which may be read as the next cell
-  return used * met.share;
+  return [used * met.share, false];
 }
 
 /** The 1910 shell lands and starts to roll. */

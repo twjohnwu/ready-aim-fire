@@ -14,8 +14,8 @@ const PROMENADE = 2;
 /** Behind the new bank: the tower that turns as it climbs, and the one with a window through its top. */
 export const TWIST = { x: 20, z: -32 } as const;
 export const OPENER = { x: 46, z: -30 } as const;
-/** Where the ferry and the barges lie. */
-export const FERRY = { x: -12, z: 20 } as const;
+/** Where a ferry at its mooring and moored barges lie, along the banks: down the middle of the river go those of the match. */
+export const FERRY = { x: -12, z: 16.5 } as const;
 export const BARGES = [MAP_W + 10, MAP_W + 22, MAP_W + 34] as const;
 
 const GLASS = skin(0x9ab8c8, 0);
@@ -69,7 +69,7 @@ function lamps(kit: Kit): void {
 function boats(kit: Kit): void {
   stamp(kit, KIT.riverBoat.build(kit.fine), FERRY.x, FERRY.z);
   for (const [n, x] of BARGES.entries()) {
-    const z = FERRY.z - 2 + (n % 2) * 4;
+    const z = n % 2 ? RIVER.z1 - 1.5 : RIVER.z0 + 1.5;
     const y = kit.ground(x, z);
     slab(kit, x, z, y - 0.25, y + 0.75, 4, 1, HULL);
     for (let k = 0; k < (kit.fine ? 3 : 1); k++) slab(kit, x - 2 + k * 2, z, y + 0.75, y + 1.75 + (k % 2), 0.875, 0.75, BOXES[(n + k) % 3]);

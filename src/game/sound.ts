@@ -911,6 +911,14 @@ export function createSound(
     for (const hz of [147, 220]) tone(audio, 'sawtooth', hz, hz * 0.98, 0.16, 1.3, { into, attack: 0.08, release: 0.3 });
   }
 
+  /** The horn of barges that are on their way: two shorter notes, lower than that of the ferry. */
+  function bargeHorn(audio: AudioContext): void {
+    const into = bus(audio);
+    for (const at of [0, 0.75]) {
+      for (const hz of [98, 131]) tone(audio, 'sawtooth', hz, hz * 0.98, 0.18, 0.55, { into, at, attack: 0.06, release: 0.15 });
+    }
+  }
+
   /** A can emptied into the tank: three notes going up. */
   function refill(audio: AudioContext): void {
     const into = bus(audio);
@@ -1129,6 +1137,7 @@ export function createSound(
     winch,
     horn,
     shipHorn,
+    bargeHorn,
     tramBell,
     revs,
     refill,
@@ -1157,7 +1166,7 @@ export function createSound(
     split: 'shing', swordLanded: 'thunk', swordBroken: 'ring',
     trainAnnounced: 'horn', fuelTaken: 'refill', fuelBroken: 'tankBurst', spanFell: 'plunge',
     bridgeAnnounced: 'alarm', bridgeOpened: 'winch', bridgeClosed: 'winch', boatSunk: 'plunge',
-    dropStage: 'ring',
+    dropStage: 'ring', bargesAnnounced: 'bargeHorn', stackGone: 'plunge',
   };
 
   /** The context to play on, if anything may sound now. */

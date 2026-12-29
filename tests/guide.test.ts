@@ -3,6 +3,7 @@ import { AWARDS } from '../src/awards/table';
 import type { HudView, ShellId, VehicleId } from '../src/contract';
 import { setLang, t, TABLES, type Lang, type MessageKey } from '../src/i18n';
 import { createPortraits } from '../src/render/portraits';
+import { SALVO_TURNS } from '../src/sim/barrage';
 import { BUILDING_POINTS } from '../src/sim/collapse';
 import {
   BASE_DAMAGE, BLAST_RADIUS, BLAST_SHARE, DODGE_COST, killChance, SHOCK_CHANCE, shockRadius,
@@ -391,6 +392,18 @@ describe('what a Mangonel changes', () => {
       t('guide.case.crater.mangonel', { radius: MEDIUM_CRATER_RADIUS, depth: SHALLOW_CRATER_DEPTH }),
     );
   });
+});
+
+it.each([
+  ['en-US', `horn sounds ${SALVO_TURNS} turns ahead`], ['zh-TW', `提前 ${SALVO_TURNS} 回合鳴笛`],
+] as const)('says how many turns ahead the horn of the barges sounds, in %s', (lang, says) => {
+  const { ui, press, tab, screen } = load();
+  ui.showTitle();
+  press('raf-to-guide');
+  setLang(lang);
+  tab(t('guide.tab.cases'));
+  expect(SALVO_TURNS).toBe(2); // told as the turn begins that is so many before theirs: see runBarges()
+  expect(screen().textContent).toContain(says);
 });
 
 describe('what is said about the dodge', () => {

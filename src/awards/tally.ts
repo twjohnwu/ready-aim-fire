@@ -97,8 +97,12 @@ export function createTally({ vehicle, computerVehicle, mode, animals = false, l
   return {
     count(events, facts) {
       const delta: Delta = { add: {}, min: {} };
+      // A Runner that was crushed with its bike in one go: that has never been driven.
+      const isBikeCrushed = (from: number) => events.slice(from).some((e) => (
+        e.type === 'damage' && e.side === 'player' && e.cause === 'crushed' && e.hpAfter === 0
+      ));
       const add = (key: string, amount = 1) => void (delta.add[key] = (delta.add[key] ?? 0) + amount);
-      for (const e of events) {
+      for (const [i, e] of events.entries()) {
         switch (e.type) {
           case 'phase':
             if (e.phase === 'move') shooter = null;
@@ -137,8 +141,9 @@ export function createTally({ vehicle, computerVehicle, mode, animals = false, l
             else if ((e.by === undefined ? shooter : e.by) === 'player') myFire = true;
             break;
           case 'transform':
-            if (e.side === 'player') driven.add(e.to);
-            else {
+            if (e.side === 'player') {
+              if (!isBikeCrushed(i)) driven.add(e.to);
+            } else {
               enemyHp = VEHICLES[e.to].maxHp;
               myFire = false; // the new vehicle is not on fire, and no burn event says so
             }

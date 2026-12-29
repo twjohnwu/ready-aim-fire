@@ -5,7 +5,8 @@ import type {
   Difficulty, DriveInput, Fall, Leads, MatchState, ProjectileState, Roof, ShellId, SimEvent, Slab, Span, Terrain, Vec3, VehicleState,
 } from '../contract';
 import { direction, landingOf, launchPoint, scale, solvePitch, traceBeam, traceShot } from './ballistics';
-import { placeOf } from './barrage';
+import { placeOf, ROUND_TURNS } from './barrage';
+import { riderAhead, terrainAhead } from './barges';
 import { distanceTo } from './bite';
 import { boatCells } from './boat';
 import { isBurning } from './burning';
@@ -19,7 +20,7 @@ import {
 import { VEHICLES } from './data';
 import { deckTop, FALL_DAMAGE, isApart, isOnDeck, levelAt } from './deck';
 import { isOnMiddle } from './drawbridge';
-import { strandedBy } from './drops';
+import { isHarmedBy, isLandedOn, strandedBy } from './drops';
 import { deckNow, isHeld, restOf, wallsFor } from './ferry';
 import { bodyCentre, hitPart, partCentre, sideReach } from './hit';
 import { hitBefore, obstaclesNear, touchedBy, trample } from './obstacles';
@@ -215,6 +216,8 @@ export class Tactician {
   private burials = new Map<ShellId, boolean>();
   /** It is looking for a way out of the lane of a tram or of scooters: hard too then minds what comes down in stages over where that ends. */
   private leavesLane = false;
+  /** The terrain by which it is seen from the player's gun in the turn after this one, as terrainAhead() has it; null until it is asked for, and whenever it has changed. */
+  private ahead: Terrain | null = null;
 
   constructor(
     level: keyof typeof SKILLS, private readonly state: MatchState, private readonly rng: Rng,
@@ -227,6 +230,7 @@ export class Tactician {
 
   watch(event: SimEvent): void {
     const { turn } = this.state;
+    if (event.type === 'terrainChanged' || event.type === 'phase') this.ahead = null;
     if (event.type === 'damage') {
       const shot = event.cause === 'direct' || event.cause === 'kill';
       if (turn === 'player' && event.side === 'computer' && (shot || event.cause === 'blast')) this.wasHit = true;
@@ -572,7 +576,7 @@ export class Tactician {
   private fallsOver(v: VehicleState, { roof } = this.state.terrain): Fall[] {
     return (roof?.falls ?? []).flatMap((fall) => {
       if (fall.deck !== undefined && fall.deck === v.deck) return [{ ...fall, harm: FALL_DAMAGE }];
-      return fall.harm > 0 && (this.mindsDrops || !fall.staged) && isUnderFall(fall, v) ? [fall] : [];
+      return fall.harm > 0 && (this.mindsDrops || !fall.staged) && isHarmedBy(fall, v) ? [fall] : [];
     });
   }
 
@@ -761,9 +765,10 @@ export class Tactician {
     return dangers;
   }
 
-  /** Whether a straight line from the player's gun to its body is free of terrain. */
+  /** Whether a straight line from the player's gun to its body will be free of terrain when that fires next. Hidden barges are known to the expert alone. */
   private inSight(v: VehicleState): boolean {
-    const { player, terrain } = this.state;
+    const player = riderAhead(this.state, this.state.player);
+    const terrain = (this.ahead ??= terrainAhead(this.state, this.skill.expert));
     const from = { x: player.x, y: player.y + VEHICLES[player.id].pivot[1], z: player.z };
     const to = bodyCentre(v);
     if (isCovered(terrain, from, to)) return false;
@@ -787,8 +792,7 @@ export class Tactician {
     });
   }
 
-  private beamReaches(v: VehicleState): boolean {
-    const { player, terrain } = this.state;
+  private beamReaches(v: VehicleState, terrain = this.state.terrain, player = this.state.player): boolean {
     const aim = exactAim(v, player, 'beam', terrain);
     const from = launchPoint({ ...v, ...aim }, player, terrain);
     return traceBeam(from, direction(aim.yaw, aim.pitch), terrain, player).hit === 'vehicle';
@@ -845,8 +849,8 @@ export class Tactician {
     this.trials = this.tryOut();
     const dropping = this.mayDropOnPlayer() ? this.aimAtDrop(this.bestDirect(now, beam, true)) : null;
     if (dropping) return (this.onArc = dropping).shell;
-    if (this.skill.expert) return this.plan(now, beam, TURNS_AHEAD).shell;
-    return beam && this.beamReady(now) && !this.undoesItself('beam') ? 'beam' : this.plan(now, false, 1).shell;
+    if (this.skill.expert) return this.plan(now, this.beamsAhead(beam)).shell;
+    return beam && this.beamReady(now) && !this.undoesItself('beam') ? 'beam' : this.plan(now, [false]).shell;
   }
 
   /** Whether anything hangs that a throw of the expert can let fall on the player where that stands. Hard does not think of it. */
@@ -1037,8 +1041,8 @@ export class Tactician {
 
   /** Where a 1910 shell at these angles goes off; null off the map. So high up that it reaches nothing below within `radius` it is `inAir`. */
   private bombAt(aim: Aim, radius: number): Landed | null {
-    const { player, terrain, obstacles } = this.state;
-    const pos = predictBomb(...this.launched(aim), player, terrain, obstacles).at(-1)!;
+    const { player, terrain, obstacles, barges } = this.state;
+    const pos = predictBomb(...this.launched(aim), player, terrain, obstacles, barges).at(-1)!;
     return inMap(pos.x, pos.z) ? { pos, time: BOMB_FUSE, inAir: pos.y - topBelow(terrain, pos.x, pos.y, pos.z) > radius } : null;
   }
 
@@ -1131,13 +1135,13 @@ export class Tactician {
 
   /** Angles at which a shot with this shell lets nothing fall on it, whether it meets the player or not, nor goes off next to it; null for none. */
   private aimAway(shell: ShellId): Aim | null {
-    const { computer, player, terrain, obstacles } = this.state;
+    const { computer, player, terrain, obstacles, barges } = this.state;
     const gone = { ...player, x: -1000 };
     const radius = BLAST_RADIUS[shell];
     const isBeside = (aim: Aim) => {
       if (radius === 0) return false;
       const shot = this.launched(aim);
-      const end = shell === 'bomb1910' ? predictBomb(...shot, gone, terrain, obstacles).at(-1)! : landingOf(traceShot(...shot, terrain, gone, undefined, obstacles));
+      const end = shell === 'bomb1910' ? predictBomb(...shot, gone, terrain, obstacles, barges).at(-1)! : landingOf(traceShot(...shot, terrain, gone, undefined, obstacles));
       return blastReaches(terrain, computer, end, radius);
     };
     for (let way = 0; way < AWAY_WAYS; way++) {
@@ -1157,7 +1161,7 @@ export class Tactician {
 
   /** Tells whether such a shot takes points off this one. */
   private struckBy(shell: ShellId, aim: Aim, player: VehicleState): (over: Fall) => boolean {
-    const { computer, terrain, obstacles } = this.state;
+    const { computer, terrain, obstacles, barges } = this.state;
     const shot = this.launched(aim);
     if (pointsTaken(computer.id, shell) === 0) { // it has to strike it
       const ends = shell === 'beam' ? [traceBeam(shot[0], direction(aim.yaw, aim.pitch), terrain, player)]
@@ -1166,7 +1170,7 @@ export class Tactician {
         slab ? over.on.includes(slab.cell) : hit === 'terrain' && inMap(x, z) && over.columns.includes(cellAt(x, z))
       ));
     }
-    const end = shell === 'bomb1910' ? predictBomb(...shot, player, terrain, obstacles).at(-1)! : landingOf(traceShot(...shot, terrain, player, undefined, obstacles));
+    const end = shell === 'bomb1910' ? predictBomb(...shot, player, terrain, obstacles, barges).at(-1)! : landingOf(traceShot(...shot, terrain, player, undefined, obstacles));
     const radius = this.craterOf(shell);
     const inAir = shell === 'bomb1910' && end.y - topBelow(terrain, end.x, end.y, end.z) > radius;
     return (over) => this.strikes(over, end, radius, terrain, inAir);
@@ -1206,17 +1210,31 @@ export class Tactician {
     return beamCooldown === 0 && shields !== 0;
   }
 
-  /** The shell to fire now for the most damage over this many own turns, and that damage. */
-  private plan(now: Outlook, beam: boolean, turns: number): { shell: ShellId; worth: number } {
+  /**
+   * Whether the beam gets from where it is to the player where that is in each of the own turns that it plans for, of which this is the first:
+   * the barges that have come or gone by then, as the seed has it, close a line or open one, and who is aboard the ferry goes on with that.
+   * All else is taken to stay as it is.
+   */
+  private beamsAhead(now: boolean): boolean[] {
+    const { state } = this;
+    return Array.from({ length: TURNS_AHEAD }, (_, n) => {
+      const turns = n * ROUND_TURNS;
+      const [ahead, player] = [terrainAhead(state, this.skill.expert, turns), riderAhead(state, state.player, turns)];
+      return ahead === state.terrain && player === state.player ? now : this.beamReaches(state.computer, ahead, player);
+    });
+  }
+
+  /** The shell to fire now for the most damage over the own turns from this one on, by whether the beam `reaches` in each, and that damage. */
+  private plan(now: Outlook, reaches: readonly boolean[], turn = 0): { shell: ShellId; worth: number } {
     let best: { shell: ShellId; worth: number } = { shell: 'lance', worth: -1 }; // the last one that is left: it goes off beside nobody
-    if (turns === 0 || now.hp <= 0) return { ...best, worth: 0 };
-    for (const shell of beam && this.beamReady(now) ? (['beam', ...CHOICES] as const) : CHOICES) {
+    if (turn === reaches.length || now.hp <= 0) return { ...best, worth: 0 };
+    for (const shell of reaches[turn] && this.beamReady(now) ? (['beam', ...CHOICES] as const) : CHOICES) {
       if ((shell === 'mjolnir' && !this.mayThrow(now)) || this.undoesItself(shell)) continue;
       const damage = this.expected(shell, now);
       const shocked = shell === 'mjolnir' ? this.shockChance(now) : 0;
       let worth = damage;
       if (shell === 'mjolnir') worth += LOST_TURN * (shocked - this.ownShockChance(now));
-      if (turns > 1) {
+      if (turn + 1 < reaches.length) {
         const lit = shell === 'molotov';
         const left = Math.max(0, now.burnTurnsLeft - 2); // it burns on the turns of both sides
         worth += LATER * this.plan({
@@ -1226,7 +1244,7 @@ export class Tactician {
           burnStacks: lit ? Math.min(MAX_BURN_STACKS, now.burnStacks + 1) : left > 0 ? now.burnStacks : 0,
           burnTurnsLeft: lit ? BURN_TURNS - 2 : left,
           open: 1 - shocked, // immune in the turn after the one it lost
-        }, beam, turns - 1).worth;
+        }, reaches, turn + 1).worth;
       }
       if (worth > best.worth + 1e-9) best = { shell, worth };
     }
@@ -1284,10 +1302,10 @@ export class Tactician {
   }
 
   private bombIsSafe(): boolean {
-    const { computer, player, terrain, obstacles } = this.state;
+    const { computer, player, terrain, obstacles, barges } = this.state;
     const aim = this.exactly('bomb1910');
     const from = launchPoint({ ...computer, ...aim }, player, terrain, obstacles);
-    const path = predictBomb(from, scale(direction(aim.yaw, aim.pitch), MUZZLE_SPEED), player, terrain, obstacles);
+    const path = predictBomb(from, scale(direction(aim.yaw, aim.pitch), MUZZLE_SPEED), player, terrain, obstacles, barges);
     return !blastReaches(terrain, computer, path[path.length - 1], BLAST_RADIUS.bomb1910);
   }
 
@@ -1542,9 +1560,12 @@ function settle(v: VehicleState, shot: Forecast, step: number): void {
 
 /** Whether a vehicle that stands here is out of the blasts by `margin` blocks, from step `from` to step `to`, and neither drowns nor is under what falls, or on it. */
 function isClear(v: VehicleState, shot: Forecast, from: number, margin: number, to = Infinity): boolean {
-  if (shot.falls.some(({ step, parts, deck, land }) => (
-    step >= from && step <= to && ((deck !== undefined && deck === v.deck) || isUnderFall({ parts }, standing(v, shot, from, land)))
-  ))) return false;
+  if (shot.falls.some(({ step, parts, deck, land, lands }) => {
+    if (step < from || step > to) return false;
+    if (deck !== undefined && deck === v.deck) return true;
+    const there = standing(v, shot, from, land);
+    return isUnderFall({ parts }, there) || (lands && isLandedOn({ parts, harm: Infinity }, there));
+  })) return false;
   return !shot.impacts.some(({ step, pos, radius, land }) => (
     radius > 0 && step >= from && step <= to && blastReaches(land, standing(v, shot, from, land), pos, radius + margin)
   ));
