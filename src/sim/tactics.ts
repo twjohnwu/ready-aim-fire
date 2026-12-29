@@ -25,13 +25,16 @@ import { deckNow, isHeld, restOf, wallsFor } from './ferry';
 import { isUnderFireworks } from './fireworks';
 import { isStormy } from './sandstorm';
 import { bodyCentre, hitPart, partCentre, sideReach } from './hit';
+import { dry, firstJet, isInJet, isSprayed, isSprayedOn } from './hydrants';
+import { FUEL_ENERGY, fuelAt, takeFuel } from './fuel';
 import { hitBefore, obstaclesNear, touchedBy, trample } from './obstacles';
-import { BOMB_FUSE, PELLET_PITCH_SPREAD, PELLET_YAW_SPREAD, predictBomb, swordsFrom, traceThrow } from './projectile';
+import { BOMB_FUSE, FIREBALL_REACH, FIREBALL_SCATTER, FIREBALLS, PELLET_PITCH_SPREAD, PELLET_YAW_SPREAD, predictBomb, swordsFrom, traceThrow } from './projectile';
 import type { Forecast, Foreseen, Pass } from './projectile';
 import type { Rng } from './rng';
 import { blastReaches, isCovered, isUnderFall, topBelow } from './roof';
 import { isDeep, pointsLeft, spanAt } from './span';
-import { cellAt, inMap, isSolid, middleOf, LARGE_CRATER_RADIUS, MEDIUM_CRATER_RADIUS, SMALL_CRATER_RADIUS } from './terrain';
+import { cellAt, inMap, isSolid, middleOf, LARGE_CRATER_RADIUS, MEDIUM_CRATER_RADIUS, SMALL_CRATER_RADIUS, withinBlast } from './terrain';
+import type { Spot } from './terrain';
 import { isOnTrack, rulesOf } from './train';
 import type { Track } from './train';
 import * as trig from './trig';
@@ -132,6 +135,20 @@ const ROOF_TRIALS = 8;
 /** Where it fires when it can fire at nothing without that: in so many directions, each flat, down to the ground and up. */
 const AWAY_WAYS = 8;
 const AWAY_PITCHES = [0, PITCH_MIN, 45 * DEG, PITCH_MAX];
+/** At a hydrant beside it that is to put it out it fires past the middle of that by so many radians, flat or down: its water is what counts. */
+const HYDRANT_YAWS = [0, 0.2, -0.2, 0.4, -0.4];
+const HYDRANT_PITCHES = [PITCH_MIN, -8 * DEG, 0, 8 * DEG];
+/** What each point of energy is worth in HP that the player does not get from a tank which is no longer there. */
+const ENERGY_DENIED = 10;
+/**
+ * A tank has to be worth more than this to come before the 1910 shell that opens the way to the player: twice all that its energy can be, so
+ * that its fire has to take at least as much again, and one that is only out of the player's hands then never does.
+ */
+const TANK_LEAST = 2 * ENERGY_DENIED * FUEL_ENERGY;
+/** The expert tries a shot at so many tanks at most: those that are worth the most. */
+const TANK_TRIALS = 6;
+/** So far, in blocks, may the end of a way by a fuel tank be from the place that it was to go to. */
+const SAME_PLACE = 0.3;
 const WHEEL_ON_SWORD = 0.001; // less for a way that costs a wheel or track: decides between equals only
 const WHEEL_ON_HAZARD = 1; // the same for one lost to an animal: worth a long way round, but no cover
 const DRIVE_TICK = 1 / 60; // s; as often the match looks what a vehicle has run into
@@ -156,6 +173,8 @@ export interface Drive extends DriveInput {
   distance: number;
   /** Seconds left, so that a slide along a wall ends too. */
   time: number;
+  /** Where it drives on to from there, by way of a fuel tank. */
+  then?: Drive;
 }
 
 /** Where a shell goes off, and how many seconds after the shot. `inAir`: too high over what is below it to take points off that, but for slabs. */
@@ -177,6 +196,8 @@ interface Outlook {
   shields: number | null;
   burnStacks: number;
   burnTurnsLeft: number;
+  /** A jet puts it out before a fire that it is set on now takes anything: see isPutOutNext(). */
+  wet: boolean;
   /** Chance that a shock can still paralyse the player: that it is not immune, nor paralysed already. */
   open: number;
 }
@@ -248,7 +269,7 @@ export class Tactician {
     else if (event.type === 'fired' && this.playerAtShot) this.dodges.push({ x: 0, z: 0 }); // not as it aims: it may still pass
     else if (event.type === 'dodged' || event.type === 'blocked') this.onTarget = true;
     else if (event.type === 'beam') this.beamEnd = event.to;
-    else if (event.type === 'shotLost') this.meant = null; // that tells nothing of where it would have come down
+    else if (event.type === 'shotLost' && !event.fragment) this.meant = null; // where a jet or a fountain took it is not where it would have come down
   }
 
   /** Called while its shot is in the air: the last place of each projectile is where it came down. */
@@ -271,9 +292,13 @@ export class Tactician {
     return this.state.computer.energy > this.reserve();
   }
 
-  /** Drives a vehicle in the computer's place as the match would. Returns the distance covered. */
-  private go(v: VehicleState, { x, z }: DriveInput, seconds: number, land = this.state.terrain): number {
-    return drive(v, this.state.player, land, x, z, seconds, undefined, wallsFor(this.state, 'computer'));
+  /** Drives a vehicle in the computer's place as the match would, also past the jets that put it out. Returns the distance covered; `way`: as for drive(), with the place where it is now. */
+  private go(v: VehicleState, { x, z }: DriveInput, seconds: number, land = this.state.terrain, way?: Spot[]): number {
+    const isLit = land.jets !== undefined && v.burnStacks > 0;
+    const passed = way ?? (isLit ? [{ x: v.x, z: v.z }] : undefined);
+    const moved = drive(v, this.state.player, land, x, z, seconds, passed, wallsFor(this.state, 'computer'));
+    if (isLit && moved > 0 && isSprayedOn(land.jets, v, passed!)) v.burnStacks = v.burnTurnsLeft = 0;
+    return moved;
   }
 
   /** How it drives while the player's shot flies. `usual` is what the easy computer would do; `forecast` is of that shot: see Projectiles. */
@@ -322,8 +347,8 @@ export class Tactician {
     if (computer.brokenDown || (isClear(computer, shot, 0, 0) && !firstHit(computer, shot, 0, 0))) return null;
     let best: Drive | null = null;
     let underWeak: Drive | null = null;
-    // Of the best: a wheel lost on the way, a marked blast or burning ground at the end, or a train or a bridge that opens,
-    // which is as bad as two.
+    // Of the best: a wheel lost on the way, a marked blast or burning ground at the end, its own fire that no jet there or on the way puts
+    // out, or a train or a bridge that opens, which is as bad as two.
     let faults = 0;
     let farthest = EVADE_FARTHEST; // that is still worth a look: shorter than the best, or as short when that costs a wheel
     let last: (Hit & { shot: Forecast }) | null = null; // what hit it in the last place mostly does in the next one too, so that is tried first
@@ -363,6 +388,7 @@ export class Tactician {
           continue;
         }
         const wrong = Number(this.wheelCost(input, stop) > 0) + Number(this.inMarkedBlast(there)) + Number(this.isInFire(there))
+          + Number(stopped.after.jets !== undefined && there.burnStacks > 0 && !isSprayed(stopped.after.jets, there))
           + 2 * Number(this.inTrainsWay(there) || this.isOnOpeningBridge(there));
         if (best && stop === best.distance && wrong > faults) continue;
         best = { ...input, distance: stop, time: Infinity };
@@ -427,13 +453,81 @@ export class Tactician {
   }
 
   /**
+   * Where it drives: to the best place, or stays, but by way of a fuel tank when it has more energy at the end for that. The tank is a
+   * stop on the way to the same place, or the end of it when that is worth as much and takes away no cover. Not while anything threatens it, nor
+   * while the wall of a fountain stands: from another place its only shot past the water may be gone, and that is over after this round.
+   */
+  planDrive(): Drive | null {
+    const planned = this.bestPlace();
+    return this.viaTank(planned) ?? planned;
+  }
+
+  private viaTank(planned: Drive | null): Drive | null {
+    const { computer, fuel, hydrants, terrain } = this.state;
+    if (fuel.length === 0 || terrain.fountain || computer.brokenDown || computer.pushed || !this.maySpend() || this.isThreatened(computer)) return null;
+    const usual = { v: { ...computer }, fuel: [...fuel] };
+    if (planned) this.follow(usual, planned, planned.time);
+    const goal = usual.v;
+    if (this.isThreatened(goal)) return null;
+    const isHidden = !this.inSight(goal);
+    const nearest = this.skill.expert ? Math.min(KEEP_AWAY, this.gap(goal)) : 0;
+    const far = (a: Spot, b: Spot) => trig.hypot(a.x - b.x, a.z - b.z);
+    const direct = far(computer, goal);
+    const ways = usual.fuel.flatMap((cell) => {
+      const tank = middleOf(cell);
+      const there = far(computer, tank);
+      return [{ cell, tank, on: false, extra: there - direct }, { cell, tank, on: true, extra: there + far(tank, goal) - direct }];
+    }).filter(({ extra }) => extra < FUEL_ENERGY).sort((a, b) => a.extra - b.extra || a.cell - b.cell);
+    let worth: number | null = null; // of where it was to go
+    for (const { cell, tank, on } of ways) {
+      const run = { v: { ...computer }, fuel: [...fuel] };
+      const first = this.legTo(run, tank);
+      if (!first || run.fuel.includes(cell)) continue;
+      const then = on ? this.legTo(run, goal) : null;
+      if (on && !then) continue;
+      const { v } = run;
+      if (v.energy <= goal.energy + 1e-6 || this.isThreatened(v) || this.around(v).some((one) => this.isUnderWeakRoof(one))) continue;
+      if (this.gap(v) < nearest - SAME_PLACE || (isHidden && this.inSight(v))) continue;
+      if (!on && this.worth(v, false) < (worth ??= this.worth(goal, false)) - 1e-6) continue;
+      // What the water puts out, or keeps off, it does not leave for a tank.
+      if (hydrants && this.sparedBy(v) < this.sparedBy(goal)) continue;
+      return then ? { ...first, then } : first;
+    }
+    return null;
+  }
+
+  /** Drives a copy on from where it is as the match would, tick by tick, over the tanks that are left; false when it is stopped short, or runs out of its energy or time. */
+  private follow({ v, fuel }: { v: VehicleState; fuel: number[] }, { x, z, distance }: Drive, longest = DRIVE_TIME): boolean {
+    const stage = { state: { ...this.state, fuel }, emit: () => {} };
+    let time = 0;
+    for (let left = distance; left > 1e-6;) {
+      const [way, seconds] = [[{ x: v.x, z: v.z }], Math.min(DRIVE_TICK, left / v.speed)];
+      const moved = this.go(v, { x, z }, seconds, undefined, way);
+      left -= moved;
+      time += seconds;
+      if (moved === 0 || v.energy < this.reserve() || time > longest) return false;
+      takeFuel(stage, v, way);
+    }
+    return true;
+  }
+
+  /** The straight way from where a copy is to a place, and drives it there; null when it does not get there, or loses a wheel or track on it. */
+  private legTo(run: { v: VehicleState; fuel: number[] }, goal: Spot): Drive | null {
+    const { v } = run;
+    const [dx, dz] = [goal.x - v.x, goal.z - v.z];
+    const way: Drive = { ...steerFor(v, trig.atan2(dx, dz)), distance: trig.hypot(dx, dz), time: DRIVE_TIME + 1 };
+    if (this.wheelCost(way, way.distance, v) > 0 || !this.follow(run, way)) return null;
+    return trig.hypot(goal.x - v.x, goal.z - v.z) <= SAME_PLACE ? way : null;
+  }
+
+  /**
    * The best place a straight drive leads to, or null when it is no better than where it stands. One under a weak roof is none,
    * and standing under one is worse than any that is not. When it can get to no other from there, it is the one of these, or where it
    * stands, that is worth the most by worth(), as any place is. Out of the lane of a tram or of scooters it also goes to one of these when
    * there is no other out of that and what may fall there takes less than the run does. When that run would be its end, it also drives
    * away the energy for the dodge skill to get out, if it does not get out with less.
    */
-  planDrive(): Drive | null {
+  private bestPlace(): Drive | null {
     const { computer } = this.state;
     const { wasHit } = this;
     this.wasHit = false;
@@ -688,14 +782,14 @@ export class Tactician {
 
   /**
    * What it is worth to it to keep off this way for the wheels and tracks that it would lose there, driven as the match
-   * drives it: 0 when none. It knows the hazards among the animals of the map, which the easy computer takes for harmless.
+   * drives it, from where it is or from elsewhere: 0 when none. It knows the hazards among the animals of the map, which the easy computer takes for harmless.
    */
-  private wheelCost({ x, z }: DriveInput, distance: number): number {
-    const { computer, terrain } = this.state;
-    const obstacles = obstaclesNear(this.state, computer, distance + 1e-6); // the drive may slide any way, but goes no farther
+  private wheelCost({ x, z }: DriveInput, distance: number, start = this.state.computer): number {
+    const { terrain } = this.state;
+    const obstacles = obstaclesNear(this.state, start, distance + 1e-6); // the drive may slide any way, but goes no farther
     if (obstacles.length === 0) return 0;
     const most = obstacles.some(({ kind }) => kind !== 'sword') ? WHEEL_ON_HAZARD : WHEEL_ON_SWORD;
-    const probe = { ...computer, wheelsHit: [...computer.wheelsHit] };
+    const probe = { ...start, wheelsHit: [...start.wheelsHit] };
     let cost = 0;
     let met = 0;
     const stage = { // what it runs into breaks in a copy only
@@ -778,7 +872,30 @@ export class Tactician {
     if (this.inTrainsWay(v)) dangers.push(TRAIN_COMES);
     if (this.isOnOpeningBridge(v)) dangers.push(BRIDGE_OPENS);
     if (this.isAtWeakSpot(v)) dangers.push(WEAK_SPOT);
+    const spared = this.sparedBy(v);
+    if (spared > 0) dangers.push((-MARKED * spared) / (BASE_DAMAGE.shell * BLAST_SHARE)); // the one that is good
     return dangers;
+  }
+
+  /** What the fire that burns on this vehicle has yet to take, no more than it has left. */
+  private fireLeft({ id, hp, burnStacks, burnTurnsLeft }: VehicleState): number {
+    return burnStacks > 0 ? Math.min(hp, burnTurnsLeft * burnDamage(id, burnStacks)) : 0;
+  }
+
+  /** What of its own fire a jet takes away here, or has on the way here, or, when that fire would be the end of it, a hydrant that it can burst. */
+  private sparedBy(v: VehicleState): number {
+    const { computer, terrain, hydrants } = this.state;
+    if (!hydrants) return 0;
+    const left = this.fireLeft(computer);
+    const isOut = v.burnStacks === 0 || isSprayed(terrain.jets, v);
+    return left > 0 && (isOut || (left === computer.hp && isSprayed(hydrants.whole, v))) ? left : 0;
+  }
+
+  /** Whether a jet that still runs as the next turn begins puts out a vehicle that stays here, before its fire takes anything. `opened`: with those that are yet to burst. */
+  private isPutOutNext(v: VehicleState, opened: readonly number[] = []): boolean {
+    const { hydrants, turnNumber } = this.state;
+    if (!hydrants) return false;
+    return isSprayed([...hydrants.jets.filter(({ until }) => until > turnNumber + 1).map(({ cell }) => cell), ...opened], v);
   }
 
   /** Whether a straight line from the player's gun to its body will be free of terrain when that fires next. Hidden barges are known to the expert alone. */
@@ -810,7 +927,7 @@ export class Tactician {
 
   private beamReaches(v: VehicleState, terrain = this.state.terrain, player = this.state.player): boolean {
     const aim = exactAim(v, player, 'beam', terrain);
-    const from = launchPoint({ ...v, ...aim }, player, terrain);
+    const from = launchPoint({ ...v, ...aim }, player, dry(terrain));
     return traceBeam(from, direction(aim.yaw, aim.pitch), terrain, player).hit === 'vehicle';
   }
 
@@ -827,10 +944,12 @@ export class Tactician {
     const now: Outlook = {
       hp: player.hp, beamCooldown: beamCooldown.computer, shields: player.shieldTurns,
       burnStacks: player.burnStacks, burnTurnsLeft: player.burnTurnsLeft,
-      open: player.paralysis ? 0 : 1,
+      open: player.paralysis ? 0 : 1, wet: this.isPutOutNext(player),
     };
     const aim = this.exactly('shell');
     const isScreened = !reaches(computer, aim, player, terrain, obstacles);
+    const water = this.aimAtHydrant(now, beam, !isScreened);
+    if (water) return (this.onArc = water).shell;
     if (isScreened) {
       if (this.mayDropOnPlayer()) {
         const isExposed = this.exposedPart() !== null;
@@ -853,9 +972,15 @@ export class Tactician {
       // of a Mangonel need two throws for a structure, so they are not counted on.
       if (!boat) {
         // Not through the water of a fountain, which it does not open: that is gone after this round.
-        if (computer.id !== 'mangonel' && !terrain.fountain && this.bombIsSafe() && !this.undoesItself('bomb1910')) return 'bomb1910';
-        // Which takes nothing off a span or a roof; where any shot does, it is for aim() to fire it at nothing.
-        return this.undoesItself('shell') ? 'lance' : 'shell';
+        const opens = computer.id !== 'mangonel' && !terrain.fountain && this.bombIsSafe() && !this.undoesItself('bomb1910');
+        const burning = this.aimAtTank(opens ? TANK_LEAST : 0);
+        // A part of the player that sticks out can be worth more: then that is weighed below, as in the open.
+        if (!burning || !this.exposedPart()) {
+          if (burning) return (this.onArc = burning).shell;
+          if (opens) return 'bomb1910';
+          // Which takes nothing off a span or a roof; where any shot does, it is for aim() to fire it at nothing.
+          return this.undoesItself('shell') ? 'lance' : 'shell';
+        }
       }
       if (!this.skill.expert) this.part = part;
     }
@@ -867,6 +992,8 @@ export class Tactician {
     this.trials = this.tryOut();
     const dropping = this.mayDropOnPlayer() ? this.aimAtDrop(this.bestDirect(now, beam, true)) : null;
     if (dropping) return (this.onArc = dropping).shell;
+    const burning = this.aimAtTank(this.bestDirect(now, beam, true));
+    if (burning) return (this.onArc = burning).shell;
     if (this.skill.expert) return this.plan(now, this.beamsAhead(beam)).shell;
     return beam && this.beamReady(now) && !this.undoesItself('beam') ? 'beam' : this.plan(now, [false]).shell;
   }
@@ -888,10 +1015,10 @@ export class Tactician {
     return Math.min(v.hp, due.reduce((sum, { harm }) => sum + harm, 0));
   }
 
-  /** The most damage that it expects of a shot at the player itself, with a shell on an arc only when one `hits` that. */
+  /** The most damage that it expects of a shot at the player itself, with a shell on an arc only when one `hits` that, and none that a fountain takes. */
   private bestDirect(now: Outlook, beam: boolean, hits: boolean): number {
     const shells = [...(beam && this.beamReady(now) ? (['beam'] as const) : []), ...(hits ? CHOICES : [])];
-    return Math.max(0, ...shells.map((shell) => this.expected(shell, now)));
+    return Math.max(0, ...shells.filter((shell) => !this.isWasted(shell)).map((shell) => this.expected(shell, now)));
   }
 
   /**
@@ -927,6 +1054,151 @@ export class Tactician {
     const end = shell === 'bomb1910' ? this.bombAt(aim, radius) : this.shellAt(aim);
     return over !== undefined && end !== null && this.strikes(over, end.pos, radius, terrain, end.inAir)
       && !(shell === 'bomb1910' && blastReaches(terrain, computer, end.pos, BLAST_RADIUS.bomb1910));
+  }
+
+  /**
+   * The angles at which a Shell bursts a hydrant for what the water does: it puts out the computer, for more than its best shot at the
+   * player does, or, for the expert, it rises in the way of the shot that would be the end of the computer, when that cannot end the
+   * match itself now. Never by a blast that would be its end. `inOpen`: a shot at the middle of the player hits it. Null for none.
+   */
+  private aimAtHydrant(now: Outlook, beam: boolean, inOpen: boolean): (Intent & { shell: ShellId }) | null {
+    const { computer, player, terrain, hydrants } = this.state;
+    if (!hydrants || hydrants.whole.length === 0) return null;
+    const left = this.isPutOutNext(computer) ? 0 : this.fireLeft(computer);
+    const beside = left > 0 ? hydrants.whole.filter((cell) => isSprayed([cell], computer)) : [];
+    const between = this.skill.expert && computer.hp <= BASE_DAMAGE.shell && this.inSight(computer) ? this.inShotsWay(hydrants.whole) : [];
+    if (beside.length === 0 && between.length === 0) return null;
+    const hits = inOpen || (this.skill.expert && this.exposedPart() !== null);
+    if (hits) this.trials = this.tryOut();
+    const direct = this.bestDirect(now, beam, hits);
+    this.onArc = null;
+    const harmOf = (end: Vec3) => (blastReaches(terrain, computer, end, BLAST_RADIUS.shell) ? BASE_DAMAGE.shell * BLAST_SHARE : 0);
+    for (const cell of beside) {
+      const { x, z } = middleOf(cell);
+      const yaw = Math.atan2(x - computer.x, z - computer.z);
+      for (const aim of HYDRANT_YAWS.flatMap((off) => HYDRANT_PITCHES.map((pitch) => ({ yaw: yaw + off, pitch })))) {
+        const end = this.burstsAt(cell, aim);
+        if (end && harmOf(end) < computer.hp && (left - harmOf(end)) * this.skill.hitShare > direct) return { target: player, aim, shell: 'shell' };
+      }
+    }
+    if (direct >= player.hp * this.skill.hitShare) return null;
+    for (const cell of between) {
+      const aim = this.aimsAt([cell], terrain.height[cell]).find((one) => {
+        const end = this.burstsAt(cell, one);
+        return end !== null && harmOf(end) < computer.hp;
+      });
+      if (aim) return { target: player, aim, shell: 'shell' };
+    }
+    return null;
+  }
+
+  /**
+   * Those of these cells on which a jet would stop the next shot of the player: the one that it would fire from where it stands with the shell
+   * that it has, by the lowest arc that hits the computer. None when nothing does, when it is paralysed and skips that turn, or when that is
+   * a beam that is ready, which no water stops; for one that is cooling it takes a Shell.
+   */
+  private inShotsWay(cells: readonly number[]): number[] {
+    const { player, computer, terrain, obstacles, playerShell, beamCooldown } = this.state;
+    if (player.paralysis === 'paralysed' || (playerShell === 'beam' && beamCooldown.player === 0)) return [];
+    const below = cells.filter((cell) => { // the others need no shot to be tried
+      const y = Math.max(player.y, terrain.height[cell]); // from lower ground it fires up into it
+      return firstJet({ height: terrain.height, jets: [cell] }, { x: player.x, y, z: player.z }, { x: computer.x, y, z: computer.z });
+    });
+    if (below.length === 0) return [];
+    const shell = playerShell === 'beam' ? 'shell' : playerShell;
+    const aim = exactAim(player, computer, shell, terrain, obstacles);
+    const hits = (land: Terrain) => reaches(player, aim, computer, land, obstacles, shell);
+    return hits(terrain) ? below.filter((cell) => !hits({ ...terrain, jets: [...(terrain.jets ?? []), cell] })) : [];
+  }
+
+  /** Where a Shell at these angles goes off when that bursts the hydrant on this cell, and brings nothing down on the computer; else null. */
+  private burstsAt(cell: number, aim: Aim): Vec3 | null {
+    const { terrain } = this.state;
+    const end = this.shellAt(aim);
+    const world = { terrain, ground: this.ground ?? terrain.height };
+    return end && withinBlast(world, [cell], end.pos, BLAST_RADIUS.shell).length > 0 && !this.mayBury('shell', aim) ? end.pos : null;
+  }
+
+  /**
+   * The angles at which a Shell breaks a fuel tank, for more than the `direct` damage of any shot at the player: by the fire that its
+   * fireballs set to the player, without what they do to the computer, and by the energy that the player can get no more. Only for
+   * the expert; null for none.
+   */
+  private aimAtTank(direct: number): (Intent & { shell: ShellId }) | null {
+    const { computer, player, terrain, fuel, hydrants } = this.state;
+    if (!this.skill.expert || fuel.length === 0) return null;
+    const own = this.spanOver(computer);
+    if (own && this.breaks(own, 'shell')) return null;
+    const world = { terrain, ground: this.ground ?? terrain.height };
+    const burns = (cell: number, opened?: readonly number[]) => this.skill.hitShare * (this.burnsBy(cell, player, opened) - this.burnsBy(cell, computer, opened));
+    const isMore = ({ worth }: { worth: number }) => worth > direct + 1e-9;
+    // Who gets to a tank is looked at only where it matters.
+    const tanks = fuel.map((cell) => ({ cell, worth: burns(cell) + this.mostGain(cell, player) })).filter(isMore)
+      .map(({ cell }) => ({ cell, energy: this.gainsBy(cell, player) - this.gainsBy(cell, computer) }))
+      .map(({ cell, energy }) => ({ cell, energy, worth: burns(cell) + energy })).filter(isMore)
+      .sort((a, b) => b.worth - a.worth || a.cell - b.cell).slice(0, TANK_TRIALS);
+    for (const { cell, energy } of tanks) {
+      const aim = this.aimsAt([cell], fuelAt(world, cell).y).find((one) => {
+        const end = this.shellAt(one);
+        if (!end || withinBlast(world, [cell], end.pos, BLAST_RADIUS.shell).length === 0
+          || blastReaches(terrain, computer, end.pos, BLAST_RADIUS.shell) || !this.mayFire('shell', one)) return false;
+        const opened = withinBlast(world, hydrants?.whole ?? [], end.pos, BLAST_RADIUS.shell); // whose water puts out what the tank sets on fire
+        return opened.length === 0 || isMore({ worth: burns(cell, opened) + energy });
+      });
+      if (aim) return { target: player, aim, shell: 'shell' };
+    }
+    return null;
+  }
+
+  /**
+   * What the fire takes of this vehicle, on average, when the tank on this cell breaks: one fireball that reaches it sets it alight. Nothing
+   * where a jet puts that out before it burns, one of those just `opened` too; one that ends before then does not.
+   */
+  private burnsBy(cell: number, v: VehicleState, opened: readonly number[] = []): number {
+    if (this.isPutOutNext(v, opened)) return 0;
+    const { x, z } = middleOf(cell);
+    const reach = FIREBALL_REACH + VEHICLES[v.id].radius;
+    const share = clampTo((FIREBALL_SCATTER + reach - trig.hypot(v.x - x, v.z - z)) / (2 * reach), 1); // of its reach that is within the scatter
+    if (share <= 0) return 0;
+    const chance = 1 - (1 - share * Math.min(1, (reach / FIREBALL_SCATTER) ** 2)) ** FIREBALLS;
+    const fire = BURN_TURNS * burnDamage(v.id, Math.min(MAX_BURN_STACKS, v.burnStacks + 1));
+    return chance * Math.max(0, Math.min(v.hp, fire) - this.fireLeft(v));
+  }
+
+  /** What the energy of the tank on this cell is worth to a vehicle that gets there in one move. */
+  private gainsBy(cell: number, v: VehicleState): number {
+    const most = this.mostGain(cell, v);
+    return most > 0 && this.getsTo(cell, v) ? most : 0;
+  }
+
+  /** The same when nothing is in its way: see energyOf(). */
+  private mostGain(cell: number, v: VehicleState): number {
+    const { x, z } = middleOf(cell);
+    const farthest = Math.min(STOPS[STOPS.length - 1], v.speed * DRIVE_TIME, this.energyOf(v));
+    const lacks = v.side === 'player' ? FUEL_ENERGY : START_ENERGY - v.energy;
+    return trig.hypot(v.x - x, v.z - z) <= farthest ? ENERGY_DENIED * Math.min(FUEL_ENERGY, lacks) : 0;
+  }
+
+  /** What it has to drive with. How much the player has is its secret: it is taken to get as far as with all of it, and still to have room for all that a tank gives. */
+  private energyOf({ side, energy }: VehicleState): number {
+    return side === 'player' ? START_ENERGY : energy;
+  }
+
+  /** Whether it takes the tank on this cell as the match would drive it, always towards that and along what it slides on, in the time of one move. Not one that may not drive. */
+  private getsTo(cell: number, v: VehicleState): boolean {
+    const { player, computer, terrain } = this.state;
+    if (v.pushed || isHeld(this.state, v)) return false;
+    const [probe, goal, other] = [{ ...v, energy: this.energyOf(v) }, middleOf(cell), v.side === 'player' ? computer : player];
+    const [walls, deck] = [wallsFor(this.state, v.side), deckNow(this.state)];
+    const stage = { state: { ...this.state, fuel: [cell] }, emit: () => {} };
+    for (let time = 0; time < DRIVE_TIME; time += DRIVE_TICK) {
+      const { x, z } = steerFor(probe, trig.atan2(goal.x - probe.x, goal.z - probe.z));
+      const way = [{ x: probe.x, z: probe.z }];
+      if (drive(probe, other, terrain, x, z, DRIVE_TICK, way, walls, deck) === 0) return false;
+      takeFuel(stage, probe, way);
+      if (stage.state.fuel.length === 0) return true;
+    }
+    return false;
   }
 
   /** The angles at a part of the player that a shell can hit although nothing that is aimed at its middle does; null for none. */
@@ -1049,19 +1321,19 @@ export class Tactician {
     return false;
   }
 
-  /** Where a Shell at these angles goes off; null off the map and in water, which takes it. */
+  /** Where a Shell at these angles goes off; null off the map, in a jet and in water, which take it. */
   private shellAt(aim: Aim): Landed | null {
     const { player, terrain, obstacles } = this.state;
     const end = traceShot(...this.launched(aim), terrain, player, undefined, obstacles);
     const { x, z } = end.pos;
-    return inMap(x, z) && terrain.kind[cellAt(x, z)] !== Block.Water ? { pos: landingOf(end), time: end.time } : null;
+    return !end.lost && inMap(x, z) && terrain.kind[cellAt(x, z)] !== Block.Water ? { pos: landingOf(end), time: end.time } : null;
   }
 
-  /** Where a 1910 shell at these angles goes off; null off the map. So high up that it reaches nothing below within `radius` it is `inAir`. */
+  /** Where a 1910 shell at these angles goes off; null off the map and in a jet. So high up that it reaches nothing below within `radius` it is `inAir`. */
   private bombAt(aim: Aim, radius: number): Landed | null {
     const { player, terrain, obstacles, barges } = this.state;
     const pos = predictBomb(...this.launched(aim), player, terrain, obstacles, barges).at(-1)!;
-    return inMap(pos.x, pos.z) ? { pos, time: BOMB_FUSE, inAir: pos.y - topBelow(terrain, pos.x, pos.y, pos.z) > radius } : null;
+    return inMap(pos.x, pos.z) && !isInJet(terrain, pos) ? { pos, time: BOMB_FUSE, inAir: pos.y - topBelow(terrain, pos.x, pos.y, pos.z) > radius } : null;
   }
 
   /** The span over deep water that a vehicle is on, if any. */
@@ -1189,7 +1461,7 @@ export class Tactician {
       if (radius === 0) return false;
       const shot = this.launched(aim);
       const end = shell === 'bomb1910' ? predictBomb(...shot, gone, terrain, obstacles, barges).at(-1)! : landingOf(traceShot(...shot, terrain, gone, undefined, obstacles));
-      return blastReaches(terrain, computer, end, radius);
+      return !isInJet(terrain, end) && blastReaches(terrain, computer, end, radius);
     };
     for (let way = 0; way < AWAY_WAYS; way++) {
       for (const pitch of AWAY_PITCHES) {
@@ -1218,6 +1490,7 @@ export class Tactician {
       ));
     }
     const end = shell === 'bomb1910' ? predictBomb(...shot, player, terrain, obstacles, barges).at(-1)! : landingOf(traceShot(...shot, terrain, player, undefined, obstacles));
+    if (isInJet(terrain, end)) return () => false;
     const radius = this.craterOf(shell);
     const inAir = shell === 'bomb1910' && end.y - topBelow(terrain, end.x, end.y, end.z) > radius;
     return (over) => this.strikes(over, end, radius, terrain, inAir);
@@ -1286,6 +1559,7 @@ export class Tactician {
           burnStacks: lit ? Math.min(MAX_BURN_STACKS, now.burnStacks + 1) : left > 0 ? now.burnStacks : 0,
           burnTurnsLeft: lit ? BURN_TURNS - 2 : left,
           open: 1 - shocked, // immune in the turn after the one it lost
+          wet: false, // it may have left the water by then
         }, reaches, turn + 1).worth;
       }
       if (worth > best.worth + 1e-9) best = { shell, worth };
@@ -1302,7 +1576,7 @@ export class Tactician {
     const from = launchPoint({ ...computer, ...aim }, target, terrain, obstacles);
     const vel = scale(direction(aim.yaw, aim.pitch), MUZZLE_SPEED);
     const pos = landingOf(traceShot(from, vel, terrain, target, undefined, obstacles));
-    const inShock = (v: VehicleState) => blastReaches(terrain, v, pos, shockRadius(computer.id));
+    const inShock = (v: VehicleState) => !isInJet(terrain, pos) && blastReaches(terrain, v, pos, shockRadius(computer.id));
 
     // A Mangonel's swords are reckoned with as one that carries the damage of all of them.
     const swords = traceThrow(computer.id, from, vel, target, this.state, this.ground);
@@ -1373,7 +1647,7 @@ export class Tactician {
     let direct = BASE_DAMAGE[shell] * factor;
     let near = blast;
     if (shell === 'molotov') {
-      near = BURN_TURNS * burnDamage(player.id, Math.min(MAX_BURN_STACKS, burnStacks + 1))
+      near = now.wet ? 0 : BURN_TURNS * burnDamage(player.id, Math.min(MAX_BURN_STACKS, burnStacks + 1))
         - (burnStacks > 0 ? burnTurnsLeft * burnDamage(player.id, burnStacks) : 0);
       direct += near;
     }
@@ -1516,7 +1790,7 @@ export class Tactician {
 
   private zoneWorth(shell: ShellId, aim: Aim, target: VehicleState): number {
     const { computer, terrain, obstacles } = this.state;
-    const from = launchPoint({ ...computer, ...aim }, target, terrain, shell === 'beam' ? [] : obstacles);
+    const from = launchPoint({ ...computer, ...aim }, target, shell === 'beam' ? dry(terrain) : terrain, shell === 'beam' ? [] : obstacles);
     const dir = direction(aim.yaw, aim.pitch);
     const end = shell === 'beam'
       ? traceBeam(from, dir, terrain, target)

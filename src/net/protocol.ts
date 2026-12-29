@@ -1,7 +1,7 @@
 // The messages two devices exchange, and the check of what the other one sends: it is not trusted.
 import {
   Block, GRAVITY, MAP_D, MAP_W, PITCH_MAX, PITCH_MIN, SUDDEN_DEATH_TURNS,
-  type Aboard, type Boat, type BurningCell, type Drawbridge, type Ferry, type MapId, type Obstacle, type Opening, type Phase, type Salvo, type Scenery, type ShellId, type Side, type Slab, type Span, type Terrain,
+  type Aboard, type Boat, type BurningCell, type Drawbridge, type Ferry, type Hydrants, type MapId, type Obstacle, type Opening, type Phase, type Salvo, type Scenery, type ShellId, type Side, type Slab, type Span, type Terrain,
   type TrainRun,
   type VehicleId, type VehicleState,
 } from '../contract';
@@ -16,6 +16,7 @@ import { BOATS_MAX, columnsOf, isAfloat, isOnMiddle, landingsOf, openIn } from '
 import { OPEN_TURNS, type ScheduledBridge } from '../sim/bridgeplan';
 import { downBy, hangingOf, isFinal, isHarmedBy, isNeverHeld, isUp, isWreckUp, stagedSince, stageOf, stagesAt, stagesBy, stagesOf, tanksSince, withLosses } from '../sim/drops';
 import { FUEL_ENERGY, fuelUnderTree, mayFallOn } from '../sim/fuel';
+import { hydrantsOf, isSprayed, isWetted, JET_TURNS } from '../sim/hydrants';
 import { BEAM_COOLDOWN, SETTLE_TIME, SHELL_CHANGES } from '../sim/match';
 import { BOMB_FUSE, FIREBALL_TIME, FIREBALLS, holdsSword, isOneThrow, mayBombHaveReached, mayHaveReached, partsDown, type Piece, PELLETS_MAX, SHOTS_MAX, thrownWith } from '../sim/projectile';
 import { isHazard, SCENERY } from '../sim/kinds';
@@ -32,6 +33,7 @@ import { earliestDraw, earliestRun, FIRST_TRAIN, isOnTrack, isShoveFrom, rulesOf
 import * as trig from '../sim/trig';
 import { distanceToCell, HAS_SHIELD, isHullOver, START_ENERGY } from '../sim/vehicle';
 import type { Wish } from './draw';
+import { isAltered, mayBurstBy, mayBurstBySalvo } from './bursts';
 import { areFireworksLit, isByFireworks } from './fireworks';
 import { areDrawn } from './openings';
 import { areSpellsOf, type KnownSpells, spellsKnown } from './spells';
@@ -161,6 +163,8 @@ const places: Check = (v) => list(count, CELLS)(v) && (v as number[]).every((n, 
 const cells: Check = (v) => places(v) && (v as number[]).every((cell) => cell < CELLS);
 const burningCells: Check = (v) => list(shape({ cell: upTo(CELLS - 1), until: upTo(MANY), by: maybe(side) }), CELLS)(v)
   && cells((v as BurningCell[]).map(({ cell }) => cell));
+const hydrants: Check = (v) => shape({ whole: cells, jets: list(shape({ cell: upTo(CELLS - 1), until: upTo(MANY) }), CELLS) })(v)
+  && cells((v as Hydrants).jets.map(({ cell }) => cell));
 const sceneryPieces: Check = (v) => list(shape({ kind: harmless, cell: upTo(CELLS - 1) }), CELLS)(v)
   && cells((v as Scenery[]).map(({ cell }) => cell));
 const salvo = shape({
@@ -211,6 +215,7 @@ const snapshotShape = shape({
     obstacles, salvos: list(salvo), trains: list(train, 1), fuel: cells, burning: burningCells,
     scenery: sceneryPieces, passage: maybe(passage), aboard: maybe(orNull(aboard)), stacks: maybe(stackLosses),
     storm: maybe(orNull(spell)), fountain: maybe(orNull(spell)),
+    hydrants: maybe(hydrants),
     playerShell: shell, shellChangesLeft: upTo(SHELL_CHANGES), computerShell: shell, winner: orNull(side),
     quietTurns: upTo(SUDDEN_DEATH_TURNS), harmed: shape({ player: upTo(CELLS), computer: upTo(CELLS) }),
     beamCooldown: shape({ player: upTo(BEAM_COOLDOWN), computer: upTo(BEAM_COOLDOWN) }),
@@ -501,6 +506,8 @@ interface Earlier {
   stacks: readonly number[];
   stacksBefore: readonly number[];
   spells: KnownSpells;
+  /** Of a map with any. */
+  hydrants?: Hydrants;
   /** The shell of each side and the swaps that it had left; and whether the throw of that turn was made. */
   loaded: Record<Side, { shell: ShellId; left: number }>;
   thrown: boolean;
@@ -532,19 +539,19 @@ function earlierOf(then: Snapshot): Earlier {
     fuel: state.fuel, fuelLit: shots.fuelLit,
     broken: shots.fuel.map(({ cell, lit }) => ({ cell, lit, balls: ballsOf(cell, shots), by: breakerOf(cell, shots) })),
     burning: state.burning, scenery: state.scenery, harmed: state.harmed, openings, nextOpening, boat, boatBefore, sunk, skipped,
-    aboard: state.aboard ?? null, stacks: state.stacks ?? [], stacksBefore: then.stacksBefore ?? [], spells: spellsKnown(then),
+    aboard: state.aboard ?? null, stacks: state.stacks ?? [], stacksBefore: then.stacksBefore ?? [], spells: spellsKnown(then), hydrants: state.hydrants,
     loaded: loadedOf(state), thrown: state.phase === 'flight' || state.phase === 'over', stopped: state.phase === 'move' ? null : then,
   };
 }
 
-const beginningOf = ({ terrain, buildings, fuel, scenery: laid, spans = [] }: GeneratedMap, { player, computer }: MatchSetup): Earlier => {
+const beginningOf = ({ terrain, buildings, fuel, scenery: laid, spans = [], hydrants: posts }: GeneratedMap, { player, computer }: MatchSetup): Earlier => {
   const none = [...buildings, ...spans].map(() => 0);
   const { scenery, obstacles } = settled(laid);
   return {
     turnNumber: 1, spent: false, lost: none, lostBefore: none, terrain, obstacles, salvos: [], nextSalvos: null, split: [], done: [],
     trains: [], nextTrains: null, pushed: [], vehicles: null, landed: false,
     fuel, broken: [], fuelLit: [], burning: [], scenery, harmed: { player: 0, computer: 0 },
-    openings: [], boat: null, boatBefore: 0, sunk: 0, skipped: null, aboard: null, stacks: [], stacksBefore: [], spells: null, thrown: false, stopped: null,
+    openings: [], boat: null, boatBefore: 0, sunk: 0, skipped: null, aboard: null, stacks: [], stacksBefore: [], spells: null, thrown: false, stopped: null, ...hydrantsOf({ hydrants: posts }),
     loaded: { player: { shell: player.shell, left: SHELL_CHANGES }, computer: { shell: computer.shell, left: SHELL_CHANGES } },
   };
 };
@@ -813,7 +820,7 @@ function areHeldRight(world: GeneratedMap, now: Terrain, snapshot: Snapshot, the
 function isStillSince({ state, terrain, lost, spans }: Snapshot, { stopped, turnNumber }: Earlier): boolean {
   if (!stopped || state.turnNumber !== turnNumber || state.phase !== 'aim' || stopped.state.phase !== 'aim' || stopped.state.projectiles.length > 0) return true;
   const laid = (of: Snapshot['state']) => [
-    of.obstacles, of.fuel, of.burning, of.scenery, of.harmed, of.aboard ?? null, ...SIDES.map((side) => ({ ...of[side], yaw: 0, pitch: 0 })),
+    of.obstacles, of.fuel, of.burning, of.scenery, of.harmed, of.aboard ?? null, of.hydrants ?? null, ...SIDES.map((side) => ({ ...of[side], yaw: 0, pitch: 0 })),
   ];
   return isSame([terrain.height, terrain.kind, terrain.crater, lost, spans], [stopped.terrain.height, stopped.terrain.kind, stopped.terrain.crater, stopped.lost, stopped.spans])
     && isSame(laid(state), laid(stopped.state));
@@ -1606,6 +1613,17 @@ const isLeftAlone = ({ barrages, tracks }: GeneratedMap, state: Snapshot['state'
 );
 
 /**
+ * Whether a jet can have put out this side since `then`, in the turn that it still is: one reaches it where it is, or it may have come by one
+ * on its way. Whoever has driven has less energy. That it burns says nothing: something else may have set it alight again after that.
+ */
+function mayBeDoused({ state }: Snapshot, { vehicles }: Earlier, of: Side): boolean {
+  const jets = state.hydrants?.jets.map(({ cell }) => cell) ?? [];
+  if (jets.length === 0) return false;
+  const [was, is] = [vehicles?.[of], state[of]];
+  return !was || was.id !== is.id || was.energy !== is.energy || !isSamePlace(was, is) || isSprayed(jets, is);
+}
+
+/**
  * Whether each fuel tank lay there before, on ground that no crater was dug in since, or has come down there with a stage, and what they throw and light is of
  * some that no longer do. A tank keeps who broke it and whom it has lit for as long as it has fireballs in the air,
  * and throws no more of those once it is broken. One that has broken since was broken by a side, unless the map can have done
@@ -1621,14 +1639,15 @@ function isFuelOf(world: GeneratedMap, now: Terrain, snapshot: Snapshot, then: E
   const held = heldIn(world, snapshot);
   if (!fuel.every((cell) => dropped.includes(cell) || (then.fuel.includes(cell) && (held.has(cell) || !isDugSince(then.terrain, now, cell))))) return false;
   const broken = new Map(then.broken.map((tank) => [tank.cell, tank]));
+  const isStillIn = (lit: readonly Side[]) => (side: Side) => lit.includes(side) || mayBeDoused(snapshot, then, side); // whom a jet has put out is no longer among those that were lit
   if (!shots.fuel.every(({ cell, lit }) => {
     if (then.fuel.includes(cell) || fellSince.includes(cell)) return breakerOf(cell, shots) !== undefined || !isLeftAlone(world, state);
     const was = broken.get(cell);
-    return was !== undefined && breakerOf(cell, shots) === was.by && was.lit.every((side) => lit.includes(side)) && ballsOf(cell, shots).every((id) => was.balls.includes(id));
+    return was !== undefined && breakerOf(cell, shots) === was.by && was.lit.every(isStillIn(lit)) && ballsOf(cell, shots).every((id) => was.balls.includes(id));
   })) return false;
   const known = turnNumber === then.turnNumber ? then.fuelLit : [];
   const more = [...then.fuel, ...fellSince].some((cell) => !fuel.includes(cell)) || then.broken.length > 0;
-  return known.every((side) => shots.fuelLit.includes(side)) && shots.fuelLit.every((side) => more || known.includes(side));
+  return known.every(isStillIn(shots.fuelLit)) && shots.fuelLit.every((side) => more || known.includes(side));
 }
 
 /**
@@ -1684,18 +1703,20 @@ function fireballsIn({ buildings }: GeneratedMap, lit: number, snapshot: Snapsho
 
 /**
  * Whether the ground that is alight is grass, and was so before or can have been lit since, and nothing has put out what was
- * alight but the end of its time, or of the grass. It keeps who lit it, and that is a side unless the map can have broken a
- * tank. Who was lit by it stands there still, unless it may have driven since.
+ * alight but the end of its time, or of the grass, or a hydrant that has burst beside it. It keeps who lit it, unless such water can have put it out
+ * and somebody else has lit it anew, and that is a side unless the map can have broken a tank. Who was lit by it stands there still, unless it may have driven since.
  */
 function isGroundOf(world: GeneratedMap, now: Terrain, snapshot: Snapshot, then: Earlier): boolean {
   const dropped = mayHaveDropped(world, lossesOf(snapshot), then.lost); // who was lit there may have come ashore since
   const { state, shots } = snapshot;
   const { burning, turn, turnNumber } = state;
   if (!burning.every(({ cell }) => isGrass(now, cell))) return false;
+  // The jets that ran then, and those that have come since: not one that had ended by then.
+  const opened = then.hydrants && [...then.hydrants.whole, ...then.hydrants.jets.map(({ cell }) => cell)].filter((cell) => !state.hydrants?.whole.includes(cell));
   const burnsOn = (was: BurningCell) => burning.some(({ cell, until }) => cell === was.cell && until >= was.until);
-  if (!then.burning.every((was) => was.until <= turnNumber || !isGrass(now, was.cell) || burnsOn(was))) return false;
-  const fresh = burning.filter(({ cell, until }) => !then.burning.some((lit) => lit.cell === cell && lit.until === until));
-  if (!burning.every(({ cell, until, by }) => then.burning.every((was) => was.cell !== cell || was.until !== until || was.by === by))) return false;
+  if (!then.burning.every((was) => was.until <= turnNumber || !isGrass(now, was.cell) || isWetted(opened, was.cell) || burnsOn(was))) return false;
+  const fresh = burning.filter(({ cell, until, by }) => !then.burning.some((lit) => lit.cell === cell && lit.until === until && lit.by === by));
+  if (!fresh.every(({ cell, until }) => isWetted(opened, cell) || !then.burning.some((was) => was.cell === cell && was.until === until))) return false;
   if (!areFireworksLit(now, snapshot.state, then)) return false;
   const thrown = fresh.filter((lit) => !isByFireworks(world, now, lit, snapshot, then));
   if (!thrown.every(({ by }) => by !== undefined || !isLeftAlone(world, state))) return false;
@@ -1708,6 +1729,38 @@ function isGroundOf(world: GeneratedMap, now: Terrain, snapshot: Snapshot, then:
     const dug = of === turn && !isGrass(now, cellAt(x, z)); // by its own shot, after it stopped there
     return isBurning(state, { x, z, deck }) || mayHaveLeft || dug || dropped;
   });
+}
+
+/**
+ * Whether the hydrants are those of the map: each is whole on ground that nothing has dug or buried since, as it was before, or has burst
+ * by a shot that was made since then, that of this turn by the way that it flew, or by a salvo, and its water rises for its time and no longer. Nothing burns beside that but what was lit this turn.
+ */
+function areHydrantsOf(world: GeneratedMap, now: Terrain, snapshot: Snapshot, then: Earlier): boolean {
+  const { state } = snapshot;
+  const { hydrants: is, turnNumber, phase, burning } = state;
+  const { hydrants: was } = then;
+  if (!world.hydrants || !is || !was) return !world.hydrants && !is;
+  const { whole, jets } = is;
+  const isGone = (cell: number) => isDugSince(then.terrain, now, cell) || now.kind[cell] === Block.Rubble;
+  if (!whole.every((cell) => was.whole.includes(cell) && !isGone(cell))) return false;
+  const struck = (phase === 'flight' || phase === 'over') && (downOf(snapshot) > 0 || piecesOfThrow(snapshot).some(({ fragment }) => fragment));
+  const first = then.turnNumber + Number(then.spent);
+  const hasSalvos = runningIn(world.barrages, state).length > 0;
+  const before = lossesBefore(snapshot);
+  const mayHaveFallen = lossesOf(snapshot).some((lost, i) => lost !== before[i] && (i >= world.buildings.length || world.buildings[i].slabs)); // what falls with a slab or a span, and who is let down by it, nobody can tell
+  const isThrown = (cell: number) => struck && (mayHaveFallen || isAltered(then.terrain, now, cell) || mayBurstBy(state[state.turn], loadedIn(state), then.terrain, now, cell));
+  const isLaid = (turn: number, cell: number) => hasSalvos && turn > then.turnNumber && (isAltered(then.terrain, now, cell) || mayBurstBySalvo(then, turn, cell));
+  const mayBurstIn = (turn: number, cell: number) => (turn >= first && (turn < turnNumber || (turn === turnNumber && isThrown(cell)))) || isLaid(turn, cell);
+  if (!jets.every(({ cell, until }) => {
+    if (until <= turnNumber || until > turnNumber + JET_TURNS || whole.includes(cell)) return false;
+    const known = was.jets.find((jet) => jet.cell === cell);
+    return known ? known.until === until : was.whole.includes(cell) && mayBurstIn(until - JET_TURNS, cell);
+  })) return false;
+  const running = jets.map(({ cell }) => cell);
+  if (!was.jets.every(({ cell, until }) => until <= turnNumber || running.includes(cell))) return false;
+  if (!was.whole.every((cell) => whole.includes(cell) || running.includes(cell) || first + JET_TURNS <= turnNumber)) return false;
+  return burning.every(({ cell, until }) => until === turnNumber + BURNING_TURNS || !isWetted(running, cell))
+    && SIDES.every((of) => phase === 'over' || [0, BURN_TURNS].includes(state[of].burnTurnsLeft) || !isSprayed(running, state[of]));
 }
 
 /** A Runner that had split stays a bike, and it was not lit and put out by a throw that began after that. */
@@ -1747,7 +1800,7 @@ function canBeCopy(snapshot: Snapshot, setup: MatchSetup, map: MapId, world?: Ge
     && isDamagedSince(whole, now, snapshot, earlier) && areLevelsOf(whole, now, snapshot) && isCrushedRight(whole, snapshot, earlier) && areHeldRight(whole, now, snapshot, earlier) && isStillSince(snapshot, earlier)
     && isTerrainOf(whole, now, snapshot, earlier) && areSwordsOf(whole, now, snapshot, earlier)
     && areSalvosOf(whole, snapshot, earlier) && areTrainsOf(whole, snapshot, earlier) && areSpellsOf(whole, snapshot, earlier.spells, isOnSchedule) && arePushedRight(whole, snapshot, earlier)
-    && isFuelOf(whole, now, snapshot, earlier) && isSceneryOf(whole, now, snapshot, earlier) && areHarmedSince(whole, snapshot, earlier) && isGroundOf(whole, now, snapshot, earlier) && isSplitSince(snapshot, earlier);
+    && isFuelOf(whole, now, snapshot, earlier) && isSceneryOf(whole, now, snapshot, earlier) && areHarmedSince(whole, snapshot, earlier) && isGroundOf(whole, now, snapshot, earlier) && areHydrantsOf(whole, now, snapshot, earlier) && isSplitSince(snapshot, earlier);
 }
 
 const MESSAGES: Record<Message['t'], Record<string, Check>> = {

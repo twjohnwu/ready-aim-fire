@@ -46,7 +46,7 @@ const mirrored = (x: number, long = 1) => MAP_W - x - long;
 /** The first cells of all places, west and east. */
 export const PARKING = [...LOTS.map(([x, z]) => [x, z] as const), ...LOTS.map(([x, z]) => [mirrored(x, BUS.long), z] as const)];
 export const CART_SPOTS = [...CART_PLACES, ...CART_PLACES.map(([x, z]) => [mirrored(x), z] as const)];
-/** The fire hydrants along the avenue: picture only, as no rule bursts them yet. */
+/** The fire hydrants along the avenue, always the same ones: see hydrants.ts. */
 export const HYDRANTS = [[10, 14], [23, 26], [27, 14]].flatMap(([x, z]) => [[x, z], [mirrored(x), z]]);
 
 /** So many of them, by chance. */
@@ -111,6 +111,7 @@ export function downtown(rng: Rng): Builder {
   for (const [x, z] of inBothHalves(rng, CART_SPOTS, CARTS)) {
     b.slab(x, x, z, z, { kind: Block.Wood, bottom: OPEN_GROUND + 1, top: OPEN_GROUND + 2, points: 1 });
   }
+  b.hydrants.push(...HYDRANTS.map(([x, z]) => z * MAP_W + x));
   // All the cover of this map is laid out: none is scattered.
   for (let cell = 0; cell < MAP_W * MAP_D; cell++) b.keepClear.push(cell);
   return b;

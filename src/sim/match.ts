@@ -20,6 +20,7 @@ import { comeAboard, deckNow, isHeld, runFerry, stopAboard, wallsFor } from './f
 import { landFireworks } from './fireworks';
 import { isInFountain } from './fountain';
 import { takeFuel } from './fuel';
+import { dry, hydrantsOf, renewJets } from './hydrants';
 import { SCENERY } from './kinds';
 import { touchedBy, trample } from './obstacles';
 import { BOMB_FUSE, predictBomb, Projectiles, traceThrow } from './projectile';
@@ -123,6 +124,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     ...(bridge && { drawbridge: bridge.bridge, passage: { openings: [], boat: null, sunk: 0 } }),
     ...(world.ferry && { ferry: world.ferry, aboard: null }),
     ...(barges && { barges: bargesOf(barges, config.seed), stacks: barges.layout.stacks.map(() => 0) }),
+    ...hydrantsOf(world),
     cracked: [],
     playerShell: config.playerShell,
     shellChangesLeft: SHELL_CHANGES,
@@ -199,9 +201,11 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     runBarges(arena);
     spells.age();
     douseGround(arena);
+    projectiles.runJets();
     damageBatch(arena, () => {
       // First of all, so that it burns at once, with the other fires. What the map sends comes after what was there before.
       igniteOnGround(arena, state[side]);
+      projectiles.passJets(); // what lit it there may lie just out of the reach of one that it stands beside
       tickBurn(arena, state.computer);
       tickBurn(arena, state.player);
       landSalvos();
@@ -441,6 +445,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
       driven = true;
       driveThrough(arena, v, from, v.side);
       takeFuel(arena, v, way);
+      projectiles.passJets(v, way);
       // To come aboard is the end of its move; a dodge that led there goes no farther, as isHeld() has it.
       if (comeAboard(arena, v) && state.phase === 'move') endDrive(v);
     }
@@ -454,6 +459,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     plan.distance -= moved;
     plan.time -= dt;
     if (moved > 0 && plan.distance > 1e-6 && plan.time > 0) return;
+    if (plan.then && plan.distance <= 1e-6 && state.phase === 'move') return void (computerDrive = plan.then);
     if (plan === retreat) driveOrAim();
     else beginComputerAim();
   }
@@ -506,7 +512,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     const me = state[side];
     const foe = state[otherSide(side)];
     const shell = shellOf(side);
-    const from = launchPoint(me, foe, terrain, shell === 'beam' ? [] : obstacles);
+    const from = launchPoint(me, foe, shell === 'beam' ? dry(terrain) : terrain, shell === 'beam' ? [] : obstacles);
     const dir = direction(me.yaw, me.pitch);
     const full = me.id === 'trebuchet';
     if (shell === 'beam') {
@@ -524,9 +530,9 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
       if (full || isInFountain(terrain, last)) return { points: path, landing: full ? last : null };
     }
     const maxTime = shell === 'bomb1910' ? BOMB_FUSE : undefined;
-    // The other swords of a throw can break one in the way of the middle one, or stand in it themselves. Not of a
+    // The other swords of a throw can break one in the way of the middle one, or stand in it themselves, or burst a hydrant. Not of a
     // Mangonel's: they scatter by rolls that are yet to be made, so only the one it would throw without them is followed.
-    const end = shell === 'sword' && (full || obstacles.length > 0) && me.id !== 'mangonel'
+    const end = shell === 'sword' && (full || obstacles.length > 0 || state.hydrants) && me.id !== 'mangonel'
       ? traceThrow(me.id, from, vel, foe, { ...state, obstacles }, world.ground)[0]
       : full
         ? traceTicks(from, vel, foe, MAX_TIME, { terrain, obstacles }, false) // the marker is to be exact
@@ -619,6 +625,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
       });
       world.spans?.forEach((span, i) => (span.lost = snapshot.spans[i] ?? 0));
       renewRoof(world.terrain, world.buildings);
+      renewJets(state);
       state.cracked = crackedCells(world, world.buildings);
       events = [];
     },

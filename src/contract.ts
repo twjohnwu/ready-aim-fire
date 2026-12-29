@@ -49,6 +49,8 @@ export interface Terrain {
   roof?: Roof;
   /** The wall of water that stands over the ground just now, for shots alone; left out when none does. It follows from MatchState.fountain. */
   fountain?: { readonly x0: number; readonly x1: number; readonly z0: number; readonly z1: number; readonly top: number };
+  /** The cells of the hydrants whose jets run, by MatchState.hydrants, a new list whenever that changes; left out when there are none. */
+  jets?: readonly number[];
 }
 
 /** A slab over the ground, as a part of a building: whoever is under it drives and shoots there as anywhere. */
@@ -287,6 +289,14 @@ export interface BurningCell {
   by?: Side;
 }
 
+/** The fire hydrants of a map, each on a cell of its own, all in the order of the cells. The rules are in src/sim/hydrants.ts. */
+export interface Hydrants {
+  /** Those that have not burst. */
+  readonly whole: readonly number[];
+  /** Those that have, for as long as their water rises: until the turn with this turnNumber begins. */
+  readonly jets: readonly { readonly cell: number; readonly until: number }[];
+}
+
 /** What small things of a map can be; the table of them is SCENERY in src/sim/kinds.ts. */
 export type SceneryKind = 'umbrella' | 'bush' | 'fence' | 'sheep' | 'cow' | 'rabbit' | 'forklift' | 'camel' | 'parasol' | 'cafeTable' | HazardKind;
 
@@ -455,6 +465,8 @@ export interface MatchState {
   storm?: Spell | null;
   /** The same of the fountain show; the wall itself is in the terrain while it stands. */
   fountain?: Spell | null;
+  /** Left out when the map has none. */
+  hydrants?: Hydrants;
   /** The standing cells of the buildings that are damaged: they are drawn with cracks. */
   cracked: number[];
   playerShell: ShellId;
@@ -616,9 +628,13 @@ export type SimEvent =
   /** What the map lets come for a round is told of, so many turns ahead; is there, a hidden one too; or is over. */
   | { type: 'spell'; kind: SpellKind; stage: 'announced'; turns: number }
   | { type: 'spell'; kind: SpellKind; stage: 'begun' | 'over' }
-  /** It has come into the water of the fountain and is gone: nothing goes off. */
-  | { type: 'shotLost'; pos: Vec3; shell: ShellId }
-  | { type: 'over'; winner: Side };
+  | { type: 'over'; winner: Side }
+  /** A fire hydrant has burst: a jet of water rises there until the turn with the turnNumber `until` begins. */
+  | { type: 'hydrantBurst'; cell: number; until: number }
+  /** The water on these cells has run out. */
+  | { type: 'jetEnded'; cells: number[] }
+  /** A shot has flown or rolled into a jet, or into the water of the `fountain`, and is gone without an explosion. `fragment`: it was a fireball. */
+  | { type: 'shotLost'; pos: Vec3; shell: ShellId; fragment: boolean; fountain?: true };
 
 export interface MatchConfig {
   playerVehicle: VehicleId;

@@ -730,6 +730,7 @@ describe('in a match', () => {
     click(root.all('raf-card').filter((c) => c.textContent.startsWith(SHELLS.shell.nameEn)).at(-1)!);
     frames(2);
     const { sim } = page.__raf!;
+    sim.state.fuel = []; // the computer would fetch one, and from there beat a player that never moves
     const seen = new Set<string>();
     let shots = 0;
     while (!sim.state.winner) {

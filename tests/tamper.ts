@@ -423,3 +423,37 @@ const stacksOf = ({ buildings }: GeneratedMap) => buildings.filter(({ rises }) =
 const standingCell = (s: Snapshot, world: GeneratedMap, dice: () => number): number | undefined => (
   pick(stacksOf(world).flatMap(({ cells, rises }) => cells.filter((cell) => at(s, 'height', cell) === rises!.height && at(s, 'kind', cell) === rises!.kind)), dice)
 );
+
+/** The same for fire hydrants and the water of those that have burst. */
+export const HYDRANT_TAMPERS: Record<string, Tamper> = {
+  'a hydrant less': ({ state }, _world, dice) => {
+    const cell = pick(state.hydrants!.whole, dice);
+    state.hydrants = { ...state.hydrants!, whole: state.hydrants!.whole.filter((of) => of !== cell) };
+  },
+  'a hydrant that is whole again': ({ state }, { hydrants = [] }, dice) => {
+    const { whole, jets } = state.hydrants!;
+    const cell = pick(hydrants.filter((of) => !whole.includes(of)), dice);
+    if (cell !== undefined) state.hydrants = { whole: [...whole, cell].sort((a, b) => a - b), jets: jets.filter((jet) => jet.cell !== cell) };
+  },
+  'a hydrant somewhere': ({ state }, _world, dice) => {
+    const cell = Math.floor(dice() * MAP_W * MAP_D);
+    const { whole } = state.hydrants!;
+    if (!whole.includes(cell)) state.hydrants = { ...state.hydrants!, whole: [...whole, cell].sort((a, b) => a - b) };
+  },
+  'a jet less': ({ state }, _world, dice) => {
+    const one = pick(state.hydrants!.jets, dice);
+    state.hydrants = { ...state.hydrants!, jets: state.hydrants!.jets.filter((jet) => jet !== one) };
+  },
+  'a jet more': ({ state }, _world, dice) => {
+    const { whole, jets } = state.hydrants!;
+    const cell = pick(whole, dice);
+    if (cell === undefined) return;
+    const until = state.turnNumber + 1 + Math.floor(dice() * 3);
+    state.hydrants = { whole: whole.filter((of) => of !== cell), jets: [...jets, { cell, until }].sort((a, b) => a.cell - b.cell) };
+  },
+  'a jet that runs longer or shorter': ({ state }, _world, dice) => {
+    const one = pick(state.hydrants!.jets, dice);
+    const by = dice() < 0.5 ? 1 : -1;
+    state.hydrants = { ...state.hydrants!, jets: state.hydrants!.jets.map((jet) => (jet === one ? { ...jet, until: jet.until + by } : jet)) };
+  },
+};

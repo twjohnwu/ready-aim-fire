@@ -395,6 +395,8 @@ export interface GeneratedMap extends World3 {
   fuel: number[];
   /** The small things that are driven through, in the order of their cells; left out when there are none. */
   scenery?: readonly Scenery[];
+  /** The cells of its fire hydrants, in their order; left out when there are none. */
+  hydrants?: readonly number[];
   /** The cells of each building that the map has given a name; left out when it has named none. */
   landmarks?: Readonly<Record<string, readonly number[]>>;
 }
@@ -750,7 +752,7 @@ function layWater(world: World3, spans: readonly Span[], declared: ReadonlySet<n
 export function generateMap(map: MapId, rng: Rng): GeneratedMap {
   const builder = generatorOf(map)(rng);
   const {
-    world, footprint, points, openable, starts, barrages, tracks, fuel: declared, scenery, strewn, landmarks, bigTree, keepClear, spans, deep, bridge, ferryPlan, bargePlan, storm, fountain,
+    world, footprint, points, openable, starts, barrages, tracks, fuel: declared, scenery, strewn, landmarks, bigTree, keepClear, spans, deep, bridge, ferryPlan, bargePlan, storm, fountain, hydrants: posts,
   } = builder;
   requireOwnIds('barrages', barrages);
   requireOwnIds('tracks', tracks);
@@ -792,6 +794,9 @@ export function generateMap(map: MapId, rng: Rng): GeneratedMap {
   const raised = new Set(roofed.flatMap(({ holds = [] }) => holds)); // these are driven to over their decks, on which no cover stands
   const hazards = scenery.filter(({ kind }) => isHazard(kind));
   requirePlaces(world, footing, hazards); // before the cover, which leaves the ways to them open
+  const hydrants = [...posts].sort((a, b) => a - b);
+  const offGround = hydrants.find((cell) => !isOpenGround(world, middleOf(cell).x, middleOf(cell).z));
+  if (offGround !== undefined) throw new Error(`the map declares a hydrant on cell ${offGround}, off open ground`);
   let ways: Way[] | undefined;
   const cover = scatterCover(world, map, rng, {
     taken: [...tanks, ...scenery.map(({ cell }) => cell), ...spans.flatMap(({ cells }) => cells), ...(terrain.roof?.slabs ?? []).flatMap(({ cells }) => cells), ...held, ...lane],
@@ -807,12 +812,12 @@ export function generateMap(map: MapId, rng: Rng): GeneratedMap {
   })));
   renewRoof(terrain, buildings); // by their places in the whole list
   footing.renew();
-  const fuel = declared ? [...new Set(declared)].sort((a, b) => a - b) : scatterFuel(world, footing, rng, tracks, new Set([...held, ...lane]));
+  const fuel = declared ? [...new Set(declared)].sort((a, b) => a - b) : scatterFuel(world, footing, rng, tracks, new Set([...held, ...lane, ...hydrants]));
   const laid = layScenery(world, footing, scenery, strewn, rng, [...fuel, ...lane], tracks); // the last of its rolls
   if (world.ferry) lowerFerry(world, world.ferry);
   return Object.assign(world, {
     cover, buildings, ...(barrages.length > 0 && { barrages }), ...(tracks.length > 0 && { tracks }), ...(drawbridge && { drawbridge }), ...(barges && { barges }), ...(storm && { storm }), ...(fountain && { fountain }), fuel,
-    ...(laid.length > 0 && { scenery: laid }), ...(named.length > 0 && { landmarks: Object.fromEntries(named) }),
+    ...(laid.length > 0 && { scenery: laid }), ...(hydrants.length > 0 && { hydrants }), ...(named.length > 0 && { landmarks: Object.fromEntries(named) }),
   });
 }
 

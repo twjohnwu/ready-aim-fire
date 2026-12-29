@@ -93,13 +93,13 @@ export function standObstacle(arena: Stand, kind: 'sword', cell: number): void {
 export interface Met { obstacle: Obstacle; share: number; pos: Vec3 }
 
 /** The share of the way at which one coordinate gets between `lo` and `hi`; below 0 when it starts there. */
-function entry(from: number, way: number, lo: number, hi: number): number {
+export function entry(from: number, way: number, lo: number, hi: number): number {
   if (way === 0) return from >= lo && from <= hi ? -Infinity : Infinity;
   return ((way > 0 ? lo : hi) - from) / way;
 }
 
 /** And at which it gets out again. */
-function exit(from: number, way: number, lo: number, hi: number): number {
+export function exit(from: number, way: number, lo: number, hi: number): number {
   return way === 0 ? Infinity : ((way > 0 ? hi : lo) - from) / way;
 }
 

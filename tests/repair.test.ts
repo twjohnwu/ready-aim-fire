@@ -435,6 +435,17 @@ describe('every record of a match', () => {
       expect(pair.copy().state.scenery.length).toBeLessThan(8);
       return pair;
     }],
+    ['with water rising from a hydrant beside whole ones, and what it stops in the air', () => {
+      const post = cellOf(20, 20);
+      range([], undefined, [cellOf(5, 5)], [], Block.Grass, (b) => void b.hydrants.push(post, cellOf(5, 30), cellOf(50, 35)));
+      const pair = pairOf(setupOf(1, RANGE, ['abrams', 'shell'], ['mangonel', 'lance']));
+      pair.shot(pair.host, Math.PI / 2, -0.13);
+      pair.until(() => pair.host.rules.state.turnNumber === 2);
+      expect(pair.copy().state.hydrants!.jets).toEqual([{ cell: post, until: 4 }]);
+      pair.shot(pair.guest, -Math.PI / 2, 0.1);
+      pair.until(() => pair.copy().state.projectiles.length > 0);
+      return pair;
+    }],
     ['with a train on its way to one of two tracks', () => {
       const pair = pairOf(onTheLine([line(), line({ id: 'branch', along: 'z', lanes: [50, 52], rounds: [1, 3] })]));
       for (const seat of [pair.host, pair.guest]) pair.shot(seat, AWAY, 0.3);
@@ -479,9 +490,10 @@ describe('every record of a match', () => {
     duel.state.trains = [{ track: 'line', direction: 1, arrives: 5, hidden: false }];
     duel.state.burning = [{ cell: 1, until: 3, by: 'player' }];
     duel.state.scenery = [{ kind: 'bush', cell: 2 }];
+    duel.state.hydrants = { whole: [3], jets: [{ cell: 4, until: 3 }] };
     const s = duel.save();
     const optional = ['by', 'missed', 'whole', 'track', 'cell', 'lit'];
-    const keys = [s, s.terrain, s.state, s.state.player, s.state.projectiles[0], s.state.salvos[0], s.state.trains[0], s.state.burning[0], s.state.scenery[0], s.state.harmed, s.state.beamCooldown, s.shots, s.shots.payloads[0]].flatMap((of) => Object.keys(of));
+    const keys = [s, s.terrain, s.state, s.state.player, s.state.projectiles[0], s.state.salvos[0], s.state.trains[0], s.state.burning[0], s.state.scenery[0], s.state.hydrants!, s.state.hydrants!.jets[0], s.state.harmed, s.state.beamCooldown, s.shots, s.shots.payloads[0]].flatMap((of) => Object.keys(of));
     for (const key of [...keys, ...optional]) expect(text, key).toContain(`\`${key}\``);
   });
 });

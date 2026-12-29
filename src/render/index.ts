@@ -21,6 +21,7 @@ import { Cutscenes } from './cutscenes';
 import { DrawbridgeView } from './drawbridge';
 import { BargesView } from './barges';
 import { FerryView } from './ferry';
+import { HydrantView } from './hydrants';
 import { Dressing } from './dressing';
 import { Effects } from './effects';
 import { Firing, type FireCue } from './firing';
@@ -162,6 +163,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   const barges = new BargesView(res, motionReduced);
   terrain.afloat = (x, z) => ferry.topAt(x, z) ?? barges.topAt(x, z);
   terrain.afloatKind = (x, z) => (barges.topAt(x, z) === null ? Block.Wood : Block.Metal);
+  const hydrants = new HydrantView(res, fx, pickQuality(), motionReduced);
   const overhead = new Overhead(res, pickQuality() === 'high', fx, motionReduced);
   const waiting = new Waiting();
   let tracks: readonly Track[] = [];
@@ -176,7 +178,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     cuts.root, firing.root, marks.root, ground.mesh, weather.mesh, falling.root, timber.root, broken.root, shock.root,
     split.root, swords.root,
     plating.root, lights.root, hazards.root, mapped.shells, mapped.train, scenery.root, dressing.root,
-    war.root, bridge.root, ferry.root, barges.root, overhead.root, skyShow.root, mapEvents.root, storm.mesh, fountain.root,
+    war.root, bridge.root, ferry.root, barges.root, overhead.root, skyShow.root, mapEvents.root, storm.mesh, fountain.root, hydrants.root,
   );
 
   let loaded = false;
@@ -634,6 +636,10 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
           fx.land({ x, y: timber.shown.height[cell] + 0.2, z }, 'shell', true, []);
         }
         break;
+      case 'hydrantBurst':
+      case 'jetEnded':
+        hydrants.handle(e, timber.shown);
+        break;
       case 'boatHit':
         fx.jolt(0.06);
         break;
@@ -650,7 +656,8 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         if (e.fires) mapEvents.landed();
         break;
       case 'shotLost':
-        fx.land(e.pos, 'shell', true, []);
+        if (e.fountain) fx.land(e.pos, 'shell', true, []);
+        else hydrants.handle(e, timber.shown);
         break;
       case 'swordLanded': // the standing swords are drawn from the state in frame()
       case 'paralysed': // the arcs round the vehicle are drawn from the state in frame()
@@ -688,6 +695,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       terrain.load(timber.shown, theme.look, [...state.cracked, ...(state.spans ?? []).flatMap(cracksOf)], [
         ...dressing.load(state, bigTreeOf(state.map)), ...war.load(state, theme.war), ...overhead.load(state),
       ], state.deep);
+      hydrants.load(state);
       lights.load(seen, terrain, theme.look?.lights);
       skyShow.load(state.map);
       surround.load(state.map, seen, state.deep);
@@ -755,6 +763,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       }
       ferry.update(slow);
       barges.update(slow);
+      hydrants.update(timber.shown, slow, time);
       // The rules stand still meanwhile, so nothing is lost by leaving the vehicles as they are drawn.
       const loading = firing.windingUp;
       const secret = beamLoaded && loading;
@@ -826,6 +835,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         mapEvents.sync(state);
         scenery.sync({ ...state, terrain: timber.shown });
         bridge.sync(state);
+        hydrants.sync(state);
       }
       if (!secret) hazards.fires(drawn.burning);
       hazards.animate(time, dt);

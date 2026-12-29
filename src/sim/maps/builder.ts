@@ -153,6 +153,8 @@ export class Builder {
   readonly landmarks: Record<string, number> = {};
   /** The cell of a tree that breaks the fuel tanks up to 2 cells from its cell as it is felled. */
   bigTree?: number;
+  /** The cells of its fire hydrants, on open ground. */
+  readonly hydrants: number[] = [];
   /** The spans of its bridges; see span(). */
   readonly spans: Span[] = [];
   /** See drawbridge(). */

@@ -2,6 +2,7 @@ import { GRAVITY, MUZZLE_SPEED } from '../contract';
 import type { Obstacle, ProjectileState, Terrain, Vec3, VehicleState } from '../contract';
 import { VEHICLES } from './data';
 import { hitPart, REACH, sideReach } from './hit';
+import { firstJet, jetBefore, jetTop } from './hydrants';
 import { firstMet, highestTop, hitBefore } from './obstacles';
 import type { Field, Met } from './obstacles';
 import { between, firstSlab } from './roof';
@@ -40,6 +41,7 @@ export function gunPivot(v: VehicleState): Vec3 {
 /**
  * Where a shot leaves the gun: the muzzle, or the last free point before it when
  * the barrel pokes into a wall, an obstacle or the target. A beam goes through obstacles, so it is not given any.
+ * When the barrel passes through a jet, or begins in one, it is the place where it comes into that: there the shot is lost. A beam gets a dry() terrain.
  */
 export function launchPoint(
   v: VehicleState, target: VehicleState, terrain: Terrain, obstacles: readonly Obstacle[] = [],
@@ -56,7 +58,7 @@ export function launchPoint(
     if (isSolid(terrain, p.x, p.y, p.z) || firstSlab(terrain, from, between(from, p)) || firstMet(field, from, p) || hitPart(target, p)) break;
     from = p;
   }
-  return from;
+  return firstJet(terrain, pivot, from)?.pos ?? from;
 }
 
 /** Exact parabola, usable for any step length. */
@@ -113,6 +115,8 @@ export interface TraceResult {
   down?: Vec3;
   /** The slab that ended it, if one did. */
   slab?: Touch;
+  /** It is gone in the jet of a hydrant: it goes off nowhere. */
+  lost?: true;
 }
 
 /** Where a traced shot tells to have come down, by the rules of a match. */
@@ -121,8 +125,10 @@ export const landingOf = ({ pos, down }: TraceResult): Vec3 => down ?? pos;
 /** `split`: where the sword was at the top of its arc and how it moved; none when something ended it before. */
 export interface SwordTrace extends TraceResult { split?: Moving }
 
-/** Whether there is a slab to meet, or the water of a fountain: a shot is then followed by the steps of the flight itself, as among obstacles. */
-const goesByTicks = ({ roof, fountain }: Terrain): boolean => fountain !== undefined || (roof !== undefined && roof.slabs.length > 0);
+/** Whether there is a slab to meet, the water of a fountain or a jet: a shot is then followed by the steps of the flight itself, as among obstacles. */
+const goesByTicks = ({ roof, fountain, jets }: Terrain): boolean => (
+  fountain !== undefined || jets !== undefined || (roof !== undefined && roof.slabs.length > 0)
+);
 
 /**
  * Follows a ballistic shot until it touches something, falls off the map or runs out of time. An obstacle ends it
@@ -154,10 +160,12 @@ export interface SwordRules {
   arms(split: Moving): Vec3[];
   /** One came down here: on the obstacle that it met, on a slab, or on the ground. */
   down(pos: Vec3, met: Met | null, slab?: Touch): void;
+  /** One has hit the target here. */
+  hit(pos: Vec3): void;
 }
 
 /** One shot of a trial. `end`: null while it is in the air. */
-interface Flight { body: Moving; time: number; end: TraceResult['hit'] | null; down?: Vec3; slab?: Touch; split?: Moving }
+interface Flight { body: Moving; time: number; end: TraceResult['hit'] | null; down?: Vec3; slab?: Touch; lost?: true; split?: Moving }
 
 /**
  * The same by the very steps of a shot in the air, for a place that has to be the same to the last digit: a shot can fly
@@ -172,8 +180,8 @@ export function traceTicks(
   return traceOf(shot);
 }
 
-const traceOf = ({ body, time, end, down, slab, split }: Flight): SwordTrace => (
-  { time, pos: body.pos, hit: end ?? 'none', down, slab, split }
+const traceOf = ({ body, time, end, down, slab, lost, split }: Flight): SwordTrace => (
+  { time, pos: body.pos, hit: end ?? 'none', down, slab, ...(lost && { lost }), split }
 );
 
 /** The heights over which no obstacle is looked for, and nothing at all: most of a high arc. */
@@ -182,7 +190,7 @@ interface Clear { posts: number; all: number }
 function clearOf(field: Field, target: VehicleState | null): Clear {
   const { height, roof, fountain } = field.terrain;
   const posts = highestTop(field) + 1e-6;
-  let all = Math.max(posts, roof && roof.slabs.length > 0 ? roof.box.y[1] : 0, fountain?.top ?? 0, target ? target.y + REACH : 0);
+  let all = Math.max(posts, jetTop(field.terrain), roof && roof.slabs.length > 0 ? roof.box.y[1] : 0, fountain?.top ?? 0, target ? target.y + REACH : 0);
   for (let cell = 0; cell < height.length; cell++) if (height[cell] > all) all = height[cell];
   return { posts, all };
 }
@@ -207,7 +215,16 @@ function flyTick(
       shot.end = 'fountain';
       return null;
     }
-    if (whole && !shot.split && isAtTop(body)) shot.split = { ...body };
+    if (whole && !shot.split && isAtTop(body)) {
+      const jet = firstJet(field.terrain, body.pos, body.pos);
+      if (jet) {
+        body.pos = jet.pos;
+        shot.end = 'none';
+        shot.lost = true;
+        return null;
+      }
+      shot.split = { ...body };
+    }
     const { pos: before, vel } = body;
     const used = moveInAir(body, Math.min(left, maxTime - shot.time), whole && !shot.split);
     left -= used;
@@ -222,10 +239,15 @@ function flyTick(
     if (splash?.onGround) pos = body.pos = splash.pos;
     const [water, slab] = splash?.onGround ? [null, null] : [splash, over];
     const met = slab || splash ? null : post;
-    const hit = target && hitBefore(water ?? slab ?? met, target, pos);
-    shot.time += hit ? used : used * (splash ?? slab ?? met ?? { share: 1 }).share;
+    const jet = jetBefore(water ?? slab ?? met, field.terrain, before, pos);
+    const hit = target && hitBefore(jet ?? water ?? slab ?? met, target, pos);
+    shot.time += hit ? used : used * (jet ?? splash ?? slab ?? met ?? { share: 1 }).share;
     if (hit) shot.end = 'vehicle';
-    else if (water) {
+    else if (jet) {
+      body.pos = jet.pos;
+      shot.end = 'none';
+      shot.lost = true;
+    } else if (water) {
       body.pos = water.pos;
       shot.end = 'fountain';
     } else if (slab) {
@@ -273,8 +295,9 @@ export function traceSwords(from: Vec3, vel: Vec3, target: VehicleState, field: 
       if (split && flights.length === 1) {
         flights.push(...rules.arms(split).map((arm) => ({ body: { pos: split.pos, vel: arm }, time: 0, end: null })));
       }
-      if (shot.end !== 'terrain') continue;
-      rules.down(shot.body.pos, met, shot.slab);
+      if (shot.end === 'vehicle') rules.hit(shot.body.pos);
+      else if (shot.end === 'terrain') rules.down(shot.body.pos, met, shot.slab);
+      else continue;
       clear = clearOf(field, target);
     }
   }

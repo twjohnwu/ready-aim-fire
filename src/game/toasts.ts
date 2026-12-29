@@ -3,6 +3,7 @@ import type { MatchState, RunKind, Side, SimEvent, VehicleId } from '../contract
 import { t, type MessageKey } from '../i18n';
 import { wheelZone } from '../sim';
 import { BOATS_MAX } from '../sim/drawbridge';
+import { JET_TURNS } from '../sim/hydrants';
 import { isHazard } from '../sim/kinds';
 import type { HitBanner, HitTone } from '../ui/banner';
 
@@ -128,7 +129,8 @@ export function createAnnouncer(
       case 'salvoAnnounced': // shells are told by their marks
         return e.fires ? t('toast.fireworksAnnounced', { turns: e.turns }) : null;
       case 'shotLost':
-        return t('toast.shotLost');
+        if (e.fountain) return t('toast.shotLostInFountain');
+        return e.fragment ? null : t('toast.shotLost'); // of a fireball the bottle has told
       case 'spell':
         return e.stage === 'announced' ? t(`toast.${e.kind}Announced`, { turns: e.turns }) : t(`toast.${e.kind}${e.stage === 'begun' ? 'Begun' : 'Over'}`);
       case 'bridgeAnnounced':
@@ -141,6 +143,8 @@ export function createAnnouncer(
         return t('toast.bargesAnnounced', { turns: e.turns });
       case 'bargesCame':
         return t('toast.bargesCame');
+      case 'hydrantBurst':
+        return t('toast.hydrantBurst', { turns: JET_TURNS - 1 });
       case 'slabFell': // what comes down in stages is told by its stage, and what stood on a deck by that
         if (e.rides || e.stage !== undefined) return null;
         return t(e.deckOf === undefined ? 'toast.slabFell' : 'toast.deckFell');

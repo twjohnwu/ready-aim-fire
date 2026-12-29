@@ -24,11 +24,11 @@ export function getMotion(): Motion {
   return (current ??= stored());
 }
 
-const phone = () => window.matchMedia('(prefers-reduced-motion: reduce)');
+const phone = (): MediaQueryList | undefined => window.matchMedia?.('(prefers-reduced-motion: reduce)');
 
 export function motionReduced(): boolean {
   const choice = getMotion();
-  return choice === 'off' || (choice === 'follow' && phone().matches);
+  return choice === 'off' || (choice === 'follow' && !!phone()?.matches);
 }
 
 function apply(): void {
@@ -49,7 +49,7 @@ export function setMotion(id: Motion): void {
 /** Marks the root element, now and whenever the phone's setting changes. Once, as the overlay is built. */
 export function followMotion(): void {
   apply();
-  phone().addEventListener?.('change', apply);
+  phone()?.addEventListener?.('change', apply);
 }
 
 /** Told when the answer may have changed. Returns a function that removes the listener. */

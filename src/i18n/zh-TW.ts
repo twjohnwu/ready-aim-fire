@@ -332,7 +332,9 @@ export const zhTW = {
   'toast.fountainAnnounced': '湖面亮起燈光：再過 {turns} 個回合噴泉就會升起',
   'toast.fountainBegun': '噴泉升起了：平射的砲彈會被水牆吞沒，高拋或光束才過得去',
   'toast.fountainOver': '噴泉停了',
-  'toast.shotLost': '砲彈被噴泉吞沒了',
+  'toast.shotLostInFountain': '砲彈被噴泉吞沒了',
+  'toast.hydrantBurst': '消防栓爆開了：水柱會擋砲彈 {turns} 個回合',
+  'toast.shotLost': '砲彈被水柱擋下了',
   'update.busy': '正在更新…',
   'update.ready': '有新版本，回主畫面更新',
   'update.countdown': '{seconds} 秒後自動更新',
@@ -480,6 +482,8 @@ export const zhTW = {
   'guide.case.fountain': '噴泉秀',
   'guide.case.fountain.body':
     '杜拜的湖有噴泉秀：湖面亮起燈光後再過 {turns} 個回合，湖中央會升起一道 {high} 格高的水牆，持續 {lasts} 個回合。飛進水牆的砲彈直接消失，不會爆炸；高拋可以越過，光束可以穿過。地獄難度不會預告。',
+  'guide.case.burning.hydrant':
+    '紐約的街上有消防栓。砲彈打到或爆炸波及時會爆開（只有一次），那一格噴出 {high} 格高的水柱，持續 {turns} 個回合。砲彈不管是飛進還是滾進水柱都會消失，火球也一樣；從上方越過的砲彈和光束不受影響。著火的車輛停在水柱旁或從旁邊開過，火就會熄滅，旁邊燃燒的草地也一樣。',
 
   'vehicle.ballista.short': '盾兵反彈光束，槍必殺 {kill}%',
   'vehicle.mangonel.short': '散彈 {min}～{max} 顆，盾兵反彈光束',

@@ -1,6 +1,6 @@
 // How a shot meets the wall of the fountain of Dubai: at its edges, corners and top, in the match, in the forecast and in the aim line; and
 // the computer that has nothing but the water before it.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Block, type Difficulty, MUZZLE_SPEED, PITCH_MAX, PITCH_MIN, type ShellId, type SimEvent, type Vec3, type VehicleId } from '../src/contract';
 import { createDuel, createSim, type Duel } from '../src/sim';
 import { direction, landingOf, launchPoint, scale, solvePitch, traceShot } from '../src/sim/ballistics';
@@ -12,7 +12,7 @@ import { mulberry32 } from '../src/sim/rng';
 import { SPELL_TURNS } from '../src/sim/spells';
 import { Tactician } from '../src/sim/tactics';
 import { generateMap } from '../src/sim/terrain';
-import { refreshVehicle } from '../src/sim/vehicle';
+import { createVehicle, refreshVehicle } from '../src/sim/vehicle';
 import { IDLE, ofType, throwAt } from './helpers';
 
 const STILL = { player: IDLE, computer: IDLE };
@@ -183,7 +183,7 @@ describe('a shot that meets the wall of the fountain', () => {
       expect(pieces.map(({ hit, split }) => [hit, split])).toEqual([['fountain', undefined]]);
       expect(duel.fire('player')).toBe(true);
       const events = [1, 2, 3].flatMap(() => duel.step(1 / 60, STILL));
-      expect([ofType(events, 'split').length, ofType(events, 'shotLost').map(({ pos }) => pos), state.projectiles.length], shell).toEqual([0, [from], 0]);
+      expect([ofType(events, 'split').length, ofType(events, 'shotLost').map(({ pos, fountain }) => [pos, fountain]), state.projectiles.length], shell).toEqual([0, [[from, true]], 0]);
     }
   });
 
@@ -396,6 +396,42 @@ describe('the computer that is too near to the fountain for its high arc', () =>
       const [from, vel] = [launchPoint({ ...state.computer, ...aim }, state.player, state.terrain), scale(direction(aim.yaw, aim.pitch), MUZZLE_SPEED)];
       expect([shell === 'bomb1910', traceShot(from, vel, state.terrain, state.player).hit === 'fountain', brain.mayFire(shell, aim)], `${seed} ${shell}`).toEqual([false, false, true]);
     }
+  });
+
+  it('on hell counts no shot that the water takes as better than one at a fuel tank', () => {
+    const asked = (isUp: boolean) => {
+      const { state } = near('hell', 1);
+      // Of the shells of a Mangonel the water takes some at every angle that hits from there.
+      Object.assign(state.computer, createVehicle('computer', 'mangonel', state.terrain));
+      for (const [v, x] of [[state.player, 24.5], [state.computer, 57.5]] as const) {
+        Object.assign(v, { x, z: 20.5 });
+        refreshVehicle(v, state.terrain);
+      }
+      if (isUp) state.terrain.fountain = FOUNTAIN;
+      const brain = new Tactician('hell', state, mulberry32(1), world.ground, world.tracks);
+      const spy = vi.spyOn(brain as unknown as { aimAtTank(direct: number): unknown }, 'aimAtTank');
+      brain.chooseShell();
+      return spy.mock.calls.map(([direct]) => direct);
+    };
+    expect(asked(false)[0]).toBeGreaterThan(500);
+    expect(asked(true)).toEqual([0]);
+  });
+
+  it.each([[13.5, 13.5, 57.5, 7.5], [9.5, 20.5, 52.5, 8.5], [40.5, 7.5, 46.5, 33.5]])('on hell aims the shells of a Mangonel at a fuel tank only where the water takes none of them: player at %s %s, computer at %s %s', (px, pz, cx, cz) => {
+    const { state } = near('hell', 1);
+    Object.assign(state.computer, createVehicle('computer', 'mangonel', state.terrain));
+    for (const [v, x, z] of [[state.player, px, pz], [state.computer, cx, cz]] as const) {
+      Object.assign(v, { x, z });
+      refreshVehicle(v, state.terrain);
+    }
+    const tankAim = () => {
+      const brain = new Tactician('hell', state, mulberry32(1), world.ground, world.tracks);
+      const found = (brain as unknown as { aimAtTank(direct: number): { aim: { yaw: number; pitch: number } } | null }).aimAtTank(0);
+      return found && brain.mayFire('shell', found.aim);
+    };
+    expect(tankAim()).toBe(true);
+    state.terrain.fountain = FOUNTAIN;
+    expect(tankAim()).not.toBe(false);
   });
 
   /** What the computer does in the turn in which the water comes up, over so many seeds. */

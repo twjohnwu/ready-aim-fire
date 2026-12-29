@@ -104,10 +104,10 @@ describe('what is said of it', () => {
     const { announce } = createAnnouncer((text) => said.push(text));
     const events: SimEvent[] = [
       { type: 'spell', kind: 'fountain', stage: 'announced', turns: 2 }, { type: 'spell', kind: 'fountain', stage: 'begun' },
-      { type: 'shotLost', pos: { x: 32, y: 5, z: 20 }, shell: 'shell' }, { type: 'spell', kind: 'fountain', stage: 'over' },
+      { type: 'shotLost', pos: { x: 32, y: 5, z: 20 }, shell: 'shell', fragment: false, fountain: true }, { type: 'spell', kind: 'fountain', stage: 'over' },
     ];
     announce(events);
-    expect(said).toEqual([t('toast.fountainAnnounced', { turns: 2 }), t('toast.fountainBegun'), t('toast.shotLost'), t('toast.fountainOver')]);
+    expect(said).toEqual([t('toast.fountainAnnounced', { turns: 2 }), t('toast.fountainBegun'), t('toast.shotLostInFountain'), t('toast.fountainOver')]);
     for (const text of [...said, t('guide.case.fountain.body', { turns: 2, lasts: 2, high: 10 })]) expect(text).not.toMatch(/\{\w+\}|guide\.|toast\./);
   });
 });

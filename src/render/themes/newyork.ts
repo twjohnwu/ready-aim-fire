@@ -1,6 +1,6 @@
 // The two New York maps: streets around them, and the harbour with the Statue of Liberty behind.
 import { Block, MAP_D, MAP_W } from '../../contract';
-import { BEAM, BEAM_BOTTOM, CART_SPOTS, CROSS_STREETS, HYDRANTS } from '../../sim/maps/downtown';
+import { BEAM, BEAM_BOTTOM, CART_SPOTS, CROSS_STREETS } from '../../sim/maps/downtown';
 import { Parts } from '../kit/model';
 import { CHRISTMAS } from '../looks';
 import { CLEAR, G, type Kit, type Outskirts, ringRoad, town, townhouses } from '../outskirts';
@@ -124,7 +124,6 @@ const YELLOW = skin(0xe0a81c, 0);
 const DARK = skin(0x2a2c30, 0);
 const LIMESTONE = skin(0xd4c8ac, 2);
 const SPIRE = skin(0x9aa4ac, 0);
-const HYDRANT = skin(0xc8342a, 0);
 const STEAM = skin(0xe8ecee, 0);
 const CABLE = skin(0x3a3e44, 0);
 const THIN = 1 / 32;
@@ -209,11 +208,6 @@ function crane(kit: Kit): void {
 // What stands on the field here is picture only: shots and vehicles pass through it.
 
 function streetThings(kit: Kit): void {
-  for (const [x, z] of HYDRANTS) {
-    slab(kit, x + 0.5, z + 0.5, G, G + 0.5, 0.1875, 0.1875, HYDRANT);
-    slab(kit, x + 0.5, z + 0.5, G + 0.25, G + 0.375, 0.3125, 0.125, HYDRANT, HYDRANT, true);
-    slab(kit, x + 0.5, z + 0.5, G + 0.5, G + 0.625, 0.125, 0.125, SPIRE);
-  }
   for (const [x, z] of GRATES) {
     kit.flat(x, x + 1, G + 0.0625, z, z + 1, DARK);
     for (let n = 0; kit.fine && n < 4; n++) {

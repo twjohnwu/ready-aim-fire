@@ -218,8 +218,32 @@ describe('the computer and the fountain', () => {
     brain.aim('shell');
     const meant = () => (brain as unknown as { meant: unknown }).meant;
     expect(meant()).not.toBeNull();
-    brain.watch({ type: 'shotLost', pos: { x: 32, y: 5, z: 20 }, shell: 'shell' });
+    brain.watch({ type: 'shotLost', pos: { x: 32, y: 5, z: 20 }, shell: 'shell', fragment: false, fountain: true });
     expect(meant()).toBeNull();
+  });
+
+  it('aims the next shot as if it had not fired the one that the water took, fireballs apart', () => {
+    const { state, brain } = facing('hard', false);
+    const untold = facing('hard', false).brain; // the same rolls, but it is not told what becomes of its shot
+    const first = brain.aim('shell');
+    expect(untold.aim('shell')).toEqual(first);
+    const duel = over('shell', true);
+    for (const side of ['player', 'computer'] as const) Object.assign(duel.state[side], structuredClone(state[side]));
+    Object.assign(duel.state, { turn: 'computer', phase: 'aim', computerShell: 'shell' });
+    duel.setAim('computer', first.yaw, first.pitch);
+    expect(duel.fire('computer')).toBe(true);
+    const events: SimEvent[] = [];
+    while (duel.state.projectiles.length > 0) {
+      const now = duel.step(1 / 60, STILL);
+      for (const event of now) brain.watch(event);
+      brain.track(duel.state.projectiles);
+      events.push(...now);
+    }
+    expect(ofType(events, 'shotLost').map(({ fragment, fountain }) => [fragment, fountain])).toEqual([[false, true]]);
+    expect(brain.aim('shell')).toEqual(untold.aim('shell'));
+    const meant = () => (brain as unknown as { meant: unknown }).meant;
+    brain.watch({ type: 'shotLost', pos: { x: 32, y: 5, z: 20 }, shell: 'molotov', fragment: true, fountain: true });
+    expect(meant()).not.toBeNull();
   });
 
   it.each(['easy', 'hard', 'hell'] as const)('20 matches on %s end with a winner, with shows in them, and nobody passes for ever', (difficulty) => {

@@ -67,6 +67,15 @@ afterEach(() => {
 });
 
 describe('the setting Menu animations', () => {
+  it('lets all move where the phone cannot be asked', async () => {
+    await load();
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('localStorage', { getItem: () => null });
+    vi.resetModules();
+    const { motionReduced } = await import('../src/ui/motion');
+    expect(motionReduced()).toBe(false);
+  });
+
   it.each([[false, 'full'], [true, 'reduced']])('follows the phone at first (it reduces: %s)', async (reduces, mark) => {
     phone.matches = reduces;
     await load();

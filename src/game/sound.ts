@@ -937,6 +937,19 @@ export function createSound(
     tone(audio, 'sine', 110, 40, 0.35, 0.4, { into, at: 0.03 });
   }
 
+  /** Water under pressure: a hydrant bursts with a knock and hisses, its jet drops off. */
+  function hiss(audio: AudioContext): void {
+    const into = bus(audio);
+    tone(audio, 'square', 340, 150, 0.12, 0.08, { into });
+    rumble(audio, 2400, 0.3, 1.1, { into, at: 0.02, attack: 0.05, release: 0.6 }, 'highpass');
+    rumble(audio, 900, 0.16, 0.8, { into, at: 0.02, attack: 0.08, release: 0.4 }, 'bandpass');
+  }
+
+  /** Something hot goes out in water. */
+  function fizzle(audio: AudioContext): void {
+    rumble(audio, 3200, 0.2, 0.35, { into: bus(audio), attack: 0.03, release: 0.25 }, 'highpass');
+  }
+
   /** Shells on their way down: a whistle that falls until they strike, when they are seen to. */
   function shellsFall(audio: AudioContext, into: AudioNode): void {
     tone(audio, 'sine', 2100, 420, 0.22, 1.2, { into, attack: 0.5, release: 0.08 });
@@ -1167,6 +1180,8 @@ export function createSound(
     revs,
     refill,
     tankBurst,
+    hiss,
+    fizzle,
     fire(audio: AudioContext) {
       tone(audio, 'square', 180, 50, 0.5, 0.18);
       rumble(audio, 1800, 0.6, 0.2);
@@ -1193,7 +1208,7 @@ export function createSound(
     split: 'shing', swordLanded: 'thunk', swordBroken: 'ring',
     trainAnnounced: 'horn', fuelTaken: 'refill', fuelBroken: 'tankBurst', spanFell: 'plunge',
     bridgeAnnounced: 'alarm', bridgeOpened: 'winch', bridgeClosed: 'winch', boatSunk: 'plunge',
-    dropStage: 'ring', bargesAnnounced: 'bargeHorn', stackGone: 'plunge', shotLost: 'plunge',
+    dropStage: 'ring', bargesAnnounced: 'bargeHorn', stackGone: 'plunge', hydrantBurst: 'hiss', shotLost: 'fizzle',
   };
 
   /** What a map lets come is heard as it is told of and as it begins. */
@@ -1326,6 +1341,7 @@ export function createSound(
         if (e.type === 'trainAnnounced' && e.kind) voice = e.kind === 'tram' ? 'tramBell' : 'revs';
         if (e.type === 'ferryMoved' && e.leaves) voice = 'shipHorn';
         if (e.type === 'damage' && e.cause === 'drowned') voice = 'plunge';
+        if (e.type === 'shotLost' && e.fountain) voice = 'plunge';
         if (e.type === 'spell' && e.stage !== 'over') voice = SPELL_VOICE[e.kind];
         // Burn ticks have no hit sound of their own.
         if (voice && !(e.type === 'damage' && e.cause === 'burn')) wanted.add(voice);

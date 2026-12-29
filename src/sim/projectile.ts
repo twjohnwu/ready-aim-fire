@@ -25,6 +25,7 @@ import { isInFountain } from './fountain';
 import { breakFuel, fuelAt, fuelInBeam, fuelInBlast, fuelUnderTree, mayFallOn, takeFuel } from './fuel';
 import { hitPart } from './hit';
 import type { PartHit } from './hit';
+import { burstHydrants, douse, dry, firstJet, jetBefore, openJets, runJets, underStrike } from './hydrants';
 import {
   breakInBlast, breakMet, breakObstacle, breakOnCells, firstMet, hitBefore, standObstacle, touchedBy, trample,
 } from './obstacles';
@@ -38,7 +39,7 @@ import { startsInWater, waterBefore } from './splash';
 import { bankFor, isDeep, landFrom, mayBeSetDown, pointsLeft, sink, strikeSpans } from './span';
 import {
   cellAt, digCrater, fellTrees, heightAt, inMap, isOpenGround, isSolid, LARGE_CRATER_RADIUS, MEDIUM_CRATER_RADIUS,
-  middleOf, SMALL_CRATER_RADIUS,
+  middleOf, SMALL_CRATER_RADIUS, withinBlast,
 } from './terrain';
 import type { Building, Spot } from './terrain';
 import { cellsOf, isOnTrack, kindIn, placeAlong, pushedTo, rulesOf, shovedTo } from './train';
@@ -71,9 +72,9 @@ const CROSS_DROP_MIN = 1;
 export const FIREBALLS = 4;
 /** In the air at once of one throw: every pellet of a throw can break up into fireballs, which are more than the swords of one. */
 export const SHOTS_MAX = PELLETS_MAX * FIREBALLS;
-const FIREBALL_SCATTER = 6;
+export const FIREBALL_SCATTER = 6;
 export const FIREBALL_TIME = 0.9;
-const FIREBALL_REACH = 1.5;
+export const FIREBALL_REACH = 1.5;
 
 /** What the contract's ProjectileState does not carry. */
 interface Payload {
@@ -347,12 +348,38 @@ export class Projectiles {
     const to = { x: v.x, z: v.z };
     driveThrough(this.arena, v, from, null); // as a sword, a hazard beside the track is left standing
     takeFuel(this.arena, v, [from, to]);
+    this.passJets(v, [from, to]);
     this.stopOn(v);
+    this.passJets();
   }
 
   /** A vehicle has come to the end of its way: on burning ground it catches fire as from a fireball that lands on it. */
   stopOn(v: VehicleState): void {
     if (this.arena.state.phase !== 'over' && igniteOnGround(this.arena, v)) this.groundLit.add(v.side);
+  }
+
+  /** As a turn begins: see runJets(). */
+  runJets(): void {
+    this.putOut(runJets(this.arena));
+  }
+
+  /** A vehicle has moved: beside a jet, anywhere on its `way` when that is told, it is put out. */
+  passJets(v?: VehicleState, way: readonly Spot[] = []): void {
+    this.putOut(douse(this.arena, v && { v, way }));
+  }
+
+  /** The hydrants on these cells burst. */
+  private open(cells: readonly number[]): void {
+    this.putOut(burstHydrants(this.arena, cells));
+  }
+
+  /** The fires of these sides are out: nothing of this turn has set them alight any more, and all of it may do so again. */
+  private putOut(sides: readonly Side[]): void {
+    for (const side of sides) {
+      this.fuelLit.delete(side);
+      this.groundLit.delete(side);
+      for (const { id, shell } of this.arena.state.projectiles) if (shell === 'molotov') this.payloads.get(id)?.affected.delete(side);
+    }
   }
 
   save(): ShotsRecord {
@@ -419,7 +446,7 @@ export class Projectiles {
     let land: Terrain | null = state.terrain;
     const now = (): Terrain => (land ??= copyOf(terrain));
     const emit = (event: SimEvent) => {
-      if (event.type === 'terrainChanged') land = null;
+      if (event.type === 'terrainChanged' || event.type === 'hydrantBurst') land = null;
       if (event.type === 'spanFell') {
         const cells = event.cells.filter((cell) => isDeep(state, middleOf(cell)));
         if (cells.length > 0) result.falls.push({ step: result.passes.length - 1, parts: [{ cells, bottom: Infinity }], land: now() });
@@ -474,7 +501,7 @@ export class Projectiles {
   private fireBeam(shooter: VehicleState): void {
     const { state, emit } = this.arena;
     const target = state[otherSide(shooter.side)];
-    const from = launchPoint(shooter, target, state.terrain);
+    const from = launchPoint(shooter, target, dry(state.terrain));
     const end = traceBeam(from, direction(shooter.yaw, shooter.pitch), state.terrain, target);
     const part = end.hit === 'vehicle' ? hitPart(target, end.pos) : null;
     const reflected = part !== null && reflectsBeam(target);
@@ -485,6 +512,7 @@ export class Projectiles {
     breakMet(this.arena, from, end.pos, 'beam', 0, this.by);
     if (end.hit === 'terrain' && !end.slab) this.fell(end.pos, 0, end.pos);
     const struck = end.hit === 'none' || end.slab ? [] : cellsAt(end.pos).filter((cell) => isLevelWith(state.terrain, cell, end.pos.y));
+    this.open(underStrike(state.terrain, struck, end.pos));
     breakScenery(this.arena, struck, 'beam', this.by);
     const fuel = breakFuel(this.arena, [...fuelInBeam(state, from, end.pos), ...struck]); // it may end on the edge of that cell
     if (reflected) reflectBeam(this.arena, shooter, target);
@@ -545,8 +573,12 @@ export class Projectiles {
     const payload = this.payloads.get(p.id)!;
     let left = dt;
     while (left > 1e-9) {
-      if (startsInWater(state.terrain, p.pos)) return this.lose(p, { ...p.pos });
-      if (payload.whole && isAtTop(p)) this.split(p, payload);
+      if (startsInWater(state.terrain, p.pos)) return this.lose(p, { ...p.pos }, true);
+      if (payload.whole && isAtTop(p)) {
+        const jet = firstJet(state.terrain, p.pos, p.pos); // it is lost in that before it splits
+        if (jet) return this.lose(p, jet.pos);
+        this.split(p, payload);
+      }
       const before = { ...p.pos };
       const { vel } = p;
       const used = moveInAir(p, left, payload.whole);
@@ -557,15 +589,17 @@ export class Projectiles {
       if (splash?.onGround) p.pos = splash.pos;
       const [water, slab] = splash?.onGround ? [null, null] : [splash, over];
       const met = slab || splash ? null : post;
+      const jet = jetBefore(water ?? slab ?? met, state.terrain, before, p.pos);
       const harmless = p.fragment || payload.missed;
-      if (!harmless) this.look({ id: p.id, pos: p.pos, met: water ?? slab ?? met });
-      const part = harmless ? null : hitBefore(water ?? slab ?? met, target, p.pos);
+      if (!harmless) this.look({ id: p.id, pos: p.pos, met: jet ?? water ?? slab ?? met });
+      const part = harmless ? null : hitBefore(jet ?? water ?? slab ?? met, target, p.pos);
       if (part) {
         // A dodged hammer is not gone: it flies on and shocks where it comes down.
         if (p.shell !== 'mjolnir' || !isDodged(this.arena, target)) return this.hitVehicle(p, target, part, before);
         payload.missed = true;
       }
-      if (water) return this.lose(p, water.pos);
+      if (jet) return this.lose(p, jet.pos);
+      if (water) return this.lose(p, water.pos, true);
       if (slab) return this.hitSlab(p, slab);
       // A shot that meets a standing sword breaks it, and goes on as if the ground were there.
       // Meeting one comes before the ground under the end of the step: a post stands on the ground of its own cell.
@@ -578,10 +612,10 @@ export class Projectiles {
     }
   }
 
-  /** The water of a fountain takes it here. */
-  private lose(p: ProjectileState, pos: Vec3): void {
+  /** It has come into the jet of a hydrant, or into the water of a `fountain`. */
+  private lose(p: ProjectileState, pos: Vec3, fountain = false): void {
     this.remove(p);
-    this.arena.emit({ type: 'shotLost', pos, shell: p.shell });
+    this.arena.emit({ type: 'shotLost', pos, shell: p.shell, fragment: p.fragment, ...(fountain && { fountain }) });
   }
 
   /** One sword keeps the path; the others are aimed to come down around it. */
@@ -603,7 +637,11 @@ export class Projectiles {
     const payload = this.remove(p);
     // The hammer's dodge has been rolled already.
     const stopped = p.shell === 'mjolnir' ? isBlocked : isStopped;
-    if (target.hp > 0 && stopped(this.arena, target, p.shell)) return; // one before it in the same volley may have made a wreck of it
+    if (target.hp > 0 && stopped(this.arena, target, p.shell)) { // one before it in the same volley may have made a wreck of it
+      // The vehicle is spared, and not a hydrant under it: nobody can foretell whether a shot is stopped.
+      if (BLAST_RADIUS[p.shell] === 0) this.open(this.lyingAt(p.pos, 0, p.pos).hydrants);
+      return;
+    }
     this.arena.emit({ type: 'impact', pos: p.pos, shell: p.shell, on: 'vehicle', radius: BLAST_RADIUS[p.shell], struck: target.side, vehicle: target.id });
     const radius = BLAST_RADIUS[p.shell];
     let victims = blastVictims(this.arena.state, p.owner, p.pos, radius, target);
@@ -625,6 +663,7 @@ export class Projectiles {
       this.fell(p.pos, radius);
       breakInBlast(this.arena, p.pos, radius, this.by);
       breakScenery(this.arena, reached.scenery, reached.cause, this.by);
+      this.open(reached.hydrants);
       if (isStruck) dealDirect(this.arena, target, part, { shell: p.shell, damage: payload.damage, proc: p.proc, pos: p.pos });
       for (const v of victims) if (v.hp > 0) applyDamage(this.arena, v, payload.damage * BLAST_SHARE, 'blast');
       if (p.shell === 'mjolnir') shock(this.arena, p.owner, p.pos, payload.affected);
@@ -706,20 +745,22 @@ export class Projectiles {
     breakInBlast(this.arena, at, radius, this.by);
     breakScenery(this.arena, lying.scenery, lying.cause, this.by);
     breakScenery(this.arena, dug, 'crater', this.by);
+    this.open(lying.hydrants);
     return { victims, fuel: [...crushed ?? [], ...this.breakFuelOf(lying.fuel, dug)] };
   }
 
   /**
-   * The cells on which a shot that goes off at `at` breaks a fuel tank or a piece of scenery: those in its blast, or without
-   * one the cell that it has struck, on the ground as on a vehicle; when that was a slab over one, only what lies on that, on a deck.
+   * The cells on which a shot that goes off at `at` breaks a fuel tank, a piece of scenery or a hydrant: those in its blast, or without
+   * one the cell that it has struck, on the ground as on a vehicle, but a hydrant only by underStrike(); when that was a slab over one, only what lies on that, on a deck.
    */
-  private lyingAt(at: Vec3, radius: number, under: Spot | null): { fuel: number[]; scenery: number[]; cause: SceneryCause } {
+  private lyingAt(at: Vec3, radius: number, under: Spot | null): { fuel: number[]; scenery: number[]; hydrants: number[]; cause: SceneryCause } {
     const { state, world } = this.arena;
     if (radius > 0) {
-      return { fuel: fuelInBlast(world, state.fuel, at, radius), scenery: sceneryInBlast(world, piecesOf(state), at, radius), cause: 'blast' };
+      const hydrants = withinBlast(world, state.hydrants?.whole ?? [], at, radius);
+      return { fuel: fuelInBlast(world, state.fuel, at, radius), scenery: sceneryInBlast(world, piecesOf(state), at, radius), hydrants, cause: 'blast' };
     }
     const struck = cellsAt(under ?? at).filter((cell) => (under !== null || isHeldUp(state.terrain, cell)) && isLevelWith(state.terrain, cell, at.y));
-    return { fuel: struck, scenery: struck, cause: 'shot' };
+    return { fuel: struck, scenery: struck, hydrants: underStrike(state.terrain, struck, at), cause: 'shot' };
   }
 
   /** Who is in the blast of a shot that has struck no vehicle: in a forecast its parked player too, which is not in the match of that. */
@@ -925,6 +966,7 @@ export class Projectiles {
     emit({ type: 'ashore', side: v.side, from, to: { x: v.x, y: v.y, z: v.z } });
     driveThrough(this.arena, v, to, null);
     takeFuel(this.arena, v, [to, to]);
+    this.passJets();
   }
 
   /**
@@ -951,6 +993,7 @@ export class Projectiles {
     if (!free) return drown(this.arena, v, 'fell');
     driveThrough(this.arena, v, to, null);
     takeFuel(this.arena, v, [to, to]);
+    this.passJets();
     if (v.hp > 0) applyDamage(this.arena, v, FALL_DAMAGE, 'fell');
   }
 
@@ -979,6 +1022,7 @@ export class Projectiles {
       height: cells.map((cell) => height[cell]), kind: cells.map((cell) => kind[cell]), crater: cells.map((cell) => crater[cell]),
     });
     douseGround(this.arena);
+    this.open(cells); // dug away, or buried
   }
 
   /** The damage of a shot. When it decides the match, who is left has come down before the winner is told: nothing follows that. */
@@ -1086,9 +1130,10 @@ export class Projectiles {
     p.fuse = Math.max(0, p.fuse - dt);
     while (body.fuse > p.fuse + 1e-9) {
       track.from = body.pos;
-      const isSetOff = tickBomb(body, state[otherSide(p.owner)], state, this.arena, look);
-      if (isInFountain(state.terrain, body.pos)) return this.lose(p, { ...body.pos });
-      if (!isSetOff) continue;
+      const { lost, isAtBarge } = tickBomb(body, state[otherSide(p.owner)], state, this.arena, look);
+      if (lost) return this.lose(p, lost);
+      if (isInFountain(state.terrain, body.pos)) return this.lose(p, { ...body.pos }, true);
+      if (!isAtBarge) continue;
       p.pos = body.pos; // where predictBomb() ends too
       return this.explodeBomb(p, true);
     }
@@ -1131,6 +1176,7 @@ export class Projectiles {
       breakInBlast(this.arena, p.pos, radius, this.by);
       breakScenery(this.arena, lying.scenery, 'blast', this.by);
       breakScenery(this.arena, dug, 'crater', this.by);
+      this.open(lying.hydrants);
       const fuel = this.breakFuelOf(lying.fuel, dug);
       // One before it in the same volley may have made a wreck of it.
       for (const v of victims) if (v.hp > 0) applyDamage(this.arena, v, payload.damage * BLAST_SHARE, 'blast');
@@ -1226,7 +1272,7 @@ export function armsOf(id: VehicleId, p: Moving, terrain: Terrain): Vec3[] {
  * by the fall to where that one comes down, not to what is under it now: that may be a roof that they all pass.
  */
 function crossOf({ pos, vel }: Moving, terrain: Terrain): Vec3[] {
-  const { pos: end, slab } = traceShot(pos, vel, terrain, null);
+  const { pos: end, slab } = traceShot(pos, vel, dry(terrain), null); // the others may pass a jet that takes that one
   // The ground there; against a wall, the height at which it strikes.
   const top = slab?.top ?? heightAt(terrain, end.x, end.z);
   const level = Math.min(top, end.y + MAX_STEP);
@@ -1242,19 +1288,20 @@ function crossOf({ pos, vel }: Moving, terrain: Terrain): Vec3[] {
 /**
  * What becomes of all the swords of one that is thrown, the middle one first: only that one when it does not split.
  * Among standing swords they break those they meet, as in the match but in a copy. With the `ground` of the map they
- * also stand where they come down and fell the trees they strike; without it they only break.
+ * also stand where they come down and fell the trees they strike; without it they only break. A hydrant that one of them ends on bursts.
  */
 export function traceThrow(
   id: VehicleId, from: Vec3, vel: Vec3, target: VehicleState, state: MatchState, ground: Uint8Array | null = null,
 ): SwordTrace[] {
-  const { terrain, obstacles, salvos, trains, fuel, burning, scenery } = state;
-  if (obstacles.length === 0 && !ground) {
+  const { terrain, obstacles, salvos, trains, fuel, burning, scenery, hydrants } = state;
+  const mayBurst = hydrants !== undefined && hydrants.whole.length > 0; // one sword that ends on a hydrant raises a jet before the others
+  if (obstacles.length === 0 && !ground && !mayBurst) {
     const middle = traceSword(from, vel, terrain, target, obstacles);
     const { split } = middle;
     if (!split) return [middle];
     return [middle, ...armsOf(id, split, terrain).map((arm) => traceShot(split.pos, arm, terrain, target))];
   }
-  const land = ground ? { ...terrain, height: terrain.height.slice(), kind: terrain.kind.slice() } : terrain;
+  const land = ground ? { ...terrain, height: terrain.height.slice(), kind: terrain.kind.slice() } : mayBurst ? { ...terrain } : terrain;
   const copy: MatchState = {
     ...state, terrain: land, obstacles: [...obstacles], salvos: [...salvos], trains: [...trains], fuel: [...fuel],
     burning: [...burning], scenery: [...scenery],
@@ -1262,7 +1309,9 @@ export function traceThrow(
   const stage = { state: copy, emit: () => {} };
   return traceSwords(from, vel, target, copy, {
     arms: (split) => armsOf(id, split, land),
+    hit: (pos) => void openJets(copy, underStrike(land, cellsAt(pos), pos)),
     down: (pos, met, slab) => {
+      if (!slab) openJets(copy, met ? [met.obstacle.cell] : cellsAt(pos));
       if (met) return breakObstacle(stage, met.obstacle, 'shot');
       if (!ground || slab) return;
       const world = { terrain: land, ground };
@@ -1304,8 +1353,8 @@ function slabUnder({ roof }: Terrain, { x, y, z }: Vec3): Block | undefined {
   return roof.slabs.find(({ cells, top }) => y === top && cells.includes(cell))?.kind;
 }
 
-const copyOf = ({ height, kind, crater, roof, fountain }: Terrain): Terrain => (
-  { height: height.slice(), kind: kind.slice(), crater: crater.slice(), ...(roof && { roof }), ...(fountain && { fountain }) }
+const copyOf = ({ height, kind, crater, roof, fountain, jets }: Terrain): Terrain => (
+  { height: height.slice(), kind: kind.slice(), crater: crater.slice(), ...(roof && { roof }), ...(fountain && { fountain }), ...(jets && { jets }) }
 );
 
 /** The cell of a place, in a list; none off the map. */
@@ -1325,16 +1374,16 @@ function newBomb(from: Vec3, vel: Vec3): BombBody {
 /** What a 1910 shell can come against. The barges of the map, when it has some, set it off. */
 type BombField = Field & { barges?: Barges };
 
-/** Where a 1910 shell will be on every tick until it explodes, if the target stays where it is. */
+/** Where a 1910 shell will be on every tick until it explodes, if the target stays where it is, or until it is lost in a jet. */
 export function predictBomb(
   from: Vec3, vel: Vec3, target: VehicleState, terrain: Terrain, obstacles: readonly Obstacle[] = [], barges?: Barges,
 ): Vec3[] {
   const body = newBomb(from, vel);
   const path = [body.pos];
   while (body.fuse > 1e-9) {
-    const isSetOff = tickBomb(body, target, { terrain, obstacles, barges }, null);
-    path.push(body.pos);
-    if (isSetOff || isInFountain(terrain, body.pos)) break;
+    const { lost, isAtBarge } = tickBomb(body, target, { terrain, obstacles, barges }, null);
+    path.push(lost ?? body.pos);
+    if (lost || isAtBarge || isInFountain(terrain, body.pos)) break;
   }
   return path;
 }
@@ -1342,30 +1391,39 @@ export function predictBomb(
 /** Told of every look for a vehicle in the air, as `Projectiles` is. */
 type BombLook = (pos: Vec3, met: Pass['met']) => void;
 
+/** What ends the way of a 1910 shell before its fuse does: where a jet took it, or that it has struck a barge. */
+interface BombEnd { lost?: Vec3; isAtBarge?: true }
+
+/** The time that a collision step of one took, and whether that ended it. */
+interface BombStep extends BombEnd { used: number }
+
 /**
- * With an arena, of whose state `field` is a part, it breaks the swords that it meets; a prediction has none. Returns whether it has struck
+ * With an arena, of whose state `field` is a part, it breaks the swords that it meets; a prediction has none. Returns where a jet took it, or whether it has struck
  * a barge or a stack on one, by which it goes off right there, where it has come to that: it would roll off into the river. The water of a fountain ends it.
  */
-function tickBomb(b: BombBody, target: VehicleState, field: BombField, arena: Arena | null, look?: BombLook): boolean {
+function tickBomb(b: BombBody, target: VehicleState, field: BombField, arena: Arena | null, look?: BombLook): BombEnd {
   let left = Math.min(TICK, b.fuse);
   while (left > 1e-9 && !isInFountain(field.terrain, b.pos)) {
     const before = b.rolling ? b.pos : null;
-    const [used, isSetOff] = b.rolling ? [rollBomb(b, left, target, field.terrain), false] : flyBomb(b, left, target, field, arena, look);
+    const { used, ...end } = b.rolling ? rollBomb(b, left, target, field.terrain) : flyBomb(b, left, target, field, arena, look);
     left -= used;
     b.fuse -= used;
-    if (isSetOff) return true;
+    if (end.lost || end.isAtBarge) return end;
     // Rolling, it breaks what it touches and rolls on.
     if (b.rolling && arena) breakMet(arena, rollingCentre(before ?? b.pos), rollingCentre(b.pos), 'shot', BOMB_RADIUS, otherSide(target.side));
   }
-  return false;
+  return {};
 }
 
 const rollingCentre = ({ x, y, z }: Vec3): Vec3 => ({ x, y: y + BOMB_RADIUS, z });
 
-/** One collision step; a sword met on it is where the shell comes down, and the step ends there. Tells how long it was, and whether it has struck a barge. */
+/**
+ * One collision step; a sword met on it is where the shell comes down, and the step ends there. Whether it comes into a jet is told by the
+ * way that it was going, before anything on that has thrown it back or been broken by it.
+ */
 function flyBomb(
   b: BombBody, limit: number, target: VehicleState, field: BombField, arena: Arena | null, look?: BombLook,
-): [used: number, isAtBarge: boolean] {
+): BombStep {
   const { terrain } = field;
   const { pos: before, vel } = b;
   const used = moveInAir(b, limit);
@@ -1375,25 +1433,30 @@ function flyBomb(
   if (splash?.onGround) b.pos = splash.pos;
   const [water, slab] = splash?.onGround ? [null, null] : [splash, over];
   let met = slab || splash ? null : post;
-  look?.(b.pos, water ?? slab ?? met);
+  let jet = jetBefore(water ?? slab ?? met, terrain, before, b.pos);
+  look?.(b.pos, jet ?? water ?? slab ?? met);
   const contact = field.barges ? bargeContact(field, before, b.pos) : null;
-  if (contact && contact.share <= (water ?? slab ?? met ?? contact).share) { // first of all that it meets, and it does not bounce off that before
+  if (contact && contact.share <= (jet ?? water ?? slab ?? met ?? contact).share) { // first of all that it meets, and it does not bounce off that before
     b.pos = contact.pos;
-    return [used * contact.share, true];
+    return { used: used * contact.share, isAtBarge: true };
   }
-  if (hitBefore(water ?? slab ?? met, target, b.pos)) {
+  if (hitBefore(jet ?? water ?? slab ?? met, target, b.pos)) {
     const away = trig.atan2(before.x - target.x, before.z - target.z);
     b.vel = scale(direction(away, 0), HULL_SLIDE);
     const aside = { x: before.x + b.vel.x * used, y: before.y, z: before.z + b.vel.z * used };
     b.pos = isSolid(terrain, aside.x, aside.y, aside.z) || firstSlab(terrain, before, between(before, aside)) ? before : aside;
     met = firstMet(field, before, b.pos);
+    jet = jetBefore(met, terrain, before, b.pos);
+    if (jet) return { used, lost: jet.pos };
+  } else if (jet) {
+    return { used, lost: jet.pos };
   } else if (water) {
     b.pos = water.pos;
-    return [used * water.share, false];
+    return { used: used * water.share };
   } else if (slab?.face === 'top') {
     b.pos = slab.pos;
     comeDown(b, slab.top);
-    return [used * slab.share, false];
+    return { used: used * slab.share };
   } else if (slab) { // against its underside, from where it falls, or against its side
     b.pos = before;
     b.vel = slab.face === 'bottom' ? { ...b.vel, y: 0 } : { x: b.vel.x * WALL_BOUNCE, y: b.vel.y, z: b.vel.z * WALL_BOUNCE };
@@ -1402,17 +1465,17 @@ function flyBomb(
     const top = heightAt(terrain, b.pos.x, b.pos.z);
     if (before.y >= top) {
       comeDown(b, top);
-      return [used * (splash?.share ?? 1), false];
+      return { used: used * (splash?.share ?? 1) };
     } else {
       b.pos = before;
       b.vel = { x: b.vel.x * WALL_BOUNCE, y: b.vel.y, z: b.vel.z * WALL_BOUNCE };
     }
   }
-  if (!met) return [used, false];
+  if (!met) return { used };
   if (arena) breakObstacle(arena, met.obstacle, 'shot', otherSide(target.side));
   b.pos = met.pos;
   comeDown(b, terrain.height[met.obstacle.cell]); // the place is on its edge, which may be read as the next cell
-  return [used * met.share, false];
+  return { used: used * met.share };
 }
 
 /** The 1910 shell lands and starts to roll. */
@@ -1432,17 +1495,20 @@ function settle(b: BombBody, terrain: Terrain): void {
   if (top < y) b.pos = { x, y: top, z };
 }
 
-function rollBomb(b: BombBody, limit: number, target: VehicleState, terrain: Terrain): number {
+function rollBomb(b: BombBody, limit: number, target: VehicleState, terrain: Terrain): BombStep {
   const speed = trig.hypot(b.vel.x, b.vel.z);
   const used = Math.min(limit, MAX_STEP / Math.max(1, speed));
-  if (speed === 0) return used;
-
   const x = b.pos.x + b.vel.x * used;
   const z = b.pos.z + b.vel.z * used;
-  const top = topBelow(terrain, x, b.pos.y, z);
   const touches = (px: number, pz: number) =>
     hitPart(target, { x: px, y: b.pos.y + BOMB_RADIUS, z: pz }) !== null;
-  if (top > b.pos.y || firstSlab(terrain, b.pos, { x: b.vel.x, y: 0, z: b.vel.z }, used)) {
+  const slab = speed === 0 ? null : firstSlab(terrain, b.pos, { x: b.vel.x, y: 0, z: b.vel.z }, used);
+  const jet = jetBefore(slab, terrain, b.pos, { x, y: b.pos.y, z }); // also one that has risen where it lies
+  if (jet && (touches(b.pos.x, b.pos.z) || !touches(jet.pos.x, jet.pos.z))) return { used, lost: jet.pos };
+  if (speed === 0) return { used };
+
+  const top = topBelow(terrain, x, b.pos.y, z);
+  if (top > b.pos.y || slab) {
     b.vel = scale(b.vel, WALL_BOUNCE);
   } else if (touches(x, z) && !touches(b.pos.x, b.pos.z)) {
     b.vel = scale(b.vel, HULL_BOUNCE);
@@ -1450,11 +1516,11 @@ function rollBomb(b: BombBody, limit: number, target: VehicleState, terrain: Ter
     const water = waterBefore(null, terrain, b.pos, { x: b.vel.x, y: 0, z: b.vel.z }, used);
     if (water && !water.onGround) {
       b.pos = water.pos;
-      return used * water.share;
+      return { used: used * water.share };
     }
     b.pos = { x, y: top, z };
     const sinks = inMap(x, z) && terrain.kind[cellAt(x, z)] === Block.Water;
     b.vel = scale(b.vel, sinks ? 0 : Math.max(0, speed - ROLL_FRICTION * used) / speed);
   }
-  return used;
+  return { used };
 }

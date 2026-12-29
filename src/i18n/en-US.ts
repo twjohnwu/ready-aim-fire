@@ -381,7 +381,9 @@ export const enUS: Messages = {
   'toast.fountainAnnounced': 'Lights on the lake: the fountain rises in {turns} turns',
   'toast.fountainBegun': 'The fountain is up: it swallows flat shots, only high arcs and the beam get past',
   'toast.fountainOver': 'The fountain is off',
-  'toast.shotLost': 'The fountain swallowed the shot',
+  'toast.shotLostInFountain': 'The fountain swallowed the shot',
+  'toast.hydrantBurst': 'A fire hydrant bursts: its jet stops shots for {turns} turns',
+  'toast.shotLost': 'The water jet swallows the shot',
   'update.busy': 'Updating…',
   'update.ready': 'New version ready: back to the title to update',
   'update.countdown': 'Updating in {seconds} s',
@@ -533,6 +535,8 @@ export const enUS: Messages = {
   'guide.case.fountain': 'Fountain show',
   'guide.case.fountain.body':
     'The lake of Dubai has a fountain show: {turns} turns after lights come on along the water a wall of it rises across the middle of the lake, {high} blocks high, for {lasts} turns. A shot that flies into it is gone and does not go off; a high arc goes over it, and the beam passes. On Hell nobody is told before.',
+  'guide.case.burning.hydrant':
+    'New York has fire hydrants. A shot that reaches one bursts it, once, and a jet of water rises on its cell for {turns} turns, {high} blocks high. Every shot that flies or rolls into the jet is lost, fireballs too; higher shots pass over it and the beam passes through it. A burning vehicle that is beside the jet or drives past it is put out, and so is burning grass beside it.',
 
   'vehicle.ballista.short': 'Reflects beams. Lance kills {kill}%',
   'vehicle.mangonel.short': '{min}-{max} pellets. Reflects beams.',

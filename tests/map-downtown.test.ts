@@ -248,6 +248,7 @@ describe('New York', () => {
     for (const { y0, y1 } of over) expect(y1 <= OPEN_GROUND + 4 || y0 >= BEAM_BOTTOM + 2).toBe(true);
     expect(over.some(({ y0 }) => y0 === BEAM_BOTTOM + 2)).toBe(true);
     expect(HYDRANTS).toHaveLength(6);
+    expect(new Set(HYDRANTS.map(([x, z]) => `${MAP_W - 1 - x},${z}`))).toEqual(new Set(HYDRANTS.map(([x, z]) => `${x},${z}`))); // the same for both sides
 
     const { min, max } = bounds(KIT.steelBeam.build(true));
     expect([max.x - min.x, min.y, max.y, max.z - min.z]).toEqual([8, 0, 2, 1]);
