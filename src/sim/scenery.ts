@@ -1,12 +1,13 @@
 // The small things of a map that are driven through: at most one to a cell, in MatchState.scenery. They stop, slow, cover and
-// hurt nothing, and the computer does not look at them. The hazards among them (kinds.ts) are in MatchState.obstacles
-// instead: they stand there as swords do, and besides are broken by all that breaks the others.
-import type { MatchState, Obstacle, Scenery, SceneryCause, Side, Vec3, VehicleState } from '../contract';
+// hurt nothing, and the computer does not look at them; only the fuse of a 1910 shell that touches one begins to burn. The hazards among them
+// (kinds.ts) are in MatchState.obstacles instead: they stand there as swords do, and besides are broken by all that breaks the others.
+import type { MatchState, Obstacle, Scenery, SceneryCause, Side, Terrain, Vec3, VehicleState } from '../contract';
 import type { Stage } from './damage';
 import { VEHICLES } from './data';
-import { isLevelWith } from './deck';
+import { deckTop, isHeldUp, isLevelWith } from './deck';
 import { isHazard, SCENERY } from './kinds';
-import { middleOf, withinBlast } from './terrain';
+import { entry, exit } from './obstacles';
+import { cellAt, inMap, middleOf, withinBlast } from './terrain';
 import type { Spot, World3 } from './terrain';
 import * as trig from './trig';
 
@@ -28,6 +29,37 @@ export const piecesOf = ({ scenery, obstacles }: Pieces): readonly Scenery[] => 
 );
 
 export const hasAnimals = (state: Pieces): boolean => piecesOf(state).some(({ kind }) => SCENERY[kind].animal);
+
+/** The piece on this cell of a list, which has them in the order of the cells. */
+function pieceOn(scenery: readonly Scenery[], cell: number): Scenery | null {
+  let [lo, hi] = [0, scenery.length];
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (scenery[mid].cell < cell) lo = mid + 1;
+    else hi = mid;
+  }
+  return scenery[lo]?.cell === cell ? scenery[lo] : null;
+}
+
+/** The share of a straight way of less than a block at which something first comes into one of these pieces, each as wide as its cell; null when it does not. */
+export function sceneryMet(terrain: Terrain, scenery: readonly Scenery[], from: Vec3, to: Vec3): number | null {
+  if (scenery.length === 0) return null; // asked at every step of a 1910 shell in the air
+  let first: number | null = null;
+  const [dx, dy, dz] = [to.x - from.x, to.y - from.y, to.z - from.z];
+  const [x1, z1] = [Math.floor(Math.max(from.x, to.x)), Math.floor(Math.max(from.z, to.z))];
+  for (let z = Math.floor(Math.min(from.z, to.z)); z <= z1; z++) {
+    for (let x = Math.floor(Math.min(from.x, to.x)); x <= x1; x++) {
+      const piece = inMap(x, z) ? pieceOn(scenery, cellAt(x, z)) : null;
+      if (!piece) continue;
+      const base = isHeldUp(terrain, piece.cell) ? deckTop(terrain, piece.cell) : terrain.height[piece.cell];
+      const top = base + SCENERY[piece.kind].height;
+      const enters = Math.max(0, entry(from.x, dx, x, x + 1), entry(from.y, dy, base, top), entry(from.z, dz, z, z + 1));
+      const leaves = Math.min(1, exit(from.x, dx, x, x + 1), exit(from.y, dy, base, top), exit(from.z, dz, z, z + 1));
+      if (enters <= leaves && (first === null || enters < first)) first = enters;
+    }
+  }
+  return first;
+}
 
 /** Those whose middle is within `radius` of an explosion. */
 export const sceneryInBlast = (world: World3, scenery: readonly Scenery[], pos: Vec3, radius: number): number[] => (

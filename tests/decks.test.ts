@@ -883,12 +883,13 @@ describe('what the computer makes of a deck', () => {
       const { state, tactician } = thinks('hell', { points: 1 });
       up(state.computer, 0, state.terrain, { x: 20.7, z: 25.2 });
       up(state.player, 0, state.terrain, { x: 24, z: 27.6 });
-      const mayFire = (more: Partial<VehicleState>) => {
+      const mayFire = (more: Partial<VehicleState>, shell: ShellId = 'shell') => {
         Object.assign(state.player, { hp: 5000, brokenDown: false }, more);
         inside(tactician).escapes.clear();
-        return tactician.mayFire('bomb1910', { yaw: 0.9, pitch: -0.2 }); // which goes off beside both of them
+        return tactician.mayFire(shell, { yaw: 0.9, pitch: -0.2 }); // which goes off beside both of them
       };
       expect([mayFire({}), mayFire({ hp: 1500 }), mayFire({ brokenDown: true }), mayFire({ hp: 1500, brokenDown: true })]).toEqual([false, false, false, true]);
+      expect(mayFire({ hp: 1500, brokenDown: true }, 'bomb1910')).toBe(false); // whose blast it is in itself
       Object.assign(state.player, { id: 'runner' });
       expect(mayFire({ hp: 1500, brokenDown: true })).toBe(false); // it goes on as its bike
     }
@@ -962,14 +963,14 @@ describe('what the computer makes of a deck', () => {
     expect([flat, high]).toEqual([true, false]);
   });
 
-  it('hell knows of a 1910 that goes off high over the ground beside a deck that it reaches', () => {
+  it('hell knows that a 1910 on a high arc comes down before it goes off, and what one does high over the ground beside a deck', () => {
     const { state, tactician } = thinks('hell', { points: 1 });
     up(state.player, 0, state.terrain);
     down(state.computer, { x: 60.5, z: 3.5 }, state.terrain);
     vi.restoreAllMocks();
     const { bombAt, nextFalls, strikes } = inside(tactician);
     const end = bombAt.call(tactician, { yaw: -1.03, pitch: 1.2 }, LARGE_CRATER_RADIUS)!;
-    expect([end.inAir, end.pos.y > 20]).toEqual([true, true]); // it is still on its way as it goes off
+    expect([end.inAir, end.pos.y < 10]).toEqual([false, true]);
     const [over] = nextFalls.call(tactician, state.player);
     const goesOff = (z: number, y: number) => strikes.call(tactician, over, { x: 22.5, y, z }, LARGE_CRATER_RADIUS, state.terrain, true);
     expect([goesOff(22.9, 9.5), goesOff(18.5, 9.5), goesOff(22.9, 14)]).toEqual([true, false, false]);

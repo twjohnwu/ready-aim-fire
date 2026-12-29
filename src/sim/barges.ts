@@ -18,7 +18,7 @@ export const bargeCells = ({ barges, turnNumber }: Pick<MatchState, 'barges' | '
 );
 
 /** Whether this place is over a barge that is there, or in one: without them all of their cells are water. */
-const isAtBarge = ({ barges, terrain }: Pick<MatchState, 'barges' | 'terrain'>, { x, z }: Pick<Vec3, 'x' | 'z'>): boolean => (
+export const isAtBarge = ({ barges, terrain }: Pick<MatchState, 'barges' | 'terrain'>, { x, z }: Pick<Vec3, 'x' | 'z'>): boolean => (
   barges !== undefined && inMap(x, z) && terrain.kind[cellAt(x, z)] === Block.Metal && barges.cells.includes(cellAt(x, z))
 );
 

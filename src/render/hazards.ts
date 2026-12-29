@@ -42,6 +42,13 @@ const UP = new THREE.Quaternion();
 
 const jitter = (cell: number, n: number) => (((cell * 73 + n * 151) % 97) / 97) - 0.5;
 
+/** A red can on its side, a yellow band round it and its spout at one end, each with its middle and its size; unlit, to be seen in any weather. */
+export const TANK = [
+  [0xe0241c, [0, 0.19, 0], [0.8, 0.36, 0.54]],
+  [0xffd21c, [0.08, 0.2, 0], [0.22, 0.4, 0.58]],
+  [0x2b2b2e, [-0.47, 0.24, 0], [0.16, 0.18, 0.2]],
+] as const;
+
 export class Hazards {
   readonly root = new THREE.Group();
   private rails: THREE.InstancedMesh;
@@ -79,12 +86,7 @@ export class Hazards {
     };
     this.rails = make(res.solid(0xaab4c0), MAX_RAILS);
     this.sleepers = make(res.solid(0x5a4030), MAX_RAILS);
-    // A red can on its side, a yellow band round it and its spout at one end; unlit, to be seen in any weather.
-    this.tanks = ([
-      [0xe0241c, [0, 0.19, 0], [0.8, 0.36, 0.54]],
-      [0xffd21c, [0.08, 0.2, 0], [0.22, 0.4, 0.58]],
-      [0x2b2b2e, [-0.47, 0.24, 0], [0.16, 0.18, 0.2]],
-    ] as const).map(([color, [x, y, z], [w, h, d]]) => ({
+    this.tanks = TANK.map(([color, [x, y, z], [w, h, d]]) => ({
       mesh: make(res.flat(color), FUEL_MAX), offset: { x, y, z }, size: { x: w, y: h, z: d },
     }));
     this.posts = make(res.solid(0x33363b), MAX_LAMPS);
@@ -124,7 +126,7 @@ export class Hazards {
       this.fuel = [...fuel];
       this.drawTanks(terrain);
     }
-    const marked = salvos.filter((s) => !s.hidden && !s.fires).flatMap((s) => s.cells);
+    const marked = [...new Set(salvos.filter((s) => !s.hidden && !s.fires).flatMap((s) => s.cells))];
     if (marked.join() !== this.marked.join()) this.mark(marked);
     const run = trains.find((t) => !t.hidden);
     if ((run?.track ?? '') !== this.warned) this.warn(run?.track ?? '');

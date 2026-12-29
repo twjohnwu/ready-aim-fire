@@ -561,9 +561,9 @@ describe.each(CROSSINGS)('two devices on %s', (map, track, kind) => {
     seed, map, host: 'player', delay: 6, player: { vehicle: 'abrams', shell: 'lance' }, computer: { vehicle: 'abrams', shell: 'lance' },
   });
 
-  it('have the same match at every tick, for 8 seeds', () => {
+  it('have the same match at every tick, for 12 seeds', () => {
     let [came, hurt] = [0, 0];
-    for (let seed = 1; seed <= 8; seed++) {
+    for (let seed = 1; seed <= 12; seed++) {
       const { matches: [a, b], seats: [one, two] } = play({ ...randomSetup(seed), map });
       expect([a.mismatches, b.mismatches, a.repairs, b.repairs]).toEqual([0, 0, 0, 0]);
       expect([...two.ticks]).toEqual([...one.ticks]);

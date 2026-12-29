@@ -2,6 +2,7 @@
 import { SUDDEN_DEATH_TURNS, type Difficulty, type HudView, type ShellId, type Side, type UiHandlers, type VehicleId } from '../contract';
 import { onLangChange, t } from '../i18n';
 import { SHELLS, VEHICLES } from '../sim/data';
+import { SUDDEN_DEATH_ROUND } from '../sim/shelling';
 import { createAimControls, FINE_STEP, type Turn } from './aim';
 import { AIM_ART, ARMS_ART, fireArt, pictureButton, shellArt } from './arms';
 import { place } from './art';
@@ -44,7 +45,7 @@ const TURN_KEYS: Record<string, [number, number]> = {
   KeyF: [0, -1],
 };
 
-/** The sudden-death countdown shows for this many last turns. */
+/** The countdown to the HP verdict shows for this many last turns. */
 const COUNTDOWN_FROM = 10;
 
 /** On an upright screen, how long what happened to the side that is not on turn stays up. */
@@ -196,6 +197,9 @@ export function createHud(
   const banner = el('div', 'raf-banner', '', centre);
   const setBanner = textOf(banner);
   const setUrgent = onChange<boolean>((v) => banner.classList.toggle('raf-urgent', v));
+  const round = el('div', 'raf-round-count', '', centre);
+  const setRound = textOf(round);
+  const setSudden = onChange<boolean>((v) => round.classList.toggle('raf-sudden', v));
   const countdown = el('div', 'raf-countdown', '', centre);
   const setCountdown = textOf(countdown);
   const showCountdown = shownOf(countdown);
@@ -411,6 +415,9 @@ export function createHud(
     setBanner(
       dodge ? t('hud.dodge') : next.phase === 'over' ? phase : t('hud.banner', { owner, phase }),
     );
+    const sudden = next.round >= SUDDEN_DEATH_ROUND;
+    setRound(t(sudden ? 'hud.roundSudden' : 'hud.round', { round: next.round }));
+    setSudden(sudden);
     const left = SUDDEN_DEATH_TURNS - next.quietTurns;
     const counting = next.phase !== 'over' && left > 0 && left <= COUNTDOWN_FROM;
     showCountdown(counting);

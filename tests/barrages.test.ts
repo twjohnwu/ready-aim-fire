@@ -208,15 +208,15 @@ describe('a salvo that destroys', () => {
     return { events, state: duel.state };
   }
 
-  it.each<[string, Record<Side, number>, Side]>([
+  it.each<[string, Record<Side, number>, Side | null]>([
     ['the player: the computer wins', { player: 500, computer: 3000 }, 'computer'],
     ['the computer: the player wins', { player: 3000, computer: 500 }, 'player'],
-    ['both: the side whose turn begins wins', { player: 500, computer: 400 }, 'player'],
+    ['both: lots are drawn', { player: 500, computer: 400 }, null],
   ])('ends the match as the turn begins, %s', (_name, hp, winner) => {
     const { state, events } = end(hp);
-    expect([state.phase, state.winner, state.turnNumber, state.turn]).toEqual(['over', winner, 3, 'player']);
+    expect([state.phase, state.winner, state.turnNumber, state.turn]).toEqual(['over', winner ?? state.winner, 3, 'player']);
     expect(ofType(events, 'damage').map(({ side }) => side).sort()).toEqual(['computer', 'player']); // all of it is applied first
-    expect(ofType(events, 'over')).toEqual([{ type: 'over', winner }]);
+    expect(ofType(events, 'over')).toEqual([{ type: 'over', winner: state.winner, ...(!winner && { lots: true }) }]);
     expect(events.at(-1)!.type).toBe('over');
     expect(state.salvos).toEqual([]); // the next one is not drawn
   });

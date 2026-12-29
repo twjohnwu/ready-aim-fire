@@ -19,6 +19,7 @@ import { MAPS } from '../src/sim/maps';
 import { OPEN_GROUND } from '../src/sim/maps/builder';
 import { AVENUE, CROSS_STREETS, TOWER_HIGH } from '../src/sim/maps/downtown';
 import { createMatch } from '../src/sim/match';
+import { isFuseLit } from '../src/sim/projectile';
 import { mulberry32 } from '../src/sim/rng';
 import { generateMap, MAP_IDS } from '../src/sim/terrain';
 import { refreshVehicle } from '../src/sim/vehicle';
@@ -305,12 +306,12 @@ function strikesMap(from: THREE.Vector3, dir: THREE.Vector3, height: Uint8Array)
   return false;
 }
 
-/** A match in which the player stands at the west edge and fires, by default outwards. */
-function edgeShot(map: MapId, shell: ShellId, yaw = -Math.PI / 2, pitch = 0.6): { sim: Sim; fired: SimEvent[] } {
+/** A match in which the player stands at the west edge, or that far from it, and fires, by default outwards. */
+function edgeShot(map: MapId, shell: ShellId, yaw = -Math.PI / 2, pitch = 0.6, x = 4): { sim: Sim; fired: SimEvent[] } {
   const rng = mulberry32(3);
   const sim = createMatch({ playerVehicle: 'howitzer', computerVehicle: 'abrams', playerShell: shell, seed: 3, map }, rng);
   const { player, terrain } = sim.state;
-  player.x = 4;
+  player.x = x;
   refreshVehicle(player, terrain);
   sim.endMove();
   sim.setAim(yaw, pitch);
@@ -359,9 +360,25 @@ describe.each(QUALITIES)('shots past the border on %s quality', (quality) => {
       expect(at.y).toBeGreaterThanOrEqual(surround.top(at.x, at.z) - 0.01);
       if (shell !== 'bomb1910') return;
       expect(landedIn).toBeGreaterThan(0);
-      expect(ended).not.toBeNull();
-      expect(ended!.y).toBeGreaterThanOrEqual(surround.top(ended!.x, ended!.z) - 0.01);
+      expect(ended).toBeNull(); // it has touched nothing on the map, and never goes off
     });
+
+  it('the fuse of a 1910 shell sparks from its first touch on, not in the flight before it', () => {
+    const { sim } = edgeShot('river', 'bomb1910', Math.PI / 2, 0.2);
+    const { shots, draw } = drawing(sim);
+    const [p] = sim.state.projectiles;
+    const { live, frames } = shots as unknown as { live: Map<number, { spark?: THREE.Object3D; body?: THREE.Mesh }>; frames: Map<string, THREE.BufferGeometry[]> };
+    const count = { dark: 0, lit: 0 };
+    while (sim.state.projectiles.length > 0) {
+      draw(FRAME);
+      const isLit = isFuseLit(p);
+      const { spark, body } = live.get(p.id)!;
+      expect(body ? frames.get('bomb1910')!.indexOf(body.geometry) : spark!.visible).toBe(body ? (isLit ? 0 : 2) : isLit);
+      count[isLit ? 'lit' : 'dark']++;
+      sim.step(FRAME, IDLE);
+    }
+    expect([count.dark > 10, count.lit > 100]).toEqual([true, true]);
+  });
 
   it('a shot that comes down on the map has no such landing', () => {
     const { sim } = edgeShot('river', 'shell', Math.PI / 2, 0.2);
@@ -399,7 +416,7 @@ describe.each(QUALITIES)('shots past the border on %s quality', (quality) => {
   });
 
   it('a bomb that rolls over the border rolls on at the height of the ground', () => {
-    const { sim } = edgeShot('forest', 'bomb1910', -Math.PI / 2, -0.2);
+    const { sim } = edgeShot('forest', 'bomb1910', -Math.PI / 2, -0.2, 11);
     const { surround, fx, shots, draw } = drawing(sim);
     const [p] = sim.state.projectiles;
     let outside = 0;
@@ -408,7 +425,9 @@ describe.each(QUALITIES)('shots past the border on %s quality', (quality) => {
       const at = shots.shown(p);
       if (p.rolling && offMap(at.x, at.z)) {
         outside++;
-        expect(at.y).toBeCloseTo(surround.top(at.x, at.z), 5);
+        const above = at.y - surround.top(at.x, at.z);
+        expect(above).toBeGreaterThan(-1e-5);
+        expect(above).toBeLessThan(0.06); // it takes a moment to come down from a low thing that it has rolled over
       }
       sim.step(FRAME, IDLE);
     }

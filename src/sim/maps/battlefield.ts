@@ -1,5 +1,6 @@
 import { Block, MAP_D, MAP_W } from '../../contract';
 import { randInt } from '../rng';
+import { SHELLING } from '../shelling';
 import type { Rng } from '../rng';
 import { Builder, OPEN_GROUND } from './builder';
 
@@ -76,10 +77,7 @@ export function battlefield(rng: Rng): Builder {
   b.fill(...mill, OPEN_GROUND + MILL_HEIGHT, Block.Brick);
   b.landmarks.windmill = mill[2] * MAP_W + mill[0];
 
-  b.barrages.push({
-    id: 'shelling', area: { rect: [0, MAP_W - 1, 0, MAP_D - 1] }, shells: 1, rounds: [2, 4],
-    modes: { easy: 'marked', hard: 'marked', hell: 'hidden', pvp: 'marked' },
-  });
+  b.barrages.push(SHELLING);
   return b;
 }
 

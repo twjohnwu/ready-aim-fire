@@ -98,8 +98,11 @@ describe('a shot that grazes a roof', () => {
         const say = `${n} from ${g}`;
         const bomb: Vec3[] = [from];
         const flown = playerShell === 'beam' ? { events: duel.step(1 / 60, STILL), place: null } : flyFirst(state, () => {
+          const rolls = state.projectiles[0].rolling === true;
           const events = duel.step(1 / 60, STILL);
-          if (state.projectiles[0]) bomb.push({ ...state.projectiles[0].pos });
+          const pos = state.projectiles[0]?.pos;
+          if (pos && rolls) bomb.push({ ...pos, y: bomb[bomb.length - 1].y }); // off an edge it goes past that, and then straight down
+          if (pos) bomb.push({ ...pos });
           return events;
         });
         const end = flown.place ?? ofType(flown.events, 'beam')[0].to;

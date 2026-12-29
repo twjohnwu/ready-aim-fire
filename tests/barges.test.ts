@@ -617,7 +617,8 @@ describe('a copy of a match with barges', () => {
     expect([copyOf(duel), struck([0, 1, 2]), struck([10, 11])].map(isTaken)).toEqual([true, true, true]);
     expect(isTaken(struck([0, 11])), 'both ends by one bomb').toBe(false);
     expect(isTaken(struck([0, 1, 2, 3])), 'one more than it reaches').toBe(false);
-    expect(isTaken(struck([10, 11], BOMB_FUSE - 0.1)), 'as soon as it has left the gun').toBe(false);
+    // Each fuse burns from the first touch of its own bomb: those of the others do not tell how long one that has gone off was on its way.
+    expect(isTaken(struck([10, 11], BOMB_FUSE - 0.1)), 'with fuses that have only just begun to burn').toBe(true);
     // Nor by the single shell of any other vehicle, which is gone by then.
     const single = visited('howitzer', 'howitzer', 'shell');
     throwOnto(single, 'player', [over(0)]);
@@ -910,7 +911,7 @@ describe('the time that the computer takes beside the river', () => {
       let shot: Forecast | undefined;
       const spy = vi.spyOn(Projectiles.prototype, 'step').mockImplementationOnce(function (this: Projectiles, dt) {
         const start = performance.now();
-        isDodged = hell.evasion(null, (held) => this.forecast(1 / 60, held)) !== null;
+        isDodged = hell.evasion(null, (held, wrecks, at) => this.forecast(1 / 60, held, wrecks, at)) !== null;
         time = performance.now() - start;
         shot = this.forecast(1 / 60);
         step.call(this, dt);

@@ -724,6 +724,7 @@ describe('a copy of a match with a ferry', () => {
     const far = 6 + 8 * 1000;
     const claim = (since: number | null, more: Partial<VehicleState> = {}) => forged(duel, (s) => {
       s.state.turnNumber = far;
+      s.nextSalvos = [far + 1]; // long after sudden death has begun
       Object.assign(s.state.player, since === null ? NEW_BANK : NEW_SPOT, { y: duel.state.ferry!.height, energy: 50 }, more);
       s.state.aboard = since === null ? null : { side: 'player', since };
     });

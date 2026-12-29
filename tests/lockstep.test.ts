@@ -249,7 +249,7 @@ describe('a map with trains, that fires at itself too', () => {
   it('gives the same match at every tick on two devices', () => {
     onTracks();
     const seen = { trainPassed: 0, pushed: 0, salvoLanded: 0 };
-    for (let seed = 1; seed <= 8; seed++) {
+    for (let seed = 1; seed <= 12; seed++) {
       const played = play({ ...randomSetup(seed), map: RANGE }, [steady(1000 / 120), steady(1000 / 35)]);
       expectAlike(played);
       for (const type of ['trainPassed', 'pushed', 'salvoLanded'] as const) {

@@ -1,5 +1,5 @@
 // The fuel tanks that lie flat on the ground, one to a cell. MatchState.fuel has the cells of those that are left, in their
-// order. Nothing stands in the way there: they are driven over, shot over, and are no cover.
+// order. Nothing stands in the way there: they are driven over, shot over, and are no cover; a 1910 shell that touches one is lit by it.
 import { Block, MAP_W } from '../contract';
 import type { MatchState, Vec3, VehicleState } from '../contract';
 import type { Stage } from './damage';
@@ -16,6 +16,9 @@ export const FUEL_SCATTERED = 3;
 
 /** What a vehicle gains that drives over one. */
 export const FUEL_ENERGY = 10;
+
+/** What one takes up about that place, as it is drawn: from where to where along x and z, and how high. */
+export const FUEL_SHAPE = { x: [-0.55, 0.4], z: [-0.29, 0.29], high: 0.4 } as const;
 
 /** Where the one on this cell lies: in its middle, on the ground as it is now, under a tree that stands there, or on the deck that holds it. */
 export const fuelAt = (world: World3, cell: number): Vec3 => ({ ...middleOf(cell), y: lyingOn(world, cell) });

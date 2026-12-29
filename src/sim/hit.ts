@@ -15,6 +15,23 @@ const ROUNDING = 1e-6; // blocks, more than turning a point about the vehicle ca
 // Where boxes overlap, the part with the most specific rule wins.
 const PRIORITY: Record<HitRole, number> = { barrel: 0, wheel: 1, turret: 2, body: 3 };
 
+type Frames = Record<PartBox['attach'], [x: number, y: number, z: number]>;
+
+/** A place so far from the vehicle's origin, as each of the three groups of its parts has it. */
+function inFrames(v: VehicleState, dx: number, dy: number, dz: number): Frames {
+  const [, pivot] = VEHICLES[v.id].pivot;
+  const rise = dy - pivot;
+  const spin = (yaw: number): [number, number, number] => {
+    const [sin, cos] = [trig.sin(yaw), trig.cos(yaw)];
+    return [dx * cos - dz * sin, dy, dx * sin + dz * cos];
+  };
+  const hull = spin(v.heading);
+  const turret = spin(v.yaw);
+  const sin = trig.sin(v.pitch);
+  const cos = trig.cos(v.pitch);
+  return { hull, turret, barrel: [turret[0], pivot + rise * cos - turret[2] * sin, rise * sin + turret[2] * cos] };
+}
+
 /** The vehicle part containing the world point, or coming within `margin` of it on every axis, or null. */
 export function hitPart(v: VehicleState, p: Vec3, margin = 0): PartHit | null {
   const dx = p.x - v.x;
@@ -26,20 +43,9 @@ export function hitPart(v: VehicleState, p: Vec3, margin = 0): PartHit | null {
   const def = VEHICLES[v.id];
   const rise = dy - def.pivot[1];
   // Most steps of a shot end here, away from all of it.
-  const reach = sideReach(v.id) + ROUNDING;
-  if (margin === 0 && dx * dx + rise * rise + dz * dz > reach * reach) return null;
-  const spin = (yaw: number): [number, number, number] => {
-    const [sin, cos] = [trig.sin(yaw), trig.cos(yaw)];
-    return [dx * cos - dz * sin, dy, dx * sin + dz * cos];
-  };
-  const hull = spin(v.heading);
-  const turret = spin(v.yaw);
-  const sin = trig.sin(v.pitch);
-  const cos = trig.cos(v.pitch);
-  const barrel: [number, number, number] = [
-    turret[0], def.pivot[1] + rise * cos - turret[2] * sin, rise * sin + turret[2] * cos,
-  ];
-  const local = { hull, turret, barrel };
+  const reach = sideReach(v.id) + 2 * margin + ROUNDING; // a corner of a part is that much farther out at most
+  if (dx * dx + rise * rise + dz * dz > reach * reach) return null;
+  const local = inFrames(v, dx, dy, dz);
 
   let best: PartHit | null = null;
   for (const part of def.parts) {
@@ -52,6 +58,52 @@ export function hitPart(v: VehicleState, p: Vec3, margin = 0): PartHit | null {
     if (!best || PRIORITY[part.role] < PRIORITY[best.role]) best = { role: part.role, wheel: part.wheel };
   }
   return best;
+}
+
+/**
+ * The share of a straight way at which something first comes into a part of the vehicle from outside of all of them; null when it does not. One that
+ * is in there from the beginning and does not get out is in its way at once, but for one that `leaves` it. As a `hull`, that counts only once it has come out
+ * of all the parts that it began in, and of those that it came into from there. By its `parts`, as a shell leaves its own vehicle, just those in which it
+ * begins are not in its way, each until it is out of that: every other one is, also where the two overlap.
+ */
+export function hullEntry(v: VehicleState, from: Vec3, to: Vec3, leaves?: 'hull' | 'parts'): number | null {
+  const { parts, pivot } = VEHICLES[v.id];
+  const [dx, dy, dz] = [to.x - from.x, to.y - from.y, to.z - from.z];
+  const [ox, oy, oz] = [v.x - from.x, v.y + pivot[1] - from.y, v.z - from.z];
+  // Most steps of a shot end here, away from all of it: by how near the way comes to the pivot of the gun.
+  const long = dx * dx + dy * dy + dz * dz;
+  const nearest = long > 0 ? Math.min(1, Math.max(0, (ox * dx + oy * dy + oz * dz) / long)) : 0;
+  const [px, py, pz] = [ox - dx * nearest, oy - dy * nearest, oz - dz * nearest];
+  const reach = sideReach(v.id) + ROUNDING;
+  if (!(px * px + py * py + pz * pz <= reach * reach)) return null;
+
+  const [starts, ends] = [inFrames(v, -ox, from.y - v.y, -oz), inFrames(v, to.x - v.x, to.y - v.y, to.z - v.z)];
+  const within: [enters: number, leaves: number][] = [];
+  for (const { role, attach, center, size } of parts) {
+    if (role === 'deco') continue;
+    let [enters, exits] = [0, 1];
+    for (let axis = 0; axis < 3; axis++) {
+      const [at, half] = [starts[attach][axis] - center[axis], size[axis] / 2];
+      const way = ends[attach][axis] - starts[attach][axis];
+      if (way === 0) {
+        if (Math.abs(at) > half) exits = -1;
+        continue;
+      }
+      const side = way > 0 ? half : -half;
+      enters = Math.max(enters, (-side - at) / way);
+      exits = Math.min(exits, (side - at) / way);
+    }
+    if (enters <= exits) within.push([enters, exits]);
+  }
+  within.sort((a, b) => a[0] - b[0]);
+  if (leaves === 'parts') return within.find(([enters]) => enters > 0)?.[0] ?? null;
+  let out = 0; // since when it is out of all that it began in
+  for (const [enters, exits] of within) {
+    if (enters > out) return enters;
+    if (exits >= 1) return leaves ? null : 0;
+    out = Math.max(out, exits);
+  }
+  return null;
 }
 
 /** The answers of sideReach() without a margin, which every step of a shot asks for. */

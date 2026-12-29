@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLang, TABLES, type Lang, type MessageKey } from '../src/i18n';
 import { SHOW_MS } from '../src/ui/art';
+import { SUDDEN_DEATH_ROUND } from '../src/sim/shelling';
 import { button } from '../src/ui/dom';
 import { createMenus, type Menus } from '../src/ui/menus';
 import { createSettings } from '../src/ui/settings';
@@ -358,13 +359,16 @@ describe('the dialog about the difficulties', () => {
     expect(dialog().attributes.role).toBe('dialog');
     expect(columns().map(([head]) => head)).toEqual(['Easy', 'Hard', 'Hell']);
     for (const [, ...lines] of columns()) {
-      expect(lines).toHaveLength(5);
-      ['Aim', 'Shell choice', 'Movement', 'Status display', 'Record'].forEach((label, i) => {
+      expect(lines).toHaveLength(6);
+      ['Aim', 'Shell choice', 'Movement', 'Status display', 'Shelling and sudden death', 'Record'].forEach((label, i) => {
         expect(lines[i].startsWith(label)).toBe(true);
         expect(lines[i].length).toBeGreaterThan(label.length);
       });
     }
     for (const key of ['levels.same', 'levels.same.maps'] as const) expect(dialog().textContent).toContain(text(key));
+    expect(columns().map((lines) => lines[5].replace('Shelling and sudden death', ''))).toEqual(['Marked ahead', 'Marked ahead', 'No marks']);
+    expect(text('levels.same.maps')).toContain(`from round ${SUDDEN_DEATH_ROUND} on`);
+    expect(text('levels.same.maps', 'zh-TW')).toContain(`第 ${SUDDEN_DEATH_ROUND} 輪`);
     expect(text('levels.same.maps')).toMatch(/map.*differs/); // what a map sends is not announced on hell
   });
 

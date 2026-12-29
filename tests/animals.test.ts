@@ -89,7 +89,7 @@ function until(duel: Duel, turn: number): SimEvent[] {
 describe('the table of the kinds', () => {
   it.each(Object.entries(SCENERY))('%s has every field, a model of the kit and, where it matters to a player, its place in the guidebook', (kind, row) => {
     expect(Object.fromEntries(Object.entries(row).map(([field, value]) => [field, typeof value]))).toEqual({
-      name: 'string', model: 'string', driven: 'boolean', hazard: 'boolean', animal: 'boolean',
+      name: 'string', model: 'string', driven: 'boolean', hazard: 'boolean', animal: 'boolean', height: 'number',
     });
     expect(row.name).not.toBe('');
     expect(KIT).toHaveProperty(row.model);
@@ -584,13 +584,14 @@ describe('the aim line of a player', () => {
     });
   };
 
+  // But for a 1910 shell, whose fuse either lights: that depends on how high they are.
   it.each<VehicleId>(['howitzer', 'mangonel', 'trebuchet'])('passes one with horns as it does a sheep, for both players, from a %s', (vehicle) => {
     let stopped = 0;
     for (const side of ['player', 'computer'] as const) {
       for (const shell of SHELLS) {
         const config = { playerVehicle: vehicle, computerVehicle: vehicle, playerShell: shell, pvp: { computerShell: shell } };
         const sheep = lines(duelWith('sheep', WALLS, config), side);
-        for (const kind of HORNED) expect(lines(duelWith(kind, WALLS, config), side), `${side} ${shell} ${kind}`).toEqual(sheep);
+        if (shell !== 'bomb1910') for (const kind of HORNED) expect(lines(duelWith(kind, WALLS, config), side), `${side} ${shell} ${kind}`).toEqual(sheep);
         const swords = duelWith('sheep', [], config);
         swords.state.obstacles = WALLS.map((cell) => ({ kind: 'sword', cell }));
         stopped += Number(JSON.stringify(lines(swords, side)) !== JSON.stringify(sheep));

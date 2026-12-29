@@ -19,6 +19,7 @@ import { randInt } from './rng';
 import type { Rng } from './rng';
 import { isCovered, renewRoof } from './roof';
 import type { Rise, Stage } from './drops';
+import { withSuddenDeath } from './shelling';
 import { climbedOf, heldBack, layLeads, laySlabs, passingOf, waysThrough } from './slabplan';
 import type { Track } from './train';
 import * as trig from './trig';
@@ -426,21 +427,25 @@ export function startsConnected({ terrain, starts = USUAL_STARTS, ferry }: World
 export function pathExists(terrain: Terrain, start: number, goal: number, r: number, fits = standing(terrain, r)): boolean {
   const { height } = terrain;
   if (start === goal) return true;
+  const [goalX, goalZ] = [goal % MAP_W, Math.floor(goal / MAP_W)];
   const seen = new Uint8Array(height.length);
   seen[start] = 1;
-  const queue = [start];
-  for (let head = 0; head < queue.length; head++) {
-    const cell = queue[head];
-    const x = cell % MAP_W;
-    const z = Math.floor(cell / MAP_W);
+  const open = [start];
+  // The way that leads to the goal most is tried first: this is asked many times as buildings fall, and mostly there is one.
+  while (open.length > 0) {
+    const cell = open.pop()!;
+    const [x, z] = [cell % MAP_W, Math.floor(cell / MAP_W)];
+    const [ahead, aside] = [goalX < x ? -1 : 1, goalZ < z ? -1 : 1];
+    const isWide = Math.abs(goalX - x) > Math.abs(goalZ - z);
     for (let way = 0; way < 4; way++) {
-      const [nx, nz] = [x + (way === 0 ? 1 : way === 1 ? -1 : 0), z + (way === 2 ? 1 : way === 3 ? -1 : 0)];
+      const sign = way < 2 ? -1 : 1;
+      const isAlong = (way === 0 || way === 3) === isWide;
+      const [nx, nz] = isAlong ? [x + sign * ahead, z] : [x, z + sign * aside];
       const next = nz * MAP_W + nx;
       if (!inMap(nx, nz) || seen[next] || height[next] > height[cell] + 1) continue;
       if (next === goal) return true; // whatever stands there is there already, but the way goes on only from where the vehicle fits
-      if (!fits(nx, nz)) continue;
-      seen[next] = 1;
-      queue.push(next);
+      seen[next] = 1; // once is enough to ask whether it fits there
+      if (fits(nx, nz)) open.push(next);
     }
   }
   return false;
@@ -754,7 +759,7 @@ export function generateMap(map: MapId, rng: Rng): GeneratedMap {
   const {
     world, footprint, points, openable, starts, barrages, tracks, fuel: declared, scenery, strewn, landmarks, bigTree, keepClear, spans, deep, bridge, ferryPlan, bargePlan, storm, fountain, hydrants: posts,
   } = builder;
-  requireOwnIds('barrages', barrages);
+  requireOwnIds('barrages', withSuddenDeath(barrages));
   requireOwnIds('tracks', tracks);
   if (starts) world.starts = starts;
   Object.assign(world, layWater(world, spans, deep, footprint, bigTree));

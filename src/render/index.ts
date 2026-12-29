@@ -170,7 +170,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   terrain.afloatKind = (x, z) => (barges.topAt(x, z) === null ? Block.Wood : Block.Metal);
   const hydrants = new HydrantView(res, fx, pickQuality(), motionReduced);
   const helicopters = new HelicopterView(res, fx, motionReduced, (cell) => timber.shown.height[cell]);
-  mapped.dropsFrom = (place) => helicopters.dropsFrom(place);
+  mapped.dropsFrom = (place, barrage) => helicopters.dropsFrom(place, barrage);
   const overhead = new Overhead(res, pickQuality() === 'high', fx, motionReduced);
   const waiting = new Waiting();
   let tracks: readonly Track[] = [];

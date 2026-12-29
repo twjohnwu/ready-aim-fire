@@ -380,7 +380,7 @@ describe('whom it sets on fire', () => {
     const events = until(duel, 5);
     expect(events.flatMap((e): unknown[] => (e.type === 'burn' ? [[e.side, 'lit']] : e.type === 'damage' ? [[e.side, e.cause, e.hpAfter]] : e.type === 'groundOut' ? ['out'] : [])))
       .toEqual([['player', 'lit'], ['computer', 'burn', 0], ['player', 'burn', 1500], 'out', ['player', 'salvo', 1000], ['player', 'train', 0]]);
-    expect([duel.state.phase, duel.state.winner]).toEqual(['over', 'player']);
+    expect(events.at(-1)).toEqual({ type: 'over', winner: duel.state.winner, lots: true });
   });
 
   it('the computer too, at the end of its move', () => {
@@ -554,9 +554,9 @@ describe('a fire that destroys as the turn begins', () => {
     expect(events.at(-1)).toEqual({ type: 'over', winner: 'computer' });
   });
 
-  it('both: the side whose turn begins wins, after all of it has been applied', () => {
+  it('both: lots are drawn, after all of it has been applied', () => {
     const { state, events } = end({ player: 200, computer: 200 });
-    expect([state.phase, state.winner]).toEqual(['over', 'player']);
+    expect([state.phase, events.at(-1)]).toEqual(['over', { type: 'over', winner: state.winner, lots: true }]);
     expect(ofType(events, 'damage').map(({ side, hpAfter }) => [side, hpAfter])).toEqual([['computer', 0], ['player', 0]]);
   });
 

@@ -72,7 +72,7 @@ describe('the messages on a screen that is too low for all of them', () => {
 
   it('stay between the hit banner and the lower edge, the newest in sight and the oldest cut off', () => {
     const stack = rule('.raf-toasts');
-    expect([stack.top, stack.bottom]).toEqual(['min(var(--safe-t) + 200px, 100% - var(--safe-b) - 78px)', 'calc(var(--safe-b) + 8px)']);
+    expect([stack.top, stack.bottom]).toEqual(['min(var(--safe-t) + 216px, 100% - var(--safe-b) - 78px)', 'calc(var(--safe-b) + 8px)']);
     // The newest is the last one, at the lower end once there is no room left; before that the space goes below it.
     expect([stack['flex-direction'], stack['justify-content']]).toEqual(['column', 'flex-end']);
     expect(rule('.raf-toast:last-child')['margin-bottom']).toBe('auto');
@@ -95,7 +95,7 @@ describe('the messages on a screen that is too low for all of them', () => {
     const lines = 2 * Number.parseFloat(toast['font-size']) * Number.parseFloat(rule('.raf,\n#ui > .raf')['line-height']);
     expect(lines).toBeGreaterThan(50);
     expect(room).toBeGreaterThanOrEqual(lines + 2 * Number.parseFloat(toast.padding) + 2 * Number.parseFloat(toast.border));
-    if (height > 300) expect(Math.min(...px(inner(top)))).toBe(above + 200); // nowhere else is it higher up than it was
+    if (height > 300) expect(Math.min(...px(inner(top)))).toBe(above + 216); // nowhere else is it higher up than below the hit banner
   });
 });
 

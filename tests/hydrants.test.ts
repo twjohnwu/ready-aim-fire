@@ -356,8 +356,8 @@ describe('its jet', () => {
     const shot = [launchPoint(computer, player, terrain, obstacles), scale(direction(computer.yaw, computer.pitch), MUZZLE_SPEED)] as const;
     let foretold: End[];
     if (shell === 'bomb1910') {
-      const end = predictBomb(...shot, player, terrain, obstacles).at(-1)!;
-      foretold = [[isInJet(terrain, end) ? 'lost' : 'ground', end]];
+      const end = predictBomb(...shot, player, terrain, obstacles, undefined, { scenery: state.scenery, own: computer }).at(-1)!;
+      foretold = end.y < 0 ? [] : [[isInJet(terrain, end) ? 'lost' : 'ground', end]]; // off the map its fuse has never burnt
     } else {
       const traces = shell === 'sword' ? traceThrow(computer.id, ...shot, player, state, FLOOR) : [traceTicks(...shot, player, MAX_TIME, { terrain, obstacles }, false)];
       foretold = traces.flatMap((end): End[] => (end.lost ? [['lost', end.pos]] : end.hit === 'none' ? [] : [[end.hit === 'vehicle' ? 'vehicle' : 'ground', landingOf(end)]]));
@@ -476,7 +476,7 @@ describe('its jet', () => {
         const aimed = { ...computer, yaw, pitch };
         const shot = [launchPoint(aimed, player, terrain, obstacles), scale(direction(yaw, pitch), MUZZLE_SPEED)] as const;
         const ends = computerShell === 'beam' ? [traceBeam(launchPoint(aimed, player, dry(terrain)), direction(yaw, pitch), terrain, player)]
-          : computerShell === 'bomb1910' ? [{ hit: 'terrain', pos: predictBomb(...shot, player, terrain, obstacles).at(-1)! }]
+          : computerShell === 'bomb1910' ? [{ hit: 'terrain', pos: predictBomb(...shot, player, terrain, obstacles, undefined, { scenery: state.scenery, own: aimed }).at(-1)! }]
           : computerShell === 'sword' ? traceThrow(computer.id, ...shot, player, duel.state, FLOOR) : [traceTicks(...shot, player, MAX_TIME, { terrain, obstacles }, false)];
         const radius = { shell: 2, boulder: 2, bomb1910: 5 }[computerShell as string];
         const bursts = ends.some((end) => end.hit !== 'none' && (radius
@@ -853,7 +853,7 @@ describe('two devices', () => {
         const other = createDuel(duelOf(match));
         other.load(copyOf(duel));
         expect(other.hash()).toBe(duel.hash());
-        expect(other.state).toEqual(duel.state);
+        expect(copyOf(other)).toEqual(copyOf(duel)); // which has no -0, as a bomb at rest has
         others.push({ duel: other, told: [] });
       });
       for (const { told } of others) expect(told).toEqual(told.length > 0 ? events.slice(events.length - told.length) : []);

@@ -2,7 +2,7 @@
 // cells, that a bomb brings one down when it gets there, and what the last dodge of hell and the check of a copy make of them.
 import { describe, expect, it } from 'vitest';
 import { Block, MAP_D, MAP_W, GRAVITY, MUZZLE_SPEED, type Helicopter, type MatchState, type ShellId, type SimEvent, type VehicleId, type VehicleState } from '../src/contract';
-import { duelOf, isCopyOf, mapOf, type MatchSetup } from '../src/net/protocol';
+import { duelOf, isCopyOf, mapOf, type MatchSetup, PROTOCOL, readMessage } from '../src/net/protocol';
 import { createDuel, createSim, type Duel, type Snapshot, VEHICLES } from '../src/sim';
 import { direction, flightAt, launchPoint, scale, traceTicks } from '../src/sim/ballistics';
 import { crushedBy, HOVER, HOVER_TOP, helicopterOn, noHelicopters, placesOf, restsUnder, wreckCells, wreckPlacesOf, WRECK_REACH, WRECK_TOP } from '../src/sim/helicopters';
@@ -43,6 +43,14 @@ const wallIn = ({ terrain: { height, kind } }: MatchState) => (x0: number, x1: n
 const heal = (state: MatchState) => {
   for (const side of ['player', 'computer'] as const) state[side].hp = state[side].maxHp;
 };
+
+/** The shots in the air of this match, to be flown ahead. */
+function flightOf(duel: Duel): Projectiles {
+  const world = generateMap('airport', mulberry32(1));
+  const shots = new Projectiles({ state: duel.state, world: { ...world, terrain: duel.state.terrain }, rng: mulberry32(1), emit: () => {} }, world.buildings, 1);
+  shots.load(structuredClone(duel.save().shots));
+  return shots;
+}
 
 describe('a wreck and the ways that a hull drives', () => {
   /** Drives there straight, as far as it gets, and tells where it is then. */
@@ -299,6 +307,13 @@ describe('a 1910 bomb that is stepped by less than a tick', () => {
       const { hp } = state.computer;
       for (let i = 1; i < steps; i++) duel.step(quarter, STILL);
       expect([state.helicopters!.up.length, state.computer.hp]).toEqual([1, hp]);
+      // The tick in which it gets there is yet to be made: a copy says so, and is taken.
+      const s = copyOf(duel);
+      s.state.helicopters = { ...s.state.helicopters!, up: [{ cell: AT, bomb: AT }], next: 5 }; // as it is when the first one alone has come
+      s.state.salvos = [{ barrage: 'bombs', cells: [AT], lands: 3, hidden: false }];
+      expect(s.shots.payloads[0].track!.ahead).toBeCloseTo((1 - steps) * quarter, 9);
+      expect(readMessage({ v: PROTOCOL, t: 'snap', m: 1, n: 1, e: 1, s })).not.toBeNull();
+      expect(isCopyOf(s, setupOf('trebuchet', 'howitzer', 'bomb1910'), 'airport')).toBe(true);
       if (isAway) place(state, state.computer, { x: X + 9, z: Z });
       const events = duel.step(quarter, STILL);
       expect(ofType(events, 'helicopterDown')).toHaveLength(1);
@@ -309,6 +324,73 @@ describe('a 1910 bomb that is stepped by less than a tick', () => {
     alone(state);
     const events = duel.step(quarter, STILL);
     expect([ofType(events, 'helicopterDown').length, state.projectiles.length]).toEqual([0, 1]);
+  });
+
+  it('is spent on one without going off, also with its fuse lit, and leaves a shell of sudden death that is aimed at the same cell', () => {
+    for (const isLit of [false, true]) {
+      const { duel, state } = falling(0.02);
+      const hovering = state.helicopters!.up[0];
+      hovering.bomb = hovering.cell;
+      const airport = { barrage: 'bombs', cells: [hovering.cell], lands: state.turnNumber + 2, hidden: false };
+      state.salvos = [airport, { barrage: 'suddenDeath', cells: Array(5).fill(hovering.cell) as number[], lands: state.turnNumber + 2, hidden: false, aimed: true }];
+      if (isLit) {
+        const s = copyOf(duel);
+        s.state.projectiles[0].fuse = 1;
+        Object.assign(s.shots.payloads[0].track!.body, { fuse: 1, lit: true });
+        duel.load(s);
+      }
+      const ground = [...state.terrain.height];
+      const { hp } = state.player;
+      const told = flightOf(duel).forecast(TICK).impacts;
+      const events: SimEvent[] = [];
+      stepWhile(() => state.projectiles.length > 0, () => events.push(...duel.step(TICK, STILL)));
+      expect(ofType(events, 'helicopterDown'), `${isLit}`).toHaveLength(1);
+      expect(ofType(events, 'impact'), `${isLit}`).toEqual([]); // nothing to see, to hear or to dodge
+      expect(told, `${isLit}`).toEqual([]);
+      const wreck = new Set(wreckCells(state.helicopters!.wrecks[0].at ?? 0));
+      expect(state.terrain.height.every((high, cell) => wreck.has(cell) || high === ground[cell]), `${isLit}`).toBe(true); // no crater
+      expect(ofType(events, 'damage').map(({ side, cause }) => [side, cause]), `${isLit}`).toEqual([['computer', 'fell']]);
+      expect(state.player.hp).toBe(hp);
+      expect(state.salvos.filter(({ aimed }) => aimed).map(({ cells }) => cells.length)).toEqual([5]);
+      expect(state.salvos.filter(({ aimed }) => !aimed).flatMap(({ cells }) => cells)).toEqual([]);
+    }
+  });
+
+  it.each([['rests', 0, 0], ['rolls', 2.5, 0], ['rolls off its edge', 0, 6]] as const)('one that %s where a wreck comes down is lifted onto that, and its fuse burns on, as every forecast has it', (_, vx, vz) => {
+    const duel = match('mangonel', 'howitzer', 'bomb1910');
+    const { state } = duel;
+    alone(state, AT);
+    place(state, state.computer, { x: X + 14, z: Z });
+    const [low, over] = [{ x: X, y: OPEN_GROUND, z: Z }, { x: X, y: HOVER_TOP + 0.3, z: Z }];
+    throwAt(duel, 'player', [low, { ...over, vel: { x: 0, y: -3, z: 0 } }], 1);
+    const s = copyOf(duel);
+    s.state.projectiles.length = s.shots.payloads.length = 2;
+    Object.assign(s.state.projectiles[0], { rolling: true, fuse: 2, vel: { x: vx, y: 0, z: vz } });
+    Object.assign(s.shots.payloads[0].track!.body, { rolling: true, fuse: 2, vel: { x: vx, y: 0, z: vz } });
+    duel.load(s);
+    const round = (step: number, { x, y, z }: { x: number; y: number; z: number }) => [step, x, y, z].map((n) => n.toFixed(6)).join(' ');
+    const [seen, rehearsed] = [flightOf(duel).forecast(TICK), flightOf(duel).rehearse('computer', 'lance', { yaw: Math.PI / 2, pitch: 0.2 }, TICK)!];
+    const [bomb] = state.projectiles;
+    const live: string[] = [];
+    let [step, wasUp] = [0, false];
+    stepWhile(() => state.projectiles.length > 0, () => {
+      const { fuse, pos: { y } } = bomb;
+      const events = duel.step(TICK, STILL);
+      for (const { pos, shell } of ofType(events, 'impact')) if (shell === 'bomb1910') live.push(round(step, pos)); // it breaks a tank there too
+      if (ofType(events, 'helicopterDown').length > 0) {
+        wasUp = true;
+        expect([y, bomb.pos.y, bomb.rolling]).toEqual([OPEN_GROUND, WRECK_TOP, true]);
+        const copy = copyOf(duel);
+        expect(copy.shots.payloads[0].track!.body.pos.y).toBe(WRECK_TOP);
+        expect(isCopyOf(copy, setupOf('mangonel', 'howitzer', 'bomb1910'), 'airport')).toBe(true);
+      }
+      if (state.projectiles.includes(bomb)) expect(fuse - bomb.fuse).toBeCloseTo(TICK, 9);
+      step += 1;
+    });
+    expect([wasUp, live.length]).toEqual([true, 1]);
+    expect(live[0].split(' ')[2]).toBe((vz > 0 ? OPEN_GROUND : WRECK_TOP).toFixed(6));
+    expect(seen.impacts.map(({ step: at, pos }) => round(at, pos))).toEqual(live);
+    expect(rehearsed.impacts.filter(({ radius }) => radius > 0).map(({ step: at, pos }) => round(at, pos))).toEqual(live);
   });
 
   it('comes down for 240 aims at each of four steps where the line of aim ends', () => {
@@ -335,9 +417,14 @@ describe('a 1910 bomb that is stepped by less than a tick', () => {
         stepWhile(() => state.projectiles.length > 0, () => events.push(...duel.step(dt, STILL)));
         const down = ofType(events, 'helicopterDown').length > 0;
         expect(down, `${n}: ${yaw} ${pitch}, ${dt}`).toBe(isOver);
-        const { pos } = ofType(events, 'impact')[0];
-        const shown = landing ?? end;
-        if (down || landing) expect(Math.hypot(pos.x - shown.x, pos.y - shown.y, pos.z - shown.z), `${n}: ${dt}`).toBeLessThan(1e-6);
+        const [impact] = ofType(events, 'impact');
+        if (down) expect(impact).toBeUndefined();
+        else if (!impact) { // it has left the map without touching anything
+          expect(landing!.y, `${n}: ${dt}`).toBeLessThan(0);
+        } else if (landing) {
+          const { pos } = impact;
+          expect(Math.hypot(pos.x - landing.x, pos.y - landing.y, pos.z - landing.z), `${n}: ${dt}`).toBeLessThan(1e-6);
+        }
       }
       seen[isOver ? 'on' : 'off'] += 1;
     }

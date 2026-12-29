@@ -359,8 +359,8 @@ describe('a building and the 1910 bombs of a Mangonel', () => {
     expect(duel.save().lost).toEqual([2]);
     expect(duel.state.projectiles.length).toBeGreaterThanOrEqual(3);
     const copy = JSON.parse(JSON.stringify(duel.save()));
-    // Bombs that are thrown together go off together: another device does not take this for a copy of a match.
-    expect(readMessage({ v: PROTOCOL, t: 'snap', m: 1, n: 1, e: 0, s: copy })).toBeNull();
+    // Each goes off so long after its own first touch: some of a throw may have, and others not.
+    expect(readMessage({ v: PROTOCOL, t: 'snap', m: 1, n: 1, e: 0, s: copy })).not.toBeNull();
     const other = make();
     other.load(copy);
     expect(other.hash()).toBe(duel.hash());
@@ -378,21 +378,32 @@ describe('a building and the 1910 bombs of a Mangonel', () => {
     const hits = (events: SimEvent[]) => ofType(events, 'impact').map(({ pos }) => pos);
     const ON_ROOF = { x: 28.5, y: 8, z: 8.5 };
 
-    it('on a roof, seed 2: goes off on the rubble, and digs there', () => {
+    it('on a roof: goes off on the rubble, and digs there', () => {
       town.rects = [[20, 8, 30, 24, 3]];
-      const duel = createDuel({
-        playerVehicle: 'mangonel', computerVehicle: 'abrams', playerShell: 'bomb1910', seed: 2, map: 'forest', pvp: { computerShell: 'shell' },
-      });
-      duel.endMove('player');
-      duel.setAim('player', 1.57, 0.2);
-      duel.fire('player');
-      const { height, crater } = duel.state.terrain;
-      const events = land(duel);
-      const last = hits(events)[3];
-      const cell = cellOf(last.x, last.z);
-      expect(hits(events)[1].y).toBe(6); // the second goes off on the roof, and bites it away
-      expect([Math.floor(last.x), Math.floor(last.z), last.y]).toEqual([47, 20, 3]);
-      expect([height[cell], crater[cell]]).toEqual([2, 1]);
+      let fell = 0;
+      for (let seed = 1; seed <= 40 && fell < 3; seed++) {
+        const duel = createDuel({
+          playerVehicle: 'mangonel', computerVehicle: 'abrams', playerShell: 'bomb1910', seed, map: 'forest', pvp: { computerShell: 'shell' },
+        });
+        const { state } = duel;
+        duel.endMove('player');
+        duel.setAim('player', 1.57, 0.2);
+        duel.fire('player');
+        const { height, crater } = state.terrain;
+        const onRoof = new Set<number>(); // those that have come to rest up there
+        stepWhile(() => state.projectiles.length > 0, () => {
+          const before = [...state.projectiles];
+          for (const { id, rolling, pos, vel } of before) if (rolling && pos.y === 6 && vel.x === 0 && vel.z === 0) onRoof.add(id);
+          const events = duel.step(1 / 60, none);
+          const gone = before.filter((p) => !state.projectiles.includes(p));
+          hits(events).forEach(({ x, y, z }, i) => {
+            if (y !== 3 || !onRoof.has(gone[i].id)) return;
+            fell++;
+            expect([height[cellOf(x, z)], crater[cellOf(x, z)]], `seed ${seed}`).toEqual([2, 1]);
+          });
+        });
+      }
+      expect(fell).toBeGreaterThan(0);
     });
 
     it('downtown: goes off where the computer foresees it, and a single one where the preview shows it', () => {
@@ -420,7 +431,12 @@ describe('a building and the 1910 bombs of a Mangonel', () => {
         duel.setAim('player', 1.2 + seed * 0.06, 0.415);
         const { landing } = duel.preview('player');
         duel.fire('player');
-        const [{ x, y, z }] = hits(land(duel));
+        const [hit] = hits(land(duel));
+        if (!hit) { // it has flown off the map
+          expect(landing!.y, `seed ${seed}`).toBeLessThan(0);
+          continue;
+        }
+        const { x, y, z } = hit;
         expect([x, y, z].map((n) => n.toFixed(6)), `seed ${seed}`).toEqual([landing!.x, landing!.y, landing!.z].map((n) => n.toFixed(6)));
       }
       expect(fell).toBeGreaterThan(3);
@@ -466,6 +482,7 @@ describe('a building and the 1910 bombs of a Mangonel', () => {
           const [first, second] = copy.state.projectiles;
           second.rolling = true;
           copy.shots.payloads.find(({ id }) => id === second.id)!.track!.body.rolling = true;
+          copy.shots.payloads.find(({ id }) => id === second.id)!.track!.body.lit = true;
           copy.state.projectiles = [first, second];
           copy.shots.payloads = copy.shots.payloads.filter(({ id }) => id === first.id || id === second.id);
           duel.load(copy);
@@ -499,7 +516,7 @@ describe('a building and the 1910 bombs of a Mangonel', () => {
           const pos = bombs[i] ?? { x: -20, y: 0, z: -20 };
           const vel = { x: 0, y: 0, z: 0 };
           Object.assign(p, { pos, vel, rolling: true, fuse: 2 });
-          Object.assign(copy.shots.payloads[i].track!, { from: pos, body: { pos, vel, rolling: true, fuse: 2 } });
+          Object.assign(copy.shots.payloads[i].track!, { from: pos, body: { pos, vel, rolling: true, lit: true, fuse: 2 } });
         });
         duel.load(copy);
         const before = JSON.stringify(duel.save());
@@ -627,7 +644,7 @@ describe('the computer and the throws of a Mangonel', () => {
           const pos = bombs[i] ? { ...bombs[i], y: 3 } : { x: -20, y: 0, z: -20 };
           const vel = { x: 0, y: 0, z: 0 };
           Object.assign(p, { pos, vel, rolling: true, fuse: 2 + i * gap });
-          Object.assign(copy.shots.payloads[i].track!, { from: pos, body: { pos, vel, rolling: true, fuse: p.fuse } });
+          Object.assign(copy.shots.payloads[i].track!, { from: pos, body: { pos, vel, rolling: true, lit: true, fuse: p.fuse } });
         });
         duel.load(copy);
         return evasion.call(this, usual, forecast);

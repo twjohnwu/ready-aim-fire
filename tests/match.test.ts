@@ -353,8 +353,11 @@ describe('preview', () => {
       sim.fire();
       const events: SimEvent[] = [];
       while (sim.state.projectiles.length > 0) events.push(...sim.step(frame, IDLE));
-      const [{ pos }] = ofType(events, 'impact');
       expect(computer.x).toBe(54);
+      const [hit] = ofType(events, 'impact');
+      expect(hit === undefined).toBe(name === 'off the map'); // there it touches nothing, and does not go off
+      if (!hit) continue;
+      const { pos } = hit;
       expect(Math.hypot(pos.x - landing!.x, pos.y - landing!.y, pos.z - landing!.z)).toBeLessThan(0.1);
     }
   });
@@ -423,7 +426,7 @@ describe('full match', () => {
       expect(sim.state.winner).not.toBeNull();
       expect(sim.state.turnNumber).toBeLessThanOrEqual(400);
       expect(sim.state.projectiles).toEqual([]);
-      expect(events.at(-1)).toEqual({ type: 'over', winner: sim.state.winner });
+      expect(events.at(-1)).toMatchObject({ type: 'over', winner: sim.state.winner });
       expect(sim.step(1, NORTH)).toEqual([]);
     }
   });

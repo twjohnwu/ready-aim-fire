@@ -68,8 +68,8 @@ export class MapScene {
   private places: { x: number; y: number; z: number }[] = [];
   /** From where each of them falls, null straight from the sky. */
   private starts: ({ x: number; y: number; z: number } | null)[] = [];
-  /** Tells that of the shell that strikes there: some are dropped by a helicopter. */
-  dropsFrom: (place: { x: number; y: number; z: number }) => { x: number; y: number; z: number } | null = () => null;
+  /** Tells that of the shell of this barrage that strikes there: some are dropped by a helicopter. */
+  dropsFrom: (place: { x: number; y: number; z: number }, barrage: string) => { x: number; y: number; z: number } | null = () => null;
   /** A train that has reached what it hits: it and the vehicles it pushed go on to the end of the pass. */
   private after: Pass | null = null;
   private at = new THREE.Vector3();
@@ -114,8 +114,9 @@ export class MapScene {
     this.salvo = landing.length > 0 || !this.pass; // a train on a track that the map does not have is not drawn
     // Where the rules have them go off: by now there are craters.
     this.comes = landing[0]?.type === 'salvoLanded' && landing[0].fires ? 'fireworks' : 'salvo';
-    this.places = landing.flatMap((e) => (e.type === 'impact' && e.barrage !== undefined ? [e.pos] : []));
-    this.starts = this.places.map((place) => this.dropsFrom(place));
+    const shells = landing.flatMap((e) => (e.type === 'impact' && e.barrage !== undefined ? [{ pos: e.pos, barrage: e.barrage }] : []));
+    this.places = shells.map(({ pos }) => pos);
+    this.starts = shells.map(({ pos, barrage }) => this.dropsFrom(pos, barrage));
     this.trainAt = LEAD + (this.salvo ? FALL_SECONDS + AFTER_FALL : 0);
     this.length = this.pass ? this.trainAt + PASS_SECONDS : LEAD + FALL_SECONDS + AFTER_FALL;
     return events.map((_, i) => (

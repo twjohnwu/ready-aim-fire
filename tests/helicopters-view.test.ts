@@ -194,20 +194,22 @@ describe('the picture of a helicopter', () => {
   it('has its bomb fall from under it to the mark, and any other shell from the sky', () => {
     const { view, state, res } = watch();
     const mark = { ...middleOf(OVER + 2), y: OPEN_GROUND };
-    expect(view.dropsFrom(mark)).toEqual({ x, y: HOVER, z });
-    expect(view.dropsFrom({ ...mark, x: mark.x + 1 })).toBeNull();
+    expect(view.dropsFrom(mark, 'bombs')).toEqual({ x, y: HOVER, z });
+    expect(view.dropsFrom({ ...mark, x: mark.x + 1 }, 'bombs')).toBeNull();
     const fx = { glow: { sprite() {}, bloom() {}, ember() {} }, haze() {}, spray() {}, feather() {}, crash() {} };
     const scene = new MapScene(res, fx as never);
-    scene.dropsFrom = (place) => view.dropsFrom(place);
-    const strikes = (pos: typeof mark): SimEvent => ({ type: 'impact', pos, shell: 'shell', on: 'ground', radius: 2, barrage: 'bombs' });
-    scene.begin([{ type: 'salvoLanded', barrage: 'bombs', cells: [] }, strikes(mark), strikes({ ...mark, x: 40.5 })], state, []);
+    scene.dropsFrom = (place, barrage) => view.dropsFrom(place, barrage);
+    const strikes = (pos: typeof mark, barrage = 'bombs'): SimEvent => ({ type: 'impact', pos, shell: 'shell', on: 'ground', radius: 2, barrage });
+    const sudden: SimEvent = { type: 'salvoLanded', barrage: 'suddenDeath', cells: [] };
+    scene.begin([{ type: 'salvoLanded', barrage: 'bombs', cells: [] }, strikes(mark), strikes({ ...mark, x: 40.5 }), sudden, strikes(mark, 'suddenDeath')], state, []);
     const placeOf = (i: number) => {
       const at = new THREE.Matrix4();
       scene.shells.getMatrixAt(i, at);
       return new THREE.Vector3().setFromMatrixPosition(at);
     };
     scene.update(LEAD + SHELL_FALLS * 0.1);
-    expect(scene.shells.count).toBe(2);
+    expect(scene.shells.count).toBe(3);
+    expect([placeOf(2).x, placeOf(2).y > HOVER_TOP]).toEqual([mark.x, true]); // a shell of sudden death for the same cell
     expect([placeOf(0).x < mark.x, placeOf(0).x >= x, placeOf(0).y <= HOVER]).toEqual([true, true, true]);
     expect([placeOf(1).x, placeOf(1).y > HOVER_TOP]).toEqual([40.5, true]);
     scene.update(SHELL_FALLS * 0.89);

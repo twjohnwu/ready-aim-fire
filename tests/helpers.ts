@@ -142,7 +142,7 @@ export function throwAt(duel: Duel, side: Side, spots: readonly Spot[], gap = 0)
     if (!track) return;
     p.fuse = 0.05 + i * gap;
     track.from = { ...pos };
-    track.body = { pos: { ...pos }, vel: { ...vel }, fuse: p.fuse, rolling: p.rolling };
+    track.body = { pos: { ...pos }, vel: { ...vel }, fuse: p.fuse, rolling: p.rolling, lit: true };
   });
   duel.load(copy);
 }

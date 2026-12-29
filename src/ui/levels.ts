@@ -5,7 +5,7 @@ import type { Confirm } from './confirm';
 import { DIFFICULTIES } from './difficulty';
 import { button, el, localized, tap, translated } from './dom';
 
-const ROWS = ['aim', 'shell', 'move', 'energy'] as const;
+const ROWS = ['aim', 'shell', 'move', 'energy', 'shelling'] as const;
 
 /**
  * The difficulties side by side, and what they have in common: in the dialog and in the guidebook. `write`

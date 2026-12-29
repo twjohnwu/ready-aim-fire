@@ -24,6 +24,7 @@ import { earliestRun, PUSH_LEAST, RUNS, SHOVE_MOST } from '../sim/train';
 import { BEAM_COOLDOWN, BREAKDOWN_CHANCE } from '../sim/match';
 import { FIREBALLS, PELLETS_MAX, PELLETS_MIN, swordsFrom } from '../sim/projectile';
 import { mulberry32 } from '../sim/rng';
+import { SHELLING, SUDDEN_DEATH_ROUND } from '../sim/shelling';
 import { SPELL_TURNS } from '../sim/spells';
 import { LARGE_CRATER_RADIUS, MEDIUM_CRATER_RADIUS, SMALL_CRATER_RADIUS } from '../sim/terrain';
 import { HAS_SHIELD, START_ENERGY } from '../sim/vehicle';
@@ -196,6 +197,7 @@ function renderCases(body: HTMLElement): void {
       turns: SALVO_TURNS, radius: BLAST_RADIUS.shell, damage: BASE_DAMAGE.shell * BLAST_SHARE, points: SHELL_POINTS,
       rounds: GUARDED_ROUNDS,
     }],
+    ['guide.case.suddenDeath', 'guide.case.suddenDeath.body', { round: SUDDEN_DEATH_ROUND, shells: SHELLING.shells }],
     ['guide.case.train', 'guide.case.train.body', {
       turns: SALVO_TURNS, damage: BASE_DAMAGE.shell, push: PUSH_LEAST, first: firstTrain(),
     }],
@@ -223,6 +225,7 @@ function renderCases(body: HTMLElement): void {
         move: MOVE_TURNS / ROUND_TURNS,
       }));
     }
+    if (title === 'guide.case.salvo') paragraphs(node, t('guide.case.salvo.battlefield', { shells: SHELLING.shells }));
     if (title === 'guide.case.burning') paragraphs(node, t('guide.case.burning.hydrant', { turns: JET_TURNS - 1, high: JET_HIGH }));
     if (title === 'guide.case.water') paragraphs(node, t('guide.case.water.ferry'));
     if (title === 'guide.case.water') paragraphs(node, t('guide.case.water.barges', { turns: SALVO_TURNS }));

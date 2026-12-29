@@ -3,7 +3,7 @@
 .raf-toasts {
   position: absolute;
   /* below the hit banner, or as far up as one toast of two lines (70px) needs */
-  top: min(var(--safe-t) + 200px, 100% - var(--safe-b) - 78px);
+  top: min(var(--safe-t) + 216px, 100% - var(--safe-b) - 78px);
   bottom: calc(var(--safe-b) + 8px);
   left: 50%;
   transform: translateX(-50%);
@@ -54,7 +54,7 @@
 /* below the turn banner and above the aim arrows and fire button; takes no touches */
 .raf-hit-slot {
   position: absolute;
-  top: calc(var(--safe-t) + 118px);
+  top: calc(var(--safe-t) + 134px);
   left: 50%;
   transform: translateX(-50%);
   pointer-events: none;

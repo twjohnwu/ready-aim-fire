@@ -1,5 +1,5 @@
 // The fire hydrants of a map, one to a cell, and the jets of water of those that have burst. MatchState.hydrants has both; the rest
-// of the rules asks Terrain.jets, which follows from it. A hydrant stops and covers nothing. Its jet stops all that flies or rolls but the beam,
+// of the rules asks Terrain.jets, which follows from it. A hydrant stops and covers nothing, but one that is whole lights the fuse of a 1910 shell that touches it. Its jet stops all that flies or rolls but the beam,
 // and puts out what burns beside it.
 import { MAP_W } from '../contract';
 import type { MatchState, Side, Terrain, Vec3, VehicleState } from '../contract';
@@ -15,6 +15,8 @@ import { distanceToCell } from './vehicle';
 export const JET_TURNS = BURNING_TURNS;
 /** From the ground of its cell, all of which it takes up; not below that, where a crater beside it is deeper. */
 export const JET_HIGH = 6;
+/** What one that is whole takes up about the middle of its cell, as it is drawn: from where to where along x and z, and how high. */
+export const HYDRANT_SHAPE = { x: [-0.4375, 0.4375], z: [-0.375, 0.375], high: 0.9375 } as const;
 /** Blocks from its cell to the hull of a vehicle that it puts out, whatever the height. */
 export const JET_REACH = 1;
 /** Blocks above the ground of its cell up to which a shot without a blast, or a beam, that strikes a vehicle over it bursts it. */

@@ -1151,8 +1151,8 @@ describe('what the computer makes of it', () => {
         const told = isOwn ? inside.dropsOwnRoof('bomb1910', aim) : inside.dropsOnPlayer('bomb1910', aim);
         const events = shotAt(state, 'bomb1910', aim, apart());
         expect(told, `${isOwn} ${i}`).toBe(stagesOf(events).length === 2);
-        const { pos } = ofType(events, 'impact')[0];
-        const isFirstAlone = told && pos.x < 22; // out of reach of the slab that kills
+        const [hit] = ofType(events, 'impact'); // none when it has flown off the map
+        const isFirstAlone = told && hit.pos.x < 22; // out of reach of the slab that kills
         seen[Number(told)] += told ? Number(isFirstAlone) : 1;
       }
       expect(Math.min(...seen), `${isOwn}`).toBeGreaterThan(1);
@@ -1308,13 +1308,13 @@ describe('what the computer makes of it', () => {
             sim.endMove();
             sim.setAim(-Math.PI / 2, solvePitch(state.player, { x: 24.5, y, z: 26.5 }, false));
             sim.fire();
-            const fell: { step: number; parts: readonly FallPart[]; harm?: number }[] = [];
+            const fell: { step: number; parts: readonly FallPart[]; harm?: number; staged: true }[] = [];
             const events: SimEvent[] = [];
             const { x, z, y: level } = state.computer;
             for (let step = 0; state.projectiles.length > 0; step++) {
               const now = sim.step(1 / 60, IDLE);
               events.push(...now);
-              for (const { parts, harm: of } of ofType(now, 'dropStage')) if (of > 0) fell.push({ step, parts, ...(of < Infinity && { harm: of }) });
+              for (const { parts, harm: of } of ofType(now, 'dropStage')) if (of > 0) fell.push({ step, parts, ...(of < Infinity && { harm: of }), staged: true });
             }
             const say = `${playerVehicle} ${playerShell} ${y}`;
             const ahead = forecasts.at(-1)!;
@@ -1374,7 +1374,7 @@ describe('what the computer makes of it', () => {
       put(state.computer, place, state.terrain);
       put(state.player, { x: 55.5, z: 26.5 }, state.terrain);
       sim.endMove();
-      sim.setAim(-Math.PI / 2, solvePitch(state.player, { x: 23, y: SHIP.top, z: 26.5 }, playerShell === 'shell'));
+      sim.setAim(-Math.PI / 2, solvePitch(state.player, { x: playerShell === 'shell' ? 23 : 26, y: SHIP.top, z: 26.5 }, playerShell === 'shell')); // so that a bomb does not roll off
       sim.fire();
       const events = runUntil(sim, () => state.phase !== 'flight' || state.projectiles.length === 0);
       expect(stagesOf(events).length, playerShell).toBeGreaterThan(0);

@@ -112,13 +112,14 @@ const shell: Ammo = {
 };
 
 const bomb1910: Ammo = {
-  frames: 2,
+  frames: 3, // two of the fuse that burns, and one before that
   draw: (g, glow, frame) => {
     ball(g, 0.34, speckle([0x23252b, 0x1e2025, 0x292c33]));
     g.tint([-0.3, -0.08, 0.1, 0.3, 0.05, 0.3], 0x4a4f5a);
     // Iron collar and the cord fuse.
     g.box(-0.08, 0.08, 0.32, 0.4, -0.08, 0.08, IRON);
     g.beam([0, 0.42, 0], [0, 0.54, -0.08], 0.05, 0x8b7a55);
+    if (frame === 2) return;
     if (frame !== 0) {
       glow.box(-0.04, 0.04, 0.58, 0.62, -0.12, -0.04, 0xff8a1e);
       return;

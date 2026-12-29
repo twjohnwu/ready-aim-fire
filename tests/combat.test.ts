@@ -7,7 +7,7 @@ import { applyDamage, dealDirect, igniteVehicle, isStopped, killChance } from '.
 import type { Arena } from '../src/sim/damage';
 import type { PartHit } from '../src/sim/hit';
 import { hitPart } from '../src/sim/hit';
-import { Projectiles } from '../src/sim/projectile';
+import { BOMB_FUSE, Projectiles } from '../src/sim/projectile';
 import { mulberry32 } from '../src/sim/rng';
 import { refreshVehicle } from '../src/sim/vehicle';
 import { createDuel, SHELLS, VEHICLES } from '../src/sim';
@@ -350,7 +350,7 @@ describe('beam', () => {
 });
 
 describe('1910', () => {
-  it('rolls after landing, explodes 6 s after firing, 500 damage, large crater', () => {
+  it('rolls after landing, explodes 3 s after its first touch, 500 damage, large crater', () => {
     const { sim } = rig('abrams', 'tiger2', 'bomb1910');
     sim.endMove();
     aimAt(sim);
@@ -360,11 +360,11 @@ describe('1910', () => {
     let rolled = false;
     while (sim.state.projectiles.length > 0) {
       events.push(...sim.step(1 / 60, IDLE));
-      time += 1 / 60;
+      if (sim.state.projectiles.some((p) => p.fuse < BOMB_FUSE)) time += 1 / 60;
       rolled ||= sim.state.projectiles.some((p) => p.rolling);
     }
     expect(rolled).toBe(true);
-    expect(time).toBeCloseTo(6, 1);
+    expect(time).toBeCloseTo(3, 1);
     const [impact] = ofType(events, 'impact');
     expect(impact).toMatchObject({ shell: 'bomb1910', radius: 5 });
     expect(ofType(events, 'damage')).toMatchObject([{ side: 'computer', amount: 500, cause: 'blast', halved: false }]);
@@ -389,24 +389,22 @@ describe('1910', () => {
     }
   });
 
-  it.each([
-    ['flying', 0.7, 0], ['rolling', 0, 1],
-  ])('keeps going after leaving the map %s and explodes at 6 s', (_, pitch, edge) => {
+  it('keeps going after leaving the map rolling and explodes 3 s after it has touched the ground', () => {
     const { sim } = rig('abrams', 'tiger2', 'bomb1910');
     const { player, computer, terrain } = sim.state;
-    Object.assign(player, { x: edge ? 44 : 50 });
+    Object.assign(player, { x: 44 });
     Object.assign(computer, { x: 60, z: 25 });
     const before = terrain.height.slice();
     sim.endMove();
-    sim.setAim(Math.PI / 2, pitch);
+    sim.setAim(Math.PI / 2, 0);
     sim.fire();
     const events: SimEvent[] = [];
     let time = 0;
     while (sim.state.projectiles.length > 0) {
       events.push(...sim.step(1 / 60, IDLE));
-      time += 1 / 60;
+      if (sim.state.projectiles.some((p) => p.fuse < BOMB_FUSE)) time += 1 / 60;
     }
-    expect(time).toBeCloseTo(6, 1);
+    expect(time).toBeCloseTo(3, 1);
     const [impact] = ofType(events, 'impact');
     expect(impact).toMatchObject({ shell: 'bomb1910', radius: 5 });
     expect(impact.pos.x).toBeGreaterThan(MAP_W);
@@ -419,7 +417,7 @@ describe('1910', () => {
   it('hurts a vehicle at the edge from outside the map', () => {
     const { sim } = rig('abrams', 'tiger2', 'bomb1910');
     Object.assign(sim.state.player, { x: 38, z: 24 });
-    Object.assign(sim.state.computer, { x: 62, z: 21 });
+    Object.assign(sim.state.computer, { x: 62, z: 22 });
     sim.endMove();
     sim.setAim(Math.PI / 2, 0);
     sim.fire();
@@ -558,7 +556,7 @@ describe('both sides lost at once', () => {
     expect(events.at(-1)).toEqual({ type: 'over', winner: shooter });
   });
 
-  it.each<Side>(['player', 'computer'])('burn that is lethal to both: the side whose turn starts wins (%s)', (starting) => {
+  it.each<Side>(['player', 'computer'])('burn that is lethal to both: lots are drawn, whichever side is on turn (%s)', (starting) => {
     const match = duel();
     const { player, computer } = match.state;
     if (starting === 'player') miss(match);
@@ -566,8 +564,8 @@ describe('both sides lost at once', () => {
     const events = miss(match);
     expect(ofType(events, 'damage').map((d) => [d.side, d.hpAfter]).sort()).toEqual([['computer', 0], ['player', 0]]);
     expect([player.hp, computer.hp]).toEqual([0, 0]);
-    expect(match.state).toMatchObject({ phase: 'over', turn: starting, winner: starting });
-    expect(events.at(-1)).toEqual({ type: 'over', winner: starting });
+    expect(match.state).toMatchObject({ phase: 'over', turn: starting });
+    expect(events.at(-1)).toEqual({ type: 'over', winner: match.state.winner, lots: true });
   });
 
   it('a Runner that splits is not lost, so its side wins when the other burns out', () => {

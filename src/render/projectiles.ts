@@ -4,6 +4,7 @@ import {
   GRAVITY, MAP_D, MAP_W, type ProjectileState, type ShellId, type Side, type Terrain, type Vec3,
 } from '../contract';
 import { deckTop, isOverDeck } from '../sim/deck';
+import { isFuseLit } from '../sim/projectile';
 import { cellAt, inMap } from '../sim/terrain';
 import { type Beyond, meet, offMap } from './beyond';
 import type { Effects } from './effects';
@@ -263,13 +264,13 @@ export class Projectiles {
       shot.shadow.scale.set(marker, 0.04, marker);
       shot.glow.visible = p.proc;
 
-      // The fuse spark blinks faster as the fuse runs out.
-      const rate = p.fuse > 3 ? 4 : p.fuse > 1.5 ? 8 : 16;
-      if (shot.spark) shot.spark.visible = Math.floor(time * rate) % 2 === 0;
+      // The fuse spark blinks from the first touch on, faster as the fuse runs out.
+      const rate = p.fuse > 2 ? 4 : p.fuse > 1 ? 8 : 16;
+      if (shot.spark) shot.spark.visible = isFuseLit(p) && Math.floor(time * rate) % 2 === 0;
       if (shot.body) {
         const frames = this.geometries(shot.kind as AmmoKind);
-        const speed = shot.kind === 'bomb1910' ? rate : 10;
-        shot.body.geometry = frames[Math.floor(time * speed) % frames.length];
+        shot.body.geometry = shot.kind !== 'bomb1910' ? frames[Math.floor(time * 10) % frames.length]
+          : frames[isFuseLit(p) ? Math.floor(time * rate) % 2 : 2];
       }
 
       if (!this.loaded && !gone) this.trail(shot, shot.group.position, p, dt, px);

@@ -310,7 +310,10 @@ describe('what it does not do', () => {
     expect(new Set(bare.map(([sees]) => sees)).size).toBe(2); // the house does
   });
 
-  it.each(['easy', 'hard', 'hell'] as const)('matter to the %s computer, or to anything in a whole match', (difficulty) => {
+  it.each(['easy', 'hard', 'hell'] as const)('matter to the %s computer, or to anything in a whole match, but to the fuse of a 1910 shell', (difficulty) => {
+    const isBomb = (e: SimEvent) => e.type === 'fired' && e.shell === 'bomb1910';
+    const untilBomb = (events: SimEvent[]) => (events.some(isBomb) ? events.slice(0, events.findIndex(isBomb)) : events);
+    let whole = 0;
     let gone = 0;
     for (let seed = 1; seed <= 4; seed++) {
       const [bare, full] = [[], ALL].map((cells) => {
@@ -330,9 +333,12 @@ describe('what it does not do', () => {
         return { events, end: { ...structuredClone(state), scenery: [] } };
       });
       gone += ofType(full.events, 'sceneryBroken').length;
-      expect(full.events.filter((e) => e.type !== 'sceneryBroken'), `seed ${seed}`).toEqual(bare.events);
+      expect(untilBomb(full.events).filter((e) => e.type !== 'sceneryBroken'), `seed ${seed}`).toEqual(untilBomb(bare.events));
+      if (full.events.some(isBomb)) continue;
+      whole++;
       expect(full.end, `seed ${seed}`).toEqual(bare.end);
     }
+    expect(whole).toBeGreaterThan(0);
     expect(gone).toBeGreaterThan(100);
   }, 60_000);
 });
@@ -847,7 +853,7 @@ describe('a look ahead', () => {
       const flight = new Projectiles({ state, world: { terrain: state.terrain, ground }, rng: () => { throw new Error('a roll'); }, emit: () => { throw new Error('an event'); } }, [], 1);
       const [pos, vel] = [{ x: X, y: shell === 'bomb1910' ? 3 : 5, z: Z }, { x: 0, y: 0, z: 0 }];
       state.projectiles.push({ id: 1, owner: 'player', shell, pos, vel, proc: false, fuse: shell === 'bomb1910' ? 0.05 : 0, rolling: false, fragment: false });
-      const track = shell === 'bomb1910' ? { track: { body: { pos: { ...pos }, vel: { ...vel }, fuse: 0.05, rolling: false }, from: { ...pos } } } : {};
+      const track = shell === 'bomb1910' ? { track: { body: { pos: { ...pos }, vel: { ...vel }, fuse: 0.05, rolling: false, lit: true as const }, from: { ...pos }, ahead: 0 } } : {};
       flight.load({ nextId: 2, throws: [[]], struck: [[]], fuel: [], fuelLit: [], groundLit: [], payloads: [{ id: 1, damage: 1000, throw: 0, ...track }] });
       expect(flight.forecast(1 / 60).impacts).toHaveLength(1);
       expect([state.scenery === list, list]).toEqual([true, umbrellas([SPOT])]);

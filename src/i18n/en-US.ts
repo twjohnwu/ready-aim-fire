@@ -73,7 +73,7 @@ export const enUS: Messages = {
   'shell.beam.quote': 'You see the purple lock-on and it fires right away. No dodging that QwQ',
   'shell.bomb1910.name': SHELLS.bomb1910.nameEn,
   'shell.bomb1910.desc':
-    'Rolls after landing and explodes 6 s after firing.\n\n500 damage within radius 5, leaves a big crater.\n\nBuildings in reach fall at once (a Mangonel needs two throws).',
+    'Rolls after landing and explodes 3 s after it first touches the ground, an object or a vehicle.\n\nThe one exception: it explodes at once on a barge or its containers.\n\nNo explosion in a fountain or jet, or off the map untouched.\n\n500 damage within radius 5, leaves a big crater.\n\nBuildings in reach fall at once (a Mangonel needs two throws).',
   'shell.bomb1910.quote':
     "Bang! One blast and it's gone. So if it doesn't take a few lives with it, that's a despicable waste!",
   'shell.molotov.name': SHELLS.molotov.nameEn,
@@ -122,10 +122,14 @@ export const enUS: Messages = {
   'levels.energy.easy': 'Shown',
   'levels.energy.hard': 'Shown',
   'levels.energy.hell': 'Hidden',
+  'levels.shelling': 'Shelling and sudden death',
+  'levels.shelling.easy': 'Marked ahead',
+  'levels.shelling.hard': 'Marked ahead',
+  'levels.shelling.hell': 'No marks',
   'levels.record': 'Record',
   'levels.record.each': 'Its own wins and losses',
   'levels.same': 'Vehicles and shells follow the same rules on every difficulty: damage, HP and chances are the same.',
-  'levels.same.maps': 'What a map does by itself, such as trains or shelling, differs.',
+  'levels.same.maps': 'What a map does by itself, such as trains or shelling, differs. Sudden death comes from round 30 on every difficulty.',
   'menu.record': '{mode}\u2003Wins {wins}\u2003Losses {losses}',
   'result.won': 'Victory',
   'result.lost': 'Defeat',
@@ -274,8 +278,10 @@ export const enUS: Messages = {
   'hud.opponentTurn': "Opponent's turn",
   'hud.banner': '{owner}\u2003{phase}',
   'hud.dodge': 'Dodge!',
-  'hud.countdown': 'Sudden death in {turns} turns',
-  'hud.countdownLast': 'Sudden death in {turns} turn',
+  'hud.countdown': 'HP verdict in {turns} turns',
+  'hud.countdownLast': 'HP verdict in {turns} turn',
+  'hud.round': 'Round {round}',
+  'hud.roundSudden': 'Round {round}: sudden death',
   'phase.move': 'Move',
   'phase.aim': 'Aim',
   'phase.flight': 'Shot in the air',
@@ -371,7 +377,8 @@ export const enUS: Messages = {
   'toast.shieldReady': '{who} shields: ready',
   'toast.noShellChange': "Can't change shells",
   'toast.noFullscreen': "Can't switch full screen",
-  'toast.suddenDeath': 'Sudden death: more HP wins',
+  'toast.suddenDeath': 'HP verdict: more HP wins',
+  'toast.bothDestroyed': 'Both destroyed: the draw of lots decided the winner',
   'toast.updateReady': 'New version ready: it updates after this match',
   'toast.updateReadyTwo': 'New version: “Update now” after the match',
   'toast.updated': 'Updated to {version}',
@@ -496,9 +503,14 @@ export const enUS: Messages = {
     'A fireball that lands on grass sets that cell alight through the next {turns} turns.\n\nA vehicle catches fire if it is on burning ground as its own turn begins, if it has driven there when its move ends (a dodge: when the shot is over), or if a train shoves it there; driving through does nothing.\n\nThe fire does not spread and goes out at once if the grass is dug up or buried. No other ground burns.',
   'guide.case.salvo': 'Map shells',
   'guide.case.salvo.body':
-    'Some maps fire shells of their own. An announced salvo marks each landing cell with a pulsing red ring and cross, and lands {turns} turns later, so both sides can get away.\n\nEach shell has a blast radius of {radius} and does {damage} damage; a whole salvo takes only {points} hit point from a building.\n\nNothing lands near the starts in the first {rounds} rounds.\n\nSome salvos are not announced; whether a map fires, and whether it says so, depends on the map and the difficulty.',
+    'Some maps fire shells of their own. An announced salvo marks each landing cell with a pulsing red ring and cross, and lands {turns} turns later, which gives both sides time to get away if able.\n\nEach shell has a blast radius of {radius} and does {damage} damage; a whole salvo takes only {points} hit point from a building.\n\nNothing lands near the starts in the first {rounds} rounds.\n\nSome salvos are not announced; whether a map fires, and whether it says so, depends on the map and the difficulty.',
   'guide.case.salvo.fireworks':
     'Paris has fireworks: {turns} turns after gold marks show on the lawn, three come down and light the grass there and on the four cells beside, which burns until the end of the {burns} turns after.\n\nThey do no damage of their own and break nothing.\n\nOn Hell nobody is told, but the computer knows where they will land.',
+  'guide.case.salvo.battlefield':
+    'On Battlefield {shells} shells at a time come down at random places, every few rounds.',
+  'guide.case.suddenDeath': 'Sudden death',
+  'guide.case.suddenDeath.body':
+    'From round {round} on, every map is shelled every few rounds, {shells} shells at a time, beside whatever else it does.\n\nEach shell picks one of the two sides at random and is aimed at where that vehicle is at that moment; it comes down a little later, which leaves time to move away if able.\n\nIf the damage at the start of a turn destroys both vehicles, lots are drawn for the winner.\n\nOn Easy and Hard and with two players the places are marked beforehand. On Hell nobody is told, but the computer knows where they will land.',
   'guide.case.train': 'Trains',
   'guide.case.train.body':
     'Some maps have rail tracks. After the warning, red lights blink along the track and a horn sounds, and the train passes {turns} turns later; no train comes before turn {first}.\n\nA vehicle whose hull has its middle on the track takes {damage} damage, whatever its armour or skill, and is shoved at least {push} blocks along the track (it stays if there is no room).\n\nOnly a vehicle that was actually shoved cannot drive in its next move phase; it may still dodge before that, aim and fire.\n\nThe train breaks swords and fuel tanks on the track and fells trees; buildings and the ground stay.\n\nSome trains are not announced.',
@@ -512,7 +524,7 @@ export const enUS: Messages = {
   'guide.case.water.ferry':
     'The river of Shanghai has no bridge, only a ferry. It waits at a pier for one round, crosses in one round and takes one vehicle at a time.\n\nAs soon as you touch its deck you roll to the middle and your move ends; you can still aim and fire.\n\nOn the water you cannot drive, but you can fire and be hit; drive off once it has landed, which costs no energy. If you stop before you are all the way off, you roll back to the middle.\n\nThe ferry cannot be sunk; swords standing on it are lost when it leaves. The computer never boards it.',
   'guide.case.water.barges':
-    'Every 2 to 3 rounds, from round 3 at the earliest, a row of barges stacked with containers lies in the middle of the river of Shanghai for one round. The lane of the ferry stays open.\n\nThe containers stop flat shots and beams; a high arc goes over them.\n\nEach stack has 3 points and loses them as a building does; one that is gone is back the next time the barges come. The barges themselves cannot be broken, and nobody can drive onto them.\n\nA horn sounds {turns} turns ahead on Easy and Hard and with two players; on Hell there is no warning.\n\nA 1910 bomb goes off as soon as it strikes a barge or a container.',
+    'Every 2 to 3 rounds, from round 3 at the earliest, a row of barges stacked with containers lies in the middle of the river of Shanghai for one round. The lane of the ferry stays open.\n\nThe containers stop flat shots and beams; a high arc goes over them.\n\nEach stack has 3 points and loses them as a building does; one that is gone is back the next time the barges come. The barges themselves cannot be broken, and nobody can drive onto them.\n\nA horn sounds {turns} turns ahead on Easy and Hard and with two players; on Hell there is no warning.\n\nA 1910 bomb that strikes a barge or a container explodes at once: this is the one exception to its fuse of 3 seconds.',
   'guide.case.deck': 'Raised roads',
   'guide.case.deck.body':
     'Some roads run over others. You get onto a raised road only from a ramp, a hill or another raised piece; everywhere else it has a rail that nobody drives, slides or is pushed over.\n\nWho is under it is under a roof: a blast on one side of the road does not reach a vehicle on the other, and shells and the beam stop at it. No crater, sword or fire stays on it.\n\nEach piece takes damage as buildings do: {points} points unless the map says otherwise. With no points left that piece falls, and what stood on it is lost. A piece from which no way leads down any more falls with it, whole or not.\n\nA vehicle on it falls to the ground below, takes {damage} damage and stays down there.\n\nA vehicle with the middle of the hull under it is destroyed, whatever HP it has, and the Kamikaze Tank goes on as its motorbike. If both are, the side whose turn it is wins.\n\nThe road below stays open.',

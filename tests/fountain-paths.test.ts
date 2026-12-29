@@ -131,7 +131,7 @@ describe('a shot that meets the wall of the fountain', () => {
         seen.inside++;
         expect([ends.length, ends[0].isLost, apart(ends[0].pos, from) < 1e-9], say).toEqual([1, true, true]);
       }
-      if (kind === 'bank' && !isLost && Math.min(Math.abs(landing!.z - z0), Math.abs(landing!.z - zEnd)) < 0.2) seen.ashore++;
+      if (kind === 'bank' && !isLost && Math.min(Math.abs(landing!.z - z0), Math.abs(landing!.z - zEnd)) < (shell === 'bomb1910' ? 4 : 0.2)) seen.ashore++; // a bomb that rolls off the bank falls on from there
       duel.load(structuredClone(start));
       Object.assign(state.terrain, terrain);
       state.terrain.fountain = FOUNTAIN;
@@ -451,10 +451,10 @@ describe('the computer that is too near to the fountain for its high arc', () =>
     });
   }
 
-  it.each(['easy', 'hard', 'hell'] as const)('on %s takes another shell when only that one has no arc over it, and never passes', (difficulty) => {
+  it.each(['easy', 'hard', 'hell'] as const)('on %s takes a shell that gets over it on a high arc, also the 1910 shell, and never passes', (difficulty) => {
     const did = answers(difficulty, top, 1);
     expect(did).not.toContain('pass');
-    expect(did).not.toContain('bomb1910');
+    if (difficulty === 'easy') expect(did).toContain('bomb1910'); // its fuse does not burn up there
     expect(did).not.toContain('beam'); // it is cooling
   });
 

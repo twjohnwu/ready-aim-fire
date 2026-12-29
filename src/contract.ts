@@ -13,7 +13,7 @@ export const GRAVITY = 5; // blocks / s^2
 export const MUZZLE_SPEED = 20; // blocks / s, same for every vehicle and ballistic shell
 export const PITCH_MIN = (-15 * Math.PI) / 180;
 export const PITCH_MAX = (80 * Math.PI) / 180;
-/** Sudden death: the match ends after this many turns in a row with no HP lost by either side. */
+/** The HP verdict: the match ends after this many turns in a row with no HP lost by either side. */
 export const SUDDEN_DEATH_TURNS = 30;
 
 export type Side = 'player' | 'computer';
@@ -224,7 +224,7 @@ export interface ProjectileState {
   vel: Vec3;
   /** Instant-kill effect rolled at launch (holy light / meteor / rooster glow). */
   proc: boolean;
-  /** bomb1910 only: seconds until it explodes. */
+  /** bomb1910 only: seconds until it explodes, all that it has until it first touches something. */
   fuse: number;
   /** bomb1910 only: true once it is rolling on the ground. */
   rolling: boolean;
@@ -247,14 +247,16 @@ export interface Obstacle { kind: ObstacleKind; cell: number }
 export interface Salvo {
   /** The id of the barrage of the map that they are of. */
   barrage: string;
-  /** Where they come down, each on the middle of a cell of its own; in the order of the cells. */
+  /** Where they come down, each on the middle of a cell of its own, or several of an aimed one on the same; in the order of the cells. */
   cells: number[];
   /** The turnNumber of the turn as which begins they do. */
   lands: number;
-  /** Nobody is told: no marker is to show it, and the computer does not look at it. */
+  /** Nobody is told: no marker is to show it, and the computer does not look at it, but for the one on hell at one that is aimed. */
   hidden: boolean;
   /** They are fireworks, which only light the grass (src/sim/fireworks.ts); left out for shells. The computer on hell knows of hidden ones. */
   fires?: true;
+  /** Each shell was aimed at one of the two sides, at where that was as the salvo was drawn (sudden death); left out for others. */
+  aimed?: true;
 }
 
 /** What a map lets come for one round (src/sim/spells.ts): it is there from the turn as which it begins on, for each side's turn once. */
@@ -661,7 +663,8 @@ export type SimEvent =
   /** What the map lets come for a round is told of, so many turns ahead; is there, a hidden one too; or is over. */
   | { type: 'spell'; kind: SpellKind; stage: 'announced'; turns: number }
   | { type: 'spell'; kind: SpellKind; stage: 'begun' | 'over' }
-  | { type: 'over'; winner: Side }
+  /** `lots`: what came as a turn began has destroyed both, and the winner was drawn. */
+  | { type: 'over'; winner: Side; lots?: true }
   /** A fire hydrant has burst: a jet of water rises there until the turn with the turnNumber `until` begins. */
   | { type: 'hydrantBurst'; cell: number; until: number }
   /** The water on these cells has run out. */
@@ -762,7 +765,9 @@ export interface HudView {
   /** True when the stick should be shown (player may drive now). */
   canDrive: boolean;
   canAim: boolean;
-  /** MatchState.quietTurns, for the sudden-death countdown. */
+  /** The round that MatchState.turnNumber is of, the first one 1. */
+  round: number;
+  /** MatchState.quietTurns, for the countdown to the HP verdict. */
   quietTurns: number;
   /** The player's entry of MatchState.beamCooldown. */
   beamCooldown: number;

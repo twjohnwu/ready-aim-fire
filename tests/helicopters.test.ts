@@ -269,6 +269,7 @@ describe('a helicopter that is hit', () => {
       expect(ofType(events, 'damage')).toEqual([]);
       if (shell !== 'sword') expect(state.projectiles.filter(({ fragment }) => !fragment)).toEqual([]); // it splits into several in the air
       if (shell === 'beam') expect(ofType(events, 'beam')).toMatchObject([{ result: 'none' }]);
+      else if (shell === 'bomb1910') expect(ofType(events, 'impact')).toEqual([]); // it does not go off
       else expect(ofType(events, 'impact')[0].pos.y).toBeGreaterThanOrEqual(HOVER);
     }
   });
@@ -450,7 +451,7 @@ describe('a helicopter that is hit', () => {
       duel.fire('player');
       const events: SimEvent[] = [];
       stepWhile(() => upIn(state).length > 0, () => events.push(...duel.step(1 / 60, STILL)));
-      if (shell === 'beam') continue;
+      if (shell !== 'shell') continue; // the others have no impact there
       const { pos } = ofType(events, 'impact')[0];
       expect(Math.hypot(pos.x - landing!.x, pos.y - landing!.y, pos.z - landing!.z)).toBeLessThan(1e-9); // where the match has it
     }

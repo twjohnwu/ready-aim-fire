@@ -6,7 +6,8 @@ import {
   type VehicleId, type VehicleState,
 } from '../contract';
 import { type DuelConfig, mapOfDuel, SHELLS, VEHICLES, type Snapshot } from '../sim';
-import { ROUND_TURNS, type Running, runningIn, SALVO_TURNS, type Scheduled, soonestDraw, targetsOf } from '../sim/barrage';
+import { TICK } from '../sim/ballistics';
+import { batteriesIn, isAimed, landedIn, ROUND_TURNS, type Running, runningIn, SALVO_TURNS, type Scheduled, soonestDraw, targetsOf } from '../sim/barrage';
 import { distanceTo } from '../sim/bite';
 import { BURNING_TURNS, isBurning, isGrass } from '../sim/burning';
 import { areStagesLeft, BOMB_POINTS, cellsOf, isHeldDown, isLeftOf, isWornFrom, pointsOf, pointsTaken, reachesSlab, RUBBLE_MAX, SHELL_POINTS, SPLIT_BOMB_POINTS } from '../sim/collapse';
@@ -19,7 +20,7 @@ import { FUEL_ENERGY, fuelUnderTree, mayFallOn } from '../sim/fuel';
 import { cellsOfWreck, HELICOPTERS_MAX, WRECK_POINTS } from '../sim/helicopters';
 import { hydrantsOf, isSprayed, isWetted, JET_TURNS } from '../sim/hydrants';
 import { BEAM_COOLDOWN, SETTLE_TIME, SHELL_CHANGES } from '../sim/match';
-import { BOMB_FUSE, downAtMost, FIREBALL_TIME, FIREBALLS, holdsSword, isOneThrow, mayBombHaveReached, mayHaveReached, mayHaveSplit, partsDown, type Piece, PELLETS_MAX, SHOTS_MAX, thrownWith } from '../sim/projectile';
+import { BOMB_FUSE, downAtMost, FIREBALL_TIME, FIREBALLS, holdsSword, isBombRight, isOneThrow, mayBombHaveReached, mayHaveReached, mayHaveSplit, partsDown, type Piece, PELLETS_MAX, SHOTS_MAX, shownFuse, thrownAgo, thrownWith } from '../sim/projectile';
 import { isHazard, SCENERY } from '../sim/kinds';
 import { SPAN_POINTS_MAX } from '../sim/maps/builder';
 import { renewRoof } from '../sim/roof';
@@ -120,7 +121,6 @@ const SPEED_MAX = 100; // blocks / s along one axis, but for what falls
  */
 const FALL_MAX = Math.sqrt((FAR / FIREBALL_TIME - (GRAVITY * FIREBALL_TIME) / 2) ** 2 + 2 * GRAVITY * (FAR + 1));
 const TURN_MAX = 1e6; // radians: a hull turning on the spot adds up without end, but not to this
-const FUSE_LAG = 0.02; // s, a little over the one tick a 1910 shell's track may be ahead
 const ROUNDING = 1e-6;
 const MANY = 1e9; // turns or shots of one match
 const BLOCK_MAX = Math.max(...Object.values(Block).filter((b) => typeof b === 'number'));
@@ -160,6 +160,8 @@ const obstacle = shape({ kind: (v) => v === 'sword' || hazard(v), cell: upTo(CEL
 /** At most one for each cell, and in the order of the cells: the rules look them up by it. */
 const obstacles: Check = (v) => list(obstacle, CELLS)(v)
   && (v as Obstacle[]).every(({ cell }, i, all) => i === 0 || all[i - 1].cell < cell);
+/** Of a salvo: also more than once the same, where its shells are aimed. */
+const targets: Check = (v) => list(upTo(CELLS - 1), CELLS)(v) && (v as number[]).every((cell, i, all) => i === 0 || all[i - 1] <= cell);
 /** Cells, or places in the list of the buildings, of which each has a cell of its own: each once and in order. */
 const places: Check = (v) => list(count, CELLS)(v) && (v as number[]).every((n, i, all) => i === 0 || all[i - 1] < n);
 const cells: Check = (v) => places(v) && (v as number[]).every((cell) => cell < CELLS);
@@ -170,7 +172,7 @@ const hydrants: Check = (v) => shape({ whole: cells, jets: list(shape({ cell: up
 const sceneryPieces: Check = (v) => list(shape({ kind: harmless, cell: upTo(CELLS - 1) }), CELLS)(v)
   && cells((v as Scenery[]).map(({ cell }) => cell));
 const salvo = shape({
-  barrage: text, cells, lands: upTo(MANY), hidden: bool, fires: maybe(oneOf(true)),
+  barrage: text, cells: targets, lands: upTo(MANY), hidden: bool, fires: maybe(oneOf(true)), aimed: maybe(oneOf(true)),
 });
 const train = shape({ track: text, direction: oneOf(1, -1), arrives: upTo(MANY), hidden: bool });
 const passage = shape({
@@ -239,7 +241,7 @@ const snapshotShape = shape({
     fuel: list(shape({ cell: upTo(CELLS - 1), lit: list(side, 2) }), CELLS), fuelLit: list(side, 2), groundLit: list(side, 2),
     payloads: list(shape({
       id: upTo(MANY), damage: num, throw: maybe(count), fuel: maybe(count), by: maybe(side), missed: maybe(oneOf(true)), whole: maybe(oneOf(true)),
-      track: maybe(shape({ body: shape({ pos: place, vel: velocity, fuse, rolling: bool }), from: place })),
+      track: maybe(shape({ body: shape({ pos: place, vel: velocity, fuse, rolling: bool, lit: maybe(oneOf(true)) }), from: place, ahead: within(-TICK, TICK) })),
     }), FLYING_MAX),
   }),
   collapsed: places, lost: list(upTo(SLAB_POINTS_MAX), CELLS), lostBefore: list(upTo(SLAB_POINTS_MAX), CELLS),
@@ -250,17 +252,26 @@ const snapshotShape = shape({
   nextStorm: maybe(upTo(MANY)), nextFountain: maybe(upTo(MANY)),
 });
 
+/**
+ * Whether the side on turn has fired in it, or let it go by. What ends a match as a turn begins leaves nobody a throw in it: the pause after one has yet to
+ * begin then.
+ */
+const hasThrown = ({ phase, quietTurns }: Snapshot['state'], settleLeft: number): boolean => (
+  phase === 'flight' || (phase === 'over' && (settleLeft > 0 || quietTurns === SUDDEN_DEATH_TURNS))
+);
+
 /** The side whose turn this is: they take turns from the first one on, which 'player' has. */
 const sideIn = (turnNumber: number): Side => (turnNumber % ROUND_TURNS === 1 ? 'player' : 'computer');
 
 /** The turn is of the side that has it by its number. There is a winner exactly when the match is over, and by the HP it is that one. */
-function isDecidedRight({ player, computer, phase, winner, turn, turnNumber, quietTurns }: Snapshot['state']): boolean {
+function isDecidedRight({ state, settleLeft }: Snapshot): boolean {
+  const { player, computer, phase, winner, turn, turnNumber, quietTurns } = state;
   if (turnNumber < 1 || turn !== sideIn(turnNumber)) return false;
   if (phase !== 'over') return winner === null && player.hp > 0 && computer.hp > 0 && quietTurns < SUDDEN_DEATH_TURNS;
   if (winner === null) return false;
   const won = winner === 'player' ? player.hp : computer.hp;
   const lost = winner === 'player' ? computer.hp : player.hp;
-  if (lost === 0) return won > 0 || winner === turn;
+  if (lost === 0) return won > 0 || winner === turn || !hasThrown(state, settleLeft); // drawn by lot, when that was as the turn began
   return quietTurns === SUDDEN_DEATH_TURNS && lost - won < ROUNDING;
 }
 
@@ -398,7 +409,9 @@ function areShotsWhole(snapshot: Snapshot): boolean {
     if (payload.whole && p.shell !== 'sword') return false;
     if (payload.missed && p.shell !== 'mjolnir') return false; // only a hammer flies on past a vehicle
     if (p.shell !== 'bomb1910') return p.fuse === 0 && !p.rolling && payload.track === undefined;
-    return payload.track !== undefined && Math.abs(p.fuse - payload.track.body.fuse) <= FUSE_LAG;
+    const { track } = payload;
+    return track !== undefined && p.rolling === track.body.rolling && isBombRight(track)
+      && Math.abs(p.fuse - shownFuse(track.body, track.ahead)) <= ROUNDING;
   });
 }
 
@@ -415,6 +428,11 @@ const isShare = (before: number, now: number, points: number, most: number): boo
 /** What the buildings and, after them, the spans have lost, as `struck` counts them. */
 const lossesOf = ({ lost, spans }: Snapshot): number[] => [...lost, ...spans];
 const lossesBefore = ({ lostBefore, spansBefore }: Snapshot): number[] => [...lostBefore, ...spansBefore];
+
+/** Whether this turn's throw of 1910 bombs is long enough ago for the fuse of one to have burnt down. */
+const mayHaveGoneOff = (snapshot: Snapshot): boolean => (
+  thrownAgo(snapshot.state[snapshot.state.turn], throwOf(snapshot).payloads.map(({ track }) => track)) >= BOMB_FUSE
+);
 
 /**
  * What a building has lost since the turn began is no more than this turn's throw takes, and while that is in the air it has
@@ -446,14 +464,14 @@ function areBuildingsRight(snapshot: Snapshot): boolean {
   if (taken === 0) return downOf(snapshot) > 0 || piecesOfThrow(snapshot).some(({ fragment }) => fragment);
   // A single shot is gone as it comes down: only the pellets of a Mangonel fly on after one of them has.
   if (id !== 'mangonel') return false;
-  // The bombs all go off in the same tick, whoever has lost by the first of them, but for those that a barge has set off.
-  if (loaded === 'bomb1910' && reached.some((i) => i <= before.length)) return false;
+  // No bomb goes off before its fuse can have burnt down, but for one that a barge has set off.
+  if (loaded === 'bomb1910' && !mayHaveGoneOff(snapshot) && reached.some((i) => i <= before.length || i > before.length + stacks.length)) return false;
   const [{ damage }] = payloads;
   return payloads.every((p) => p.damage === damage) && payloads.length < thrownWith(id, loaded, damage);
 }
 
 const snapshot: Check = (v) => (
-  snapshotShape(v) && isDecidedRight((v as Snapshot).state) && areShotsWhole(v as Snapshot) && isGroundRight(v as Snapshot)
+  snapshotShape(v) && isDecidedRight(v as Snapshot) && areShotsWhole(v as Snapshot) && isGroundRight(v as Snapshot)
     && areBuildingsRight(v as Snapshot)
 );
 
@@ -655,7 +673,7 @@ function areBuildingsOf(world: GeneratedMap, now: Terrain, snapshot: Snapshot, t
   return list.every((building, i) => (building.drop ? areStagesLeft(world, list, building, now, (of) => radiiOf(of, buildings[of], snapshot, then, setup)) : building.rises !== undefined || (
     down.has(building.cells[0]) || isLeftOf(world, building, building.collapsed ? pointsOf(building) : lost[i], now, radiiOf(i, building, snapshot, then, setup))
   )))
-    // A 1910 bomb bounces and rolls, and none is in the air by then.
+    // A 1910 bomb bounces and rolls.
     && (loadedIn(state) === 'bomb1910' || pointsTaken(state[state.turn].id, loadedIn(state)) === 0 || moved || shots.struck.flat().every((i) => (
       mayHaveReached(state[state.turn], throwOf(snapshot).projectiles, cellsOf([...buildings, ...spans, state.passage?.boat ?? { cells: [] }, ...(world.barges?.layout.stacks ?? []).map((cells) => ({ cells })), ...(state.helicopters?.wrecks ?? []).map((wreck) => ({ cells: cellsOfWreck(wreck) }))][i]), SMALL_CRATER_RADIUS)
     )));
@@ -868,8 +886,9 @@ function mayBeDug(snapshot: Snapshot, then: Earlier): boolean {
   if ((phase !== 'flight' && phase !== 'over') || !digs(turn, loadedIn(state))) return false;
   const { payloads } = throwOf(snapshot);
   if (payloads.length === 0 || phase === 'over') return true;
-  // The bombs of a throw go off all at once, and one that a barge has set off before that digs nothing.
-  return loadedIn(state) !== 'bomb1910' && payloads.length < thrownWith(state[turn].id, loadedIn(state), payloads[0].damage);
+  // One that a barge has set off digs nothing.
+  if (loadedIn(state) === 'bomb1910' && !mayHaveGoneOff(snapshot)) return false;
+  return payloads.length < thrownWith(state[turn].id, loadedIn(state), payloads[0].damage);
 }
 
 /** The spans that have no points left by these losses, and had some by the earlier ones. */
@@ -1067,8 +1086,8 @@ function mayHaveStruck(snapshot: Snapshot, struck: readonly (readonly number[])[
   const loaded = loadedIn(state);
   const down = payloads.length > 0 ? thrownWith(shooter.id, loaded, payloads[0].damage) - payloads.length : shooter.id === 'mangonel' ? PELLETS_MAX : 1;
   const radius = CRATER_OF.get(pointsTaken(shooter.id, loaded)) ?? 0;
-  const fuse = payloads.length > 0 ? Math.min(...payloads.map(({ track }) => (track ? track.body.fuse - FUSE_LAG : 0))) : 0; // with none left it may have been any time
-  return areStruckBy(down, struck, radius) && (loaded !== 'bomb1910' || struck.every((cells) => mayBombHaveReached(shooter, fuse, cells, radius)));
+  const ago = thrownAgo(shooter, payloads.map(({ track }) => track));
+  return areStruckBy(down, struck, radius) && (loaded !== 'bomb1910' || struck.every((cells) => mayBombHaveReached(shooter, ago, cells, radius)));
 }
 
 /**
@@ -1084,7 +1103,7 @@ function mayHaveBegunWith({ state }: Snapshot, struck: readonly (readonly number
 /**
  * Whether the barges of the map are there just when the seed and the turn have them there, with nobody on them, and the stacks that these
  * losses leave: none are while they are away, or lost when they have only just come, and what is lost was so by an earlier moment of the
- * same visit or was struck since, by the throw of this turn, if one can have been made in it and by those of its shots that have come down, or of the one before, by as many shots as that can have had. A map without any has no record of them.
+ * same visit or was struck since, by a salvo that landed as they came, by the throw of this turn, if one can have been made in it and by those of its shots that have come down, or of the one before, by as many shots as that can have had. A map without any has no record of them.
  */
 function areBargesOf(world: GeneratedMap, now: Terrain, snapshot: Snapshot, then: Earlier, { seed }: MatchSetup): boolean {
   const { state, stacksBefore: before, settleLeft } = snapshot;
@@ -1101,22 +1120,23 @@ function areBargesOf(world: GeneratedMap, now: Terrain, snapshot: Snapshot, then
   if (comes === null) return [...lost, ...before].every((n) => n === 0);
   if (SIDES.some((of) => isHullOver(state[of], cells))) return false;
   const threw = (of: Side) => pointsTaken(state[of].id, loadedOf(state)[of].shell);
-  // Fire that ends a match as a turn begins leaves nobody a throw in it: the pause after one has yet to begin then.
-  const hasThrown = phase === 'flight' || (phase === 'over' && (settleLeft > 0 || state.quietTurns === SUDDEN_DEATH_TURNS));
-  const taken = hasThrown ? threw(state.turn) : 0;
+  const taken = hasThrown(state, settleLeft) ? threw(state.turn) : 0;
   if (!mayHaveStruck(snapshot, stacks.filter((_, i) => lost[i] > before[i]))) return false;
-  if (turn > comes && !mayHaveBegunWith(snapshot, stacks.filter((_, i) => before[i] > 0))) return false; // a visit has two turns
   const isSameVisit = then.turnNumber >= comes && then.turnNumber <= turn;
+  // A salvo lands only as a round begins, and so does a visit; which has two turns.
+  const bySalvos = stacks.map((cells, i) => (isSameVisit ? then.stacksBefore[i] : SHELL_POINTS * salvosAt(world, cells, snapshot, then, comes)));
+  if (turn > comes && !mayHaveBegunWith(snapshot, stacks.filter((_, i) => before[i] > bySalvos[i]))) return false;
+  const isBegunWith = (i: number, points: number) => [0, bySalvos[i]].some((lost) => isShare(lost, before[i], points, barges.points));
   return stacks.every((_, i) => {
     if (lost[i] > points || !isShare(before[i], lost[i], taken, points)) return false;
     if (turn === comes) {
-      if (before[i] !== 0) return false;
-      return !isSameVisit || (then.spent ? lost[i] === then.stacks[i] : lost[i] >= then.stacks[i]);
+      if (!isSameVisit) return isBegunWith(i, 0);
+      return before[i] === then.stacksBefore[i] && (then.spent ? lost[i] === then.stacks[i] : lost[i] >= then.stacks[i]);
     }
-    if (!isSameVisit) return isShare(0, before[i], threw(otherSide(state.turn)), points);
+    if (!isSameVisit) return isBegunWith(i, threw(otherSide(state.turn)));
     if (then.turnNumber === turn) return before[i] === then.stacksBefore[i] && (then.spent ? lost[i] === then.stacks[i] : lost[i] >= then.stacks[i]);
     // One throw in a turn: what this one had taken by then is all of its share.
-    return before[i] === then.stacks[i] || (!then.spent && then.stacks[i] === 0 && isShare(0, before[i], threw(otherSide(state.turn)), points));
+    return before[i] === then.stacks[i] || (!then.spent && then.stacks[i] === then.stacksBefore[i] && isShare(then.stacks[i], before[i], threw(otherSide(state.turn)), points));
   });
 }
 
@@ -1390,8 +1410,8 @@ function salvosAt(world: GeneratedMap, cells: readonly number[], { state }: Snap
   const drawn = turn - SALVO_TURNS;
   if (nextSalvos && drawn <= then.turnNumber) return salvosOn({ cells }, then, turn);
   if (turn % ROUND_TURNS !== 1) return 0;
-  return runningIn(world.barrages, state).filter((barrage, i) => (
-    (!nextSalvos || drawn >= nextSalvos[i]) && salvosOn({ cells }, { salvos: [{ ...barrage, lands: turn, cells: targetsOf(world, barrage, turn) }] }, turn) > 0
+  return batteriesIn(world.barrages, state).filter((barrage, i) => (
+    drawn >= (nextSalvos?.[i] ?? soonestDraw(barrage)) && salvosOn({ cells }, { salvos: [{ ...barrage, lands: turn, cells: targetsOf(world, barrage, turn) }] }, turn) > 0
   )).length;
 }
 
@@ -1443,7 +1463,7 @@ function areHalvesSpared(world: GeneratedMap, { halves }: Drawbridge, snapshot: 
   for (let turn = then.turnNumber + Number(then.spent); turn < now; turn++) if (!openIn({ openings }, turn)) return true;
   const isKnown = then.turnNumber >= now - SALVO_TURNS; // what lands now was drawn by then
   return halves.every(({ span }) => {
-    const salvos = openIn(passage!, now) ? 0 : isKnown ? salvosOn(world.spans![span], then, now) : runningIn(world.barrages, state).length;
+    const salvos = openIn(passage!, now) ? 0 : isKnown ? salvosOn(world.spans![span], then, now) : landedIn(world.barrages, state).length;
     return spansBefore[span] <= then.lost[world.buildings.length + span] + salvos * SHELL_POINTS;
   });
 }
@@ -1504,17 +1524,33 @@ function areSwordsOf(map: GeneratedMap, now: Terrain, snapshot: Snapshot, then: 
  * its next draw as it was known at an earlier moment, null when it was not.
  */
 function isOnSchedule(
-  { rounds }: Scheduled, { turnNumber: now, phase }: Snapshot['state'], next: number, comes: number | undefined, due: number | null,
+  { rounds, first }: Scheduled, { turnNumber: now, phase }: Snapshot['state'], next: number, comes: number | undefined, due: number | null,
 ): boolean {
   const [least, most] = rounds.map((n) => n * ROUND_TURNS);
   const follows = (drawn: number) => next >= drawn + least && next <= drawn + most;
   // Drawn as every round begins, if at all; a match that ends as a turn begins draws nothing more.
-  if (next % ROUND_TURNS !== 1 || next < now || (next === now && phase !== 'over') || next > now + most) return false;
+  if (next % ROUND_TURNS !== 1 || next < now || (next === now && phase !== 'over') || (next > now + most && (first === undefined || next !== due))) return false;
   if (comes !== undefined && (comes % ROUND_TURNS !== 1 || comes <= now || comes > now + SALVO_TURNS || !follows(comes - SALVO_TURNS))) return false;
   if (due === null || next === due) return true;
   if (due > now) return false;
   if (due + SALVO_TURNS <= now) return next >= due + least && (comes === undefined || comes >= due + least + SALVO_TURNS);
   return follows(due) && (comes === undefined || comes === due + SALVO_TURNS);
+}
+
+/** Whether these are so many different ones of the cells that a salvo may hit, or all when there are fewer. */
+const areDrawnFrom = (targets: readonly number[], { cells: at }: Salvo, shells: number): boolean => (
+  at.length === Math.min(shells, targets.length) && new Set(at).size === at.length && at.every((cell) => targets.includes(cell))
+);
+
+/**
+ * Whether shells aimed at the two sides come down in no more than two places. Nobody but the side whose
+ * turn it is has moved since they were aimed until that has fired: by then one of the two places is that of the other side.
+ */
+function areAimedRight({ turnNumber, phase, computer }: Snapshot['state'], { cells: at, lands }: Salvo): boolean {
+  const places = [...new Set(at)];
+  if (places.length > 2) return false;
+  if (lands !== turnNumber + SALVO_TURNS || (phase !== 'move' && phase !== 'aim')) return true;
+  return places.length === 1 || places.includes(cellAt(computer.x, computer.z));
 }
 
 /**
@@ -1523,21 +1559,20 @@ function isOnSchedule(
  */
 function areSalvosOf(world: GeneratedMap, { state, nextSalvos }: Snapshot, then: Earlier): boolean {
   const { turnNumber: now, salvos } = state;
-  const running = runningIn(world.barrages, state);
+  const running = batteriesIn(world.barrages, state);
   const pending = running.map(({ id }) => salvos.find(({ barrage }) => barrage === id));
   const known = pending.filter((of) => of !== undefined);
   if (nextSalvos.length !== running.length || known.length !== salvos.length || known.some((of, k) => of !== salvos[k])) return false;
   return running.every((barrage, i) => {
     const next = nextSalvos[i];
     const of = pending[i];
-    const due = then.nextSalvos ? then.nextSalvos[i] : null;
     const soonest = soonestDraw(barrage);
+    const due = then.nextSalvos ? then.nextSalvos[i] : barrage.first === undefined ? null : soonest;
     if (next < soonest || (of && of.lands < soonest + SALVO_TURNS) || !isOnSchedule(barrage, state, next, of?.lands, due)) return false;
-    if (of && barrage.helicopters) { // where those of helicopters come down tells areHelicoptersOf()
-      if (of.hidden !== barrage.hidden || of.fires !== barrage.fires) return false;
-    } else if (of) {
-      const targets = targetsOf(world, barrage, of.lands);
-      if (of.hidden !== barrage.hidden || of.fires !== barrage.fires || of.cells.length !== Math.min(barrage.shells, targets.length) || !of.cells.every((cell) => targets.includes(cell))) return false;
+    if (of) {
+      if (of.hidden !== barrage.hidden || of.fires !== barrage.fires || (of.aimed === true) !== isAimed(barrage, of.lands)) return false;
+      // Where those of helicopters come down tells areHelicoptersOf().
+      if (of.aimed ? of.cells.length !== barrage.shells || !areAimedRight(state, of) : !barrage.helicopters && !areDrawnFrom(targetsOf(world, barrage, of.lands), of, barrage.shells)) return false;
     }
     if (due === null || barrage.helicopters) return true;
     const was = then.salvos.find((salvo) => salvo.barrage === barrage.id && salvo.lands > now);
@@ -1614,11 +1649,11 @@ function isShovedRight(
   world: GeneratedMap, snapshot: Snapshot, then: Earlier, track: Track, came: number, mayHaveDriven: (of: Side) => boolean,
 ): boolean {
   const { state } = snapshot;
-  const { vehicles, trains, landed, stopped } = then;
+  const { vehicles, trains, salvos, landed, stopped } = then;
   if (then.turnNumber !== came - 1 || !vehicles) return true;
   const { direction } = trains.find(({ arrives }) => arrives === came)!;
   // What a salvo of the same turn, or a bridge that opens, may have changed before the tram came is not known.
-  const isExact = landed && runningIn(world.barrages, state).length === 0 && !bridgeOf(world, state);
+  const isExact = landed && !salvos.some(({ lands }) => lands === came) && !bridgeOf(world, state);
   const terrain = isExact ? roofed(world, then.terrain, then.lost) : then.terrain;
   /** Whether it was by then where the tram found it. */
   const isKnown = (of: Side): boolean => isExact || (!bridgeOf(world, state) && (
@@ -1654,7 +1689,7 @@ const isDugSince = (then: Terrain, now: Terrain, cell: number): boolean => (
 
 /** Whether the map sends nothing in this match that breaks anything: what breaks then is the doing of a side. */
 const isLeftAlone = ({ barrages, tracks }: GeneratedMap, state: Snapshot['state']): boolean => (
-  runningIn(barrages, state).every(({ fires }) => fires) && !runningIn(tracks, state).some((track) => rulesOf(track).breaks)
+  landedIn(barrages, state).every(({ fires }) => fires) && !runningIn(tracks, state).some((track) => rulesOf(track).breaks)
 );
 
 /**
@@ -1724,7 +1759,7 @@ function areHarmedSince(world: GeneratedMap, snapshot: Snapshot, then: Earlier):
   const shot = turnNumber > then.turnNumber || phase === 'flight' || phase === 'over';
   const [harmed, gone] = [more('player') + more('computer'), animals(then) - animals(state)];
   const bridge = bridgeOf(world, state);
-  const byNobody = !isLeftAlone(world, state) || runningIn(world.barrages, state).length > 0 || mayHaveDropped(world, lossesOf(snapshot), then.lost)
+  const byNobody = !isLeftAlone(world, state) || landedIn(world.barrages, state).length > 0 || mayHaveDropped(world, lossesOf(snapshot), then.lost)
     || (bridge !== undefined && firstOpening(bridge, then) <= turnNumber);
   return SIDES.every((of) => more(of) >= 0) && (shot || more(otherSide(turn)) === 0) && (byNobody ? harmed <= gone : harmed === gone);
 }
@@ -1791,7 +1826,7 @@ function areHydrantsOf(world: GeneratedMap, now: Terrain, snapshot: Snapshot, th
   if (!whole.every((cell) => was.whole.includes(cell) && !isGone(cell))) return false;
   const struck = (phase === 'flight' || phase === 'over') && (downOf(snapshot) > 0 || piecesOfThrow(snapshot).some(({ fragment }) => fragment));
   const first = then.turnNumber + Number(then.spent);
-  const hasSalvos = runningIn(world.barrages, state).length > 0;
+  const hasSalvos = landedIn(world.barrages, state).length > 0;
   const before = lossesBefore(snapshot);
   const mayHaveFallen = lossesOf(snapshot).some((lost, i) => lost !== before[i] && (i >= world.buildings.length || world.buildings[i].slabs)); // what falls with a slab or a span, and who is let down by it, nobody can tell
   const isThrown = (cell: number) => struck && (mayHaveFallen || isAltered(then.terrain, now, cell) || mayBurstBy(state[state.turn], loadedIn(state), then.terrain, now, cell));
@@ -1830,6 +1865,11 @@ function isSplitSince({ state, shots }: Snapshot, { turnNumber, split, done }: E
  */
 export const isCopyOf = (...copy: Parameters<typeof canBeCopy>): boolean => trig.exactly(() => canBeCopy(...copy));
 
+/** Whether a map has anything that lights the fuse of a 1910 shell and slows it by nothing: scenery, hydrants, or fuel tanks, also those that come down later. */
+const hasLighters = ({ scenery, hydrants, fuel, buildings }: GeneratedMap): boolean => (
+  fuel.length > 0 || hydrants !== undefined || settled(scenery).scenery.length > 0 || buildings.some(({ drop = [] }) => drop.some(({ tanks }) => tanks.length > 0))
+);
+
 function canBeCopy(snapshot: Snapshot, setup: MatchSetup, map: MapId, world?: GeneratedMap, then?: Snapshot): boolean {
   const { state } = snapshot;
   const { player, computer, playerShell, computerShell, shellChangesLeft, computerChangesLeft = 0, turn } = state;
@@ -1839,6 +1879,8 @@ function canBeCopy(snapshot: Snapshot, setup: MatchSetup, map: MapId, world?: Ge
     || !isShellOf(setup.computer.shell, computerShell, computerChangesLeft)
     || !throwOf(snapshot).projectiles.every((p) => p.owner === turn && p.shell === loadedIn(state))) return false; // no swap while a shot is in the air
   const whole = world ?? mapOf(setup);
+  const hasSlabs = whole.terrain.roof !== undefined || whole.buildings.some(({ slabs }) => slabs);
+  if (!throwOf(snapshot).payloads.every(({ track }) => !track || isBombRight(track, hasSlabs, hasLighters(whole)))) return false;
   const earlier = then ? earlierOf(then) : beginningOf(whole, setup);
   if (!areWrecksFew(state, earlier)) return false;
   const now = unpacked(snapshot.terrain);

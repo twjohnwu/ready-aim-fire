@@ -7,10 +7,11 @@ import {
 } from './ballistics';
 import { bargesOf } from './bargeplan';
 import { runBarges } from './barges';
-import { drawSalvo, firstDraw, nextDraw, runningIn, SALVO_TURNS } from './barrage';
+import { batteriesIn, drawSalvo, firstDraw, nextDraw, runningIn, SALVO_TURNS } from './barrage';
 import { douseGround, igniteOnGround } from './burning';
 import { crackedCells } from './collapse';
 import { BOATS_MAX, runBridge } from './drawbridge';
+import { lightersOf } from './contact';
 import { aimsPast, computerAim, drawShell, drawShellButBeam, drawVehicle, evadeDirection, isSwallowed } from './computer';
 import type { Aim } from './computer';
 import { setStage } from './drops';
@@ -24,7 +25,7 @@ import { drawBombs, forgetBombs, noHelicopters, runHelicopters, settleWrecks } f
 import { dry, hydrantsOf, renewJets } from './hydrants';
 import { SCENERY } from './kinds';
 import { touchedBy, trample } from './obstacles';
-import { BOMB_FUSE, Projectiles, traceBomb, traceThrow } from './projectile';
+import { Projectiles, traceBomb, traceThrow } from './projectile';
 import type { Rng, SeededRng } from './rng';
 import { renewRoof } from './roof';
 import { blownAside, isStormy, windIn } from './sandstorm';
@@ -146,7 +147,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
   let beamReflected = false;
   let lostBefore: number[] = []; // the points taken off each building, as the turn began
   let spansBefore: number[] = []; // and off each span
-  const barrages = runningIn(world.barrages, state);
+  const barrages = batteriesIn(world.barrages, state);
   if (barrages.some(({ helicopters }) => helicopters)) state.helicopters = noHelicopters();
   let nextSalvos = barrages.map((barrage) => firstDraw(barrage, rng)); // not in the state: no side can know
   const tracks = runningIn(world.tracks, state);
@@ -155,7 +156,10 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
   let boatBefore = 0; // as lostBefore, for the boat
   let stacksBefore: readonly number[] = state.stacks ?? []; // as lostBefore, for the stacks of the barges
   let skipped: number | null = null; // the turn as which began the last opening that was skipped
-  const tactician = config.pvp || state.difficulty === 'easy' ? null : new Tactician(state.difficulty, state, rng, world.ground, world.tracks);
+  const tactician = config.pvp || state.difficulty === 'easy' ? null : new Tactician(
+    state.difficulty, state, rng, world.ground, world.tracks, (aim, isPassed) => projectiles.rehearse('computer', 'bomb1910', aim, TICK, isPassed),
+    (salvos, held) => projectiles.foretell(salvos, held),
+  );
   const arena: Arena = {
     state, world, rng,
     emit: (event) => {
@@ -212,7 +216,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
       tickBurn(arena, state.player);
       landSalvos();
       runTrains();
-    });
+    }, true);
     lostBefore = pointsLost();
     spansBefore = spansLost();
     boatBefore = boatLost();
@@ -249,7 +253,8 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     nextSalvos = barrages.map((barrage, i) => {
       if (nextSalvos[i] !== state.turnNumber) return nextSalvos[i];
       if (barrage.helicopters) tactician?.noteBombs(world, barrage);
-      const salvo = barrage.helicopters ? drawBombs(state, world, barrage, state.turnNumber, rng) : drawSalvo(world, barrage, state.turnNumber, rng);
+      const salvo = barrage.helicopters ? drawBombs(state, world, barrage, state.turnNumber, rng)
+        : drawSalvo(world, barrage, state.turnNumber, rng, [state.player, state.computer]);
       if (salvo) state.salvos.push(salvo);
       if (salvo && !salvo.hidden) {
         const { cells, lands } = salvo;
@@ -361,12 +366,12 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
 
   /** Whether the computer is to fire its shell at these angles, and not to pass. */
   const mayFire = (aim: Aim): boolean => (
-    tactician ? tactician.mayFire(state.computerShell, aim) : !isSwallowed(state.computer, aim, state.player, state.terrain, swords(), state.computerShell)
+    tactician ? tactician.mayFire(state.computerShell, aim) : !isSwallowed(state.computer, aim, state.player, state.terrain, swords(), state.computerShell, state)
   );
 
   /**
    * What the easy computer fires instead when a fountain takes its shot: the same shell on another arc, else the beam, which passes the water,
-   * else a Shell, for which there is a high arc where the 1910 shell has none. Null, and the shell as it was, when none gets past.
+   * else a Shell. Null, and the shell as it was, when none gets past.
    */
   function aimPast(): Aim | null {
     const { computer, player, terrain, computerShell: drawn } = state;
@@ -392,6 +397,8 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
       // It takes a hazard for one of the animals around it, which a shot passes.
       : computerAim(rng, computer, player, state.computerShell, state.terrain, swords());
     if (!tactician && !mayFire(aimTo)) aimTo = aimPast() ?? aimTo;
+    const other = tactician?.instead(state.computerShell, aimTo);
+    if (other) [state.computerShell, aimTo] = [other.shell, other.aim];
     if (!mayFire(aimTo)) return passUp('computer');
     if (isStormy(state)) {
       const blown = blownAside(aimTo, windIn(config.seed, state.turnNumber));
@@ -416,7 +423,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
       beamFired = true;
     }
     projectiles.fire(state[side], shell);
-    if (side === 'player' && tactician) evade = tactician.evasion(usual, (held, wrecks) => projectiles.forecast(TICK, held, wrecks));
+    if (side === 'player' && tactician) evade = tactician.evasion(usual, (held, wrecks, at) => projectiles.forecast(TICK, held, wrecks, at));
   }
 
   function isOver(): boolean {
@@ -429,7 +436,17 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     const share = Math.min(1, aimTime / COMPUTER_TURN_TIME);
     computer.yaw = share === 1 ? aimTo.yaw : aimFrom.yaw + wrapAngle(aimTo.yaw - aimFrom.yaw) * share;
     computer.pitch = share === 1 ? aimTo.pitch : aimFrom.pitch + (aimTo.pitch - aimFrom.pitch) * share;
-    if (aimTime >= COMPUTER_AIM_TIME) fireShot('computer', state.computerShell);
+    if (aimTime >= COMPUTER_AIM_TIME) launchComputers();
+  }
+
+  /** What was safe to throw as it began to aim may no longer be. */
+  function launchComputers(): void {
+    const { computer, computerShell: shell } = state;
+    const shot = tactician ? tactician.atLaunch(shell, aimTo) : { shell, aim: aimTo };
+    if (!shot) return passUp('computer');
+    state.computerShell = shot.shell;
+    [computer.yaw, computer.pitch] = [shot.aim.yaw, shot.aim.pitch];
+    fireShot('computer', shot.shell);
   }
 
   function endDrive(v: VehicleState): void {
@@ -535,18 +552,17 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
 
     const vel = scale(dir, MUZZLE_SPEED);
     if (shell === 'bomb1910' && (full || hovers || terrain.fountain)) {
-      const { path, over } = traceBomb(from, vel, foe, air);
+      const { path, over } = traceBomb(from, vel, foe, { ...air, ...lightersOf(state), own: me });
       const last = path[path.length - 1];
       if (full || over || isInFountain(terrain, last)) return { points: path, landing: full ? last : null };
     }
-    const maxTime = shell === 'bomb1910' ? BOMB_FUSE : undefined;
     // The other swords of a throw can break one in the way of the middle one, or stand in it themselves, or burst a hydrant. Not of a
     // Mangonel's: they scatter by rolls that are yet to be made, so only the one it would throw without them is followed.
     const way = shell === 'sword' && (full || hovers || obstacles.length > 0 || state.hydrants) && me.id !== 'mangonel'
       ? traceThrow(me.id, from, vel, foe, { ...state, obstacles }, world.ground, hovers ? world : undefined)[0]
       : full || hovers
-        ? traceTicks(from, vel, foe, maxTime ?? MAX_TIME, air, shell === 'sword') // the marker is to be exact
-        : traceShot(from, vel, terrain, foe, maxTime, obstacles, shell === 'sword');
+        ? traceTicks(from, vel, foe, MAX_TIME, air, shell === 'sword') // the marker is to be exact
+        : traceShot(from, vel, terrain, foe, undefined, obstacles, shell === 'sword');
     const landing = landingOf(way);
     const toEnd = full || way.over !== undefined;
     const time = toEnd || way.hit === 'fountain' ? way.time : way.time / 2; // that the water takes it is told to all

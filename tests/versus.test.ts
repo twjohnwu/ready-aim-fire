@@ -1128,6 +1128,7 @@ describe('what the guest sees', () => {
     host.on(() => (sims[0].endMove(), sims[0].setAim(sims[0].state.player.yaw, 1.2), sims[0].fire()));
     run(() => sims[1].state.turn === 'player' && sims[1].state.phase === 'move', 60);
     expect(guest.one('raf-banner')!.textContent).toContain('Your turn');
+    expect(phones.map((p) => p.one('raf-round-count')!.textContent)).toEqual(['Round 1', 'Round 1']);
     guest.on(() => sims[1].endMove());
     wait(4);
     expect(sims[1].state.phase).toBe('aim');
@@ -1509,7 +1510,7 @@ describe('the fire messages of a match that was repaired', () => {
     phones[at].on(() => sims[at].endMove());
     run(() => sims[at].state.phase === 'aim', 5);
     phones[at].on(() => sims[at].passTurn());
-    const notice = () => toasts(phone).filter((n) => n.textContent === 'Sudden death: more HP wins').length;
+    const notice = () => toasts(phone).filter((n) => n.textContent === 'HP verdict: more HP wins').length;
     run(() => notice() === 1, 5);
     expect(guest.repairs).toBe(0);
     run(() => guest.repairs === 1, 5);

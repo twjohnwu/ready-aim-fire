@@ -1,7 +1,7 @@
 // What the check of a copy (protocol.ts) asks of the ground that fireworks have lit.
 import type { BurningCell, Salvo, Terrain } from '../contract';
 import type { Snapshot } from '../sim';
-import { mayBeNext, mayFollow, ROUND_TURNS, runningIn, SALVO_TURNS, targetsOf } from '../sim/barrage';
+import { batteriesIn, landedIn, mayBeNext, mayFollow, ROUND_TURNS, SALVO_TURNS, targetsOf } from '../sim/barrage';
 import { BURNING_TURNS, isGrass } from '../sim/burning';
 import { litBy } from '../sim/fireworks';
 import type { GeneratedMap } from '../sim/terrain';
@@ -59,8 +59,8 @@ export function fireworksCheck(
     const drawn = lit - SALVO_TURNS;
     const known = then.nextSalvos !== null && drawn <= then.turnNumber;
     if (known) return then.salvos.some(({ fires, lands, cells }) => fires && lands === lit && canLight(new Set(cells), cells.length, [cell]));
-    const running = runningIn(world.barrages, state);
-    const alone = running.every(({ fires }) => fires); // else a tank that a shell of the map has broken may have lit some of it
+    const running = batteriesIn(world.barrages, state);
+    const alone = landedIn(world.barrages, state).every(({ fires }) => fires); // else a tank that a shell of the map has broken may have lit some of it
     return running.some((barrage, i) => {
       if (!barrage.fires) return false;
       const due = then.nextSalvos?.[i];

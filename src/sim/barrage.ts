@@ -1,10 +1,11 @@
 // Shells that a map fires at itself on a schedule: guns outside of the field, whose crews shoot at places by chance.
 // Every roll is one of the match's own generator, made as a turn begins, and what it came to is kept in the match.
 import { MAP_D, MAP_W } from '../contract';
-import type { Difficulty, MatchState, Salvo, Vec3 } from '../contract';
+import type { Difficulty, MatchState, Salvo, Vec3, VehicleState } from '../contract';
 import { randInt } from './rng';
 import type { Rng } from './rng';
-import { inMap, middleOf, nearStart, surfaceOf } from './terrain';
+import { withSuddenDeath } from './shelling';
+import { cellAt, inMap, middleOf, nearStart, surfaceOf } from './terrain';
 import type { World3 } from './terrain';
 
 /** What a barrage goes by: the difficulty, or that two humans play, for which no difficulty applies. */
@@ -16,6 +17,8 @@ export interface Scheduled {
   id: string;
   /** From one time to the next, and from the start to the first one; at least 1. */
   rounds: readonly [least: number, most: number];
+  /** The round as which begins the first one comes, for one that nothing is drawn for before; `rounds` tells of all after that. */
+  first?: number;
   /** The matches in which it does; in those left out it does nothing. 'hidden': nobody is told. */
   modes: Partial<Record<Mode, 'marked' | 'hidden'>>;
 }
@@ -32,6 +35,8 @@ export interface Barrage extends Scheduled {
   helicopters?: true;
   /** In these matches the first helicopter there is drops its bomb so many blocks from the vehicle of the player at most, instead of near itself. Only for matches against the computer. */
   nearPlayer?: Partial<Record<Difficulty, number>>;
+  /** From this round on each of its shells is aimed at one side or the other: see shelling.ts. */
+  aimedFrom?: number;
 }
 
 /** One in a match that names it. */
@@ -41,6 +46,10 @@ export type Running<T extends Scheduled = Barrage> = T & { hidden: boolean };
 export const ROUND_TURNS = 2;
 /** From the turn as which begins a salvo or a train is drawn until the one with which it comes: each side has a move to get away. */
 export const SALVO_TURNS = 2;
+/** The round that a turn is of, the first one 1. */
+export const roundOf = (turn: number): number => Math.ceil(turn / ROUND_TURNS);
+/** The turn as which a round begins. */
+const turnOf = (round: number): number => ROUND_TURNS * (round - 1) + 1;
 export const GUARDED_ROUNDS = 2; // at the start of a match nothing comes down near the starts
 const GUARDED_RADIUS = 5;
 
@@ -55,7 +64,20 @@ export function runningIn<T extends Scheduled>(
   });
 }
 
-/** The cells that a salvo which lands with this turn may be drawn from, in their order. */
+/** The barrages of this match: those that the map has declared, and with them that of sudden death. */
+export const batteriesIn = (own: readonly Barrage[] | undefined, state: Pick<MatchState, 'pvp' | 'difficulty'>): Running[] => (
+  runningIn(withSuddenDeath(own), state)
+);
+
+/** Those of them that may have hit something by this turn: not one that is yet to begin. */
+export const landedIn = (own: readonly Barrage[] | undefined, state: Pick<MatchState, 'pvp' | 'difficulty' | 'turnNumber'>): Running[] => (
+  batteriesIn(own, state).filter(({ first }) => first === undefined || turnOf(first) <= state.turnNumber)
+);
+
+/** Whether the shells of a salvo that lands with this turn are aimed at the two sides. */
+export const isAimed = ({ aimedFrom }: Barrage, lands: number): boolean => aimedFrom !== undefined && roundOf(lands) >= aimedFrom;
+
+/** The cells that a salvo which lands with this turn may be drawn from, in their order; of an aimed one, those that a vehicle can be on. */
 export function targetsOf(world: World3, { area }: Barrage, lands: number): number[] {
   const listed = new Set('cells' in area ? area.cells : []);
   const inArea = (x: number, z: number, cell: number) => (
@@ -74,10 +96,12 @@ export function targetsOf(world: World3, { area }: Barrage, lands: number): numb
 }
 
 /** The first turn as which begins one can be drawn, whatever the rolls. */
-export const soonestDraw = ({ rounds: [least] }: Scheduled): number => 1 - SALVO_TURNS + ROUND_TURNS * least;
+export const soonestDraw = ({ rounds: [least], first }: Scheduled): number => (
+  first === undefined ? 1 - SALVO_TURNS + ROUND_TURNS * least : turnOf(first) - SALVO_TURNS
+);
 
 /** The turn as which begins the first salvo is drawn. */
-export const firstDraw = (of: Scheduled, rng: Rng): number => nextDraw(of, 1 - SALVO_TURNS, rng);
+export const firstDraw = (of: Scheduled, rng: Rng): number => (of.first === undefined ? nextDraw(of, 1 - SALVO_TURNS, rng) : soonestDraw(of));
 
 /** And the one after a draw as `turn` began. */
 export const nextDraw = ({ rounds }: Scheduled, turn: number, rng: Rng): number => turn + ROUND_TURNS * randInt(rng, ...rounds);
@@ -97,9 +121,17 @@ export function mayBeNext(of: Scheduled, turn: number, next: number, isLast: (dr
   return false;
 }
 
-/** The salvo drawn as `turn` begins; null when there is no cell to hit. */
-export function drawSalvo(world: World3, barrage: Running, turn: number, rng: Rng): Salvo | null {
+/**
+ * The salvo drawn as `turn` begins; null when there is no cell to hit. Each shell of an aimed one draws its side, and comes down where that is
+ * now: several may be for the same cell.
+ */
+export function drawSalvo(world: World3, barrage: Running, turn: number, rng: Rng, sides: readonly [VehicleState, VehicleState]): Salvo | null {
   const lands = turn + SALVO_TURNS;
+  if (isAimed(barrage, lands)) {
+    const at = sides.map(({ x, z }) => cellAt(x, z));
+    const cells = Array.from({ length: barrage.shells }, () => at[randInt(rng, 0, 1)]);
+    return { barrage: barrage.id, cells: cells.sort((a, b) => a - b), lands, hidden: barrage.hidden, aimed: true };
+  }
   const left = targetsOf(world, barrage, lands);
   const cells: number[] = [];
   while (cells.length < barrage.shells && left.length > 0) cells.push(...left.splice(randInt(rng, 0, left.length - 1), 1));

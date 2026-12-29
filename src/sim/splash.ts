@@ -19,9 +19,16 @@ export interface Splash {
 /** Whether what begins its way here is in the water from the beginning, as at a muzzle that reaches into it: that takes it before it does anything. */
 export const startsInWater = (terrain: Terrain, at: Vec3): boolean => isInFountain(terrain, at) && !isSolid(terrain, at.x, at.y, at.z);
 
-/** The first place on its way at which something is in the ground before `until`, cell by cell, and when; null for none. */
-function groundBefore(terrain: Terrain, from: Vec3, speed: Vec3, until: number, fall: number): { time: number; pos: Vec3 } | null {
-  if (isSolid(terrain, from.x, from.y, from.z)) return { time: 0, pos: from };
+/** Where something on its way comes into the ground, just inside of that, and when: into the column of a cell from above, or from beside it, or it was in there before. */
+interface Grounded { time: number; pos: Vec3; face: 'top' | 'side'; top: number }
+
+/**
+ * The first place on its way at which something is in the ground before `until`, cell by cell; null for none. `to`: where it is then, for what
+ * comes down off the map too, on level 0.
+ */
+export function groundBefore(terrain: Terrain, from: Vec3, speed: Vec3, until: number, fall: number, to?: Vec3): Grounded | null {
+  const topAt = (x: number, z: number) => (inMap(x, z) ? terrain.height[Math.floor(z) * MAP_W + Math.floor(x)] : to ? 0 : -Infinity);
+  if (isSolid(terrain, from.x, from.y, from.z) || (to && from.y < 0)) return { time: 0, pos: from, face: 'side', top: topAt(from.x, from.z) };
   const heightAt = (t: number) => from.y + speed.y * t - (fall * t * t) / 2;
   const leavesAt = (at: number, pace: number, cell: number) => (pace === 0 ? Infinity : ((pace > 0 ? cell + 1 : cell) - at) / pace);
   const within = (at: number, cell: number) => Math.min(cell + 1 - INSIDE, Math.max(cell, at));
@@ -29,18 +36,22 @@ function groundBefore(terrain: Terrain, from: Vec3, speed: Vec3, until: number, 
   for (let enters = 0; enters < until;) {
     const [endX, endZ] = [leavesAt(from.x, speed.x, x), leavesAt(from.z, speed.z, z)];
     const leaves = Math.min(endX, endZ, until);
-    if (enters < leaves && inMap(x, z)) {
-      const top = terrain.height[z * MAP_W + x];
-      const time = heightAt(enters) < top ? enters : Math.max(enters, comesDownTo(from.y - top, speed.y, fall));
+    if (enters < leaves) {
+      const top = topAt(x, z);
+      const face = heightAt(enters) < top ? 'side' : 'top';
+      const time = face === 'side' ? enters : Math.max(enters, comesDownTo(from.y - top, speed.y, fall));
       if (time < leaves) {
-        return { time, pos: { x: within(from.x + speed.x * time, x), y: Math.min(top - INSIDE, heightAt(time)), z: within(from.z + speed.z * time, z) } };
+        const pos = { x: within(from.x + speed.x * time, x), y: Math.min(top - INSIDE, heightAt(time)), z: within(from.z + speed.z * time, z) };
+        return { time, pos, face, top };
       }
     }
     enters = Math.max(enters, leaves);
     if (endX <= endZ) x += Math.sign(speed.x);
     else z += Math.sign(speed.z);
   }
-  return null;
+  // By rounding alone it is in there at the end: the next step is to begin over the ground.
+  const top = to ? topAt(to.x, to.z) : -Infinity;
+  return to && to.y < top ? { time: until, pos: to, face: from.y >= top ? 'top' : 'side', top } : null;
 }
 
 /** When something on its way comes into the wall, if nothing else ends it before that, and where; null when it goes past it. */

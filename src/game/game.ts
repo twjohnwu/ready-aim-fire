@@ -16,9 +16,11 @@ import { createRenderer, type FireCue, type SceneCue, type SceneRenderer } from 
 import { createPortraits } from '../render/portraits';
 import { THEMES } from '../render/themes';
 import { createSim, landmarkStage } from '../sim';
+import { roundOf } from '../sim/barrage';
 import { drivesFree, isHeld } from '../sim/ferry';
 import { isHazard } from '../sim/kinds';
 import { OPEN_GROUND } from '../sim/maps/builder';
+import { isFuseLit } from '../sim/projectile';
 import { isStormy } from '../sim/sandstorm';
 import { hasAnimals } from '../sim/scenery';
 import { movementOf } from '../sim/vehicle';
@@ -51,7 +53,7 @@ export const LOST_TURN_HOLD = 1.2; // s the match waits after a paralysed vehicl
 const NOTICE_TIME = 2; // s each award's notice stays
 /** Seconds without a picture until the player is offered to load the page again. */
 export const RELOAD_AFTER = 8;
-// The music is tense while the HUD counts down to sudden death, or with less than this share of HP on a side.
+// The music is tense while the HUD counts down to the HP verdict, or with less than this share of HP on a side.
 const LAST_TURNS = 10;
 const LOW_HP = 0.3;
 const STOPPED = 0.12; // s without moving before a vehicle counts as standing: the rules step unevenly
@@ -88,7 +90,7 @@ interface Match {
   shown: HudView;
   /** What the aim line was last drawn for; null when there is none. */
   aimKey: string | null;
-  /** How often the terrain or the standing swords have changed. */
+  /** How often something has changed that movesAim(). */
   changes: number;
   /** Seconds left until the result screen, once the match is over. */
   resultIn: number;
@@ -105,7 +107,10 @@ const parked = ({ x, z }: { x: number; z: number }): Wheels => ({ x, z, still: I
 
 /** What changes the way of a shot that is yet to be fired. */
 const AIM_MOVERS: ReadonlySet<SimEvent['type']> = new Set(['terrainChanged', 'swordLanded', 'swordBroken']);
-const movesAim = (e: SimEvent): boolean => AIM_MOVERS.has(e.type) || (e.type === 'sceneryBroken' && isHazard(e.kind));
+/** A 1910 shell is lit by a fuel tank and by all scenery; any other flies past what is no hazard. */
+const movesAim = (e: SimEvent, shell: ShellId): boolean => (
+  AIM_MOVERS.has(e.type) || (e.type === 'sceneryBroken' && isHazard(e.kind)) || (shell === 'bomb1910' && (e.type === 'fuelBroken' || e.type === 'sceneryBroken'))
+);
 
 function viewMode(state: Pick<MatchState, 'turn' | 'phase'>): ViewMode {
   return state.turn === 'player' && state.phase === 'move' ? 'top' : 'barrel';
@@ -134,6 +139,7 @@ function hudView(state: MatchState): HudView {
     // One that a train has pushed loses its next move, but may dodge before that; on a ferry that is on its way nobody drives.
     canDrive: ((moving && !me.pushed) || dodging) && !isHeld(state, me) && (me.energy > 0 || drivesFree(state, me)) && !me.brokenDown && me.paralysis !== 'paralysed',
     canAim: state.turn === 'player' && state.phase === 'aim',
+    round: roundOf(state.turnNumber),
     quietTurns: state.quietTurns ?? 0,
     beamCooldown: state.beamCooldown.player,
     canPass: state.turn === 'player' && state.phase === 'aim'
@@ -357,6 +363,7 @@ export function startGame(
     if (later.some((e) => e.type === 'over')) told.phase = 'flight'; // the match goes on until that shot has left
     const view = hudView(told);
     for (const side of kept) view[side] = current.shown[side]; // on the ground as it was
+    if (told.turn !== current.sim.state.turn) view.round = current.shown.round; // the turn before is still being shown
     view.unconfirmed = unconfirmed();
     current.shown = view;
     ui.updateHud(view, current.hold.on);
@@ -398,6 +405,7 @@ export function startGame(
     sound.play(events, scene, shot && current.sim.state[shot.side].id, placeOf(current.sim.state));
     ringBell(current, events);
     playTruck(current, events);
+    if (events.some((e) => e.type === 'over' && e.lots)) ui.toast(t('toast.bothDestroyed'), 'match');
     // A tank that broke down earlier and still cannot move crackles as each turn begins.
     const { state } = current.sim;
     if (state.winner || !events.some((e) => e.type === 'phase' && e.phase === 'move')) return;
@@ -789,7 +797,7 @@ export function startGame(
     current.held.push(...events.filter((e) => renderer.waits(e)));
     const visible = events.filter((e) => !current.held.includes(e));
     report(current, visible, sceneSound(events, cue, 'Rise'));
-    if (state.projectiles.some((p) => p.shell === 'bomb1910' && p.rolling)) sound.effect('fuse');
+    if (state.projectiles.some((p) => p.shell === 'bomb1910' && isFuseLit(p))) sound.effect('fuse');
     // A rooster shot down without a scene is heard at once; a filmed one, when it bursts.
     if (shellInPlay(state) === 'rooster' && visible.some((e) => e.type === 'blocked')) sound.effect('shotDown');
     if (
@@ -798,7 +806,7 @@ export function startGame(
     ) {
       ui.toast(t('toast.suddenDeath'), 'match');
     }
-    if (events.some(movesAim)) current.changes += 1;
+    if (events.some((e) => movesAim(e, state.playerShell))) current.changes += 1;
     updateAimLine(current);
     renderer.frame(state, dt);
     updateHud(current);

@@ -235,8 +235,8 @@ describe('what is told of the barges', () => {
   });
 
   it.each<[Lang, RegExp[]]>([
-    ['zh-TW', [/每隔 2 到 3 輪/, /停留一輪/, /最早第 3 輪/, /高拋可以越過/, /3 點/, /打不壞/, /地獄難度沒有預告/, /一九一零的砲彈一碰到駁船或貨櫃就立刻爆炸/]],
-    ['en-US', [/Every 2 to 3 rounds/, /for one round/, /round 3 at the earliest/, /high arc goes over/, /3 points/, /cannot be broken/, /on Hell there is no warning/, /1910 bomb goes off as soon as it strikes a barge or a container/]],
+    ['zh-TW', [/每隔 2 到 3 輪/, /停留一輪/, /最早第 3 輪/, /高拋可以越過/, /3 點/, /打不壞/, /地獄難度沒有預告/, /一九一零的砲彈撞上駁船或貨櫃會立刻爆炸，這是 3 秒引信唯一的例外/]],
+    ['en-US', [/Every 2 to 3 rounds/, /for one round/, /round 3 at the earliest/, /high arc goes over/, /3 points/, /cannot be broken/, /on Hell there is no warning/, /1910 bomb that strikes a barge or a container explodes at once: this is the one exception/]],
   ])('explains them in the guidebook in %s', (lang, says) => {
     setLang(lang);
     for (const said of says) expect(t('guide.case.water.barges')).toMatch(said);

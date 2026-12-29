@@ -156,7 +156,7 @@ export interface Sound {
   play(events: SimEvent[], scene?: SceneSound | 'windUp', shooter?: VehicleId, place?: Place): void;
   /**
    * A moment no event stands for: 'deflect' as the beam strikes the barrier, 'shotDown' as the
-   * rooster bursts, 'fuse' while a 1910 shell rolls, 'shellsFall', 'fireworksRun', 'trainRun', 'tramRun' and 'scootersRun' as a salvo, or what
+   * rooster bursts, 'fuse' while the fuse of a 1910 shell burns, 'shellsFall', 'fireworksRun', 'trainRun', 'tramRun' and 'scootersRun' as a salvo, or what
    * runs over a track of the map, is seen to come, 'tollHigh' and 'tollLow' as a turn begins on a map with a bell tower ('strikeHigh' and
    * 'strikeLow' where it is a clock tower outside the field), 'clang' as that
    * comes down, 'truckTune' as a turn begins beside Taipei's garbage truck, 'jet' as an airliner sets out to pass over. 'hush' cuts off what is still to sound.

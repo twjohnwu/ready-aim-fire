@@ -337,17 +337,17 @@ describe('a train that destroys', () => {
     }, scene);
   }
 
-  it.each<[string, Record<Side, number>, Side]>([
+  it.each<[string, Record<Side, number>, Side | null]>([
     ['the player: the computer wins', { player: 1000, computer: 3000 }, 'computer'],
     ['the computer: the player wins', { player: 3000, computer: 900 }, 'player'],
-    ['both: the side whose turn begins wins', { player: 1000, computer: 400 }, 'player'],
+    ['both: lots are drawn', { player: 1000, computer: 400 }, null],
   ])('ends the match as the turn begins, %s', (_name, hp, winner) => {
     for (const direction of [1, -1] as const) {
       const { state, events, damage, pushed } = end(hp, () => {}, { direction });
-      expect([state.phase, state.winner, state.turnNumber, state.turn]).toEqual(['over', winner, 5, 'player']);
+      expect([state.phase, state.winner, state.turnNumber, state.turn]).toEqual(['over', winner ?? state.winner, 5, 'player']);
       expect(damage.map(({ side }) => side)).toEqual(direction === 1 ? ['player', 'computer'] : ['computer', 'player']); // all of it is applied first
       expect(pushed.map(({ side }) => side)).toEqual((['player', 'computer'] as const).filter((side) => state[side].hp > 0)); // a wreck stays
-      expect(ofType(events, 'over')).toEqual([{ type: 'over', winner }]);
+      expect(ofType(events, 'over')).toEqual([{ type: 'over', winner: state.winner, ...(!winner && { lots: true }) }]);
       expect(events.at(-1)!.type).toBe('over');
       expect(state.trains).toEqual([]); // the next one is not drawn
     }
@@ -362,7 +362,7 @@ describe('a train that destroys', () => {
     expect(damage.map(({ side, cause, hpAfter }) => [side, cause, hpAfter])).toEqual([
       ['player', 'burn', 1400], ['player', 'salvo', 900], ['computer', 'salvo', 1000], ['player', 'train', 0], ['computer', 'train', 0],
     ]);
-    expect(state.winner).toBe('player');
+    expect(ofType(events, 'over')).toEqual([{ type: 'over', winner: state.winner, lots: true }]);
     expect(events.findIndex((e) => e.type === 'salvoLanded')).toBeLessThan(events.findIndex((e) => e.type === 'trainPassed'));
   });
 

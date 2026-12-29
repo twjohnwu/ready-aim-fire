@@ -80,8 +80,8 @@ export class HelicopterView {
   /** The wrecks that stand, by their first cell, and all of their cells. */
   private wrecks = new Map<number, THREE.Group>();
   private standing = new Set<number>();
-  /** The place of the helicopter that has dropped the bomb for this cell. */
-  private dropped = new Map<number, number>();
+  /** The place of the helicopter that has dropped the bomb for this cell, and the barrage that it is a shell of. */
+  private dropped = new Map<number, { from: number; barrage: string }>();
   /** Made with the first match that has any, and shared by all of them. */
   private kit: { whole: THREE.Group; rotor: THREE.Group; burnt: THREE.Group[]; blades: THREE.Group } | null = null;
   private time = 0;
@@ -196,15 +196,18 @@ export class HelicopterView {
   }
 
   /** What each is about to drop, once all that has happened is seen. */
-  sync({ helicopters }: Pick<MatchState, 'helicopters'>): void {
+  sync({ helicopters, salvos }: Pick<MatchState, 'helicopters' | 'salvos'>): void {
     this.dropped.clear();
-    for (const { cell, bomb } of helicopters?.up ?? []) if (bomb !== null) this.dropped.set(bomb, cell);
+    for (const { cell, bomb } of helicopters?.up ?? []) {
+      const salvo = bomb === null ? undefined : salvos.find(({ aimed, cells }) => !aimed && cells.includes(bomb));
+      if (bomb !== null && salvo) this.dropped.set(bomb, { from: cell, barrage: salvo.barrage });
+    }
   }
 
-  /** From where the bomb falls that comes down at this place; null when no helicopter has dropped that. */
-  dropsFrom({ x, z }: Vec3): Vec3 | null {
-    const cell = this.dropped.get(Math.floor(z) * MAP_W + Math.floor(x));
-    return cell === undefined ? null : over(cell);
+  /** From where the shell of this barrage falls that comes down at this place; null when no helicopter has dropped that. */
+  dropsFrom({ x, z }: Vec3, barrage: string): Vec3 | null {
+    const drop = this.dropped.get(Math.floor(z) * MAP_W + Math.floor(x));
+    return drop?.barrage === barrage ? over(drop.from) : null;
   }
 
   update(dt: number): void {

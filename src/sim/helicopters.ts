@@ -217,7 +217,8 @@ export function shootDown(
     next: helicopters.next ?? replacedAt(turn),
   };
   if (bomb !== null) {
-    state.salvos = state.salvos.map((salvo) => (salvo.cells.includes(bomb) ? { ...salvo, cells: salvo.cells.filter((cell) => cell !== bomb) } : salvo))
+    // Not a shell of sudden death that is aimed at the same cell: that is of another battery.
+    state.salvos = state.salvos.map((salvo) => (!salvo.aimed && salvo.cells.includes(bomb) ? { ...salvo, cells: salvo.cells.filter((cell) => cell !== bomb) } : salvo))
       .filter((salvo) => salvo.cells.length > 0);
   }
   const { terrain } = world;

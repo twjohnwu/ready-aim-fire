@@ -520,4 +520,50 @@ describe('a repair and the inputs', () => {
     expect(isPossible(moved, setup)).toBe(true);
     expect([takes(moved), takes(copy())]).toEqual([false, true]);
   });
+
+  it('is refused with another fuse on a 1910 shell under roofs, though nothing in the copy is wrong by itself', () => {
+    const bomb = setupOf(1, 'downtown', ['howitzer', 'bomb1910'], ['howitzer', 'shell']);
+    const { host, both, until, shot, copy, takes } = pairOf(bomb);
+    shot(host, 1.3, 0.2);
+    until(() => host.rules.state.projectiles.some(({ rolling }) => rolling));
+    let possible = 0;
+    while (host.rules.state.projectiles.length > 0) {
+      const forged = copy();
+      const [{ track }] = forged.shots.payloads;
+      if (track && track.body.fuse > 0.5) {
+        track.body.fuse -= 0.25;
+        forged.state.projectiles[0].fuse -= 0.25;
+        if (isRead(forged) && isPossible(forged, bomb)) {
+          possible++;
+          expect(takes(forged)).toBe(false);
+          if (possible === 3) break;
+        }
+      }
+      both();
+    }
+    expect([possible, takes(copy())]).toEqual([3, true]);
+  });
+
+  it.each<[string, 'dark' | 'lit', (body: { fuse: number; lit?: true }) => void]>([
+    ['one that burns on a shell that has touched nothing', 'dark', (body) => Object.assign(body, { lit: true, fuse: body.fuse - 0.25 })],
+    ['one that is said to burn and is whole', 'dark', (body) => Object.assign(body, { lit: true })],
+    ['less of it on a shell that scenery has lit', 'lit', (body) => (body.fuse -= 0.25)],
+    ['more of it on that', 'lit', (body) => (body.fuse += 0.02)],
+  ])('is refused with another fuse on a 1910 shell in the air, which nothing in the copy tells: %s', (_, when, change) => {
+    const bomb = setupOf(1, 'farm', ['howitzer', 'bomb1910'], ['howitzer', 'shell']);
+    const { host, until, shot, copy, takes } = pairOf(bomb);
+    const { player, scenery } = host.rules.state;
+    // Flat over the nearest piece of scenery that it gets to in the open, for its fuse to burn in the air.
+    const [near] = scenery.map(({ cell }) => ({ dx: (cell % 64) + 0.5 - player.x, dz: Math.floor(cell / 64) + 0.5 - player.z }))
+      .sort((a, b) => Math.hypot(a.dx, a.dz) - Math.hypot(b.dx, b.dz));
+    shot(host, Math.atan2(near.dx, near.dz), 0);
+    const isAt = () => host.rules.state.projectiles.some(({ rolling, fuse }) => !rolling && (when === 'dark' ? fuse === 3 : fuse < 2.98));
+    until(isAt);
+    const forged = copy();
+    const [{ track }] = forged.shots.payloads;
+    change(track!.body);
+    forged.state.projectiles[0].fuse = Math.min(3, track!.body.fuse + track!.ahead);
+    expect([isRead(forged), isPossible(forged, bomb), takes(forged)]).toEqual([true, true, false]);
+    expect(takes(copy())).toBe(true);
+  });
 });

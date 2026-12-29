@@ -179,11 +179,11 @@ describe('the ways over the battlefield', () => {
 });
 
 describe('what the battlefield declares', () => {
-  it('has one barrage of single shells over the whole field, unmarked on hell', () => {
+  it('has one barrage of five shells at a time over the whole field, unmarked on hell', () => {
     const [, { barrages, tracks }] = worlds[0];
     expect(tracks).toBeUndefined();
     expect(barrages).toEqual([{
-      id: 'shelling', area: { rect: [0, 63, 0, 39] }, shells: 1, rounds: [2, 4],
+      id: 'shelling', area: { rect: [0, 63, 0, 39] }, shells: 5, rounds: [2, 4],
       modes: { easy: 'marked', hard: 'marked', hell: 'hidden', pvp: 'marked' },
     }]);
     const hidden = (['easy', 'hard', 'hell', 'pvp'] as Mode[]).map((mode) => runningIn(barrages, {

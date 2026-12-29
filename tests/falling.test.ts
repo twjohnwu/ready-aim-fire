@@ -11,9 +11,12 @@ import { Res } from '../src/render/res';
 import type { TerrainView } from '../src/render/terrain';
 import { VoxelTerrain } from '../src/render/voxels';
 import { createDuel } from '../src/sim';
-import { rubbleRng } from '../src/sim/collapse';
+import { BUILDING_POINTS, rubbleRng } from '../src/sim/collapse';
 import { mulberry32 } from '../src/sim/rng';
+import { MEDIUM_CRATER_RADIUS } from '../src/sim/terrain';
+import { throwAt, throwOnto } from './helpers';
 import { oldFarm } from './oldfield';
+import { HOUSE, RANGE, range } from './range';
 import { blastBuildings, townOf } from './town';
 
 const seen = vi.hoisted(() => ({ handlers: null as unknown, sounds: [] as string[][] }));
@@ -78,7 +81,15 @@ describe('a building that comes down, with later bombs of the same tick on its r
     for (const [yaw, pitch] of [[2.141273145552259, 0.25293176386505367], [Math.PI / 2, 1], [2.141273145552259, 0.25293176386505367]]) {
       shoot(yaw, pitch);
       const { turnNumber } = state;
+      let isAlike = false;
       for (let i = 0; i < 2000 && state.turnNumber === turnNumber && fall.length === 0; i++) {
+        if (!isAlike && state.projectiles.length > 0 && state.projectiles.every(({ rolling }) => rolling)) {
+          isAlike = true; // each has a fuse of its own: here they are to go off together
+          const copy = structuredClone(duel.save());
+          for (const p of copy.state.projectiles) p.fuse = 1;
+          for (const { track } of copy.shots.payloads) Object.assign(track!, { ahead: 0 }).body.fuse = 1;
+          duel.load(copy);
+        }
         const events = duel.step(FRAME, still);
         for (const e of events) {
           if (e.type === 'terrainChanged') e.cells.forEach((c, k) => [told.height[c], told.kind[c], told.crater[c]] = [e.height[k], e.kind[k], e.crater[k]]);
@@ -88,7 +99,9 @@ describe('a building that comes down, with later bombs of the same tick on its r
       }
     }
     const cells = fall.flatMap((e) => (e.type === 'collapse' ? e.cells : []));
-    expect(cells.filter((c) => state.terrain.crater[c])).toHaveLength(5);
+    const later = fall.slice(fall.findIndex((e) => e.type === 'collapse')).filter((e) => e.type === 'impact');
+    expect(later.length).toBeGreaterThan(0); // a bomb after the one that took it
+    expect(cells.filter((c) => state.terrain.crater[c]).length).toBeGreaterThan(0);
     expect(told).toEqual(state.terrain); // the events tell all that comes to pass, one after the other
     const at = fall.findIndex((e) => e.type === 'collapse') - 1;
     const before = fall[at];
@@ -96,6 +109,45 @@ describe('a building that comes down, with later bombs of the same tick on its r
     renderer.handle(fall, state);
     expect(renderer.collapsing()).toBe(true);
     renderer.dispose();
+  });
+});
+
+describe('the crater of a later bomb of the same tick', () => {
+  afterEach(() => void vi.restoreAllMocks());
+
+  it('is whole, in the rubble as beside it', () => {
+    range([]);
+    const duel = createDuel({
+      seed: 1, map: RANGE, playerVehicle: 'mangonel', playerShell: 'bomb1910', computerVehicle: 'howitzer', pvp: { computerShell: 'shell' },
+    });
+    const house = { x: HOUSE.x0 - 1.5, y: 3, z: HOUSE.z0 + 2 };
+    const later = { x: HOUSE.x0 + 7.5, y: 3, z: HOUSE.z0 + 2.5 }; // at its end: half on it, half on open ground
+    let fall: SimEvent[] = [];
+    for (let i = 0; !fall.some(({ type }) => type === 'collapse'); i++) {
+      if (i > 5) throw new Error('it stands');
+      const isLast = duel.save().lost[0] === BUILDING_POINTS - 1;
+      throwAt(duel, 'player', isLast ? [{ ...house, x: HOUSE.x0 + 4, z: HOUSE.z0 - 1.5 }, later] : [house]);
+      while (duel.state.projectiles.length > 0) {
+        const events = duel.step(FRAME, { player: { x: 0, z: 0 }, computer: { x: 0, z: 0 } });
+        if (events.some(({ type }) => type === 'impact')) fall = events;
+      }
+      if (!isLast) throwOnto(duel, 'computer', []);
+    }
+    const at = fall.findIndex(({ type }) => type === 'collapse');
+    const second = fall.slice(at).flatMap((e) => (e.type === 'impact' && e.pos.x > 0 ? [[e.pos.x, e.pos.z]] : [])); // the rest of the throw is off the map
+    expect(second).toEqual([[later.x, later.z]]);
+    const rubble = fall.flatMap((e) => (e.type === 'collapse' ? e.cells : []));
+    const { terrain } = duel.state;
+    const footprint = Array.from(terrain.crater, (_, c) => c).flatMap((c) => (Math.hypot((c % MAP_W) + 0.5 - later.x, Math.floor(c / MAP_W) + 0.5 - later.z) <= MEDIUM_CRATER_RADIUS ? [c] : []));
+    const left = fall[at - 1]; // the rubble as it has come down, before that bomb
+    if (left.type !== 'terrainChanged') throw new Error('nothing has fallen');
+    const heaps = footprint.filter((c) => left.height[left.cells.indexOf(c)] > 3); // which only a larger bomb digs
+    const open = footprint.filter((c) => !heaps.includes(c));
+    expect([open.length > 8, footprint.some((c) => rubble.includes(c))]).toEqual([true, true]);
+    for (const c of open) expect([terrain.crater[c], terrain.kind[c]], `cell ${c}`).toEqual([1, Block.Scorched]);
+    for (const c of heaps) expect([terrain.crater[c], terrain.kind[c]], `cell ${c}`).toEqual([0, Block.Rubble]);
+    const dug = fall.slice(at).flatMap((e) => (e.type === 'terrainChanged' ? e.cells.filter((_, k) => e.crater[k]) : []));
+    expect([open.filter((c) => !dug.includes(c)), dug.filter((c) => !footprint.includes(c))]).toEqual([[], []]);
   });
 });
 

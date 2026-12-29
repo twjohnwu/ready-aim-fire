@@ -3,8 +3,8 @@ import { GRAVITY, MUZZLE_SPEED, PITCH_MAX, PITCH_MIN } from '../contract';
 import { along, comesNear, direction, gunPivot, launchPoint, scale, solvePitch, traceShot } from './ballistics';
 import { VEHICLES } from './data';
 import { bodyCentre } from './hit';
-import { isInFountain } from './fountain';
-import { BOMB_FUSE, PELLET_PITCH_SPREAD, PELLET_YAW_SPREAD, predictBomb } from './projectile';
+import { type Lighters, lightersOf } from './contact';
+import { PELLET_PITCH_SPREAD, PELLET_YAW_SPREAD, landBomb } from './projectile';
 import { randInt } from './rng';
 import type { Rng } from './rng';
 import { isPastWall, reachOf } from './splash';
@@ -54,8 +54,7 @@ export function reaches(
   const half = VEHICLES[v.id].muzzleLen / 2;
   if (!comesNear(along(gunPivot(v), dir, half), vel, target, half)) return false; // most of a scan of every pitch
   const from = launchPoint({ ...v, ...aim }, target, terrain, obstacles);
-  const maxTime = shell === 'bomb1910' ? BOMB_FUSE : undefined;
-  return traceShot(from, vel, terrain, target, maxTime, obstacles, shell === 'sword').hit === 'vehicle';
+  return traceShot(from, vel, terrain, target, undefined, obstacles, shell === 'sword').hit === 'vehicle';
 }
 
 /**
@@ -76,11 +75,8 @@ export function exactAim(
   const hits = (aim: Aim) => reaches(v, aim, target, terrain, obstacles, shell);
   const flat = clamped(solvePitch(v, goal, false));
   if (hits(flat)) return flat;
-  // The 1910 shell would burn its fuse in the air on a high arc.
-  if (shell !== 'bomb1910') {
-    const high = clamped(solvePitch(v, goal, true));
-    if (hits(high)) return high;
-  }
+  const high = clamped(solvePitch(v, goal, true));
+  if (hits(high)) return high;
   const steps = Math.floor((PITCH_MAX - PITCH_MIN) / SCAN_STEP + 1e-9);
   for (let i = 0; i <= steps; i++) {
     const aim = clamped(PITCH_MIN + i * SCAN_STEP);
@@ -102,15 +98,15 @@ function mayScatterInto(terrain: Terrain, from: Vec3, { yaw, pitch }: Aim, targe
   return !isPastWall(wall, from, left, right, [pitch - PELLET_PITCH_SPREAD, pitch + PELLET_PITCH_SPREAD], MUZZLE_SPEED, GRAVITY);
 }
 
-/** Whether the water of a fountain takes a shot of this shell at these angles; of a Mangonel's, any that it may throw. */
+/** Whether the water of a fountain takes a shot of this shell at these angles; of a Mangonel's, any that it may throw. `lighters`: what lights a 1910 shell. */
 export function isSwallowed(
-  v: VehicleState, aim: Aim, target: VehicleState, terrain: Terrain, obstacles: readonly Obstacle[], shell: ShellId,
+  v: VehicleState, aim: Aim, target: VehicleState, terrain: Terrain, obstacles: readonly Obstacle[], shell: ShellId, lighters: Lighters = {},
 ): boolean {
   if (!terrain.fountain || shell === 'beam') return false;
   const from = launchPoint({ ...v, ...aim }, target, terrain, obstacles);
   if (v.id === 'mangonel' && mayScatterInto(terrain, from, aim, target)) return true;
   const vel = scale(direction(aim.yaw, aim.pitch), MUZZLE_SPEED);
-  if (shell === 'bomb1910') return isInFountain(terrain, predictBomb(from, vel, target, terrain, obstacles).at(-1)!);
+  if (shell === 'bomb1910') return landBomb(from, vel, target, terrain, obstacles, undefined, { ...lightersOf(lighters), own: { ...v, ...aim } }).by === 'fountain';
   return traceShot(from, vel, terrain, target, undefined, obstacles, shell === 'sword').hit === 'fountain';
 }
 
@@ -120,10 +116,10 @@ export function highArc(v: VehicleState, target: VehicleState): Aim {
   return { yaw: Math.atan2(goal.x - v.x, goal.z - v.z), pitch: Math.min(PITCH_MAX, Math.max(PITCH_MIN, solvePitch(v, goal, true))) };
 }
 
-/** What else it may fire at when a fountain takes its shot: no 1910 shell on the high arc, which would burn its fuse in the air. */
+/** What else it may fire at when a fountain takes its shot. */
 export const aimsPast = (
   v: VehicleState, target: VehicleState, shell: ShellId, terrain: Terrain, obstacles: readonly Obstacle[],
-): Aim[] => [exactAim(v, target, shell, terrain, obstacles), ...(shell === 'bomb1910' ? [] : [highArc(v, target)])];
+): Aim[] => [exactAim(v, target, shell, terrain, obstacles), highArc(v, target)];
 
 /** Half of the shots are exact, the other half drift 1 to 20 whole degrees to either side. */
 export function computerAim(

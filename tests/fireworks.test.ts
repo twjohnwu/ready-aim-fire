@@ -190,7 +190,7 @@ describe('two devices under the fireworks', () => {
     const copy = copyOf(createDuel(duelOf(setup)));
     const takes = (lands: number | null, next: number) => {
       const t = structuredClone(copy);
-      t.nextSalvos = [next];
+      t.nextSalvos = [next, ...copy.nextSalvos.slice(1)];
       if (lands !== null) t.state.salvos = [{ barrage: 'fireworks', cells: targetsOf(its, its.barrages![0], lands).slice(-3), lands, hidden: false, fires: true }];
       return isTaken(t, { setup, world: its });
     };
@@ -419,8 +419,8 @@ describe('two devices under the fireworks', () => {
       tried++;
       const by = (first: number, next = copy.nextSalvos[0]) => {
         const [then, t] = [structuredClone(known[0]), structuredClone(copy)];
-        then.nextSalvos = [first];
-        t.nextSalvos = [next];
+        then.nextSalvos[0] = first;
+        t.nextSalvos[0] = next;
         return isTaken(t, { setup, world: its }, then);
       };
       expect([by(5), by(3)], `${setup.seed}`).toEqual([true, false]); // two rounds from one to the next are the least

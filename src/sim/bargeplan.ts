@@ -57,7 +57,7 @@ export function layBarges(
   { terrain, spans = [] }: World3, { hulls, stacks, deck, top, points, rounds, modes }: BargePlan, ferry: Ferry | undefined,
   { barrages, tracks, bridge, slabs }: Pick<Builder, 'barrages' | 'tracks' | 'bridge' | 'slabs'>,
 ): ScheduledBarges {
-  // What the map itself strikes, and who is set down somewhere on land, knows of no barges.
+  // Who is set down somewhere on land knows of no barges, nor do guns of the map's own; those of sudden death do.
   if (barrages.length > 0 || tracks.length > 0 || bridge || spans.length > 0 || slabs.some((slab) => slab.deck)) refuse('and guns, tracks, a bridge or a raised road');
   const [least, most] = rounds;
   if (!Number.isInteger(least) || !Number.isInteger(most) || least > most || ROUND_TURNS * least <= STAY_TURNS) refuse('that come again before they are gone');

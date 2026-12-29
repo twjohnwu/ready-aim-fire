@@ -83,35 +83,37 @@ function defeat(arena: Arena, v: VehicleState): void {
   if (!arena.batch) decideWinner(arena);
 }
 
-/** A side at 0 HP has lost. When both are, the side whose turn it is wins. */
-function decideWinner(arena: Arena): void {
-  const { state } = arena;
+/** A side at 0 HP has lost. When both are, the side whose turn it is wins, but by `lots` either of them, each as likely. */
+function decideWinner(arena: Arena, lots = false): void {
+  const { state, rng } = arena;
   if (state.phase === 'over') return;
   const active = state.turn;
   const other = otherSide(active);
+  if (lots && state[active].hp === 0 && state[other].hp === 0) return endMatch(arena, rng() < 0.5 ? 'player' : 'computer', true);
   if (state[other].hp === 0) endMatch(arena, active);
   else if (state[active].hp === 0) endMatch(arena, other);
 }
 
 /**
  * Damage of one step, such as a blast or a burn tick: all of it is applied, then the winner is decided. Of one batch within
- * another that is done as the outer one ends.
+ * another that is done as the outer one ends. `lots`: it is nobody's doing, so when it takes both sides the winner is drawn.
  */
-export function damageBatch(arena: Arena, deal: () => void): void {
+export function damageBatch(arena: Arena, deal: () => void, lots = false): void {
   const { batch: isWithin = false } = arena;
   arena.batch = true;
   deal();
   arena.batch = isWithin;
-  if (!isWithin) decideWinner(arena);
+  if (!isWithin) decideWinner(arena, lots);
 }
 
-export function endMatch(arena: Arena, winner: Side): void {
+/** `lots`: both sides are destroyed, and it was drawn. */
+export function endMatch(arena: Arena, winner: Side, lots = false): void {
   const { state, emit } = arena;
   state.phase = 'over';
   state.winner = winner;
   state.projectiles.length = 0;
   emit({ type: 'phase', turn: state.turn, phase: 'over' });
-  emit({ type: 'over', winner });
+  emit({ type: 'over', winner, ...(lots && { lots }) });
 }
 
 /** HP left after a loss. Pellet damage is a fraction, so rounding noise near a whole number is dropped. */

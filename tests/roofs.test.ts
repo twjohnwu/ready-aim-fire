@@ -8,7 +8,7 @@ import { direction, landingOf, launchPoint, scale, solvePitch, traceShot } from 
 import { BUILDING_POINTS, fallOnto, reachesSlab } from '../src/sim/collapse';
 import { SHOCK_RADIUS } from '../src/sim/damage';
 import { createMatch } from '../src/sim/match';
-import { type Forecast, predictBomb, Projectiles } from '../src/sim/projectile';
+import { BOMB_FUSE, type Forecast, predictBomb, Projectiles } from '../src/sim/projectile';
 import { mulberry32 } from '../src/sim/rng';
 import { blastReaches, HEADROOM } from '../src/sim/roof';
 import type { Builder } from '../src/sim/maps/builder';
@@ -235,9 +235,9 @@ describe('what strikes a roof does nothing to what is under it', () => {
     expect([above.state.fuel, above.state.scenery.length]).toEqual([[TANK], 1]);
     vi.restoreAllMocks();
     const { shots, state } = shotsOn(field(low, { playerShell: 'bomb1910' }, [TANK]));
-    const body = { pos: { x: UNDER.x, y: 6.05, z: ROOF.z0 - 0.5 }, vel: { x: 0, y: 0, z: 0 }, fuse: 0.05, rolling: false }; // it goes off in the air
+    const body = { pos: { x: UNDER.x, y: 6.05, z: ROOF.z0 - 0.5 }, vel: { x: 0, y: 0, z: 0 }, fuse: 0.05, rolling: false, lit: true as const }; // it goes off in the air
     state.projectiles.push({ id: 1, owner: 'player', shell: 'bomb1910', ...structuredClone(body), proc: false, fragment: false });
-    shots.load({ nextId: 2, throws: [[]], struck: [[]], fuel: [], fuelLit: [], groundLit: [], payloads: [{ id: 1, damage: 1000, throw: 0, track: { body, from: { ...body.pos } } }] });
+    shots.load({ nextId: 2, throws: [[]], struck: [[]], fuel: [], fuelLit: [], groundLit: [], payloads: [{ id: 1, damage: 1000, throw: 0, track: { body, from: { ...body.pos }, ahead: 0 } }] });
     stepWhile(() => state.projectiles.length > 0, () => shots.step(1 / 60));
     const { crater } = state.terrain;
     // In the air beside it, it gets in under the edge, as far as to the first row, and no farther.
@@ -451,10 +451,10 @@ describe('a 1910 bomb and a roof', () => {
   function roll(from: Vec3, vel: Vec3): Vec3[] {
     const { shots, state } = shotsOn(field(roof({ points: 9 }), { playerShell: 'bomb1910' }));
     const way: Vec3[] = [];
-    state.projectiles.push({ id: 1, owner: 'player', shell: 'bomb1910', pos: { ...from }, vel: { ...vel }, proc: false, fuse: 6, rolling: false, fragment: false });
+    state.projectiles.push({ id: 1, owner: 'player', shell: 'bomb1910', pos: { ...from }, vel: { ...vel }, proc: false, fuse: BOMB_FUSE, rolling: false, fragment: false });
     shots.load({
       nextId: 2, throws: [[]], struck: [[]], fuel: [], fuelLit: [], groundLit: [],
-      payloads: [{ id: 1, damage: 1000, throw: 0, track: { body: { pos: { ...from }, vel: { ...vel }, fuse: 6, rolling: false }, from: { ...from } } }],
+      payloads: [{ id: 1, damage: 1000, throw: 0, track: { body: { pos: { ...from }, vel: { ...vel }, fuse: BOMB_FUSE, rolling: false }, from: { ...from }, ahead: 0 } }],
     });
     const [bomb] = state.projectiles;
     stepWhile(() => state.projectiles.length > 0, () => {

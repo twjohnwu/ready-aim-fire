@@ -241,6 +241,7 @@
 }
 
 .raf-banner,
+.raf-round-count,
 .raf-countdown,
 .raf-range {
   padding: 3px 10px;
@@ -256,7 +257,16 @@
   font-weight: bold;
 }
 
-.raf-countdown {
+/* right under the turn banner, and no higher than it has to be: the aim gauges come below it */
+.raf-round-count {
+  margin-top: -4px;
+  padding: 1px 8px;
+  font-size: 12px;
+  line-height: 14px;
+}
+
+.raf-countdown,
+.raf-round-count.raf-sudden {
   color: #ffb02e;
   font-weight: bold;
 }

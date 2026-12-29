@@ -380,7 +380,7 @@ describe('what breaks one', () => {
       const vel = { x: 0, y: 0, z: 0 };
       state.phase = 'flight';
       state.projectiles.push({ id: 1, owner: 'player', shell: 'bomb1910', pos, vel, proc: false, fuse: 0, rolling: false, fragment: false });
-      flight.load({ nextId: 2, throws: [[]], struck: [[]], fuel: [], fuelLit: [], groundLit: [], payloads: [{ id: 1, damage: 500, throw: 0, track: { body: { pos, vel, fuse: 0, rolling: false }, from: pos } }] });
+      flight.load({ nextId: 2, throws: [[]], struck: [[]], fuel: [], fuelLit: [], groundLit: [], payloads: [{ id: 1, damage: 500, throw: 0, track: { body: { pos, vel, fuse: 0, rolling: false, lit: true }, from: pos, ahead: 0 } }] });
       flight.step(1 / 60);
       return state.fuel;
     };
