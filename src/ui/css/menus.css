@@ -77,6 +77,11 @@
   left: calc(var(--safe-l) + 8px);
 }
 
+/* The book that closes the guidebook: the trophy is not drawn there, so it takes its corner and leaves no gap. */
+.raf-to-guide.raf-corner.raf-open {
+  left: calc(var(--safe-l) + 8px);
+}
+
 .raf-record {
   display: flex;
   flex-wrap: wrap;

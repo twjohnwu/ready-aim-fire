@@ -58,7 +58,7 @@ export const createBookIcon = () => createIcon<BookState>(
 export type CupState = 'rest' | 'sweep' | 'glint';
 
 export const createCupIcon = () => createIcon<CupState>('trophy', '--sweep', SWEEP_MS, 'rest', { sweep: 'glint' }, (state) => {
-  if (state !== 'rest') return motionReduced() ? 'raf-cup-still' : `raf-cup-${state}`;
+  if (state !== 'rest') return motionReduced() ? 'raf-cup-lit' : `raf-cup-${state}`;
   // Motion is asked about only for a medal that waits: without one the trophy just stands.
   if (!medalWaits()) return 'raf-cup-still';
   return motionReduced() ? 'raf-cup-noted' : 'raf-cup-waiting';

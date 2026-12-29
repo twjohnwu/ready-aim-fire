@@ -27,8 +27,9 @@ import { SHELL_ORDER } from './shell-order';
 /** The lists inside a screen that scroll by themselves, and are made anew with it. */
 const INNER_SCROLLERS = ['.raf-result-list', '.raf-pair-side'];
 
-/** Milliseconds in which a second press by a finger on the button of the guidebook or the awards is still that of a double tap. */
+/** Within these milliseconds and CSS pixels of a press on the button of the guidebook or the awards, a second one is that of a double tap. */
 const DOUBLE_MS = 500;
+const DOUBLE_PX = 24;
 
 /** The order of the map choice: open country and works, then the cities. Not that of the registry, which the draws go by. */
 const MAP_ORDER: readonly MapId[] = [
@@ -406,8 +407,22 @@ export function createMenus(
     return node;
   }
 
-  /** When a finger last pressed each of those buttons, whichever screen it was on. */
-  const pressedAt = new Map<string, number>();
+  /** A click of a finger or a mouse: where and when. */
+  interface Tap { x: number; y: number; time: number }
+  const tapOf = (e: MouseEvent): Tap => ({ x: e.clientX, y: e.clientY, time: e.timeStamp });
+  /** Whether this click can be the second one of a double tap that began with that one. */
+  const isAgain = (e: MouseEvent, first: Tap | null) => (
+    first !== null && e.timeStamp - first.time < DOUBLE_MS && Math.hypot(e.clientX - first.x, e.clientY - first.y) <= DOUBLE_PX
+  );
+  /** The last press that opened one of those two screens, and the one that closed it, until the next press. */
+  let opened: Tap | null = null;
+  let closed: Tap | null = null;
+  // Before every other listener: where the screen is closed, the second click of that double tap is not for what has come to lie there.
+  window.addEventListener('click', (e) => {
+    if (!e.detail) return; // from the keyboard, or no press at all
+    if (isAgain(e, closed)) e.stopImmediatePropagation();
+    closed = null;
+  }, true);
 
   /** The button of the title that opens a screen, and on that screen closes it: told by what a press does. */
   function iconButton(root: HTMLElement, name: string, label: MessageKey, icon: typeof book | typeof cup, isOpened: boolean): HTMLButtonElement {
@@ -421,10 +436,10 @@ export function createMenus(
     });
     // The second click of a double tap comes to the button that the first one drew in the same place. This is before what a press does.
     node.addEventListener('click', (e) => {
-      if (!e.detail) return; // from the keyboard, or no press at all
-      const last = pressedAt.get(name) ?? -Infinity;
-      pressedAt.set(name, e.timeStamp);
-      if (e.timeStamp - last < DOUBLE_MS) e.stopImmediatePropagation();
+      if (!e.detail) return;
+      const again = isOpened && isAgain(e, opened);
+      opened = tapOf(e);
+      if (again) e.stopImmediatePropagation();
     });
     return node;
   }
@@ -432,7 +447,10 @@ export function createMenus(
   /** As header(), with that button in place of Back, on a strip that stays over what scrolls. */
   function iconHeader(root: HTMLElement, title: MessageKey, name: string, label: MessageKey, icon: typeof book | typeof cup, back: () => void): void {
     const bar = el('div', 'raf-menu-head raf-menu-strip', '', root);
-    iconButton(bar, name, label, icon, true).addEventListener('click', back);
+    iconButton(bar, name, label, icon, true).addEventListener('click', (e) => {
+      back();
+      if (e.detail) closed = tapOf(e); // only once the screen is closed
+    });
     el('h2', '', t(title), bar);
     dismiss = back;
   }

@@ -1,7 +1,7 @@
 // The fireworks of Paris: when they come, what they light and what they leave alone, who gets to know, and what a device takes for true.
 import { describe, expect, it } from 'vitest';
 import { Block, type Difficulty, MAP_D, MAP_W } from '../src/contract';
-import { isByFireworks } from '../src/net/fireworks';
+import { fireworksCheck, isByFireworks } from '../src/net/fireworks';
 import { duelOf, isCopyOf, mapOf } from '../src/net/protocol';
 import { createDuel, createSim, type Duel, type Snapshot } from '../src/sim';
 import { runningIn, targetsOf } from '../src/sim/barrage';
@@ -323,6 +323,91 @@ describe('two devices under the fireworks', () => {
     expect(reads).toBeLessThanOrEqual(2 * lawn.length); // once through to see how many are alight, and not once for each place
     copy.state.burning = lawn;
     expect(isTaken(copy, { setup, world: its }, start)).toBe(false);
+  }, 60_000);
+
+  it('look at the lawn once in all, however many of its places are asked about', () => {
+    const setup = { ...randomSetup(3), map: 'paris' as const, host: 'player' as const };
+    const its = mapOf(setup);
+    const duel = createDuel(duelOf(setup));
+    away(duel);
+    const start = copyOf(duel);
+    playUntil(duel, ({ state }) => state.salvos.length > 0 && state.phase === 'flight' && state.salvos[0].lands === state.turnNumber + 1);
+    nextTurn(duel);
+    const copy = copyOf(duel);
+    const until = copy.state.turnNumber + BURNING_TURNS;
+    const lawn = FIREWORK_CELLS.filter((cell) => isGrass(duel.state.terrain, cell)).sort((a, b) => a - b).map((cell) => ({ cell, until }));
+    let reads = 0;
+    const counted = new Proxy(lawn, {
+      get: (all, key) => {
+        if (typeof key === 'string' && /^\d+$/.test(key)) reads++;
+        return Reflect.get(all, key) as unknown;
+      },
+    });
+    const known = { turnNumber: start.state.turnNumber, salvos: start.state.salvos, nextSalvos: start.nextSalvos };
+    const snapshot = { ...copy, state: { ...copy.state, burning: counted } };
+    const isLit = fireworksCheck(its, duel.state.terrain, snapshot, known);
+    expect(lawn.filter((lit) => isLit(lit))).toEqual([]);
+    expect(reads).toBeLessThanOrEqual(2 * lawn.length);
+  }, 60_000);
+
+  /** Three whole footprints apart from each other on the lawn, as if the first fireworks had lit them; nothing else burns. */
+  const threeAlight = () => {
+    const setup = { ...randomSetup(3), map: 'paris' as const, host: 'player' as const };
+    const its = mapOf(setup);
+    const duel = createDuel(duelOf(setup));
+    away(duel);
+    const start = copyOf(duel);
+    playUntil(duel, ({ state }) => state.salvos.length > 0 && state.phase === 'flight' && state.salvos[0].lands === state.turnNumber + 1);
+    nextTurn(duel);
+    const copy = copyOf(duel);
+    const now = duel.state.terrain;
+    const until = copy.state.turnNumber + BURNING_TURNS;
+    const apart = (a: number, b: number) => Math.abs((a % MAP_W) - (b % MAP_W)) + Math.abs(Math.floor(a / MAP_W) - Math.floor(b / MAP_W)) > 4;
+    const centres = targetsOf(its, its.barrages![0], copy.state.turnNumber)
+      .filter((at) => litBy(at).length === 5 && litBy(at).every((cell) => isGrass(now, cell)))
+      .reduce<number[]>((all, at) => (all.length < 3 && all.every((one) => apart(one, at)) ? [...all, at] : all), []);
+    const burning = centres.flatMap(litBy).map((cell) => ({ cell, until }));
+    expect(burning.length).toBe(15);
+    const snapshot = { ...copy, state: { ...copy.state, burning } };
+    const known = { turnNumber: start.state.turnNumber, salvos: start.state.salvos, nextSalvos: start.nextSalvos };
+    return { its, now, snapshot, known, burning };
+  };
+
+  it('look once for where they came down, in one check, for all the cells that it is asked about', () => {
+    const { its, now, snapshot, known, burning } = threeAlight();
+    let reads = 0; // of the ground, which only the search for those places looks at
+    const kind = new Proxy(now.kind, {
+      get: (all, key) => {
+        if (typeof key === 'string' && /^\d+$/.test(key)) reads++;
+        return Reflect.get(all, key) as unknown;
+      },
+    });
+    const isLit = fireworksCheck(its, { ...now, kind }, snapshot, known);
+    expect(isLit(burning[0])).toBe(true);
+    const forOne = reads;
+    expect(forOne).toBeGreaterThan(100);
+    expect(burning.filter((lit) => isLit(lit))).toEqual(burning);
+    expect(reads).toBe(forOne);
+  }, 60_000);
+
+  it('answer by the lawn as it is at each call, not as it was at an earlier one', () => {
+    const { its, now, snapshot, known, burning } = threeAlight();
+    expect(isByFireworks(its, now, burning[0], snapshot, known)).toBe(true);
+    burning.splice(6, 1); // one beside the second place
+    expect(isByFireworks(its, now, burning[0], snapshot, known), 'after the splice').toBe(false);
+  }, 60_000);
+
+  it('answer by the map that is asked about, not by one with a barrage of the same name', () => {
+    const { its, now, snapshot, known, burning } = threeAlight();
+    expect(isByFireworks(its, now, burning[0], snapshot, known)).toBe(true);
+    const elsewhere = { ...its, barrages: [{ ...its.barrages![0], area: { cells: [0, 1, 2] } }] };
+    expect(isByFireworks(elsewhere, now, burning[0], snapshot, known), 'other world').toBe(false);
+  }, 60_000);
+
+  it('take no notice of a second record of a cell whose turn is no number', () => {
+    const { its, now, snapshot, known, burning } = threeAlight();
+    burning.push({ cell: burning[1].cell, until: NaN });
+    expect(isByFireworks(its, now, burning[0], snapshot, known)).toBe(true);
   }, 60_000);
 
   it('take fire only from a draw that can have come after the one that was known, and before the next one', () => {

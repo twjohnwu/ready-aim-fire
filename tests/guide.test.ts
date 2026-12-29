@@ -316,6 +316,15 @@ describe('what the guidebook shows', () => {
     }
   });
 
+  it('breaks no sentence between two paragraphs or lines', () => {
+    for (const lang of LANGS) {
+      for (const [key, text] of bodies(lang)) {
+        for (const line of text.split('\n')) expect(line, `${lang} ${key}`).not.toMatch(/[,，、]\s*$/);
+        for (const part of text.split('\n\n')) expect(part, `${lang} ${key}`).not.toMatch(/^(But|And|Rising)\b|^(但|而)/i);
+      }
+    }
+  });
+
   it.each(LANGS)('has each paragraph as an element of its own, on every tab, in %s', (lang) => {
     const { tab, screen, entries } = open();
     setLang(lang);

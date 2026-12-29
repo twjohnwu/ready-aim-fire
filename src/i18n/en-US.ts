@@ -26,13 +26,13 @@ export const enUS: Messages = {
   'vehicle.howitzer.desc': '10% chance to dodge a direct hit. It needs some move energy and uses up to 5.',
   'vehicle.mortar.name': VEHICLES.mortar.nameEn,
   'vehicle.mortar.desc':
-    'Small and the fastest. 30% chance to dodge a direct hit.\n\nBut a direct hit that lands always does 1.5x damage.',
+    'Small and the fastest. 30% chance to dodge a direct hit. But a direct hit that lands always does 1.5x damage.',
   'vehicle.tiger2.name': VEHICLES.tiger2.nameEn,
   'vehicle.tiger2.desc':
     'Heavy armor: direct hits do half damage.\n\n10% chance each turn to break down and be unable to move.',
   'vehicle.abrams.name': VEHICLES.abrams.nameEn,
   'vehicle.abrams.desc':
-    'Auto machine gun has a 10% chance to stop a direct hit,\nrising to 30% against the Rooster.',
+    'Auto machine gun has a 10% chance to stop a direct hit, rising to 30% against the Rooster.',
   'vehicle.runner.name': VEHICLES.runner.nameEn,
   'vehicle.runner.desc':
     'Machine gun has a 30% chance to stop the Rooster.\n\nWhen defeated, a Kamikaze Bike splits off and fights on.',

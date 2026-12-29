@@ -35,7 +35,7 @@ import * as trig from '../sim/trig';
 import { distanceToCell, HAS_SHIELD, isHullOver, START_ENERGY } from '../sim/vehicle';
 import type { Wish } from './draw';
 import { isAltered, mayBurstBy, mayBurstBySalvo } from './bursts';
-import { areFireworksLit, isByFireworks } from './fireworks';
+import { areFireworksLit, fireworksCheck } from './fireworks';
 import { areHelicoptersOf, areWrecksFew, cellsOfWrecks } from './helicopters';
 import { areDrawn } from './openings';
 import { areSpellsOf, type KnownSpells, spellsKnown } from './spells';
@@ -1763,7 +1763,8 @@ function isGroundOf(world: GeneratedMap, now: Terrain, snapshot: Snapshot, then:
   const fresh = burning.filter(({ cell, until, by }) => !then.burning.some((lit) => lit.cell === cell && lit.until === until && lit.by === by));
   if (!fresh.every(({ cell, until }) => isWetted(opened, cell) || !then.burning.some((was) => was.cell === cell && was.until === until))) return false;
   if (!areFireworksLit(now, snapshot.state, then)) return false;
-  const thrown = fresh.filter((lit) => !isByFireworks(world, now, lit, snapshot, then));
+  const byFireworks = fireworksCheck(world, now, snapshot, then);
+  const thrown = fresh.filter((lit) => !byFireworks(lit));
   if (!thrown.every(({ by }) => by !== undefined || !isLeftAlone(world, state))) return false;
   const turns = thrown.map(({ until }) => until - BURNING_TURNS);
   const count = (lit: number) => turns.filter((n) => n === lit).length;

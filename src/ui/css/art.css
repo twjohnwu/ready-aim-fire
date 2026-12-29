@@ -402,6 +402,17 @@
   opacity: 1;
 }
 
+/* The awards are open: the cup is lit, with its two sparkles, for as long as they are. Without motion that is all. */
+.raf-cup-glint .raf-spark,
+.raf-cup-lit .raf-spark {
+  opacity: 1;
+}
+
+.raf-cup-glint svg,
+.raf-cup-lit svg {
+  filter: brightness(1.2) drop-shadow(0 0 3px #ffd84a) drop-shadow(2px 2px 0 rgba(0, 0, 0, 0.6));
+}
+
 /* a new medal waits, and motion is to be reduced */
 .raf-cup-noted .raf-cup-dot {
   opacity: 1;

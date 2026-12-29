@@ -168,8 +168,10 @@ describe('with motion reduced', () => {
     back();
     expect(state(book())).toEqual(['raf-book-closed']);
     click(trophy());
-    expect(state(icon())).toEqual(['raf-cup-still']);
+    expect(state(icon())).toEqual(['raf-cup-lit']); // not as it stands on the title
     expect(moving()).toEqual([]);
+    back();
+    expect(state(trophy())).toEqual(['raf-cup-still']);
     addCounts(MEDAL);
     menus.showTitle();
     expect(state(trophy())).toEqual(['raf-cup-noted']);
@@ -182,7 +184,7 @@ describe('with motion reduced', () => {
     click(trophy());
     vi.advanceTimersByTime(SWEEP_MS);
     setMotion('off');
-    expect(state(icon())).toEqual(['raf-cup-still']);
+    expect(state(icon())).toEqual(['raf-cup-lit']);
     setMotion('on');
     expect(state(icon())).toEqual(['raf-cup-glint']);
   });
@@ -244,7 +246,7 @@ describe('the button that opened a screen', () => {
   const told = (name: string) => [one(name).attributes['aria-label'], one(name).attributes['aria-expanded']];
   beforeEach(() => load());
 
-  it.each(CASES)('%s stays in its place and closes it, with no Back beside it, and has the focus after', (name, className) => {
+  it.each(CASES)('%s closes it on that screen, with no Back beside it, and has the focus after', (name, className) => {
     const place = one(name).classes();
     page.press(one(name));
     expect(shows(className)).toBe(true);
@@ -344,6 +346,70 @@ describe('the button that opened a screen', () => {
     expect(shows('raf-title')).toBe(false);
   });
 
+  it('does not give the second tap that closes the guidebook to what is drawn in the first corner', () => {
+    still = true; // Start acts at once
+    load();
+    const tapAt = (name: string, timeStamp: number) => {
+      page.release(one(name));
+      page.send(one(name), 'click', { timeStamp });
+    };
+    click(book());
+    tapAt('raf-to-guide', 1000);
+    expect(shows('raf-title')).toBe(true);
+    tapAt('raf-to-awards', 1200); // the trophy is where the open book was
+    expect(shows('raf-title')).toBe(true);
+    click(one('raf-start'));
+    click(one('raf-settings'));
+    click(one('raf-settings-guide'));
+    tapAt('raf-to-guide', 3000);
+    tapAt('raf-back', 3200); // and so is Back
+    expect(shows('raf-select')).toBe(true);
+    tapAt('raf-back', 4000);
+    expect(shows('raf-title')).toBe(true);
+    tapAt('raf-to-awards', 5000);
+    expect(shows('raf-awards')).toBe(true);
+  });
+
+  /** A finger's click: where and when. */
+  const tap = (name: string, clientX: number, timeStamp: number) => {
+    page.release(one(name));
+    page.send(one(name), 'click', { clientX, clientY: 20, timeStamp });
+  };
+  const toPickerGuide = () => {
+    click(one('raf-start'));
+    click(one('raf-settings'));
+    click(one('raf-settings-guide'));
+  };
+
+  it('keeps only the second tap of a close from Back, not a press elsewhere on it, and only once', () => {
+    still = true; // Start acts at once
+    load();
+    toPickerGuide();
+    tap('raf-to-guide', 9, 1000); // its left edge
+    tap('raf-back', 55, 1200); // the right edge of Back
+    expect(shows('raf-title')).toBe(true);
+    toPickerGuide();
+    tap('raf-to-guide', 30, 3000);
+    tap('raf-back', 33, 3200);
+    expect(shows('raf-select')).toBe(true);
+    tap('raf-back', 33, 3300); // taken once
+    expect(shows('raf-title')).toBe(true);
+    toPickerGuide();
+    tap('raf-to-guide', 30, 5000);
+    click(one('raf-back')); // the keyboard passes
+    expect(shows('raf-title')).toBe(true);
+    toPickerGuide();
+    tap('raf-to-guide', 30, 7000);
+    tap('raf-back', 30, 7500); // too late to be a double tap
+    expect(shows('raf-title')).toBe(true);
+  });
+
+  it('takes a quick press on the book where it has moved to, right after it was opened', () => {
+    tap('raf-to-guide', 84, 1000);
+    tap('raf-to-guide', 32, 1200);
+    expect(shows('raf-title')).toBe(true);
+  });
+
   it.each(CASES)('%s: Escape held down closes what lies over the screen, not the screen too', (name, className) => {
     click(one(name));
     click(one('raf-settings'));
@@ -401,6 +467,19 @@ describe('the strip over what scrolls in the guidebook and the awards', () => {
   const below = (value = '', stripTop = 0) => (
     [...value.replace('var(--strip-t)', `${stripTop}px`).matchAll(/(\d+)px/g)].reduce((sum, [, n]) => sum + Number(n), 0)
   );
+
+  it('has the open book in the first corner, where the trophy is on the title, with no gap before it', () => {
+    load();
+    const left = (node: FakeElement) => styleOf([['raf'], screen().classes(), node.classes()]).left;
+    const [first, second] = [left(trophy()), left(book())];
+    expect(second).not.toBe(first);
+    click(book());
+    expect(left(icon())).toBe(first);
+    back();
+    expect([left(trophy()), left(book())]).toEqual([first, second]); // the title is as it was
+    click(trophy());
+    expect(left(icon())).toBe(first);
+  });
 
   it.each([['844x390', []], ['390x844', ['raf-upright']]])('reaches below the buttons in the corners at %s, also under the bar of an update', (_, held) => {
     load();
@@ -476,6 +555,14 @@ describe('the pictures', () => {
     const drawn = book().all('raf-art')[0].innerHTML;
     click(book());
     expect(icon().all('raf-art')[0].innerHTML).toBe(drawn);
+  });
+
+  it('show the trophy lit while the awards are open, also without motion', () => {
+    const calm = sheet.replace(MOTION_RULE, '');
+    for (const name of ['raf-cup-glint', 'raf-cup-lit']) {
+      expect(calm, name).toMatch(new RegExp(`\\.${name} \\.raf-spark[^{}]*\\{[^}]*opacity: 1;`));
+      expect(calm, name).toMatch(new RegExp(`\\.${name} svg[^{}]*\\{[^}]*filter: [^;]*drop-shadow`));
+    }
   });
 
   it('move only where motion is welcome', () => {
