@@ -66,6 +66,10 @@ export class MapScene {
   readonly train = new THREE.Group();
   private readonly kinds: Record<RunKind, THREE.Group>;
   private places: { x: number; y: number; z: number }[] = [];
+  /** From where each of them falls, null straight from the sky. */
+  private starts: ({ x: number; y: number; z: number } | null)[] = [];
+  /** Tells that of the shell that strikes there: some are dropped by a helicopter. */
+  dropsFrom: (place: { x: number; y: number; z: number }) => { x: number; y: number; z: number } | null = () => null;
   /** A train that has reached what it hits: it and the vehicles it pushed go on to the end of the pass. */
   private after: Pass | null = null;
   private at = new THREE.Vector3();
@@ -111,6 +115,7 @@ export class MapScene {
     // Where the rules have them go off: by now there are craters.
     this.comes = landing[0]?.type === 'salvoLanded' && landing[0].fires ? 'fireworks' : 'salvo';
     this.places = landing.flatMap((e) => (e.type === 'impact' && e.barrage !== undefined ? [e.pos] : []));
+    this.starts = this.places.map((place) => this.dropsFrom(place));
     this.trainAt = LEAD + (this.salvo ? FALL_SECONDS + AFTER_FALL : 0);
     this.length = this.pass ? this.trainAt + PASS_SECONDS : LEAD + FALL_SECONDS + AFTER_FALL;
     return events.map((_, i) => (
@@ -178,8 +183,11 @@ export class MapScene {
   private drop(down: number): void {
     const n = down > 0 ? Math.min(MAX_SHELLS, this.places.length) : 0;
     for (let i = 0; i < n; i++) {
-      const { x, y, z } = this.places[i];
-      const height = y + DROP * (1 - down * down);
+      const place = this.places[i];
+      const start = this.starts[i] ?? { x: place.x, y: place.y + DROP, z: place.z };
+      const x = start.x + (place.x - start.x) * down;
+      const z = start.z + (place.z - start.z) * down;
+      const height = place.y + (start.y - place.y) * (1 - down * down);
       this.shells.setMatrixAt(i, this.m.compose(this.at.set(x, height, z), DOWN, this.size));
       this.fx.glow.sprite(x, height + 0.4, z, 1.8, 0xffc23c, 0.8);
       this.fx.haze(x, height + 1, z, 0.25, 0xbdb8b0, 0.4, 0.5, 0.2);

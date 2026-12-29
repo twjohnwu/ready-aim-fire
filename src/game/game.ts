@@ -421,9 +421,11 @@ export function startGame(
     updateHud(current);
   }
 
-  /** The fire loop, for the ground that is seen to burn. */
+  /** The fire loop, for the ground that is seen to burn, and that of the helicopters that hover. */
   function burn(current: Match): void {
     sound.burning?.(renderer.pictured(current.sim.state).burning.length > 0);
+    const { helicopters, phase } = current.sim.state;
+    sound.rotor?.(phase !== 'over' && (helicopters?.up.length ?? 0) > 0);
   }
 
   renderer.onSceneCue((cue) => {
@@ -808,6 +810,7 @@ export function startGame(
     if (current.resultIn <= 0) {
       current.resultShown = true;
       sound.burning?.(false);
+      sound.rotor?.(false);
       // Between two humans the choice of the next vehicle follows without a new screen of the game.
       music.result(state.winner === 'player', current.pvp !== null);
       wake();
@@ -848,12 +851,14 @@ export function startGame(
     if (lost && !versus) {
       stopDriving();
       sound.burning?.(false);
+      sound.rotor?.(false);
       if (match) ui.peerNotice('error.graphicsLost');
       return;
     }
     if (ui.paused()) {
       stopDriving();
       sound.burning?.(false);
+      sound.rotor?.(false);
       // Without this device's ticks the match stands still on both; the other one has been told why.
       versus?.frame(real, true);
       return;

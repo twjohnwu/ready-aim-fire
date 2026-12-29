@@ -28,6 +28,8 @@ export interface Barrage extends Scheduled {
   shells: number;
   /** They are fireworks: see fireworks.ts. */
   fires?: true;
+  /** Helicopters drop them, one each, near where they hover: helicopters.ts has what they do. There are as many of them as `shells` at most. */
+  helicopters?: true;
 }
 
 /** One in a match that names it. */

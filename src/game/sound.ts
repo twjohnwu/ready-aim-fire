@@ -57,6 +57,7 @@ const THEIRS = 0.6;
 const FADE = 0.08; // s, so that stopping does not click
 const TUNE_FADE = 0.2; // s for the truck's tune to go as the result sounds
 const FIRE_LEVEL = 0.12;
+const ROTOR_LEVEL = 0.07;
 /** Seconds an airliner takes to pass, which is as long as it is seen (`FLIGHT` in render/themes/hongkong.ts). */
 export const JET_SECONDS = 10;
 
@@ -164,6 +165,8 @@ export interface Sound {
   ): void;
   /** Once a frame: whether any ground burns, which crackles in a loop for as long. */
   burning(on: boolean): void;
+  /** Likewise whether any helicopter hovers, whose rotor beats in one loop however many there are. */
+  rotor(on: boolean): void;
   /** Once a frame for each side: what it drives, a 'skid' as it dodges, or null while it stands. */
   drive(side: Side, motion: Motion | 'skid' | null): void;
   /** The chime of an award notice, by the metal it is shown in: 1 bronze to 4 legend. */
@@ -400,10 +403,59 @@ export function createSound(
     fire = null;
   }
 
+  /** The rotor of the helicopters, while it sounds: what takes it apart again. */
+  let blades: (() => void) | null = null;
+
+  /** Low noise that is chopped, over the whole time that one hovers. */
+  function chop(audio: AudioContext): () => void {
+    const now = audio.currentTime;
+    const level = audio.createGain();
+    level.gain.setValueAtTime(0.001, now);
+    level.gain.exponentialRampToValueAtTime(ROTOR_LEVEL, now + 1);
+    level.connect(out!);
+    const beat = audio.createGain();
+    beat.gain.value = 0.55;
+    beat.connect(level);
+    const filter = audio.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 260;
+    filter.connect(beat);
+    const wash = audio.createBufferSource();
+    wash.buffer = noise;
+    wash.loop = true;
+    wash.connect(filter);
+    const depth = audio.createGain();
+    depth.gain.value = 0.45;
+    depth.connect(beat.gain as unknown as AudioNode);
+    const blade = audio.createOscillator();
+    blade.type = 'sawtooth';
+    blade.frequency.value = 10.8;
+    blade.connect(depth);
+    wash.start();
+    blade.start();
+    return () => {
+      const end = audio.currentTime;
+      level.gain.cancelScheduledValues(end);
+      level.gain.setValueAtTime(ROTOR_LEVEL, end);
+      level.gain.exponentialRampToValueAtTime(0.001, end + FADE);
+      wash.stop(end + FADE);
+      blade.stop(end + FADE);
+      wash.onended = () => {
+        for (const node of [wash, blade, filter, depth, beat, level]) node.disconnect();
+      };
+    };
+  }
+
+  function land(): void {
+    blades?.();
+    blades = null;
+  }
+
   /** Stops all that runs on by itself. */
   function quiet(): void {
     for (const side of [...voices.keys()]) park(side);
     douse();
+    land();
     cutJet();
   }
 
@@ -895,6 +947,13 @@ export function createSound(
     rumble(audio, 3000, 0.05 + 0.06 * size, 0.6, { into, at: crash, attack: 0.25 }, 'highpass');
   }
 
+  /** A helicopter comes down: its rotor winds down as it falls, and it strikes the ground. */
+  function crash(audio: AudioContext): void {
+    tone(audio, 'sawtooth', 220, 60, 0.12, 0.7, { attack: 0.05 });
+    rumble(audio, 700, 0.6, 0.5, { at: 0.7 });
+    tone(audio, 'sine', 90, 30, 0.6, 0.5, { at: 0.7 });
+  }
+
   /** A train's horn, two long blasts of a chord. */
   function horn(audio: AudioContext): void {
     const into = bus(audio);
@@ -1200,6 +1259,7 @@ export function createSound(
     ring,
     gust,
     jets,
+    crash,
   };
 
   const VOICE_OF: Partial<Record<SimEvent['type'], keyof typeof VOICES>> = {
@@ -1208,7 +1268,7 @@ export function createSound(
     split: 'shing', swordLanded: 'thunk', swordBroken: 'ring',
     trainAnnounced: 'horn', fuelTaken: 'refill', fuelBroken: 'tankBurst', spanFell: 'plunge',
     bridgeAnnounced: 'alarm', bridgeOpened: 'winch', bridgeClosed: 'winch', boatSunk: 'plunge',
-    dropStage: 'ring', bargesAnnounced: 'bargeHorn', stackGone: 'plunge', hydrantBurst: 'hiss', shotLost: 'fizzle',
+    dropStage: 'ring', bargesAnnounced: 'bargeHorn', stackGone: 'plunge', hydrantBurst: 'hiss', shotLost: 'fizzle', helicopterDown: 'crash',
   };
 
   /** What a map lets come is heard as it is told of and as it begins. */
@@ -1431,6 +1491,11 @@ export function createSound(
       const audio = audible();
       if (!on || !audio || document.hidden) return douse();
       fire ??= kindle(audio);
+    },
+    rotor(on) {
+      const audio = audible();
+      if (!on || !audio || document.hidden) return land();
+      blades ??= chop(audio);
     },
     muted: () => muted,
     setMuted(value) {

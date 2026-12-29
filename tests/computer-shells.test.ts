@@ -8,6 +8,7 @@ import { drawShell, exactAim, reaches } from '../src/sim/computer';
 import { SHOCK_RADIUS } from '../src/sim/damage';
 import { distanceToHull, hitPart } from '../src/sim/hit';
 import type { PartHit } from '../src/sim/hit';
+import { HOVER } from '../src/sim/hover';
 import { MAPS } from '../src/sim/maps';
 import { OPEN_GROUND } from '../src/sim/maps/builder';
 import { createMatch } from '../src/sim/match';
@@ -1092,7 +1093,7 @@ describe('the aim preview and standing swords', () => {
 
   it('is where the middle sword stops, whatever the others do to the field before', () => {
     const wrong: string[] = [];
-    let changed = 0;
+    let [changed, hovering] = [0, 0];
     for (let seed = 1; seed <= 900; seed++) {
       const roll = mulberry32(seed);
       const id = (['trebuchet', ...SELECTABLE.filter((v) => v !== 'mangonel' && v !== 'trebuchet')] as VehicleId[])[seed % 2 ? 0 : (seed / 2) % 8];
@@ -1126,12 +1127,15 @@ describe('the aim preview and standing swords', () => {
       // The other vehicles see the first half of the way, by its time.
       const half = flightAt(from, vel, (end.x - from.x) / vel.x / 2);
       const last = points.at(-1)!;
-      const right = id === 'trebuchet'
-        ? [landing!, last].every((p) => p.x === told.x && p.y === told.y && p.z === told.z)
+      const isOnHelicopter = before.helicopters !== undefined && told.y > HOVER - 1e-6; // nothing else ends one so high: every vehicle sees all of that
+      if (isOnHelicopter) hovering += 1;
+      const right = id === 'trebuchet' || isOnHelicopter
+        ? [id === 'trebuchet' ? landing! : last, last].every((p) => p.x === told.x && p.y === told.y && p.z === told.z)
         : landing === null && Math.hypot(last.x - half.x, last.y - half.y, last.z - half.z) < 1e-6; // the side of a slab is told as far off as that
       if (!right) wrong.push(`${seed} ${id}`);
     }
     expect(changed).toBeGreaterThan(20);
+    expect(hovering).toBeGreaterThan(0);
     expect(wrong).toEqual([]);
   }, 60_000);
 

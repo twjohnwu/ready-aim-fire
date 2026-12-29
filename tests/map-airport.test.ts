@@ -6,6 +6,7 @@ import { THEMES } from '../src/render/themes';
 import { WarView } from '../src/render/war';
 import { createSim, VEHICLES } from '../src/sim';
 import { runningIn, targetsOf } from '../src/sim/barrage';
+import { HELICOPTERS_MAX, placesOf, wreckCells } from '../src/sim/helicopters';
 import { airport, HANGAR, HANGARS, RUNWAY, VERGES } from '../src/sim/maps/airport';
 import { OPEN_GROUND } from '../src/sim/maps/builder';
 import { mulberry32 } from '../src/sim/rng';
@@ -139,17 +140,40 @@ describe('Airport', () => {
     }
   });
 
-  it('drops 3 bombs every round, marked but on hell, none near a start in the first two rounds', () => {
+  it('has up to 3 helicopters drop a bomb each every round, marked but on hell, none near a start in the first two rounds', () => {
     const map = world(1);
     const { barrages } = map;
     expect(barrages).toHaveLength(1);
     const [bombs] = barrages!;
-    expect([bombs.shells, bombs.rounds]).toEqual([3, [1, 1]]);
+    expect([bombs.shells, bombs.rounds, bombs.helicopters]).toEqual([HELICOPTERS_MAX, [1, 1], true]);
     const how = (difficulty: Difficulty, pvp = false) => runningIn(barrages, { difficulty, pvp }).map((b) => b.hidden);
     expect([how('easy'), how('hard'), how('hell'), how('easy', true), how('hell', true)]).toEqual([[false], [false], [true], [false], [false]]);
     expect(targetsOf(map, bombs, 5)).toHaveLength(MAP_W * MAP_D);
     for (const cell of targetsOf(map, bombs, 4)) expect(nearStart(map, xOf(cell) + 0.5, zOf(cell) + 0.5, 5)).toBe(false);
   });
+
+  it('leaves its own wrecks, hangars and parked aircraft clear of all places for helicopters, which reach both halves', () => {
+    for (const seed of SEEDS) {
+      const map = world(seed);
+      const taken = new Set([...map.fuel, ...built(map).flatMap(({ cells }) => cells)]);
+      const places = placesOf(map);
+      for (const place of places) for (const cell of wreckCells(place)) expect(taken.has(cell)).toBe(false);
+      expect(new Set(places.map(corner)).size).toBe(4);
+    }
+  });
+
+  it.each(['easy', 'hard', 'hell'] as const)('comes to an end in 20 scripted matches on %s', (difficulty) => {
+    let bombs = 0;
+    for (const seed of SEEDS) {
+      const { sim, events } = playScript({
+        playerVehicle: SELECTABLE[seed % SELECTABLE.length], computerVehicle: SELECTABLE[(seed * 3 + 1) % SELECTABLE.length], map: 'airport', seed, difficulty,
+      });
+      expect([seed, sim.state.phase, sim.state.winner !== null]).toEqual([seed, 'over', true]);
+      expect(sim.state.helicopters!.up.length).toBeLessThanOrEqual(HELICOPTERS_MAX);
+      bombs += events.filter((e) => e.type === 'salvoLanded').length;
+    }
+    expect(bombs).toBeGreaterThan(SEEDS.length);
+  }, 60_000);
 
   it('has one fuel tank in each parking lot and one in the middle of the runway', () => {
     for (const seed of SEEDS) {

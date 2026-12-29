@@ -90,7 +90,7 @@ function wrecks(b: Builder, rng: Rng): void {
   }
 }
 
-/** A runway from end to end between hangars in two corners and parked aircraft in the other two, with bombs from the sky. */
+/** A runway from end to end between hangars in two corners and parked aircraft in the other two, with helicopters that drop bombs. */
 export function airport(rng: Rng): Builder {
   const b = new Builder(Block.Concrete);
   b.land(0, MAP_W - 1, ...RUNWAY, OPEN_GROUND, Block.Road);
@@ -114,7 +114,7 @@ export function airport(rng: Rng): Builder {
   }
 
   b.barrages.push({
-    id: 'bombs', area: { rect: [0, MAP_W - 1, 0, MAP_D - 1] }, shells: 3, rounds: [1, 1],
+    id: 'bombs', area: { rect: [0, MAP_W - 1, 0, MAP_D - 1] }, shells: 3, rounds: [1, 1], helicopters: true,
     modes: { easy: 'marked', hard: 'marked', hell: 'hidden', pvp: 'marked' },
   });
   return b;

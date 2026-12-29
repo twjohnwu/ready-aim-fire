@@ -145,6 +145,12 @@ export function createAnnouncer(
         return t('toast.bargesCame');
       case 'hydrantBurst':
         return t('toast.hydrantBurst', { turns: JET_TURNS - 1 });
+      case 'helicopterArrived':
+        return t('toast.helicopterArrived');
+      case 'helicopterMoved':
+        return t('toast.helicopterMoved');
+      case 'helicopterDown':
+        return t('toast.helicopterDown');
       case 'slabFell': // what comes down in stages is told by its stage, and what stood on a deck by that
         if (e.rides || e.stage !== undefined) return null;
         return t(e.deckOf === undefined ? 'toast.slabFell' : 'toast.deckFell');

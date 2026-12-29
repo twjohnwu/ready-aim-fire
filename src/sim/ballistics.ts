@@ -1,6 +1,8 @@
 import { GRAVITY, MUZZLE_SPEED } from '../contract';
 import type { Obstacle, ProjectileState, Terrain, Vec3, VehicleState } from '../contract';
 import { VEHICLES } from './data';
+import { helicopterOn } from './hover';
+import type { InAir, Sky } from './hover';
 import { hitPart, REACH, sideReach } from './hit';
 import { firstJet, jetBefore, jetTop } from './hydrants';
 import { firstMet, highestTop, hitBefore } from './obstacles';
@@ -117,10 +119,15 @@ export interface TraceResult {
   slab?: Touch;
   /** It is gone in the jet of a hydrant: it goes off nowhere. */
   lost?: true;
+  /** The helicopter that it was spent on: that ended it, and nothing was hit. */
+  over?: InAir;
 }
 
+/** What a shot flies through: with helicopters it is spent on the first one that it comes to, as in a match. */
+export type Air = Field & Sky;
+
 /** Where a traced shot tells to have come down, by the rules of a match. */
-export const landingOf = ({ pos, down }: TraceResult): Vec3 => down ?? pos;
+export const landingOf = ({ pos, down }: Pick<TraceResult, 'pos' | 'down'>): Vec3 => down ?? pos;
 
 /** `split`: where the sword was at the top of its arc and how it moved; none when something ended it before. */
 export interface SwordTrace extends TraceResult { split?: Moving }
@@ -162,17 +169,19 @@ export interface SwordRules {
   down(pos: Vec3, met: Met | null, slab?: Touch): void;
   /** One has hit the target here. */
   hit(pos: Vec3): void;
+  /** One was spent on this helicopter, where the field has any. */
+  over?(met: InAir): void;
 }
 
 /** One shot of a trial. `end`: null while it is in the air. */
-interface Flight { body: Moving; time: number; end: TraceResult['hit'] | null; down?: Vec3; slab?: Touch; lost?: true; split?: Moving }
+interface Flight { body: Moving; time: number; end: TraceResult['hit'] | null; down?: Vec3; slab?: Touch; lost?: true; split?: Moving; over?: InAir }
 
 /**
  * The same by the very steps of a shot in the air, for a place that has to be the same to the last digit: a shot can fly
  * along the face of an obstacle, and one reckoned in any other way may be on the other side.
  */
 export function traceTicks(
-  from: Vec3, vel: Vec3, target: VehicleState | null, maxTime: number, field: Field, whole: boolean,
+  from: Vec3, vel: Vec3, target: VehicleState | null, maxTime: number, field: Air, whole: boolean,
 ): SwordTrace {
   const shot: Flight = { body: { pos: from, vel }, time: 0, end: null };
   const clear = clearOf(field, target);
@@ -180,19 +189,19 @@ export function traceTicks(
   return traceOf(shot);
 }
 
-const traceOf = ({ body, time, end, down, slab, lost, split }: Flight): SwordTrace => (
-  { time, pos: body.pos, hit: end ?? 'none', down, slab, ...(lost && { lost }), split }
+const traceOf = ({ body, time, end, down, slab, lost, split, over }: Flight): SwordTrace => (
+  { time, pos: body.pos, hit: end ?? 'none', down, slab, ...(lost && { lost }), split, ...(over && { over }) }
 );
 
-/** The heights over which no obstacle is looked for, and nothing at all: most of a high arc. */
-interface Clear { posts: number; all: number }
+/** The heights over which no obstacle is looked for, and nothing at all: most of a high arc. `sky`: what hovers in it, if anything does. */
+interface Clear { posts: number; all: number; sky: Sky | null }
 
-function clearOf(field: Field, target: VehicleState | null): Clear {
+function clearOf(field: Air, target: VehicleState | null): Clear {
   const { height, roof, fountain } = field.terrain;
   const posts = highestTop(field) + 1e-6;
   let all = Math.max(posts, jetTop(field.terrain), roof && roof.slabs.length > 0 ? roof.box.y[1] : 0, fountain?.top ?? 0, target ? target.y + REACH : 0);
   for (let cell = 0; cell < height.length; cell++) if (height[cell] > all) all = height[cell];
-  return { posts, all };
+  return { posts, all, sky: field.helicopters && field.helicopters.up.length > 0 ? field : null };
 }
 
 /** The slab that a step in the air comes to, unless what was `met` on it is there no later. `vel`: as the step began. */
@@ -203,7 +212,7 @@ export function slabBefore(met: Met | null, terrain: Terrain, before: Vec3, vel:
 
 /** Moves a shot on by one tick and returns the obstacle that it met, if that ended it. */
 function flyTick(
-  shot: Flight, target: VehicleState | null, maxTime: number, field: Field, clear: Clear, whole: boolean,
+  shot: Flight, target: VehicleState | null, maxTime: number, field: Air, clear: Clear, whole: boolean,
 ): Met | null {
   const { body } = shot;
   for (let left = TICK; left > 1e-9;) {
@@ -229,6 +238,12 @@ function flyTick(
     const used = moveInAir(body, Math.min(left, maxTime - shot.time), whole && !shot.split);
     left -= used;
     let { pos } = body;
+    const hovering = clear.sky && helicopterOn(clear.sky, before, pos, { vel, used });
+    if (hovering) {
+      Object.assign(shot, { over: hovering, end: 'none', time: shot.time + used * hovering.share });
+      body.pos = hovering.pos;
+      return null;
+    }
     if (before.y > clear.all && pos.y > clear.all) {
       shot.time += used;
       continue;
@@ -283,7 +298,7 @@ export function traceSword(
  * The same among obstacles, with all the swords it splits into, the middle one first. They fly side by side as in a
  * match, tick by tick and in the order of their numbers, for one can clear the way of another or block it.
  */
-export function traceSwords(from: Vec3, vel: Vec3, target: VehicleState, field: Field, rules: SwordRules): SwordTrace[] {
+export function traceSwords(from: Vec3, vel: Vec3, target: VehicleState, field: Air, rules: SwordRules): SwordTrace[] {
   const middle: Flight = { body: { pos: from, vel }, time: 0, end: null };
   const flights = [middle];
   let clear = clearOf(field, target);
@@ -295,7 +310,8 @@ export function traceSwords(from: Vec3, vel: Vec3, target: VehicleState, field: 
       if (split && flights.length === 1) {
         flights.push(...rules.arms(split).map((arm) => ({ body: { pos: split.pos, vel: arm }, time: 0, end: null })));
       }
-      if (shot.end === 'vehicle') rules.hit(shot.body.pos);
+      if (shot.over) rules.over?.(shot.over);
+      else if (shot.end === 'vehicle') rules.hit(shot.body.pos);
       else if (shot.end === 'terrain') rules.down(shot.body.pos, met, shot.slab);
       else continue;
       clear = clearOf(field, target);
@@ -304,10 +320,17 @@ export function traceSwords(from: Vec3, vel: Vec3, target: VehicleState, field: 
   return flights.map(traceOf);
 }
 
-/** Obstacles do not count: the beam goes through them. */
-export function traceBeam(
-  from: Vec3, dir: Vec3, terrain: Terrain, target: VehicleState,
-): TraceResult & { hit: Exclude<TraceResult['hit'], 'fountain'> } {
+/** Of a beam, which goes through water. */
+type BeamResult = TraceResult & { hit: Exclude<TraceResult['hit'], 'fountain'> };
+
+/** Obstacles do not count: the beam goes through them, but not through what hovers in this `sky`. */
+export function traceBeam(from: Vec3, dir: Vec3, terrain: Terrain, target: VehicleState, sky: Sky = {}): BeamResult {
+  const end = beamOnGround(from, dir, terrain, target);
+  const over = helicopterOn(sky, from, end.pos); // straight all the way, so that one step will do
+  return over ? { time: 0, pos: over.pos, hit: 'none', over } : end;
+}
+
+function beamOnGround(from: Vec3, dir: Vec3, terrain: Terrain, target: VehicleState): BeamResult {
   let distance = 0;
   let pos = from;
   while (distance < BEAM_RANGE) {

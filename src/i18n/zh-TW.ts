@@ -335,6 +335,9 @@ export const zhTW = {
   'toast.shotLostInFountain': '砲彈被噴泉吞沒了',
   'toast.hydrantBurst': '消防栓爆開了：水柱會擋砲彈 {turns} 個回合',
   'toast.shotLost': '砲彈被水柱擋下了',
+  'toast.helicopterArrived': '直升機飛到戰場上空，打中一次就會墜落',
+  'toast.helicopterMoved': '直升機換了位置',
+  'toast.helicopterDown': '直升機被擊落了',
   'update.busy': '正在更新…',
   'update.ready': '有新版本，回主畫面更新',
   'update.countdown': '{seconds} 秒後自動更新',
@@ -484,6 +487,8 @@ export const zhTW = {
     '杜拜的湖有噴泉秀：湖面亮起燈光後再過 {turns} 個回合，湖中央會升起一道 {high} 格高的水牆，持續 {lasts} 個回合。飛進水牆的砲彈直接消失，不會爆炸；高拋可以越過，光束可以穿過。地獄難度不會預告。',
   'guide.case.burning.hydrant':
     '紐約的街上有消防栓。砲彈打到或爆炸波及時會爆開（只有一次），那一格噴出 {high} 格高的水柱，持續 {turns} 個回合。砲彈不管是飛進還是滾進水柱都會消失，火球也一樣；從上方越過的砲彈和光束不受影響。著火的車輛停在水柱旁或從旁邊開過，火就會熄滅，旁邊燃燒的草地也一樣。',
+  'guide.case.salvo.helicopters':
+    '機場的炸彈由直升機投下，場上最多 {most} 架。每架停在一個位置上空，每輪在自己周圍 {reach} 格內投一顆炸彈。任何砲彈打中一次就會墜落，還沒投下的炸彈也跟著取消。墜落時壓到底下的車輛，造成 {damage} 傷害；如果留下殘骸，可以當掩體，有 {points} 點耐久，但附近沒有空位時不會留下。所有直升機共用一個計時：不到 {most} 架時每 {rounds} 輪補一架，所以擊落後不一定要等滿 {rounds} 輪，下一架可能更早到。地獄難度不會預告落點，直升機每 {move} 輪換一次位置，電腦也可能擊落停在自己附近的直升機。',
 
   'vehicle.ballista.short': '盾兵反彈光束，槍必殺 {kill}%',
   'vehicle.mangonel.short': '散彈 {min}～{max} 顆，盾兵反彈光束',

@@ -209,7 +209,7 @@ function play(map: MapId) {
   let now = 0;
   vi.stubGlobal('requestAnimationFrame', (run: (time: number) => void) => void (nextFrame = run));
   const query = `?vehicle=abrams&enemy=abrams&shell=lance&seed=1&map=${map}&q=low`;
-  const page = Object.assign(new EventTarget(), { location: { search: query } });
+  const page = Object.assign(new EventTarget(), { matchMedia: () => ({ matches: false }), location: { search: query } });
   vi.stubGlobal('window', page);
   vi.stubGlobal('location', page.location);
   startGame({ clientWidth: 800, clientHeight: 400 } as HTMLCanvasElement, {} as HTMLElement);

@@ -20,10 +20,11 @@ import { comeAboard, deckNow, isHeld, runFerry, stopAboard, wallsFor } from './f
 import { landFireworks } from './fireworks';
 import { isInFountain } from './fountain';
 import { takeFuel } from './fuel';
+import { drawBombs, forgetBombs, noHelicopters, runHelicopters, settleWrecks } from './helicopters';
 import { dry, hydrantsOf, renewJets } from './hydrants';
 import { SCENERY } from './kinds';
 import { touchedBy, trample } from './obstacles';
-import { BOMB_FUSE, predictBomb, Projectiles, traceThrow } from './projectile';
+import { BOMB_FUSE, Projectiles, traceBomb, traceThrow } from './projectile';
 import type { Rng, SeededRng } from './rng';
 import { renewRoof } from './roof';
 import { blownAside, isStormy, windIn } from './sandstorm';
@@ -146,6 +147,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
   let lostBefore: number[] = []; // the points taken off each building, as the turn began
   let spansBefore: number[] = []; // and off each span
   const barrages = runningIn(world.barrages, state);
+  if (barrages.some(({ helicopters }) => helicopters)) state.helicopters = noHelicopters();
   let nextSalvos = barrages.map((barrage) => firstDraw(barrage, rng)); // not in the state: no side can know
   const tracks = runningIn(world.tracks, state);
   let nextTrains = tracks.map((track) => firstRun(track, rng));
@@ -215,7 +217,9 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     spansBefore = spansLost();
     boatBefore = boatLost();
     stacksBefore = state.stacks ?? [];
+    settleWrecks(state);
     if (isOver()) return;
+    runHelicopters(arena);
     drawSalvos();
     drawTrain();
     drawOpening();
@@ -237,13 +241,14 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
       if (salvo.fires) landFireworks(arena, salvo);
       else projectiles.land(salvo);
     }
+    if (due.length > 0) forgetBombs(state);
   }
 
   /** Those whose turn has come, in the order in which the map has them: two devices have to make the same rolls. */
   function drawSalvos(): void {
     nextSalvos = barrages.map((barrage, i) => {
       if (nextSalvos[i] !== state.turnNumber) return nextSalvos[i];
-      const salvo = drawSalvo(world, barrage, state.turnNumber, rng);
+      const salvo = barrage.helicopters ? drawBombs(state, world, barrage, state.turnNumber, rng) : drawSalvo(world, barrage, state.turnNumber, rng);
       if (salvo) state.salvos.push(salvo);
       if (salvo && !salvo.hidden) {
         const { cells, lands } = salvo;
@@ -410,7 +415,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
       beamFired = true;
     }
     projectiles.fire(state[side], shell);
-    if (side === 'player' && tactician) evade = tactician.evasion(usual, (held) => projectiles.forecast(TICK, held));
+    if (side === 'player' && tactician) evade = tactician.evasion(usual, (held, wrecks) => projectiles.forecast(TICK, held, wrecks));
   }
 
   function isOver(): boolean {
@@ -515,33 +520,38 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     const from = launchPoint(me, foe, shell === 'beam' ? dry(terrain) : terrain, shell === 'beam' ? [] : obstacles);
     const dir = direction(me.yaw, me.pitch);
     const full = me.id === 'trebuchet';
+    const { helicopters } = state;
+    const hovers = helicopters !== undefined && helicopters.up.length > 0; // the line ends where the shot is spent on one
+    const air = { terrain, obstacles, helicopters, barges: state.barges };
     if (shell === 'beam') {
-      const { pos, hit } = traceBeam(from, dir, terrain, foe);
+      const { pos, hit, over } = traceBeam(from, dir, terrain, foe, state);
       const reflected = hit === 'vehicle' && reflectsBeam(foe);
       if (full) return { points: [from, pos], landing: pos, reflected };
+      if (over) return { points: [from, pos], landing: null, reflected };
       const middle = { x: (from.x + pos.x) / 2, y: (from.y + pos.y) / 2, z: (from.z + pos.z) / 2 };
       return { points: [from, middle], landing: null, reflected };
     }
 
     const vel = scale(dir, MUZZLE_SPEED);
-    if (shell === 'bomb1910' && (full || terrain.fountain)) {
-      const path = predictBomb(from, vel, foe, terrain, obstacles, state.barges);
+    if (shell === 'bomb1910' && (full || hovers || terrain.fountain)) {
+      const { path, over } = traceBomb(from, vel, foe, air);
       const last = path[path.length - 1];
-      if (full || isInFountain(terrain, last)) return { points: path, landing: full ? last : null };
+      if (full || over || isInFountain(terrain, last)) return { points: path, landing: full ? last : null };
     }
     const maxTime = shell === 'bomb1910' ? BOMB_FUSE : undefined;
     // The other swords of a throw can break one in the way of the middle one, or stand in it themselves, or burst a hydrant. Not of a
     // Mangonel's: they scatter by rolls that are yet to be made, so only the one it would throw without them is followed.
-    const end = shell === 'sword' && (full || obstacles.length > 0 || state.hydrants) && me.id !== 'mangonel'
-      ? traceThrow(me.id, from, vel, foe, { ...state, obstacles }, world.ground)[0]
-      : full
-        ? traceTicks(from, vel, foe, MAX_TIME, { terrain, obstacles }, false) // the marker is to be exact
+    const way = shell === 'sword' && (full || hovers || obstacles.length > 0 || state.hydrants) && me.id !== 'mangonel'
+      ? traceThrow(me.id, from, vel, foe, { ...state, obstacles }, world.ground, hovers ? world : undefined)[0]
+      : full || hovers
+        ? traceTicks(from, vel, foe, maxTime ?? MAX_TIME, air, shell === 'sword') // the marker is to be exact
         : traceShot(from, vel, terrain, foe, maxTime, obstacles, shell === 'sword');
-    const landing = landingOf(end);
-    const time = full || end.hit === 'fountain' ? end.time : end.time / 2; // that the water takes it is told to all
+    const landing = landingOf(way);
+    const toEnd = full || way.over !== undefined;
+    const time = toEnd || way.hit === 'fountain' ? way.time : way.time / 2; // that the water takes it is told to all
     const points: Vec3[] = [];
     for (let i = 0; i <= PREVIEW_POINTS; i++) points.push(flightAt(from, vel, (time * i) / PREVIEW_POINTS));
-    if (full) points[PREVIEW_POINTS] = landing; // the same place, but for less than a step
+    if (toEnd) points[PREVIEW_POINTS] = landing; // the same place, but for less than a step
     return { points, landing: full ? landing : null };
   }
 

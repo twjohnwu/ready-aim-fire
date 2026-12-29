@@ -27,6 +27,9 @@ export function bestOf(limit: number, pass: (n: number) => number, passes = PASS
   return best;
 }
 
+/** The slowest step of the quickest replay: one that is slow in every replay counts, whichever step that is in each of them. */
+export const slowestStep = (limit: number, replay: () => readonly number[], passes?: number): number => bestOf(limit, () => Math.max(...replay()), passes);
+
 export interface Rig {
   sim: Sim;
   /** Rolls returned next, in order; after that every roll is NEVER. */

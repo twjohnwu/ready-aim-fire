@@ -384,6 +384,9 @@ export const enUS: Messages = {
   'toast.shotLostInFountain': 'The fountain swallowed the shot',
   'toast.hydrantBurst': 'A fire hydrant bursts: its jet stops shots for {turns} turns',
   'toast.shotLost': 'The water jet swallows the shot',
+  'toast.helicopterArrived': 'A helicopter hovers over the field: one hit brings it down',
+  'toast.helicopterMoved': 'The helicopters change their places',
+  'toast.helicopterDown': 'A helicopter is shot down',
   'update.busy': 'Updating…',
   'update.ready': 'New version ready: back to the title to update',
   'update.countdown': 'Updating in {seconds} s',
@@ -537,6 +540,8 @@ export const enUS: Messages = {
     'The lake of Dubai has a fountain show: {turns} turns after lights come on along the water a wall of it rises across the middle of the lake, {high} blocks high, for {lasts} turns. A shot that flies into it is gone and does not go off; a high arc goes over it, and the beam passes. On Hell nobody is told before.',
   'guide.case.burning.hydrant':
     'New York has fire hydrants. A shot that reaches one bursts it, once, and a jet of water rises on its cell for {turns} turns, {high} blocks high. Every shot that flies or rolls into the jet is lost, fireballs too; higher shots pass over it and the beam passes through it. A burning vehicle that is beside the jet or drives past it is put out, and so is burning grass beside it.',
+  'guide.case.salvo.helicopters':
+    'On the Airport the bombs come from helicopters, {most} at most. Each hovers in one place and drops one bomb a round, within {reach} blocks of itself. Any shot that hits one brings it down, and its next bomb with it. It does {damage} damage to whoever is under it, and may leave a wreck that is cover with {points} points; where there is no room for one, nothing is left. All of them share one timer: while there are fewer than {most}, another comes every {rounds} rounds, so the next one can come sooner than {rounds} rounds after a hit. On Hell their bombs are not announced and they change places every {move} rounds; that computer may shoot down one that hovers near itself.',
 
   'vehicle.ballista.short': 'Reflects beams. Lance kills {kill}%',
   'vehicle.mangonel.short': '{min}-{max} pellets. Reflects beams.',

@@ -28,6 +28,7 @@ import { Firing, type FireCue } from './firing';
 import { footOf, heldIn } from './foot';
 import { GroundMarks } from './ground';
 import { Hazards } from './hazards';
+import { HelicopterView } from './helicopters';
 import { DESTROY_AFTER } from './killscenes';
 import { Lights } from './lights';
 import { FountainView } from './fountain';
@@ -164,6 +165,8 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   terrain.afloat = (x, z) => ferry.topAt(x, z) ?? barges.topAt(x, z);
   terrain.afloatKind = (x, z) => (barges.topAt(x, z) === null ? Block.Wood : Block.Metal);
   const hydrants = new HydrantView(res, fx, pickQuality(), motionReduced);
+  const helicopters = new HelicopterView(res, fx, motionReduced);
+  mapped.dropsFrom = (place) => helicopters.dropsFrom(place);
   const overhead = new Overhead(res, pickQuality() === 'high', fx, motionReduced);
   const waiting = new Waiting();
   let tracks: readonly Track[] = [];
@@ -178,7 +181,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     cuts.root, firing.root, marks.root, ground.mesh, weather.mesh, falling.root, timber.root, broken.root, shock.root,
     split.root, swords.root,
     plating.root, lights.root, hazards.root, mapped.shells, mapped.train, scenery.root, dressing.root,
-    war.root, bridge.root, ferry.root, barges.root, overhead.root, skyShow.root, mapEvents.root, storm.mesh, fountain.root, hydrants.root,
+    war.root, bridge.root, ferry.root, barges.root, overhead.root, skyShow.root, mapEvents.root, storm.mesh, fountain.root, hydrants.root, helicopters.root,
   );
 
   let loaded = false;
@@ -482,7 +485,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         break;
       case 'terrainChanged':
         timber.felled(
-          barges.seen(ferry.seen(bridge.seen(e, state))), haveStrike ? strike : null, (cell) => (cell === ray.cell ? ray : shots.course(state.projectiles, cell)),
+          helicopters.seen(barges.seen(ferry.seen(bridge.seen(e, state)))), haveStrike ? strike : null, (cell) => (cell === ray.cell ? ray : shots.course(state.projectiles, cell)),
         );
         // As this event left it: the rules may be some craters ahead by now.
         terrain.update(timber.shown, e.cells);
@@ -494,9 +497,11 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         falling.rose(timber.shown, e.cells);
         break;
       case 'collapse':
+        if (helicopters.handle(e, state)) break;
         falling.collapse(timber.shown, e.cells);
         break;
       case 'buildingHit': {
+        if (helicopters.handle(e, state)) break;
         terrain.crack(timber.shown, e.cells);
         dust(e.cells);
         fx.jolt(0.06);
@@ -640,6 +645,11 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       case 'jetEnded':
         hydrants.handle(e, timber.shown);
         break;
+      case 'helicopterArrived':
+      case 'helicopterMoved':
+      case 'helicopterDown':
+        helicopters.handle(e, state);
+        break;
       case 'boatHit':
         fx.jolt(0.06);
         break;
@@ -689,11 +699,12 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       storm.load(state, skyColor, strength, skyOf(theme));
       hemi.color.setHex(theme.skylight ?? 0xffffff);
       hemi.groundColor.setHex(bounce);
-      const seen = barges.load(state, ferry.load(state, bridge.load(state)));
+      const seen = helicopters.load(state, barges.load(state, ferry.load(state, bridge.load(state))));
+      const laid = state.helicopters ? { ...state, terrain: seen } : state; // its wrecks are no part of what the map has laid out
       // The terrain renderer gets the picture's own copy, never the match's: it writes into what it draws (asGround()).
       timber.load(seen, theme.look);
       terrain.load(timber.shown, theme.look, [...state.cracked, ...(state.spans ?? []).flatMap(cracksOf)], [
-        ...dressing.load(state, bigTreeOf(state.map)), ...war.load(state, theme.war), ...overhead.load(state),
+        ...dressing.load(laid, bigTreeOf(state.map)), ...war.load(laid, theme.war), ...overhead.load(state),
       ], state.deep);
       hydrants.load(state);
       lights.load(seen, terrain, theme.look?.lights);
@@ -764,6 +775,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       ferry.update(slow);
       barges.update(slow);
       hydrants.update(timber.shown, slow, time);
+      helicopters.update(slow);
       // The rules stand still meanwhile, so nothing is lost by leaving the vehicles as they are drawn.
       const loading = firing.windingUp;
       const secret = beamLoaded && loading;
@@ -836,6 +848,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         scenery.sync({ ...state, terrain: timber.shown });
         bridge.sync(state);
         hydrants.sync(state);
+        helicopters.sync(state);
       }
       if (!secret) hazards.fires(drawn.burning);
       hazards.animate(time, dt);
@@ -923,6 +936,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     clearMap() {
       ferry.clear();
       barges.clear();
+      helicopters.clear();
       skyShow.clear();
     },
     sceneAwaits: () => cuts.awaits ?? (split.awaits ? 'split' : mapped.awaits),

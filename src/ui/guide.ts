@@ -10,13 +10,14 @@ import { BOMB_POINTS, BUILDING_POINTS, SHELL_POINTS, SPLIT_BOMB_POINTS } from '.
 import { SHELLS, VEHICLES } from '../sim/data';
 import { FALL_DAMAGE } from '../sim/deck';
 import { BEAM_RANGE } from '../sim/ballistics';
-import { GUARDED_ROUNDS, SALVO_TURNS } from '../sim/barrage';
+import { GUARDED_ROUNDS, ROUND_TURNS, SALVO_TURNS } from '../sim/barrage';
 import { OPEN_TURNS } from '../sim/bridgeplan';
 import { BURNING_TURNS } from '../sim/burning';
 import { BOATS_MAX, SLIDE_DAMAGE } from '../sim/drawbridge';
 import { FOUNTAIN_HEIGHT } from '../sim/fountain';
 import { FUEL_ENERGY } from '../sim/fuel';
 import { JET_HIGH, JET_TURNS } from '../sim/hydrants';
+import { ARRIVAL_TURNS, BOMB_REACH, HELICOPTERS_MAX, MOVE_TURNS, WRECK_POINTS } from '../sim/helicopters';
 import { MAPS } from '../sim/maps';
 import { SPAN_POINTS } from '../sim/maps/builder';
 import { earliestRun, PUSH_LEAST, RUNS, SHOVE_MOST } from '../sim/train';
@@ -233,6 +234,12 @@ function renderCases(body: HTMLElement): void {
       el('p', '', t('guide.case.train.scooters', { turns: SALVO_TURNS, damage: RUNS.scooters.damage }), node);
     }
     if (title === 'guide.case.salvo') el('p', '', t('guide.case.salvo.fireworks', { turns: SALVO_TURNS, burns: BURNING_TURNS - 1 }), node);
+    if (title === 'guide.case.salvo') {
+      el('p', '', t('guide.case.salvo.helicopters', {
+        most: HELICOPTERS_MAX, reach: BOMB_REACH, rounds: ARRIVAL_TURNS / ROUND_TURNS, points: WRECK_POINTS, damage: BASE_DAMAGE.shell,
+        move: MOVE_TURNS / ROUND_TURNS,
+      }), node);
+    }
     if (title === 'guide.case.burning') el('p', '', t('guide.case.burning.hydrant', { turns: JET_TURNS - 1, high: JET_HIGH }), node);
     if (title === 'guide.case.water') el('p', '', t('guide.case.water.ferry'), node);
     if (title === 'guide.case.water') el('p', '', t('guide.case.water.barges', { turns: SALVO_TURNS }), node);

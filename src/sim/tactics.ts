@@ -2,9 +2,9 @@
 // as the player, and look at nothing the player cannot see.
 import { Block, GRAVITY, MAP_D, MAP_W, MUZZLE_SPEED, PITCH_MAX, PITCH_MIN } from '../contract';
 import type {
-  Difficulty, DriveInput, Fall, Leads, MatchState, ProjectileState, Roof, ShellId, SimEvent, Slab, Span, Terrain, Vec3, VehicleState,
+  Difficulty, DriveInput, Fall, Helicopter, Leads, MatchState, ProjectileState, Roof, ShellId, SimEvent, Slab, Span, Terrain, Vec3, VehicleState,
 } from '../contract';
-import { direction, landingOf, launchPoint, scale, solvePitch, traceBeam, traceShot } from './ballistics';
+import { direction, landingOf, launchPoint, MAX_TIME, scale, solvePitch, traceBeam, traceShot, traceTicks } from './ballistics';
 import { placeOf, ROUND_TURNS } from './barrage';
 import { riderAhead, terrainAhead } from './barges';
 import { distanceTo } from './bite';
@@ -24,12 +24,14 @@ import { isHarmedBy, isLandedOn, strandedBy } from './drops';
 import { deckNow, isHeld, restOf, wallsFor } from './ferry';
 import { isUnderFireworks } from './fireworks';
 import { isStormy } from './sandstorm';
+import { BOMB_REACH, bombShare, crushedBy, dropsLeft, HOVER, HOVER_TOP } from './helicopters';
+import type { InAir, Sky } from './helicopters';
 import { bodyCentre, hitPart, partCentre, sideReach } from './hit';
 import { dry, firstJet, isInJet, isSprayed, isSprayedOn } from './hydrants';
 import { FUEL_ENERGY, fuelAt, takeFuel } from './fuel';
 import { hitBefore, obstaclesNear, touchedBy, trample } from './obstacles';
-import { BOMB_FUSE, FIREBALL_REACH, FIREBALL_SCATTER, FIREBALLS, PELLET_PITCH_SPREAD, PELLET_YAW_SPREAD, predictBomb, swordsFrom, traceThrow } from './projectile';
-import type { Forecast, Foreseen, Pass } from './projectile';
+import { BOMB_FUSE, FIREBALL_REACH, FIREBALL_SCATTER, FIREBALLS, PELLET_PITCH_SPREAD, PELLET_YAW_SPREAD, predictBomb, swordsFrom, traceBomb, traceThrow } from './projectile';
+import type { Forecast, Foreseen, Laid, Pass } from './projectile';
 import type { Rng } from './rng';
 import { blastReaches, isCovered, isUnderFall, topBelow } from './roof';
 import { isDeep, pointsLeft, spanAt } from './span';
@@ -48,6 +50,10 @@ const ROUTE_LEAST = 0.9238;
 const ROUTE_SLACK = 0.25;
 /** So far over the edge of a cell it is asked whether a hull may be there. */
 const EDGE = 0.01;
+/** Seconds in which a shot at any angle it can fire at has flown over a helicopter near itself or past it: that is at most some 9 blocks off. */
+const NEAR_TIME = 1.5;
+/** Blocks between any pellet of a Mangonel and the nearest of nine by which it reckons with all of them, as far off as a helicopter over itself is. */
+const PELLET_GAP = 0.4;
 const within = (at: number, cell: number): number => Math.min(cell + 1 - EDGE, Math.max(cell + EDGE, at));
 
 /** How well it plays. Angles are the largest errors; the first shot is off by up to that much. */
@@ -104,6 +110,8 @@ const STOPS = [3, 6, 9, 12];
 const DRIVE_TIME = 3; // s
 const WAYS = 32; // directions it looks for a way out in, straight as well
 const WAY_STEP = 0.25; // blocks between the places on a way that it considers
+const WRECK_WAY_STEP = 0.5; // the same under a shot that brings a helicopter down on the way: each place has to be asked where the wreck lies then
+const FORECASTS_MAX = 6; // of one shot, by where wrecks lie; a place that needs one more it leaves alone
 const NARROW_FARTHEST = 6; // blocks, of the closer look for a way out of a lane
 const STOP_MARGIN = 0.05; // blocks each way between where a drive ends and a weak roof: the steps of the match go by those of the picture
 const DODGE_RESERVE = 3 * DODGE_COST; // energy kept for three uses of the dodge skill
@@ -208,6 +216,8 @@ interface Trials {
   inShock: { player: boolean; computer: boolean };
   /** Damage of every piece of the flying sword that hits: the whole one, or some of those it splits into. */
   pieces: number[];
+  /** Which of the two a helicopter takes, the flying sword with all that it splits into. */
+  spent: { hammer: boolean; swords: boolean };
 }
 
 /**
@@ -231,7 +241,11 @@ export class Tactician {
   /** Where the player was when the last shot was fired, and how far it drove during each flight so far. */
   private playerAtShot: { x: number; z: number } | null = null;
   private dodges: { x: number; z: number }[] = [];
-  private trials: Trials = { inShock: { player: false, computer: false }, pieces: [] };
+  private trials: Trials = { inShock: { player: false, computer: false }, pieces: [], spent: { hammer: false, swords: false } };
+  /** What tryOut() came to in this choice: the shots take most of the time that it has, and none comes out otherwise the second time. */
+  private tried: { trials: Trials; onArc: Intent } | null = null;
+  /** What overItself() has found, and of what. */
+  private above: { up: readonly Helicopter[]; x: number; z: number; list: readonly Helicopter[] } | null = null;
   /** What it meant to do while it chose the shell, for the aim that follows: any shell on an arc but the 1910 shell, unless it names one. */
   private onArc: Intent | null = null;
   /** The part of the player that hard, which else aims at its middle, has found to stick out: for any shell on an arc but the 1910 shell. */
@@ -240,6 +254,8 @@ export class Tactician {
   private escapes = new Map<string, boolean>();
   /** Whether the water of a fountain takes a shot at the player with this shell, for those looked at in this choice. */
   private swallowed = new Map<ShellId, boolean>();
+  /** The same for whether a helicopter takes it, of those that do not fly as the hammer or the swords that it has tried. */
+  private spent = new Map<ShellId, boolean>();
   /** The angles at the player, for the shells looked at in this choice. */
   private exact = new Map<ShellId, Aim>();
   /** The same for whether a shell brings down the roof that it is under. */
@@ -267,7 +283,7 @@ export class Tactician {
       if (turn === 'computer' && event.side === 'player' && shot) this.onTarget = true;
     } else if (turn !== 'computer') return;
     else if (event.type === 'fired' && this.playerAtShot) this.dodges.push({ x: 0, z: 0 }); // not as it aims: it may still pass
-    else if (event.type === 'dodged' || event.type === 'blocked') this.onTarget = true;
+    else if (event.type === 'dodged' || event.type === 'blocked' || event.type === 'helicopterDown') this.onTarget = true;
     else if (event.type === 'beam') this.beamEnd = event.to;
     else if (event.type === 'shotLost' && !event.fragment) this.meant = null; // where a jet or a fountain took it is not where it would have come down
   }
@@ -302,7 +318,7 @@ export class Tactician {
   }
 
   /** How it drives while the player's shot flies. `usual` is what the easy computer would do; `forecast` is of that shot: see Projectiles. */
-  evasion(usual: DriveInput | null, forecast: (held?: ReadonlySet<number>) => Forecast): Drive | null {
+  evasion(usual: DriveInput | null, forecast: (held?: ReadonlySet<number>, wrecks?: Laid) => Forecast): Drive | null {
     if (!this.maySpend()) return null;
     if (this.skill.expert) return this.dodge(forecast);
     if (!usual) return null;
@@ -331,18 +347,20 @@ export class Tactician {
    * would stop the shot, it cannot know. Of two as short, the one that costs no wheel on a standing sword.
    * It passes under a weak roof, but ends under one only when no other place will do: then the shortest drive to one.
    * It drives and stands on what the shots before have left of the terrain at that moment. What a stage lets stand is told by where it
-   * is itself then: for each place there is the forecast in which its hull keeps down just what it is over.
+   * is itself then: for each place there is the forecast in which its hull keeps down just what it is over. So it is with where the wreck of
+   * a helicopter comes to lie, beside its hull.
    */
-  private dodge(forecast: (held?: ReadonlySet<number>) => Forecast): Drive | null {
+  private dodge(forecast: (held?: ReadonlySet<number>, wrecks?: Laid) => Forecast): Drive | null {
     const { computer } = this.state;
     const atLaunch = forecast(); // as if it stayed
-    const known = new Map([[heldIn(atLaunch), atLaunch]]);
-    const from = (shot: Forecast, v: VehicleState, step: number, to?: number) => asRisen(shot, v, step, to, (held) => {
-      const key = keyOf(held);
-      const again = known.get(key) ?? forecast(held);
-      known.set(key, again);
+    const known = new Map([[keyOf(...toldBy(atLaunch)), atLaunch]]);
+    const from = (shot: Forecast, v: VehicleState, step: number, to?: number) => asRisen(shot, v, step, to, (held, wrecks) => {
+      const key = keyOf(held, wrecks);
+      const again = known.get(key) ?? (wrecks.size > 0 && known.size >= FORECASTS_MAX ? null : forecast(held, wrecks));
+      if (again) known.set(key, again);
       return again;
     });
+    const wayStep = atLaunch.wrecks.length > 0 ? WRECK_WAY_STEP : WAY_STEP;
     let shot = atLaunch;
     if (computer.brokenDown || (isClear(computer, shot, 0, 0) && !firstHit(computer, shot, 0, 0))) return null;
     let best: Drive | null = null;
@@ -360,11 +378,16 @@ export class Tactician {
       let step = 0;
       let open = true;
       shot = atLaunch;
-      for (let stop = WAY_STEP; open && stop <= farthest; stop += WAY_STEP) {
+      for (let stop = wayStep; open && stop <= farthest; stop += wayStep) {
         while (open && stop - covered > probe.speed * shot.dt) {
           const moved = this.go(probe, input, shot.dt, shot.lands[step]);
           covered += moved;
-          shot = from(shot, probe, step, step);
+          const then = from(shot, probe, step, step);
+          if (!then) {
+            open = false;
+            break;
+          }
+          shot = then;
           open = moved > 0 && isClear(probe, shot, step, EVADE_MARGIN, step) && !firstHit(probe, shot, step, EVADE_MARGIN, step);
           step += 1;
           open &&= step < shot.passes.length;
@@ -375,8 +398,10 @@ export class Tactician {
         const moved = this.go(there, input, (stop - covered) / there.speed, shot.lands[step]);
         if (there.energy < this.reserve()) break;
         if (covered + moved < stop - 1e-6) continue;
+        // Before the first wreck lies anywhere that hits it here as well, wherever that is going to be: so nobody has to ask where.
+        if (last && last.shot.wrecks.length > 0 && last.step >= step && !hasFallen(last.shot, last.step) && hitBefore(last.met, standing(there, last.shot, step, last.land), last.pos, EVADE_MARGIN)) continue;
         const stopped = from(shot, there, step);
-        if (!isClear(there, stopped, step, EVADE_MARGIN)) continue;
+        if (!stopped || !isClear(there, stopped, step, EVADE_MARGIN)) continue;
         if (last && last.shot === stopped && last.step >= step && hitBefore(last.met, standing(there, stopped, step, last.land), last.pos, EVADE_MARGIN)) continue;
         const hit = firstHit(there, stopped, step, EVADE_MARGIN);
         if (hit) {
@@ -393,7 +418,7 @@ export class Tactician {
         if (best && stop === best.distance && wrong > faults) continue;
         best = { ...input, distance: stop, time: Infinity };
         faults = wrong;
-        farthest = wrong > 0 ? stop : stop - WAY_STEP;
+        farthest = wrong > 0 ? stop : stop - wayStep;
       }
     }
     return best ?? underWeak;
@@ -935,11 +960,12 @@ export class Tactician {
 
   chooseShell(): ShellId {
     const { computer, player, terrain, obstacles, beamCooldown } = this.state;
-    this.onArc = this.part = null;
+    this.onArc = this.part = this.tried = null;
     this.escapes.clear();
     this.exact.clear();
     this.burials.clear();
     this.swallowed.clear();
+    this.spent.clear();
     const beam = this.beamReaches(computer);
     const now: Outlook = {
       hp: player.hp, beamCooldown: beamCooldown.computer, shields: player.shieldTurns,
@@ -950,6 +976,8 @@ export class Tactician {
     const isScreened = !reaches(computer, aim, player, terrain, obstacles);
     const water = this.aimAtHydrant(now, beam, !isScreened);
     if (water) return (this.onArc = water).shell;
+    const above = this.aimAbove(now, beam, isScreened);
+    if (above) return (this.onArc = above).shell;
     if (isScreened) {
       if (this.mayDropOnPlayer()) {
         const isExposed = this.exposedPart() !== null;
@@ -998,6 +1026,82 @@ export class Tactician {
     return beam && this.beamReady(now) && !this.undoesItself('beam') ? 'beam' : this.plan(now, [false]).shell;
   }
 
+  /**
+   * The angles at which a Shell brings down a helicopter that hovers so near to the expert that its bombs may hurt that, when all of those that
+   * it has yet to drop from there are worth more than any shot at the player; null for none. The player under it counts too. Where its bomb will
+   * come down is not known to it: each cell in reach is as likely. Hard, as easy, never shoots at one.
+   */
+  private aimAbove(now: Outlook, beam: boolean, isScreened: boolean): (Intent & { shell: ShellId }) | null {
+    const { computer, player, terrain, helicopters, turnNumber } = this.state;
+    const near = this.skill.expert ? (helicopters?.up ?? []).filter(({ cell }) => distanceTo(cell, [computer.x, computer.z]) <= BOMB_REACH) : [];
+    if (near.length === 0) return null;
+    const hits = !isScreened || this.exposedPart() !== null;
+    if (hits) this.trials = this.tryOut();
+    let most = this.bestDirect(now, beam, hits);
+    this.onArc = null;
+    this.burials.clear();
+    const world = { terrain, ground: this.ground ?? terrain.height };
+    let best: (Intent & { shell: ShellId }) | null = null;
+    for (const one of near) {
+      if (crushedBy(one.cell, [computer]).length > 0) continue; // it would fall on the computer itself
+      const share = bombShare(one.cell, (at) => blastReaches(terrain, computer, placeOf(world, at), BLAST_RADIUS.shell));
+      const bombs = Array.from({ length: dropsLeft(one, turnNumber) }, () => BASE_DAMAGE.shell * BLAST_SHARE);
+      const spared = lossTo(bombs, computer.hp, 1 - share); // no more than it has left, however many of them hit
+      const crushed = crushedBy(one.cell, [player]).length > 0 ? Math.min(player.hp, BASE_DAMAGE.shell) : 0;
+      const worth = (spared + crushed) * this.skill.hitShare;
+      if (worth <= most + 1e-9) continue;
+      const aim = this.aimsAt([one.cell], (HOVER + HOVER_TOP) / 2).find((goal) => {
+        const met = this.meets('shell', goal);
+        return met !== undefined && helicopters!.up[met.place] === one && !this.mayBury('shell', goal);
+      });
+      if (!aim) continue;
+      best = { target: player, aim, shell: 'shell' };
+      most = worth;
+    }
+    return best;
+  }
+
+  /**
+   * The first helicopter near itself that a shot at these angles comes to, flown as the match flies it, from where the gun ends at the angles `held`: all the
+   * pellets of a Mangonel leave it there. A flying sword has yet to split by then.
+   */
+  private meets(shell: ShellId, aim: Aim, sky: Sky = this.state, player = this.state.player, held = aim): InAir | undefined {
+    const { computer, terrain, obstacles, barges } = this.state;
+    const { helicopters, spare } = sky;
+    const vel = direction(aim.yaw, aim.pitch);
+    if (shell === 'beam') return traceBeam(launchPoint({ ...computer, ...aim }, player, dry(terrain)), vel, terrain, player, sky).over;
+    const air = { terrain, obstacles, helicopters, spare };
+    const [[from], [, speed]] = [this.launched(held), this.launched(aim)];
+    if (shell === 'bomb1910') return traceBomb(from, speed, player, { ...air, barges }).over ?? undefined;
+    return traceTicks(from, speed, player, NEAR_TIME, air, shell === 'sword').over;
+  }
+
+  /** The helicopters that would fall on the expert itself where it stands. Hard does not think of them. */
+  private overItself(): readonly Helicopter[] {
+    const { computer: { x, z }, helicopters } = this.state;
+    if (!this.skill.expert || !helicopters || helicopters.up.length === 0) return [];
+    if (this.above?.up !== helicopters.up || this.above.x !== x || this.above.z !== z) { // asked for each angle that it looks at
+      this.above = { up: helicopters.up, x, z, list: helicopters.up.filter(({ cell }) => crushedBy(cell, [this.state.computer]).length > 0) };
+    }
+    return this.above.list;
+  }
+
+  /**
+   * Whether a throw at these angles can bring down a helicopter that hovers over the expert itself: that it comes to one of those first, or of a
+   * Mangonel any pellet.
+   */
+  private crushesItself(shell: ShellId, aim: Aim, player = this.state.player): boolean {
+    const { computer, helicopters } = this.state;
+    const above = this.overItself();
+    if (above.length === 0) return false;
+    if (computer.id !== 'mangonel' || shell === 'beam') {
+      const met = this.meets(shell, aim, this.state, player);
+      return met !== undefined && above.includes(helicopters!.up[met.place]);
+    }
+    const sky = { helicopters: { ...helicopters!, up: above }, spare: PELLET_GAP };
+    return spreadOf(aim).some((one) => this.meets(shell, one, sky, player, aim) !== undefined);
+  }
+
   /** Whether anything hangs that a throw of the expert can let fall on the player where that stands. Hard does not think of it. */
   private mayDropOnPlayer(): boolean {
     return this.skill.expert && BREAKERS.some((shell) => this.harmOf(shell, this.state.player) > 0);
@@ -1015,10 +1119,27 @@ export class Tactician {
     return Math.min(v.hp, due.reduce((sum, { harm }) => sum + harm, 0));
   }
 
-  /** The most damage that it expects of a shot at the player itself, with a shell on an arc only when one `hits` that, and none that a fountain takes. */
+  /** The most damage that it expects of a shot at the player itself, with a shell on an arc only when one `hits` that, and none that a fountain or a helicopter takes. */
   private bestDirect(now: Outlook, beam: boolean, hits: boolean): number {
     const shells = [...(beam && this.beamReady(now) ? (['beam'] as const) : []), ...(hits ? CHOICES : [])];
-    return Math.max(0, ...shells.filter((shell) => !this.isWasted(shell)).map((shell) => this.expected(shell, now)));
+    const shots = shells.filter((shell) => !this.isWasted(shell)).map((shell) => ({ shell, worth: this.expected(shell, now) }));
+    return shots.sort((a, b) => b.worth - a.worth).find(({ shell }) => !this.isSpent(shell))?.worth ?? 0;
+  }
+
+  /** Whether a helicopter takes the shot at the player with this shell as it is aimed. All on an arc but the 1910 shell fly as tryOut() had them. */
+  private isSpent(shell: ShellId): boolean {
+    if (!this.hovers()) return false;
+    if (shell !== 'beam' && shell !== 'bomb1910') return shell === 'sword' ? this.trials.spent.swords : this.trials.spent.hammer;
+    let is = this.spent.get(shell);
+    if (is === undefined) {
+      const { target, aim } = this.intended(shell);
+      this.spent.set(shell, is = this.meets(shell, aim, this.state, target) !== undefined);
+    }
+    return is;
+  }
+
+  private hovers(): boolean {
+    return (this.state.helicopters?.up.length ?? 0) > 0;
   }
 
   /**
@@ -1039,7 +1160,7 @@ export class Tactician {
       const every = places.length / Math.min(DROP_TRIALS, places.length);
       const goals = places.filter((_, i) => Math.floor(i / every) !== Math.floor((i - 1) / every)).flatMap(({ cell, top }) => this.aimsAt([cell], top));
       // A 1910 shell that is thrown at the player rolls under it, where one that is thrown onto it rolls off again.
-      const aim = [...(shell === 'bomb1910' ? [this.intended(shell).aim] : []), ...goals].find((goal) => this.dropsOnPlayer(shell, goal, over) && (over.deck === undefined || !this.mayBury(shell, goal)));
+      const aim = [...(shell === 'bomb1910' ? [this.intended(shell).aim] : []), ...goals].find((goal) => this.dropsOnPlayer(shell, goal, over) && !this.crushesItself(shell, goal) && (over.deck === undefined || !this.mayBury(shell, goal)));
       if (!aim) continue;
       best = { target: player, aim, shell, drops: true, over };
       most = worth;
@@ -1321,12 +1442,18 @@ export class Tactician {
     return false;
   }
 
-  /** Where a Shell at these angles goes off; null off the map, in a jet and in water, which take it. */
+  /** The way of a Shell, which ends on the first helicopter that it comes to, as in the match. */
+  private fly(from: Vec3, vel: Vec3, target: VehicleState) {
+    const { terrain, obstacles, helicopters } = this.state;
+    return this.hovers() ? traceTicks(from, vel, target, MAX_TIME, { terrain, obstacles, helicopters }, false) : traceShot(from, vel, terrain, target, undefined, obstacles);
+  }
+
+  /** Where a Shell at these angles goes off; null off the map, in a jet, in water and on a helicopter, which take it. */
   private shellAt(aim: Aim): Landed | null {
-    const { player, terrain, obstacles } = this.state;
-    const end = traceShot(...this.launched(aim), terrain, player, undefined, obstacles);
+    const { player, terrain } = this.state;
+    const end = this.fly(...this.launched(aim), player);
     const { x, z } = end.pos;
-    return !end.lost && inMap(x, z) && terrain.kind[cellAt(x, z)] !== Block.Water ? { pos: landingOf(end), time: end.time } : null;
+    return !end.lost && !end.over && inMap(x, z) && terrain.kind[cellAt(x, z)] !== Block.Water ? { pos: landingOf(end), time: end.time } : null;
   }
 
   /** Where a 1910 shell at these angles goes off; null off the map and in a jet. So high up that it reaches nothing below within `radius` it is `inAir`. */
@@ -1359,11 +1486,11 @@ export class Tactician {
   }
 
   /**
-   * Whether a shot at the player with this shell brings down the roof that it is under itself, by the place at which that goes off
+   * Whether a shot at the player with this shell brings down the roof that it is under itself, or a helicopter over it, by the place at which that goes off
    * as it is aimed. That the player may be under it too is no reason to: it may have driven off by then.
    */
   private buriesItself(shell: ShellId): boolean {
-    if (this.ownFalls(shell).length === 0) return false;
+    if (this.ownFalls(shell).length === 0 && this.overItself().length === 0) return false;
     const known = this.burials.get(shell);
     if (known !== undefined) return known;
     const falls = this.mayBury(shell, ((shell !== 'bomb1910' && this.onArc) || this.intended(shell)).aim);
@@ -1409,13 +1536,12 @@ export class Tactician {
     return this.escapes.get(key)!;
   }
 
-  /** Whether a throw with this shell at these angles brings that down, of a Mangonel by one of its pellets, that flies as far off them as any can. */
+  /** Whether a throw with this shell at these angles brings that down, or a helicopter over it, of a Mangonel by one of its pellets, that flies as far off them as any can. */
   private mayBury(shell: ShellId, aim: Aim, player = this.state.player): boolean {
+    if (this.crushesItself(shell, aim, player)) return true;
     if (this.ownFalls(shell).length === 0) return false;
-    const spread = this.state.computer.id === 'mangonel' && shell !== 'beam' ? [-1, 0, 1] : [0];
-    return spread.some((yaw) => spread.some((pitch) => (
-      this.dropsOwnRoof(shell, { yaw: aim.yaw + yaw * PELLET_YAW_SPREAD, pitch: aim.pitch + pitch * PELLET_PITCH_SPREAD }, player)
-    )));
+    const isSpread = this.state.computer.id === 'mangonel' && shell !== 'beam';
+    return (isSpread ? spreadOf(aim) : [aim]).some((one) => this.dropsOwnRoof(shell, one, player));
   }
 
   /**
@@ -1570,18 +1696,30 @@ export class Tactician {
   /** The shots that tell what Mjölnir and the flying sword would do. */
   private tryOut(): Trials {
     const { computer, terrain, obstacles } = this.state;
+    if (this.tried) {
+      this.onArc = this.tried.onArc;
+      this.burials.clear();
+      this.swallowed.clear();
+      return this.tried.trials;
+    }
     const { target, aim } = this.onArc = this.intended('mjolnir');
     this.burials.clear(); // from now on they are asked of this arc
     this.swallowed.clear();
     const from = launchPoint({ ...computer, ...aim }, target, terrain, obstacles);
     const vel = scale(direction(aim.yaw, aim.pitch), MUZZLE_SPEED);
-    const pos = landingOf(traceShot(from, vel, terrain, target, undefined, obstacles));
+    const hammer = this.fly(from, vel, target);
+    const pos = landingOf(hammer);
     const inShock = (v: VehicleState) => !isInJet(terrain, pos) && blastReaches(terrain, v, pos, shockRadius(computer.id));
 
     // A Mangonel's swords are reckoned with as one that carries the damage of all of them.
-    const swords = traceThrow(computer.id, from, vel, target, this.state, this.ground);
+    // A wreck that one of them brings down is left out: to look for its place takes long, and it is far below the others.
+    const world = this.hovers() && this.ground ? { terrain, ground: this.ground } : undefined;
+    const swords = traceThrow(computer.id, from, vel, target, this.state, this.ground, world, () => null);
     const pieces = swords.filter(({ hit }) => hit === 'vehicle').map(() => BASE_DAMAGE.sword / swords.length);
-    return { inShock: { player: inShock(target), computer: inShock(computer) }, pieces };
+    const spent = { hammer: hammer.over !== undefined, swords: swords.every(({ over }) => over !== undefined) };
+    const trials = { inShock: { player: inShock(target), computer: inShock(computer) }, pieces, spent };
+    this.tried = { trials, onArc: this.onArc };
+    return trials;
   }
 
   /** What the player makes of the damage of a direct hit, wherever it is hit. */
@@ -1773,7 +1911,7 @@ export class Tactician {
         ? [Math.atan2(goal.y - v.y - VEHICLES[v.id].pivot[1], flat)]
         : [solvePitch(v, goal, false), solvePitch(v, goal, true)];
       for (const pitch of pitches) {
-        if (pitch < PITCH_MIN || pitch > PITCH_MAX) continue;
+        if (pitch < PITCH_MIN || pitch > PITCH_MAX || this.crushesItself(shell, { yaw, pitch }, target)) continue;
         let worth = 0;
         for (const [i, [dYaw, dPitch]] of spread.entries()) {
           if (worth + (spread.length - i) * most < bestWorth) break; // no better, wherever the others go
@@ -1824,6 +1962,11 @@ export class Tactician {
   }
 }
 
+/** These angles, and those of the pellets that fly the farthest off them. */
+const spreadOf = ({ yaw, pitch }: Aim): Aim[] => (
+  [-1, 0, 1].flatMap((aside) => [-1, 0, 1].map((up) => ({ yaw: yaw + aside * PELLET_YAW_SPREAD, pitch: pitch + up * PELLET_PITCH_SPREAD })))
+);
+
 /** Expected loss of HP to pieces that are each stopped with the chance `block`. */
 function lossTo([first, ...rest]: number[], hp: number, block: number): number {
   if (first === undefined || hp <= 0) return 0;
@@ -1834,19 +1977,36 @@ function lossTo([first, ...rest]: number[], hp: number, block: number): number {
 type Hit = Pass & Foreseen & { step: number };
 
 /** By which two forecasts of one shot are told apart. */
-const keyOf = (held: Iterable<number>): string => [...held].sort((a, b) => a - b).join();
-const heldIn = ({ rises }: Forecast): string => keyOf(rises.filter(({ held }) => held).map(({ building }) => building));
+const keyOf = (held: ReadonlySet<number>, wrecks: Laid): string => `${[...held].sort((a, b) => a - b).join()} ${[...wrecks].map(([from, { at }]) => `${from} ${at}`).join()}`;
+/** Whether a wreck lies somewhere by the end of this step, which another place of its hull may have lie somewhere else. */
+const hasFallen = ({ wrecks }: Forecast, by: number): boolean => wrecks.some(({ step }) => step <= by);
+const laidBy = (wrecks: Forecast['wrecks']): Laid => new Map(wrecks.map((one) => [one.from, one]));
+const toldBy = ({ rises, wrecks }: Forecast): [held: ReadonlySet<number>, wrecks: Laid] => (
+  [new Set(rises.filter(({ held }) => held).map(({ building }) => building)), laidBy(wrecks)]
+);
 
 /**
  * The forecast in which this vehicle, in its place from step `from` to step `to`, keeps down what it is at as that rises, and nothing
- * else: from one that is right up to then, one answer after the other is turned round, as each may change those after it.
+ * else, and in which each wreck lies where it does with this hull there: from one that is right up to then, one answer after the other is turned
+ * round, as each may change those after it. No map has both. Null when `forecast` has no more of them.
  */
-function asRisen(shot: Forecast, v: VehicleState, from: number, to = Infinity, forecast: (held: ReadonlySet<number>) => Forecast): Forecast {
+function asRisen(
+  shot: Forecast, v: VehicleState, from: number, to = Infinity, forecast: (held: ReadonlySet<number>, wrecks: Laid) => Forecast | null,
+): Forecast | null {
+  const isThen = ({ step }: { step: number }) => step >= from && step <= to;
   for (let right = shot; ;) {
-    const wrong = right.rises.find(({ step, cells, held }) => step >= from && step <= to && isHeldDown([v], { cells }) !== held);
-    if (!wrong) return right;
-    const held = new Set(right.rises.filter((one) => one.held !== (one === wrong)).map(({ building }) => building));
-    right = forecast(held);
+    const { rises, wrecks } = right;
+    const wrong = rises.find((one) => isThen(one) && isHeldDown([v], one) !== one.held);
+    let elsewhere: Forecast['wrecks'] = []; // the first one that does not lie where it says, and those before it
+    for (let i = 0; !wrong && elsewhere.length === 0 && i < wrecks.length; i++) {
+      const at = isThen(wrecks[i]) ? wrecks[i].rest(v) : wrecks[i].at;
+      if (at !== wrecks[i].at) elsewhere = [...wrecks.slice(0, i), { ...wrecks[i], at }];
+    }
+    if (!wrong && elsewhere.length === 0) return right;
+    const held = new Set(rises.filter((one) => one.held !== (one === wrong)).map(({ building }) => building));
+    const next = forecast(held, laidBy(wrong ? wrecks : elsewhere));
+    if (!next) return null;
+    right = next;
   }
 }
 
@@ -1877,9 +2037,10 @@ function settle(v: VehicleState, shot: Forecast, step: number): void {
 
 /** Whether a vehicle that stands here is out of the blasts by `margin` blocks, from step `from` to step `to`, and neither drowns nor is under what falls, or on it. */
 function isClear(v: VehicleState, shot: Forecast, from: number, margin: number, to = Infinity): boolean {
-  if (shot.falls.some(({ step, parts, deck, land, lands }) => {
+  if (shot.falls.some(({ step, parts, deck, from: over, land, lands }) => {
     if (step < from || step > to) return false;
     if (deck !== undefined && deck === v.deck) return true;
+    if (over !== undefined && crushedBy(over, [v]).length > 0) return true;
     const there = standing(v, shot, from, land);
     return isUnderFall({ parts }, there) || (lands && isLandedOn({ parts, harm: Infinity }, there));
   })) return false;

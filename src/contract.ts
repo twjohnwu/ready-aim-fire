@@ -419,6 +419,36 @@ export interface Barges {
   readonly points: number;
 }
 
+/** One that hovers over the middle of this cell. */
+export interface Helicopter {
+  cell: number;
+  /** The cell that its bomb is on the way to, one of the salvo that lands next; null as long as it has dropped none. */
+  bomb: number | null;
+}
+
+/** What is left of one that was shot down. */
+export interface HelicopterWreck {
+  /** Over which cell it hovered. */
+  from: number;
+  /** On which cell the middle of the wreck lies; null when there was no room for one. */
+  at: number | null;
+  /** The turnNumber of the turn in which it fell. */
+  turn: number;
+  /** Points taken off it: with all of them it is rubble. And how many that were as this turn began. */
+  lost: number;
+  before: number;
+}
+
+/** The helicopters of a match. It is never changed in place: each change makes a new one. */
+export interface Helicopters {
+  /** Those in the air, in the order in which they came. */
+  up: readonly Helicopter[];
+  /** All that were shot down so far, in their order. */
+  wrecks: readonly HelicopterWreck[];
+  /** The turnNumber of the turn as which begins the next one comes; null while there are as many as there may be. */
+  next: number | null;
+}
+
 export interface MatchState {
   map: MapId;
   terrain: Terrain;
@@ -467,6 +497,8 @@ export interface MatchState {
   fountain?: Spell | null;
   /** Left out when the map has none. */
   hydrants?: Hydrants;
+  /** Of a match in which helicopters drop the bombs of the map; else left out. */
+  helicopters?: Helicopters;
   /** The standing cells of the buildings that are damaged: they are drawn with cracks. */
   cracked: number[];
   playerShell: ShellId;
@@ -490,7 +522,8 @@ export interface MatchState {
  * 'salvo': the blast of a shell that the map has fired; any other blast is of a side's shot. A RunKind: run over by that.
  * 'drowned': all that it had left, with no motorbike after it, as its bridge fell into deep water. 'bridge': it slid off a
  * drawbridge that opened, which never takes the last hit point. 'crushed': a roof fell on it and took all that it had left, once.
- * 'fell': something that hangs over it let a part of its load down on it, for less than that, or the deck that it was on fell with it.
+ * 'fell': something that hangs over it let a part of its load down on it, for less than that, or the deck that it was on fell with it, or a
+ * helicopter was shot down over it.
  */
 export type DamageCause = 'direct' | 'blast' | 'salvo' | RunKind | 'burn' | 'reflect' | 'kill' | 'drowned' | 'bridge' | 'crushed' | 'fell';
 
@@ -634,7 +667,11 @@ export type SimEvent =
   /** The water on these cells has run out. */
   | { type: 'jetEnded'; cells: number[] }
   /** A shot has flown or rolled into a jet, or into the water of the `fountain`, and is gone without an explosion. `fragment`: it was a fireball. */
-  | { type: 'shotLost'; pos: Vec3; shell: ShellId; fragment: boolean; fountain?: true };
+  | { type: 'shotLost'; pos: Vec3; shell: ShellId; fragment: boolean; fountain?: true }
+  /** A helicopter hovers over this cell from now on; it was over another one before; it was shot down: its wreck stands on `cells`, about `at`. */
+  | { type: 'helicopterArrived'; cell: number }
+  | { type: 'helicopterMoved'; from: number; to: number }
+  | { type: 'helicopterDown'; from: number; at: number | null; cells: number[] };
 
 export interface MatchConfig {
   playerVehicle: VehicleId;
