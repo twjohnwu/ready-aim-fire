@@ -49,12 +49,11 @@ describe('Tokyo', () => {
     }
   });
 
-  it('runs trains on hard, hell and between two players, unseen on hell only, and none on easy', () => {
+  it('runs trains on every difficulty and between two players, unseen on hell only', () => {
     const { tracks } = world(1);
     for (const track of tracks!) expect(track.rounds).toEqual([3, 5]);
     const how = (difficulty: Difficulty, pvp = false) => runningIn(tracks, { difficulty, pvp }).map((t) => [t.id, t.hidden]);
-    expect(how('easy')).toEqual([]);
-    expect(how('hard')).toEqual([['upper', false], ['lower', false]]);
+    for (const difficulty of ['easy', 'hard'] as const) expect(how(difficulty)).toEqual([['upper', false], ['lower', false]]);
     expect(how('hell')).toEqual([['upper', true], ['lower', true]]);
     for (const difficulty of ['easy', 'hard', 'hell'] as const) expect(how(difficulty, true)).toEqual([['upper', false], ['lower', false]]);
   });

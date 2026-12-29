@@ -27,6 +27,9 @@ import { SHELL_ORDER } from './shell-order';
 /** The lists inside a screen that scroll by themselves, and are made anew with it. */
 const INNER_SCROLLERS = ['.raf-result-list', '.raf-pair-side'];
 
+/** Milliseconds in which a second press by a finger on the button of the guidebook or the awards is still that of a double tap. */
+const DOUBLE_MS = 500;
+
 /** The order of the map choice: open country and works, then the cities. Not that of the registry, which the draws go by. */
 const MAP_ORDER: readonly MapId[] = [
   'battlefield', 'beach', 'farm', 'forest', 'railway', 'highway', 'warehouse', 'airport',
@@ -103,7 +106,7 @@ export interface VersusMenus {
 export interface Menus extends VersusMenus {
   /** A menu is open, other than the guidebook: there the guidebook can be opened from. Never over a match. */
   hasGuide(): boolean;
-  /** Opens the guidebook over the open menu, which its Back button brings back. */
+  /** Opens the guidebook over the open menu, which its own book, or Escape, brings back. */
   openGuide(): void;
   /** Whether the prompt to turn the phone is shown. */
   setTurned(on: boolean): void;
@@ -224,9 +227,9 @@ export function createMenus(
 
   /**
    * Drawn in place of the open screen without leaving it, so that a connection being made and the session of two
-   * players go on; a screen that they bring up takes the guidebook's place.
+   * players go on; a screen that they bring up takes the guidebook's place. The focus goes back to the `opener`.
    */
-  function openGuide(): void {
+  function openGuide(opener: 'raf-settings' | 'raf-to-guide' = 'raf-settings'): void {
     if (!hasGuide() || busy()) return;
     unlessUpdating(() => {
       const back = current!;
@@ -239,15 +242,15 @@ export function createMenus(
       book.set('opening');
       const render = () => {
         const root = open('raf-guide');
-        header(root, 'guide.title', () => {
+        iconHeader(root, 'guide.title', 'raf-to-guide', 'menu.closeGuide', book, () => {
           book.set('closing'); // on the title, where that leads there
           current = back;
           search?.resume('guide'); // before the screen is drawn, which then has the camera's picture
           back();
           restoreScroll();
           if (fromResult) onResultMenu(false);
+          focusOn(opener);
         });
-        book.show(screenIcon(root));
         renderGuide(root, tab, (next) => {
           tab = next;
           render();
@@ -258,15 +261,15 @@ export function createMenus(
       current = render;
       render();
       screen.scrollTop = 0;
+      focusOn('raf-to-guide');
       if (fromResult) onResultMenu(true); // a menu, as the vehicle screen is: an update need not wait there
     })();
   }
 
-  /** The pictures of the guide and awards buttons, which go on beside Back of the screens that they open. */
+  /** The pictures of the guide and awards buttons, which go on on the screens that they open, where a press closes those. */
   const book = createBookIcon();
   const cup = createCupIcon();
   const mapPicture = createMapPictures();
-  const screenIcon = (root: HTMLElement) => el('span', 'raf-menu-icon', '', root);
   function restIcons(): void {
     book.set('closed');
     cup.set('rest');
@@ -339,7 +342,16 @@ export function createMenus(
     pairing?.onSearch?.(false);
   }
 
+  /** Closes the guidebook or the awards; null while neither is open. */
+  let dismiss: (() => void) | null = null;
+  // First of all on the page, so that a dialog over the screen is still open here, and is all that this press closes.
+  window.addEventListener('keydown', (e) => {
+    if (e.code !== 'Escape' || e.repeat || !dismiss || turned) return; // held down it closes one thing, not all
+    if ([...parent.querySelectorAll<HTMLElement>('.raf-confirm')].every((dialog) => dialog.hidden)) dismiss();
+  }, true);
+
   function open(className: string): HTMLElement {
+    dismiss = null;
     dropShows();
     fillOffer = () => {};
     fillPeer = redraw;
@@ -364,6 +376,7 @@ export function createMenus(
   }
 
   function close(): void {
+    dismiss = null;
     dropShows();
     resetDialog.close();
     levelsDialog.close();
@@ -393,6 +406,40 @@ export function createMenus(
     return node;
   }
 
+  /** When a finger last pressed each of those buttons, whichever screen it was on. */
+  const pressedAt = new Map<string, number>();
+
+  /** The button of the title that opens a screen, and on that screen closes it: told by what a press does. */
+  function iconButton(root: HTMLElement, name: string, label: MessageKey, icon: typeof book | typeof cup, isOpened: boolean): HTMLButtonElement {
+    const node = button(`${name} raf-bare raf-tool raf-corner${isOpened ? ' raf-open' : ''}`, '', root); // top left corner
+    node.setAttribute('aria-label', t(label));
+    node.setAttribute('aria-expanded', String(isOpened));
+    icon.show(node);
+    // One that has the focus from the press that drew it: Enter held down would open and close it by turns.
+    node.addEventListener('keydown', (e) => {
+      if (e.repeat && e.key === 'Enter') e.preventDefault(); // also that of the keypad
+    });
+    // The second click of a double tap comes to the button that the first one drew in the same place. This is before what a press does.
+    node.addEventListener('click', (e) => {
+      if (!e.detail) return; // from the keyboard, or no press at all
+      const last = pressedAt.get(name) ?? -Infinity;
+      pressedAt.set(name, e.timeStamp);
+      if (e.timeStamp - last < DOUBLE_MS) e.stopImmediatePropagation();
+    });
+    return node;
+  }
+
+  /** As header(), with that button in place of Back, on a strip that stays over what scrolls. */
+  function iconHeader(root: HTMLElement, title: MessageKey, name: string, label: MessageKey, icon: typeof book | typeof cup, back: () => void): void {
+    const bar = el('div', 'raf-menu-head raf-menu-strip', '', root);
+    iconButton(bar, name, label, icon, true).addEventListener('click', back);
+    el('h2', '', t(title), bar);
+    dismiss = back;
+  }
+
+  /** The focus goes to this button: one of the open screen, or the gear beside it. */
+  const focusOn = (name: string) => parent.querySelector<HTMLElement>(`.${name}`)?.focus();
+
   /** The map chosen against the computer, kept for this visit; null for a random one. Only easy goes by it. */
   let soloMap: MapId | null = null;
   const begin: Start = (vehicle, shell, map) => (map ? onStart(vehicle, shell, map) : onStart(vehicle, shell));
@@ -407,6 +454,7 @@ export function createMenus(
     setMedalWaits(false);
     show(renderAwardsScreen);
     cup.set('sweep');
+    focusOn('raf-to-awards');
   }
 
   function noticeLine(notice: readonly MessageKey[], root: HTMLElement): void {
@@ -434,14 +482,8 @@ export function createMenus(
       const { wins, losses } = loadRecord('pvp');
       if (wins + losses > 0) el('p', 'raf-record', t('pvp.record', { wins, losses }), root);
     }
-    const awards = button('raf-to-awards raf-bare raf-tool raf-corner', '', root); // top left corner
-    awards.setAttribute('aria-label', t('menu.awards'));
-    cup.show(awards);
-    onClick(awards, showAwards);
-    const guide = button('raf-to-guide raf-bare raf-tool raf-corner', '', root); // beside the awards
-    guide.setAttribute('aria-label', t('menu.guide'));
-    book.show(guide);
-    onClick(guide, openGuide);
+    onClick(iconButton(root, 'raf-to-awards', 'menu.awards', cup, false), showAwards);
+    onClick(iconButton(root, 'raf-to-guide', 'menu.guide', book, false), () => openGuide('raf-to-guide')); // beside the awards
     if (installer.mode() !== 'none') {
       onClick(button('raf-install', t('menu.install'), root), installer.install);
     }
@@ -484,8 +526,10 @@ export function createMenus(
 
   function renderAwardsScreen(): void {
     const root = open('raf-awards');
-    header(root, 'awards.title', () => showTitle());
-    cup.show(screenIcon(root));
+    iconHeader(root, 'awards.title', 'raf-to-awards', 'menu.closeAwards', cup, () => {
+      showTitle();
+      focusOn('raf-to-awards');
+    });
     renderAwards(root);
     button('raf-reset', t('awards.reset'), root).addEventListener('click', resetDialog.open);
   }

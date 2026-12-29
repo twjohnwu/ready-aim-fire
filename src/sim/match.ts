@@ -248,6 +248,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
   function drawSalvos(): void {
     nextSalvos = barrages.map((barrage, i) => {
       if (nextSalvos[i] !== state.turnNumber) return nextSalvos[i];
+      if (barrage.helicopters) tactician?.noteBombs(world, barrage);
       const salvo = barrage.helicopters ? drawBombs(state, world, barrage, state.turnNumber, rng) : drawSalvo(world, barrage, state.turnNumber, rng);
       if (salvo) state.salvos.push(salvo);
       if (salvo && !salvo.hidden) {

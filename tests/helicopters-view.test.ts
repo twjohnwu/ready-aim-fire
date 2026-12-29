@@ -251,11 +251,11 @@ describe('what is told of the helicopters', () => {
   });
 
   it.each<[Lang, RegExp[]]>([
-    ['zh-TW', [/最多 3 架/, /5 格內/, /每 2 輪補一架/, /可能更早到/, /1000 傷害/, /如果留下殘骸/, /3 點耐久/, /每 3 輪/]],
-    ['en-US', [/3 at most/, /within 5 blocks/, /every 2 rounds/, /sooner than 2 rounds/, /1000 damage/, /may leave a wreck/, /3 points/, /every 3 rounds/]],
+    ['zh-TW', [/最多 3 架/, /自己附近/, /每 2 輪補一架/, /可能更早到/, /1000 傷害/, /如果留下殘骸/, /3 點耐久/, /每 3 輪/]],
+    ['en-US', [/3 at most/, /near itself/, /every 2 rounds/, /sooner than 2 rounds/, /1000 damage/, /may leave a wreck/, /3 points/, /every 3 rounds/]],
   ])('explains them in the guidebook in %s', (lang, says) => {
     setLang(lang);
-    const told = t('guide.case.salvo.helicopters', { most: 3, reach: 5, rounds: 2, points: 3, damage: 1000, move: 3 });
+    const told = t('guide.case.salvo.helicopters', { most: 3, rounds: 2, points: 3, damage: 1000, move: 3 });
     for (const said of says) expect(told).toMatch(said);
     expect(told).not.toMatch(/[{}]/);
   });

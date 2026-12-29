@@ -12,7 +12,7 @@ export const SIDE_ROAD = [29, 34] as const;
 /** The scooters that come off the bridge below the field and ride up the side road when its light turns green, a round after it is seen to, but on hell. */
 export const SCOOTERS: Track = {
   id: 'scooters', kind: 'scooters', along: 'z', lanes: SIDE_ROAD, direction: -1, rounds: [2, 3],
-  modes: { hard: 'marked', hell: 'hidden', pvp: 'marked' },
+  modes: { easy: 'marked', hard: 'marked', hell: 'hidden', pvp: 'marked' },
 };
 /** The player at the left end of the main road, the computer at the right end. */
 const STARTS = { first: { x: 7.5, z: 19.5 }, second: { x: 56.5, z: 20.5 } };

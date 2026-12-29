@@ -1,4 +1,4 @@
-// The trophy and the book: on their buttons of the title, and beside Back on the screen that each opens. What state
+// The trophy and the book: on their buttons of the title, and on those that close the screen that each opens. What state
 // each is in is a class of the picture, which css/art.css goes by.
 import { medalWaits } from '../awards/store';
 import { draw } from './art';

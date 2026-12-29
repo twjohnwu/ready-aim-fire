@@ -525,7 +525,7 @@ describe.each(CROSSINGS)('the computer on %s', (map, track, kind) => {
       expect([state.phase, state.winner !== null], `seed ${seed}`).toEqual(['over', true]);
       came += ofType(events, 'trainPassed').length;
     }
-    expect(came > 0).toBe(map === 'hongkong' || difficulty !== 'easy');
+    expect(came).toBeGreaterThan(0);
   }, 240_000);
 });
 

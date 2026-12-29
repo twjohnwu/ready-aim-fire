@@ -1,8 +1,14 @@
+import type * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { Block, type Difficulty, MAP_D, MAP_W } from '../src/contract';
+import { Res } from '../src/render/res';
+import { Surround } from '../src/render/surround';
+import { VERTEX_UNIT } from '../src/render/textures';
+import { THEMES } from '../src/render/themes';
+import { PIERS } from '../src/render/themes/london';
 import { createSim, VEHICLES } from '../src/sim';
 import { runningIn } from '../src/sim/barrage';
-import { london } from '../src/sim/maps/london';
+import { BOAT_LANE, DECK, DRAWBRIDGE, ENDS, london } from '../src/sim/maps/london';
 import { OPEN_GROUND } from '../src/sim/maps/builder';
 import { mulberry32 } from '../src/sim/rng';
 import { generateMap, type GeneratedMap, nearStart, startsConnected } from '../src/sim/terrain';
@@ -131,6 +137,45 @@ describe('London', () => {
     for (let c = 0; c < one.length; c++) {
       if (one[c] !== Block.Brick && two[c] !== Block.Brick) expect(two[c], `${c}`).toBe(one[c]);
     }
+  });
+
+  it.each(['high', 'low'] as const)('stands on four stone piers in the river, evenly apart and none under the part that opens, on %s quality', (quality) => {
+    // All that the theme builds within the field, low down.
+    const boxes: number[][] = [];
+    const kit = {
+      fine: quality === 'high', seed: 1, snow: false, chance: () => 0.5, ground: () => OPEN_GROUND, flat: () => {}, stops: () => {},
+      box: (...[x0, x1, y0, y1, z0, z1]: number[]) => void (x1 > 0 && x0 < MAP_W && z1 > 0 && z0 < MAP_D && boxes.push([x0, x1, y0, y1, z0, z1])),
+    };
+    THEMES.london.dress(kit as unknown as Parameters<typeof THEMES.london.dress>[0]);
+    const shafts = boxes.filter(([, , y0, , z0, z1]) => y0 < OPEN_GROUND - 1 && z0 < DECK[0] && z1 > DECK[1] + 1);
+    const middles = shafts.map(([x0, x1]) => (x0 + x1) / 2);
+    expect(middles).toEqual([...PIERS]);
+    // From bank to pier, pier to pier and pier to the part that opens or the bank.
+    expect([middles[1] - middles[0], middles[3] - middles[2], middles[0] - 0.5 - (ENDS[0][1] + 1), ENDS[1][0] - middles[3] - 0.5]).toEqual([5, 5, 4, 4]);
+    for (const [x0, x1, y0, y1] of boxes) {
+      expect(x1 <= DRAWBRIDGE[0] || x0 >= DRAWBRIDGE[1] + 1, `${x0}`).toBe(true);
+      expect(x1 < BOAT_LANE[0] || x0 > BOAT_LANE[1] + 1).toBe(true);
+      expect([y0 >= OPEN_GROUND - 2, y1 < OPEN_GROUND]).toEqual([true, true]); // from the bed to below the deck: no wall, and nothing to drive on
+      expect(middles.some((x) => x0 < x && x < x1)).toBe(true);
+    }
+
+    // And in the picture they show in the water on both sides of the deck.
+    const res = new Res();
+    const surround = new Surround(res, quality);
+    const { terrain, deep } = world(1);
+    const before = JSON.stringify([...terrain.height, ...terrain.kind, ...terrain.crater]);
+    surround.load('london', terrain, deep);
+    const seen = new Set<string>();
+    for (const mesh of surround.group.children as THREE.Mesh[]) {
+      const { array } = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < array.length; i += 4) {
+        const [x, y, z] = [0, 1, 2].map((k) => array[i + k] * VERTEX_UNIT);
+        if (x > 0 && x < MAP_W && y > OPEN_GROUND - 1 && z > 1 && z < MAP_D - 1) seen.add(`${Math.floor(x)} ${z < DECK[0] ? 'north' : z > DECK[1] + 1 ? 'south' : 'deck'}`);
+      }
+    }
+    for (const x of PIERS) for (const side of ['north', 'south']) expect(seen).toContain(`${Math.floor(x)} ${side}`);
+    expect(JSON.stringify([...terrain.height, ...terrain.kind, ...terrain.crater])).toBe(before);
+    res.dispose();
   });
 
   it('draws among its maps', () => {

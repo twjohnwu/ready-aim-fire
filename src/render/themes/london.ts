@@ -1,7 +1,8 @@
 import { Block, MAP_W } from '../../contract';
+import { DECK } from '../../sim/maps/london';
 import { outBy } from '../beyond';
 import { G, type Kit, ringRoad, town, townhouses } from '../outskirts';
-import { skin } from '../skins';
+import { type Skin, skin } from '../skins';
 import { clearOf, slab, solid, steps, type Theme, wheel } from './parts';
 
 /** On the right bank, behind the field. */
@@ -20,6 +21,10 @@ const WALLS = [0xa8764c, 0x9a5a44, 0xc8b48c, 0xe0dccc];
 const ROAD = [17, 24] as const;
 /** How wide the stone embankment along each bank is. */
 const EMBANKMENT = 3;
+/** The middles of the stone piers under the bridge: 4 clear blocks from bank to pier, pier to pier and pier to bank, and none under the part that opens. */
+export const PIERS = [16.5, 21.5, 42.5, 47.5] as const;
+const PIER_STONE = skin(0x8f897c, 2);
+const PIER_CAP = skin(0xaaa496, 1);
 
 function clockTower(kit: Kit): void {
   const { x, z } = CLOCK;
@@ -38,6 +43,25 @@ function clockTower(kit: Kit): void {
   // The long hall beside it, away from the river.
   solid(kit, x + 9, z, y, y + 7, 6.5, 2.5, SAND_STONE, SLATE);
   for (let n = 0; kit.fine && n < 6; n++) slab(kit, x + 3 + n * 2.4, z + 2.5, y, y + 8.5, 0.25, 0.25, GOTHIC);
+}
+
+/**
+ * The piers, picture only: a shaft from the bed under all of the deck, and at each side of that a cutwater with a cap, which is
+ * what shows for as long as the deck lies over it. The shaft is a little less than a block, so that no face of it lies in one of the deck.
+ */
+function piers(kit: Kit): void {
+  const [north, south] = [DECK[0], DECK[1] + 1];
+  for (const x of PIERS) {
+    kit.box(x - 0.4375, x + 0.4375, G - 2, G - 0.25, north - 1, south + 1, PIER_STONE);
+    for (const [edge, way] of [[north, -1], [south, 1]] as const) {
+      const box = (from: number, to: number, half: number, y0: number, y1: number, look: Skin, bottom = false) => {
+        const [z0, z1] = [edge + way * from, edge + way * to].sort((a, b) => a - b);
+        kit.box(x - half, x + half, y0, y1, z0, z1, look, look, bottom);
+      };
+      box(1, 1.5, 0.25, G - 2, G - 0.5, PIER_STONE); // the nose that parts the water
+      box(0, 1.125, 0.5, G - 0.25, G - 0.0625, PIER_CAP, true);
+    }
+  }
 }
 
 /** The river flows under the whole field and on past it, upstream and down. */
@@ -72,6 +96,7 @@ export const london: Theme = {
     return streets(x, z, d, { kind: Block.Concrete, h: G }, noise);
   },
   dress(kit) {
+    piers(kit);
     clockTower(kit);
     wheel(kit, WHEEL.x, WHEEL.z, G, 11, WHITE, BLUE);
     townhouses(kit, 4, 7, [0, 0, 1], { walls: WALLS, free });

@@ -199,7 +199,7 @@ describe('the tram, looked up', () => {
       t('guide.case.train.tram', { turns: 2, damage: 500, push: 3 }), t('guide.case.train.scooters', { turns: 2, damage: 300 }),
     ]) {
       expect(line).not.toMatch(/\{\w+\}|guide\./);
-      expect(textContent).toContain(line);
+      expect(textContent).toContain(line.replaceAll('\n\n', '')); // whose paragraphs are elements of their own
     }
     // The first turn is that of the maps with trains, by what their own tracks draw at the earliest.
     let first = Infinity;

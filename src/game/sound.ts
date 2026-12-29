@@ -118,6 +118,8 @@ function toneOf(button: HTMLElement): 'click' | 'confirm' | 'back' | 'tick' | 's
   if (is('raf-primary') || is('raf-yes')) return 'confirm';
   if (is('raf-back') || is('raf-no') || is('raf-leave')) return 'back';
   if (is('raf-mode') || (is('raf-card') && button.closest('.raf-picker'))) return 'tick';
+  // The icons that opened a screen close it again.
+  if (is('raf-open') && (is('raf-to-guide') || is('raf-to-awards'))) return 'back';
   if (is('raf-to-guide') || is('raf-settings-guide')) return 'page';
   if (is('raf-to-awards')) return 'chime';
   return 'click';

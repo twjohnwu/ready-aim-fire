@@ -33,6 +33,8 @@ const BAY_ROW = 4;
 export const PARKING = { jets: [36, 43, 50], helicopters: [37, 44, 51] };
 const LOT_TANK = { x: 58, z: 8 };
 const RUNWAY_TANK = { x: 32, z: 20 };
+/** Blocks from the player within which one bomb of each round comes down on hell, wherever the helicopter that drops it is. */
+export const NEAR_PLAYER = 8;
 
 const cellOf = (x: number, z: number) => z * MAP_W + x;
 /** The same area seen from the other corner of the map: half a turn around its middle. */
@@ -115,7 +117,7 @@ export function airport(rng: Rng): Builder {
 
   b.barrages.push({
     id: 'bombs', area: { rect: [0, MAP_W - 1, 0, MAP_D - 1] }, shells: 3, rounds: [1, 1], helicopters: true,
-    modes: { easy: 'marked', hard: 'marked', hell: 'hidden', pvp: 'marked' },
+    modes: { easy: 'marked', hard: 'marked', hell: 'hidden', pvp: 'marked' }, nearPlayer: { hell: NEAR_PLAYER },
   });
   return b;
 }

@@ -27,7 +27,7 @@ export function levelColumns(body: HTMLElement, write: (node: HTMLElement, key: 
     write(el('small', '', '', line), 'levels.record');
     write(el('span', '', '', line), 'levels.record.each');
   }
-  write(el('p', 'raf-levels-same', '', body), 'levels.same');
+  for (const key of ['levels.same', 'levels.same.maps'] as const) write(el('p', 'raf-levels-same', '', body), key);
 }
 
 /** opener: the button that gets the focus back; the title draws it anew with every change. */

@@ -53,10 +53,10 @@ const shows = (name: string) => screen().classes().includes(name);
 const click = (target: FakeElement) => void page.click(target);
 const trophy = () => one('raf-to-awards');
 const book = () => one('raf-to-guide');
-/** The picture beside Back, on the screen that a button has opened. */
-const icon = () => one('raf-menu-icon');
+/** The button that closes the guidebook or the awards, on that screen. */
+const icon = () => screen().all('raf-open')[0];
 const state = (target: FakeElement) => target.all('raf-art')[0].classes().filter((n) => /^raf-(book|cup)-/.test(n));
-const back = () => click(one('raf-back'));
+const back = () => click(icon());
 const moving = () => root.all().flatMap((n) => n.classes()).filter((n) => MOVING.includes(n));
 
 /** A page as it is loaded anew: what is stored stays. */
@@ -236,6 +236,199 @@ describe('a new medal that waits', () => {
   });
 });
 
+describe('the button that opened a screen', () => {
+  const CASES = [
+    ['raf-to-guide', 'raf-guide', { 'en-US': ['Guidebook', 'Close guide'], 'zh-TW': ['指南書', '關閉指南書'] }],
+    ['raf-to-awards', 'raf-awards', { 'en-US': ['Awards', 'Close awards'], 'zh-TW': ['獎章', '關閉獎章'] }],
+  ] as const;
+  const told = (name: string) => [one(name).attributes['aria-label'], one(name).attributes['aria-expanded']];
+  beforeEach(() => load());
+
+  it.each(CASES)('%s stays in its place and closes it, with no Back beside it, and has the focus after', (name, className) => {
+    const place = one(name).classes();
+    page.press(one(name));
+    expect(shows(className)).toBe(true);
+    expect(screen().all('raf-back')).toEqual([]);
+    expect(root.all(name)).toHaveLength(1);
+    expect(one(name).classes().filter((n) => n !== 'raf-open')).toEqual(place);
+    expect(page.focused).toBe(one(name));
+    page.press(one(name)); // without a time it is no double tap
+    expect(shows('raf-title')).toBe(true);
+    expect(one(name).classes()).toEqual(place);
+    expect(page.focused).toBe(one(name));
+  });
+
+  it.each(CASES)('%s is told from the one that closes, in both languages', (name, _, words) => {
+    for (const lang of ['en-US', 'zh-TW'] as const) {
+      setLang(lang);
+      menus.redraw();
+      expect(told(name)).toEqual([words[lang][0], 'false']);
+      click(one(name));
+      expect(told(name)).toEqual([words[lang][1], 'true']);
+      click(one(name));
+      expect(told(name)).toEqual([words[lang][0], 'false']);
+    }
+  });
+
+  it.each(CASES)('%s: Escape closes the screen as well, and only that', (name, className) => {
+    click(one(name));
+    page.key('Escape');
+    expect(shows('raf-title')).toBe(true);
+    expect(page.focused).toBe(one(name));
+    page.key('Escape');
+    expect(shows('raf-title')).toBe(true);
+    click(one(name));
+    click(one('raf-settings'));
+    page.key('Escape'); // the panel over it first
+    expect(shows(className)).toBe(true);
+    page.key('Escape');
+    expect(shows('raf-title')).toBe(true);
+  });
+
+  it('leaves the vehicle screen to its own Back', () => {
+    still = true; // Start acts at once
+    load();
+    click(one('raf-start'));
+    expect(screen().all('raf-back')).toHaveLength(1);
+    page.key('Escape');
+    expect(shows('raf-title')).toBe(false);
+  });
+
+  it('gives the focus back to the gear where the guidebook was opened from Settings, and to the book where by that', () => {
+    still = true;
+    load();
+    const read = (className: string) => {
+      click(one('raf-settings'));
+      click(one('raf-settings-guide'));
+      expect(page.focused).toBe(book());
+      click(screen().all('raf-guide-tab')[1]); // drawn again
+      back();
+      expect(shows(className)).toBe(true);
+      expect(page.focused).toBe(one('raf-settings'));
+    };
+    read('raf-title');
+    click(book());
+    back();
+    expect(page.focused).toBe(book());
+    click(trophy());
+    read('raf-awards');
+    back();
+    expect(page.focused).toBe(trophy());
+    click(one('raf-start'));
+    read('raf-select');
+  });
+
+  it.each(CASES)('%s takes the second click of a double tap for the same press, on either screen', (name, className) => {
+    const tapAt = (timeStamp: number) => {
+      page.release(one(name));
+      page.send(one(name), 'click', { timeStamp });
+    };
+    tapAt(1000);
+    expect(shows(className)).toBe(true);
+    tapAt(1200);
+    tapAt(1450); // and a third one
+    expect(shows(className)).toBe(true);
+    tapAt(2000);
+    expect(shows('raf-title')).toBe(true);
+    tapAt(2200);
+    expect(shows('raf-title')).toBe(true);
+    click(one(name)); // the keyboard has no double tap
+    expect(shows(className)).toBe(true);
+    click(one(name));
+    expect(shows('raf-title')).toBe(true);
+    tapAt(5000);
+    const other = one('raf-open');
+    page.key('Escape');
+    expect(other.isConnected).toBe(false);
+    page.send(one(name === 'raf-to-guide' ? 'raf-to-awards' : 'raf-to-guide'), 'click', { timeStamp: 5100 }); // another button
+    expect(shows('raf-title')).toBe(false);
+  });
+
+  it.each(CASES)('%s: Escape held down closes what lies over the screen, not the screen too', (name, className) => {
+    click(one(name));
+    click(one('raf-settings'));
+    page.key('Escape');
+    expect(one('raf-settings-dialog').hidden).toBe(true);
+    page.key('Escape', { repeat: true });
+    page.key('Escape', { repeat: true });
+    expect(shows(className)).toBe(true);
+    page.key('Escape');
+    expect(shows('raf-title')).toBe(true);
+  });
+
+  it.each(['Enter', 'NumpadEnter'])('does not open and close by turns while %s is held down', (code) => {
+    expect(page.key(code, { key: 'Enter' }, book()).defaultPrevented).toBe(false);
+    click(book());
+    expect(page.key(code, { key: 'Enter', repeat: true }).defaultPrevented).toBe(true);
+  });
+});
+
+// The CSS is not laid out here: what applies to the heading is worked out from the rules, by weight and order.
+describe('the strip over what scrolls in the guidebook and the awards', () => {
+  const plain = readSheet().replace(/\/\*[\s\S]*?\*\//g, '');
+  const MEDIA = /@(?:media|supports|keyframes)[^{]*\{(?:[^{}]*\{[^{}]*\})*\s*\}/g;
+  const RULES = [...plain.replace(MEDIA, '').matchAll(/([^{};]+)\{([^{}]*)\}/g)].flatMap(([, names, body]) => (
+    names.split(',').map((name) => ({ name: name.trim(), body }))
+  ));
+  /** The class names of each box from the overlay in. */
+  type Chain = string[][];
+  /** The declarations that win on the last box of the chain; the bar of an update is there or not. */
+  const styleOf = (chain: Chain, updating = false) => {
+    const strip = chain.length > 1 && (chain[2]?.includes('raf-menu-strip') || chain.length === 2);
+    const won: Record<string, { value: string; weight: number }> = {};
+    for (const { name, body } of RULES) {
+      const bare = name.replace(':has(> .raf-menu-strip)', strip ? '' : '.never')
+        .replace(':has(+ .raf-updating:not([hidden]))', updating ? '' : '.never');
+      if (!/^(\.[\w-]+)+(( > | )(\.[\w-]+)+)*$/.test(bare)) continue;
+      const parts = bare.split(/ (?:> )?/).map((part) => part.slice(1).split('.'));
+      const fits = (box: string[], part: string[]) => part.every((n) => box.includes(n));
+      if (!fits(chain.at(-1)!, parts.at(-1)!)) continue;
+      let at = chain.length - 2;
+      const outer = parts.slice(0, -1).reverse().every((part) => {
+        while (at >= 0 && !fits(chain[at], part)) at--;
+        return at-- >= 0;
+      });
+      if (!outer) continue;
+      const weight = (name.match(/\.[\w-]+|\[/g) ?? []).length;
+      for (const line of body.split(';')) {
+        const [property, value] = line.split(/:(.*)/s).map((s) => s.trim());
+        if (value && weight >= (won[property]?.weight ?? 0)) won[property] = { value, weight };
+      }
+    }
+    return Object.fromEntries(Object.entries(won).map(([property, { value }]) => [property, value]));
+  };
+  /** Pixels below the safe area of the first length in `value`. */
+  const below = (value = '', stripTop = 0) => (
+    [...value.replace('var(--strip-t)', `${stripTop}px`).matchAll(/(\d+)px/g)].reduce((sum, [, n]) => sum + Number(n), 0)
+  );
+
+  it.each([['844x390', []], ['390x844', ['raf-upright']]])('reaches below the buttons in the corners at %s, also under the bar of an update', (_, held) => {
+    load();
+    for (const name of ['raf-to-guide', 'raf-to-awards']) {
+      click(one(name));
+      const [strip] = screen().all('raf-menu-strip');
+      expect(screen().children[0]).toBe(strip);
+      expect(strip.contains(one(name))).toBe(true);
+      const wrap = ['raf', ...held];
+      const box = [wrap, screen().classes()];
+      const finger = below(styleOf([wrap, ['raf-btn']])['min-height']);
+      const corners = [styleOf([...box, one(name).classes()]).top, styleOf([wrap, ['raf-tools']]).top].map((top) => below(top) + finger);
+      for (const updating of [false, true]) {
+        const own = styleOf([...box, strip.classes()], updating);
+        const top = below(own['--strip-t']);
+        expect(styleOf(box, updating)['padding-top']).toBe('0'); // said, so that nothing shows over the strip: `padding` has more
+        expect([own.position, own.top]).toEqual(['sticky', '0']);
+        expect(own.background).toMatch(/^#[0-9a-f]{6}$/); // not see-through
+        expect(own['box-sizing']).toBe('border-box');
+        const bottom = below(own['min-height'], top);
+        expect(bottom).toBeGreaterThan(Math.max(...corners));
+        expect(own.padding.startsWith('calc(var(--strip-t) + 6px)')).toBe(true); // that of no other heading
+      }
+      back();
+    }
+  });
+});
+
 describe('the sounds of the two buttons', () => {
   const heard = () => ({ tones, bursts });
   const PAGE = { tones: [], bursts: 2 };
@@ -276,7 +469,7 @@ describe('the pictures', () => {
   const MOTION_RULE = /:where\(:root:not\(\[data-motion='reduced'\]\)\)[^{}]*\{[^{}]*\}/g;
   const groups = (target: FakeElement) => new Set([...target.all('raf-art')[0].innerHTML.matchAll(/<g class="([^"]*)"/g)].map((m) => m[1]));
 
-  it('have the parts that move, the same on the button and beside Back', () => {
+  it('have the parts that move, the same on the button that opens and the one that closes', () => {
     load();
     expect(groups(book())).toEqual(new Set(['raf-shut', 'raf-spread', 'raf-leaf']));
     expect(groups(trophy())).toEqual(new Set(['raf-gleam', 'raf-spark', 'raf-cup-dot']));

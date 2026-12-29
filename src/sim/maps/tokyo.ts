@@ -10,7 +10,7 @@ export const TRACK_LANES: Record<'upper' | 'lower', Track['lanes']> = { upper: [
 export const ROAD = [29, 34] as const;
 
 const SCHEDULE: Pick<Track, 'along' | 'rounds' | 'modes'> = {
-  along: 'x', rounds: [3, 5], modes: { hard: 'marked', hell: 'hidden', pvp: 'marked' },
+  along: 'x', rounds: [3, 5], modes: { easy: 'marked', hard: 'marked', hell: 'hidden', pvp: 'marked' },
 };
 
 type Area = readonly [x0: number, x1: number, z0: number, z1: number];

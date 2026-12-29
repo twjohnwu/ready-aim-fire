@@ -5,7 +5,8 @@ import type {
   Difficulty, DriveInput, Fall, Helicopter, Leads, MatchState, ProjectileState, Roof, ShellId, SimEvent, Slab, Span, Terrain, Vec3, VehicleState,
 } from '../contract';
 import { direction, landingOf, launchPoint, MAX_TIME, scale, solvePitch, traceBeam, traceShot, traceTicks } from './ballistics';
-import { placeOf, ROUND_TURNS } from './barrage';
+import { placeOf, ROUND_TURNS, SALVO_TURNS } from './barrage';
+import type { Barrage } from './barrage';
 import { riderAhead, terrainAhead } from './barges';
 import { distanceTo } from './bite';
 import { boatCells } from './boat';
@@ -24,7 +25,7 @@ import { isHarmedBy, isLandedOn, strandedBy } from './drops';
 import { deckNow, isHeld, restOf, wallsFor } from './ferry';
 import { isUnderFireworks } from './fireworks';
 import { isStormy } from './sandstorm';
-import { BOMB_REACH, bombShare, crushedBy, dropsLeft, HOVER, HOVER_TOP } from './helicopters';
+import { aimedCells, BOMB_REACH, bombShare, crushedBy, dropsLeft, HOVER, HOVER_TOP } from './helicopters';
 import type { InAir, Sky } from './helicopters';
 import { bodyCentre, hitPart, partCentre, sideReach } from './hit';
 import { dry, firstJet, isInJet, isSprayed, isSprayedOn } from './hydrants';
@@ -36,7 +37,7 @@ import type { Rng } from './rng';
 import { blastReaches, isCovered, isUnderFall, topBelow } from './roof';
 import { isDeep, pointsLeft, spanAt } from './span';
 import { cellAt, inMap, isSolid, middleOf, LARGE_CRATER_RADIUS, MEDIUM_CRATER_RADIUS, SMALL_CRATER_RADIUS, withinBlast } from './terrain';
-import type { Spot } from './terrain';
+import type { Spot, World3 } from './terrain';
 import { isOnTrack, rulesOf } from './train';
 import type { Track } from './train';
 import * as trig from './trig';
@@ -246,6 +247,8 @@ export class Tactician {
   private tried: { trials: Trials; onArc: Intent } | null = null;
   /** What overItself() has found, and of what. */
   private above: { up: readonly Helicopter[]; x: number; z: number; list: readonly Helicopter[] } | null = null;
+  /** The helicopter that had to aim at the player as the last bombs were drawn, by its cell, and where that bomb may come down; `next` is that of the coming round. */
+  private aimed: { by: number | undefined; cells: readonly number[]; next: () => number[] } | null = null;
   /** What it meant to do while it chose the shell, for the aim that follows: any shell on an arc but the 1910 shell, unless it names one. */
   private onArc: Intent | null = null;
   /** The part of the player that hard, which else aims at its middle, has found to stick out: for any shell on an arc but the 1910 shell. */
@@ -286,6 +289,15 @@ export class Tactician {
     else if (event.type === 'dodged' || event.type === 'blocked' || event.type === 'helicopterDown') this.onTarget = true;
     else if (event.type === 'beam') this.beamEnd = event.to;
     else if (event.type === 'shotLost' && !event.fragment) this.meant = null; // where a jet or a fountain took it is not where it would have come down
+  }
+
+  /** Called as helicopters are about to drop their bombs, by where the player is then. It is not told where one will come down. */
+  noteBombs(world: World3, barrage: Barrage): void {
+    const { state } = this;
+    const cellsIn = (lands: number) => aimedCells(state, world, barrage, lands);
+    this.aimed = {
+      by: state.helicopters?.up[0]?.cell, cells: cellsIn(state.turnNumber + SALVO_TURNS), next: () => cellsIn(state.turnNumber + 1 + SALVO_TURNS),
+    };
   }
 
   /** Called while its shot is in the air: the last place of each projectile is where it came down. */
@@ -1029,7 +1041,8 @@ export class Tactician {
   /**
    * The angles at which a Shell brings down a helicopter that hovers so near to the expert that its bombs may hurt that, when all of those that
    * it has yet to drop from there are worth more than any shot at the player; null for none. The player under it counts too. Where its bomb will
-   * come down is not known to it: each cell in reach is as likely. Hard, as easy, never shoots at one.
+   * come down is not known to it: each cell in reach is as likely, and for the one that has to aim at the player each near that. Hard, as easy,
+   * never shoots at one.
    */
   private aimAbove(now: Outlook, beam: boolean, isScreened: boolean): (Intent & { shell: ShellId }) | null {
     const { computer, player, terrain, helicopters, turnNumber } = this.state;
@@ -1041,12 +1054,21 @@ export class Tactician {
     this.onArc = null;
     this.burials.clear();
     const world = { terrain, ground: this.ground ?? terrain.height };
+    const hurts = (at: number) => blastReaches(terrain, computer, placeOf(world, at), BLAST_RADIUS.shell);
+    const shareOf = (cells: readonly number[]) => cells.filter(hurts).length / cells.length;
+    const harm = BASE_DAMAGE.shell * BLAST_SHARE;
     let best: (Intent & { shell: ShellId }) | null = null;
     for (const one of near) {
       if (crushedBy(one.cell, [computer]).length > 0) continue; // it would fall on the computer itself
-      const share = bombShare(one.cell, (at) => blastReaches(terrain, computer, placeOf(world, at), BLAST_RADIUS.shell));
-      const bombs = Array.from({ length: dropsLeft(one, turnNumber) }, () => BASE_DAMAGE.shell * BLAST_SHARE);
-      const spared = lossTo(bombs, computer.hp, 1 - share); // no more than it has left, however many of them hit
+      const isDue = one.bomb !== null;
+      const own = bombShare(one.cell, hurts);
+      const due = one.cell === this.aimed?.by ? this.aimed.cells : [];
+      const next = one === helicopters!.up[0] ? this.aimed?.next() ?? [] : []; // the first of them, whichever that was before
+      const later = Array.from({ length: dropsLeft(one, turnNumber) - (isDue ? 1 : 0) }, () => harm);
+      const share = isDue ? (due.length > 0 ? shareOf(due) : own) : 0;
+      const block = 1 - (next.length > 0 ? shareOf(next) : own);
+      // No more than it has left, however many of them hit.
+      const spared = share * (Math.min(computer.hp, harm) + lossTo(later, computer.hp - harm, block)) + (1 - share) * lossTo(later, computer.hp, block);
       const crushed = crushedBy(one.cell, [player]).length > 0 ? Math.min(player.hp, BASE_DAMAGE.shell) : 0;
       const worth = (spared + crushed) * this.skill.hitShare;
       if (worth <= most + 1e-9) continue;

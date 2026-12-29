@@ -226,7 +226,7 @@ describe('the guidebook', () => {
       t('guide.case.train.body', { turns: SALVO_TURNS, damage, push: PUSH_LEAST, first: 7 }),
     ]) {
       expect(line).not.toMatch(/\{\w+\}|guide\./);
-      expect(text).toContain(line);
+      expect(text).toContain(line.replaceAll('\n\n', '')); // whose paragraphs are elements of their own
     }
   });
 
@@ -236,7 +236,8 @@ describe('the guidebook', () => {
   });
 
   it('says that only a vehicle that a train has really shoved loses its next move', () => {
-    expect(cases('en-US')).toContain('(it stays if there is no room). Only a vehicle that was actually shoved cannot drive in its next move phase');
+    // The second sentence begins a paragraph, before which the text of the page has no space.
+    expect(cases('en-US')).toContain('(it stays if there is no room).Only a vehicle that was actually shoved cannot drive in its next move phase');
     expect(cases('zh-TW')).toContain('（前方沒有空位就留在原地）。只有真的被推開的車輛，下一次移動階段才無法行駛');
   });
 });

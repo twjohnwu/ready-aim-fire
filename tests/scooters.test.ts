@@ -44,13 +44,13 @@ describe('the scooter wave of Taipei', () => {
     expect([...gaps].sort()).toEqual([4, 6]);
   });
 
-  it('is marked on hard and between two players, unmarked on hell, and never comes on easy', () => {
+  it('is marked on easy, on hard and between two players, and unmarked on hell', () => {
     const how = (difficulty: Difficulty, pvp = false) => runningIn([SCOOTERS], { difficulty, pvp }).map(({ hidden }) => hidden);
-    expect([how('easy'), how('hard'), how('hell'), how('easy', true)]).toEqual([[], [false], [true], [false]]);
+    expect([how('easy'), how('hard'), how('hell'), how('easy', true)]).toEqual([[false], [false], [true], [false]]);
     for (const difficulty of ['easy', 'hard', 'hell'] as const) {
       const { events } = playScript({ seed: 1, map: 'taipei', playerVehicle: 'tiger2', computerVehicle: 'tiger2', difficulty });
       const [told, passed] = [ofType(events, 'trainAnnounced'), ofType(events, 'trainPassed')];
-      expect([told.length > 0, passed.length > 0], difficulty).toEqual([difficulty === 'hard', difficulty !== 'easy']);
+      expect([told.length > 0, passed.length > 0], difficulty).toEqual([difficulty !== 'hell', true]);
       if (told[0]) expect(told[0]).toEqual({ type: 'trainAnnounced', track: 'scooters', direction: -1, turns: 2, kind: 'scooters' });
     }
   });

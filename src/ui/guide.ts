@@ -17,7 +17,7 @@ import { BOATS_MAX, SLIDE_DAMAGE } from '../sim/drawbridge';
 import { FOUNTAIN_HEIGHT } from '../sim/fountain';
 import { FUEL_ENERGY } from '../sim/fuel';
 import { JET_HIGH, JET_TURNS } from '../sim/hydrants';
-import { ARRIVAL_TURNS, BOMB_REACH, HELICOPTERS_MAX, MOVE_TURNS, WRECK_POINTS } from '../sim/helicopters';
+import { ARRIVAL_TURNS, HELICOPTERS_MAX, MOVE_TURNS, WRECK_POINTS } from '../sim/helicopters';
 import { MAPS } from '../sim/maps';
 import { SPAN_POINTS } from '../sim/maps/builder';
 import { earliestRun, PUSH_LEAST, RUNS, SHOVE_MOST } from '../sim/train';
@@ -25,13 +25,8 @@ import { BEAM_COOLDOWN, BREAKDOWN_CHANCE } from '../sim/match';
 import { FIREBALLS, PELLETS_MAX, PELLETS_MIN, swordsFrom } from '../sim/projectile';
 import { mulberry32 } from '../sim/rng';
 import { SPELL_TURNS } from '../sim/spells';
-import {
-  LARGE_CRATER_DEPTH, LARGE_CRATER_RADIUS, MEDIUM_CRATER_RADIUS, SHALLOW_CRATER_DEPTH, SMALL_CRATER_RADIUS,
-} from '../sim/terrain';
-import {
-  CRATER_SLOWDOWN, DRIFT_PER_ZONE, FRONT_TURN_FACTOR, HAS_SHIELD, MAX_DRIFT, MIN_SPEED, REAR_COST_FACTOR, START_ENERGY,
-  WHEEL_SLOWDOWN,
-} from '../sim/vehicle';
+import { LARGE_CRATER_RADIUS, MEDIUM_CRATER_RADIUS, SMALL_CRATER_RADIUS } from '../sim/terrain';
+import { HAS_SHIELD, START_ENERGY } from '../sim/vehicle';
 import { button, el } from './dom';
 import { killChances, percent, shellDamage, woodenLine } from './facts';
 import { levelColumns } from './levels';
@@ -40,6 +35,11 @@ import { SHELL_ORDER } from './shell-order';
 
 export const GUIDE_TABS = ['vehicles', 'shells', 'cases', 'difficulty'] as const;
 export type GuideTab = (typeof GUIDE_TABS)[number];
+
+/** A text of the tables, whose blank lines part its paragraphs. */
+function paragraphs(node: HTMLElement, text: string, className = ''): void {
+  for (const part of text.split('\n\n')) el('p', className, part, node);
+}
 
 /** Picture and names at the head of an entry; `kind` and `id` also mark it for what reads the page. */
 function entry(
@@ -95,7 +95,7 @@ function abilities(id: VehicleId): string[] {
 function renderVehicles(body: HTMLElement, addPicture: AddPicture): void {
   for (const v of Object.values(VEHICLES)) {
     const node = entry(body, 'vehicle', v.id, v.nameEn, addPicture);
-    el('p', 'raf-guide-desc', t(`vehicle.${v.id}.desc`), node);
+    paragraphs(node, t(`vehicle.${v.id}.desc`), 'raf-guide-desc');
     table(node, [['guide.hp', v.maxHp], ['guide.speed', v.speed], ['guide.wheels', v.wheels], ['guide.energy', START_ENERGY]]);
     const own = abilities(v.id);
     if (own.length === 0) continue;
@@ -157,7 +157,7 @@ function renderShells(body: HTMLElement, addPicture: AddPicture): void {
   for (const s of SHELL_ORDER.map((id) => SHELLS[id])) {
     const node = entry(body, 'shell', s.id, s.nameEn, addPicture);
     el('em', '', t('menu.quote', { quote: t(`shell.${s.id}.quote`) }), node);
-    el('p', 'raf-guide-desc', t(`shell.${s.id}.desc`), node);
+    paragraphs(node, t(`shell.${s.id}.desc`), 'raf-guide-desc');
     table(node, shellRows(s.id));
   }
 }
@@ -182,18 +182,8 @@ function firstTrain(): number {
 }
 
 function renderCases(body: HTMLElement): void {
-  const degrees = (radians: number) => Math.round((radians * 180) / Math.PI);
   const cases: [MessageKey, MessageKey, Record<string, number>][] = [
-    ['guide.case.wheels', 'guide.case.wheels.body', {
-      slow: WHEEL_SLOWDOWN, least: MIN_SPEED, pull: degrees(DRIFT_PER_ZONE), most: degrees(MAX_DRIFT),
-      turn: percent(FRONT_TURN_FACTOR), cost: REAR_COST_FACTOR,
-    }],
-    ['guide.case.mangonel', 'guide.case.mangonel.body', {
-      min: PELLETS_MIN, max: PELLETS_MAX, shock: shockRadius('mangonel'), swords: swordsFrom('mangonel'),
-      crater: MEDIUM_CRATER_RADIUS,
-    }],
     ['guide.case.buildings', 'guide.case.buildings.body', { points: BUILDING_POINTS }],
-    ['guide.case.paralysis', 'guide.case.paralysis.body', {}],
     ['guide.case.sword', 'guide.case.sword.body', {}],
     ['guide.case.animals', 'guide.case.animals.body', {}],
     ['guide.case.cooldown', 'guide.case.cooldown.body', {
@@ -215,34 +205,27 @@ function renderCases(body: HTMLElement): void {
     ['guide.case.drawbridge', 'guide.case.drawbridge.body', {
       turns: SALVO_TURNS, open: OPEN_TURNS, damage: SLIDE_DAMAGE, points: SPAN_POINTS, most: BOATS_MAX,
     }],
-    ['guide.case.crater', 'guide.case.crater.body', {
-      radius: LARGE_CRATER_RADIUS, depth: LARGE_CRATER_DEPTH, rim: SHALLOW_CRATER_DEPTH, slow: CRATER_SLOWDOWN,
-      least: MIN_SPEED,
-    }],
     ['guide.case.storm', 'guide.case.storm.body', { turns: SALVO_TURNS, lasts: SPELL_TURNS }],
     ['guide.case.fountain', 'guide.case.fountain.body', { turns: SALVO_TURNS, lasts: SPELL_TURNS, high: FOUNTAIN_HEIGHT }],
   ];
   for (const [title, text, params] of cases) {
     const node = el('section', 'raf-guide-entry raf-guide-case', '', body);
     el('h3', '', t(title), node);
-    el('p', '', t(text, params), node);
-    if (title === 'guide.case.crater') {
-      el('p', '', t('guide.case.crater.mangonel', { radius: MEDIUM_CRATER_RADIUS, depth: SHALLOW_CRATER_DEPTH }), node);
-    }
+    paragraphs(node, t(text, params));
     if (title === 'guide.case.train') {
-      el('p', '', t('guide.case.train.tram', { turns: SALVO_TURNS, damage: RUNS.tram.damage, push: SHOVE_MOST }), node);
-      el('p', '', t('guide.case.train.scooters', { turns: SALVO_TURNS, damage: RUNS.scooters.damage }), node);
+      paragraphs(node, t('guide.case.train.tram', { turns: SALVO_TURNS, damage: RUNS.tram.damage, push: SHOVE_MOST }));
+      paragraphs(node, t('guide.case.train.scooters', { turns: SALVO_TURNS, damage: RUNS.scooters.damage }));
     }
-    if (title === 'guide.case.salvo') el('p', '', t('guide.case.salvo.fireworks', { turns: SALVO_TURNS, burns: BURNING_TURNS - 1 }), node);
+    if (title === 'guide.case.salvo') paragraphs(node, t('guide.case.salvo.fireworks', { turns: SALVO_TURNS, burns: BURNING_TURNS - 1 }));
     if (title === 'guide.case.salvo') {
-      el('p', '', t('guide.case.salvo.helicopters', {
-        most: HELICOPTERS_MAX, reach: BOMB_REACH, rounds: ARRIVAL_TURNS / ROUND_TURNS, points: WRECK_POINTS, damage: BASE_DAMAGE.shell,
+      paragraphs(node, t('guide.case.salvo.helicopters', {
+        most: HELICOPTERS_MAX, rounds: ARRIVAL_TURNS / ROUND_TURNS, points: WRECK_POINTS, damage: BASE_DAMAGE.shell,
         move: MOVE_TURNS / ROUND_TURNS,
-      }), node);
+      }));
     }
-    if (title === 'guide.case.burning') el('p', '', t('guide.case.burning.hydrant', { turns: JET_TURNS - 1, high: JET_HIGH }), node);
-    if (title === 'guide.case.water') el('p', '', t('guide.case.water.ferry'), node);
-    if (title === 'guide.case.water') el('p', '', t('guide.case.water.barges', { turns: SALVO_TURNS }), node);
+    if (title === 'guide.case.burning') paragraphs(node, t('guide.case.burning.hydrant', { turns: JET_TURNS - 1, high: JET_HIGH }));
+    if (title === 'guide.case.water') paragraphs(node, t('guide.case.water.ferry'));
+    if (title === 'guide.case.water') paragraphs(node, t('guide.case.water.barges', { turns: SALVO_TURNS }));
     if (title === 'guide.case.buildings') table(node, buildingRows());
   }
 }

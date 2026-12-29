@@ -1,19 +1,20 @@
 // The helicopters of the Airport: when they come and where, what they drop, how one is shot down and what is left of it, what the
 // computers make of them, and a match that has some on two devices.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Block, type Difficulty, type Helicopter, type MatchState, type ShellId, type Side, type SimEvent, type VehicleId } from '../src/contract';
 import { Lockstep } from '../src/net/lockstep';
 import { duelOf, isCopyOf, mapOf, type MatchSetup, PROTOCOL, readMessage, type SyncMessage } from '../src/net/protocol';
 import { createDuel, createSim, type Duel, type Snapshot, VEHICLES } from '../src/sim';
 import { solvePitch } from '../src/sim/ballistics';
-import { targetsOf } from '../src/sim/barrage';
+import { runningIn, targetsOf } from '../src/sim/barrage';
 import { distanceTo } from '../src/sim/bite';
 import { isUnderHull } from '../src/sim/collapse';
 import { exactAim } from '../src/sim/computer';
 import { otherSide } from '../src/sim/damage';
 import {
-  APART, BOMB_REACH, bombCells, dropsLeft, HELICOPTERS_MAX, helicopterOn, HOVER, HOVER_TOP, noHelicopters, placesOf, wreckCells, WRECK_POINTS, WRECK_REACH, WRECK_TOP,
+  APART, BOMB_REACH, bombCells, drawBombs, dropsLeft, HELICOPTERS_MAX, helicopterOn, HOVER, HOVER_TOP, noHelicopters, placesOf, wreckCells, WRECK_POINTS, WRECK_REACH, WRECK_TOP,
 } from '../src/sim/helicopters';
+import { NEAR_PLAYER } from '../src/sim/maps/airport';
 import { OPEN_GROUND } from '../src/sim/maps/builder';
 import { mulberry32 } from '../src/sim/rng';
 import { cellAt, generateMap, middleOf, nearStart, startsConnected } from '../src/sim/terrain';
@@ -168,6 +169,7 @@ describe('the helicopters', () => {
         if (state.turnNumber > before) {
           for (const { hidden } of state.salvos) expect(hidden).toBe(difficulty === 'hell');
           expect(ofType(events, 'salvoAnnounced').length > 0).toBe(difficulty !== 'hell' && (before % 2 === 0 || state.turnNumber > before + 1)); // a lost turn passes at once
+          if (difficulty === 'hell' && state.turn === 'player' && state.turnNumber > 1) expect(distanceTo(upIn(state)[0].bomb!, [state.player.x, state.player.z])).toBeLessThanOrEqual(NEAR_PLAYER);
           upIn(state).forEach(({ cell }, k) => upIn(state).slice(0, k).forEach((other) => expect(gap(cell, other.cell)).toBeGreaterThanOrEqual(APART)));
           checked++;
         }
@@ -177,6 +179,65 @@ describe('the helicopters', () => {
       if (difficulty === 'hell') expect(moves.get(7)).toBeGreaterThan(0);
     }
   }, 60_000);
+
+  /** Drops in a match of its own for each seed: three helicopters and both vehicles anywhere, the vehicles far from each other. */
+  function drops(of: { difficulty: Difficulty; pvp?: boolean }, turn = 11, aims = true) {
+    return Array.from({ length: 250 }, (_, seed) => {
+      const dice = mulberry32(seed + 1);
+      const world = generateMap('airport', mulberry32(1));
+      const { state } = createSim({ playerVehicle: 'howitzer', computerVehicle: 'howitzer', playerShell: 'shell', map: 'airport', seed: 1 });
+      const any = (cells: readonly number[]) => cells[Math.floor(dice() * cells.length)];
+      const places = placesOf(world);
+      const up: Helicopter[] = [];
+      while (up.length < 3) up.push({ cell: any(places.filter((cell) => up.every((other) => gap(cell, other.cell) >= APART))), bomb: null });
+      place({ state }, 'player', any(places));
+      place({ state }, 'computer', any(places.filter((cell) => distanceTo(cell, [state.player.x, state.player.z]) > 2 * NEAR_PLAYER + 1)));
+      Object.assign(state, of, { helicopters: { up, wrecks: [], next: null } });
+      const [barrage] = runningIn(world.barrages, state);
+      const salvo = drawBombs(state, world, aims ? barrage : { ...barrage, nearPlayer: undefined }, turn, dice)!;
+      return { salvo, bombs: upIn(state).map(({ bomb }) => bomb!), up, player: { ...state.player }, computer: { ...state.computer } };
+    });
+  }
+
+  it('on hell drop the first bomb of a round within 8 blocks of the player, any cell there alike, and the others near themselves', () => {
+    expect(NEAR_PLAYER).toBe(8);
+    const all = drops({ difficulty: 'hell' });
+    const from = ({ x, z }: { x: number; z: number }, cell: number) => distanceTo(cell, [x, z]);
+    const offs = all.map(({ bombs, player }) => from(player, bombs[0]));
+    expect(Math.max(...offs)).toBeLessThanOrEqual(NEAR_PLAYER);
+    // Even over the disc: a quarter of it is within half its radius.
+    const inner = offs.filter((off) => off <= NEAR_PLAYER / 2).length / offs.length;
+    expect([inner > 0.15, inner < 0.35], `${inner}`).toEqual([true, true]);
+    // It is never meant for the computer, which stands too far off to be in reach of one that is meant for the player.
+    for (const { bombs, computer } of all) expect(from(computer, bombs[0])).toBeGreaterThan(NEAR_PLAYER);
+    const others = all.flatMap(({ bombs, up }) => bombs.slice(1).map((bomb, i) => ({ bomb, by: up[i + 1].cell })));
+    for (const { bomb, by } of others) expect(gap(by, bomb)).toBeLessThanOrEqual(BOMB_REACH);
+    const parts = new Map<string, number>();
+    for (const { bomb } of others) {
+      const part = `${Math.floor((bomb % 64) / 16)} ${Math.floor(bomb / 64 / 20)}`;
+      parts.set(part, (parts.get(part) ?? 0) + 1);
+    }
+    expect(parts.size).toBe(8);
+    expect(Math.min(...parts.values())).toBeGreaterThan(others.length / 40);
+    for (const { salvo, bombs } of all) expect(salvo).toEqual({ barrage: 'bombs', cells: [...bombs].sort((a, b) => a - b), lands: 13, hidden: true });
+  });
+
+  it('aim at nobody on easy, on hard and between two players', () => {
+    for (const of of [{ difficulty: 'easy' }, { difficulty: 'hard' }, { difficulty: 'easy', pvp: true }, { difficulty: 'hell', pvp: true }] as const) {
+      const all = drops(of);
+      expect(all.map(({ bombs }) => bombs)).toEqual(drops(of, 11, false).map(({ bombs }) => bombs));
+      for (const { bombs, up } of all) bombs.forEach((bomb, i) => expect(gap(up[i].cell, bomb)).toBeLessThanOrEqual(BOMB_REACH));
+    }
+  });
+
+  it('on hell too spare the starts in the first round, whoever stands there', () => {
+    for (let seed = 1; seed <= 30; seed++) {
+      const { state } = createSim({ playerVehicle: 'howitzer', computerVehicle: 'howitzer', playerShell: 'shell', map: 'airport', seed, difficulty: 'hell' });
+      const [{ bomb }] = upIn(state);
+      const { x, z } = middleOf(bomb!);
+      expect(nearStart(generateMap('airport', mulberry32(seed)), x, z, 5)).toBe(false);
+    }
+  });
 
   it('are on no other map', () => {
     for (const map of ['battlefield', 'farm', 'shanghai'] as const) {
@@ -398,16 +459,27 @@ describe('a helicopter that is hit', () => {
 
 describe('the computers and the helicopters', () => {
   /** A computer of this level behind nothing, with a helicopter beside it; how much of the player is left tells what a shot at that is worth. */
-  function chosen(difficulty: 'hard' | 'hell', cell: number, hp: number, turn = 8) {
+  function chosen(
+    difficulty: 'hard' | 'hell', cell: number, hp: number, turn = 8,
+    { up = [{ cell, bomb: cell }], stood, stands = stood }: { up?: Helicopter[]; stood?: number; stands?: number } = {},
+  ) {
     const sim = createSim({ playerVehicle: 'howitzer', computerVehicle: 'howitzer', playerShell: 'shell', map: 'airport', seed: 1, difficulty });
     const { state } = sim;
     state.turn = 'computer';
     state.turnNumber = turn;
     state.salvos = [];
-    state.helicopters = { ...noHelicopters(), up: [{ cell, bomb: cell }], next: null };
+    state.helicopters = { ...noHelicopters(), up, next: null };
     state.player.hp = hp;
     const world = generateMap('airport', mulberry32(1));
     const tactician = new Tactician(difficulty, state, mulberry32(3), world.ground, []);
+    if (stood !== undefined) {
+      // The bombs were drawn as the turn before this one began, with the player there; now it is somewhere else.
+      place(sim, 'player', stood);
+      state.turnNumber = turn - 1;
+      tactician.noteBombs(world, world.barrages![0]);
+      state.turnNumber = turn;
+      place(sim, 'player', stands!);
+    }
     const shell = tactician.chooseShell();
     return { state, shell, aim: tactician.aim(shell) };
   }
@@ -435,18 +507,70 @@ describe('the computers and the helicopters', () => {
     expect(bestOf(msLimit(20), slowest, 20)).toBeLessThan(msLimit(20));
   }, 60_000);
 
+  const isAtIt = ({ state, aim }: ReturnType<typeof chosen>, cell: number) => {
+    const { x, z } = middleOf(cell);
+    const { computer } = state;
+    const yaw = Math.atan2(x - computer.x, z - computer.z);
+    return Math.abs(Math.atan2(Math.sin(aim.yaw - yaw), Math.cos(aim.yaw - yaw))) < 0.1
+      && [false, true].some((high) => Math.abs(solvePitch(computer, { x, y: HOVER + 1, z }, high) - aim.pitch) < 0.05);
+  };
+
   it('has hell shoot one that hovers near itself when that is worth more than its shot at the player, and nobody else', () => {
-    const isAtIt = ({ state, aim }: ReturnType<typeof chosen>, cell: number) => {
-      const { x, z } = middleOf(cell);
-      const { computer } = state;
-      const yaw = Math.atan2(x - computer.x, z - computer.z);
-      return Math.abs(Math.atan2(Math.sin(aim.yaw - yaw), Math.cos(aim.yaw - yaw))) < 0.1
-        && [false, true].some((high) => Math.abs(solvePitch(computer, { x, y: HOVER + 1, z }, high) - aim.pitch) < 0.05);
-    };
     expect(isAtIt(chosen('hell', BESIDE, 20), BESIDE)).toBe(true);
     expect(isAtIt(chosen('hell', BESIDE, 5000), BESIDE)).toBe(false); // a shot at the player is worth more
     expect(isAtIt(chosen('hell', cellOf(48, 20), 20), cellOf(48, 20))).toBe(false); // too far off to hurt it
     expect(isAtIt(chosen('hard', BESIDE, 20), BESIDE)).toBe(false);
+  });
+
+  it('has hell reckon with the bomb of the first one near where the player was as it was drawn, and with those of the others near themselves', () => {
+    const FAR = cellOf(14, 20);
+    const near = cellOf(56, 26);
+    const isShot = (...of: Parameters<typeof chosen>) => isAtIt(chosen(...of), BESIDE);
+    for (const hp of [1, 5, 20]) {
+      // In turn 6 only the bomb on its way is left before all of them move.
+      expect(isShot('hell', BESIDE, hp, 6, { stood: FAR }), `${hp}`).toBe(false);
+      expect(isShot('hell', BESIDE, hp, 6, { stood: near }), `${hp}`).toBe(true);
+      expect(isShot('hell', BESIDE, hp, 6, { stood: near, stands: FAR }), `${hp}`).toBe(true);
+      expect(isShot('hell', BESIDE, hp, 6, { stood: FAR, stands: near }), `${hp}`).toBe(false);
+      // Those that it has yet to drop go by where the player is now.
+      expect(isShot('hell', BESIDE, hp, 8, { stood: FAR }), `${hp}`).toBe(false);
+      expect(isShot('hell', BESIDE, hp, 8, { stood: FAR, stands: near }), `${hp}`).toBe(true);
+      expect(isShot('hell', BESIDE, hp, 6, { stood: FAR, up: [{ cell: FAR, bomb: near }, { cell: BESIDE, bomb: BESIDE }] }), `${hp}`).toBe(true);
+    }
+    // Nor does it know where that bomb comes down.
+    for (const bomb of [FAR, near, BESIDE, 0]) expect(isShot('hell', BESIDE, 20, 6, { stood: FAR, up: [{ cell: BESIDE, bomb }] }), `${bomb}`).toBe(false);
+    for (const bomb of [FAR, near, BESIDE, 0]) expect(isShot('hell', BESIDE, 20, 6, { stood: near, up: [{ cell: BESIDE, bomb }] }), `${bomb}`).toBe(true);
+  });
+
+  it('tells it of each draw where the player is then', () => {
+    const noted: [turn: number, x: number, z: number][] = [];
+    const { noteBombs } = Tactician.prototype;
+    const spy = vi.spyOn(Tactician.prototype, 'noteBombs').mockImplementation(function (this: Tactician, ...of) {
+      const { state } = this as unknown as { state: MatchState };
+      noted.push([state.turnNumber, state.player.x, state.player.z]);
+      noteBombs.apply(this, of);
+    });
+    try {
+      const sim = createSim({ playerVehicle: 'howitzer', computerVehicle: 'howitzer', playerShell: 'shell', map: 'airport', seed: 1, difficulty: 'hell' });
+      const { state } = sim;
+      const stood: typeof noted = [[1, state.player.x, state.player.z]];
+      for (let i = 0; state.turnNumber < 6 && i < 60_000; i++) {
+        for (const side of ['player', 'computer'] as const) state[side].hp = state[side].maxHp;
+        const drives = state.turn === 'player' && state.phase === 'move';
+        const before = state.turnNumber;
+        sim.step(1 / 60, { x: 0, z: drives ? 0.5 : 0 });
+        if (state.turnNumber > before && state.turnNumber % 2 === 1) stood.push([state.turnNumber, state.player.x, state.player.z]);
+        if (drives && i % 60 === 59) {
+          sim.endMove();
+          sim.setAim(-Math.PI / 2, 0.6);
+          sim.fire();
+        }
+      }
+      expect(noted.map(([turn]) => turn)).toEqual([1, 3, 5]);
+      expect(noted).toEqual(stood);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('knows how many bombs one has yet to drop from its place before all of them move', () => {

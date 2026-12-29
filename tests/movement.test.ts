@@ -139,7 +139,6 @@ describe('the speed and the tags', () => {
   it('have their words in every language', () => {
     const keys: MessageKey[] = [
       'hud.wheelsLost', 'hud.pullsLeft', 'hud.pullsRight', 'hud.slowTurn', 'hud.energyCost', 'hud.inCrater',
-      'guide.case.wheels', 'guide.case.wheels.body',
     ];
     for (const lang of LANGS) for (const key of keys) expect(TABLES[lang][key], `${lang} ${key}`).toMatch(/\S/);
   });

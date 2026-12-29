@@ -135,14 +135,21 @@ export const bombCells = (world: World3, barrage: Barrage, cell: number, lands: 
   targetsOf(world, barrage, lands).filter((at) => away(at, cell) <= BOMB_REACH)
 );
 
-/** What they drop as this turn begins, one bomb each on a cell of its own: the salvo of the barrage that they fly for. */
+/** Those that the bomb meant for the player may come down on; none in a match in which there is no such bomb. */
+export function aimedCells({ pvp, difficulty, player }: Pick<MatchState, 'pvp' | 'difficulty' | 'player'>, world: World3, barrage: Barrage, lands: number): number[] {
+  const near = pvp ? undefined : barrage.nearPlayer?.[difficulty];
+  return near === undefined ? [] : targetsOf(world, barrage, lands).filter((at) => distanceTo(at, [player.x, player.z]) <= near);
+}
+
+/** What they drop as this turn begins, one bomb each on a cell of its own: the salvo of the barrage that they fly for. The first of them may have to aim at the player. */
 export function drawBombs(state: MatchState, world: World3, barrage: Running, turn: number, rng: Rng): Salvo | null {
   const { helicopters } = state;
   if (!helicopters) return null;
   const lands = turn + SALVO_TURNS;
   const bombs: number[] = [];
-  const up = helicopters.up.map(({ cell }) => {
-    const left = bombCells(world, barrage, cell, lands).filter((at) => !bombs.includes(at));
+  const up = helicopters.up.map(({ cell }, i) => {
+    const aimed = i === 0 ? aimedCells(state, world, barrage, lands) : [];
+    const left = (aimed.length > 0 ? aimed : bombCells(world, barrage, cell, lands)).filter((at) => !bombs.includes(at));
     const bomb = left.length > 0 ? left[randInt(rng, 0, left.length - 1)] : null;
     if (bomb !== null) bombs.push(bomb);
     return { cell, bomb };

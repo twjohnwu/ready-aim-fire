@@ -11,9 +11,8 @@ import {
 import { SHELLS, VEHICLES } from '../src/sim/data';
 import { BEAM_COOLDOWN } from '../src/sim/match';
 import { FIREBALLS, swordsFrom } from '../src/sim/projectile';
-import {
-  LARGE_CRATER_RADIUS, MEDIUM_CRATER_RADIUS, SHALLOW_CRATER_DEPTH, SMALL_CRATER_RADIUS,
-} from '../src/sim/terrain';
+import { SPAN_POINTS } from '../src/sim/maps/builder';
+import { LARGE_CRATER_RADIUS, MEDIUM_CRATER_RADIUS, SMALL_CRATER_RADIUS } from '../src/sim/terrain';
 import { createUi, type OverlayHandlers } from '../src/ui';
 import { shortLine } from '../src/ui/facts';
 import type { Picture } from '../src/ui/pictures';
@@ -28,6 +27,8 @@ vi.mock('../src/ui/pairing', () => ({
 }));
 
 const LANGS = Object.keys(TABLES) as Lang[];
+/** A text as the page has it, whose paragraphs are elements of their own. */
+const joined = (text: string) => text.replaceAll('\n\n', '');
 const vehicleIds = Object.values(VEHICLES).map((v) => v.id);
 const shellIds = Object.values(SHELLS).map((s) => s.id);
 
@@ -48,7 +49,7 @@ function load(picture?: Picture) {
   const press = (name: string) => void page.click(one(name));
   const screen = () => one('raf-screen');
   const onGuide = () => screen().classes().includes('raf-guide');
-  const back = () => void page.click(screen().all('raf-back')[0]);
+  const back = () => void page.click(screen().all('raf-open')[0]);
   const fromSettings = () => {
     press('raf-settings');
     press('raf-settings-guide');
@@ -70,7 +71,7 @@ afterEach(() => {
 });
 
 describe('the way into the guidebook and back', () => {
-  it('is the book button of the title, which Back returns to', () => {
+  it('is the book button of the title, and closing it returns there', () => {
     const { ui, press, onGuide, back, screen, one } = load();
     ui.showTitle();
     expect(one('raf-to-guide').attributes['aria-label']).toBe('Guidebook');
@@ -80,7 +81,7 @@ describe('the way into the guidebook and back', () => {
     expect(screen().classes()).toContain('raf-title');
   });
 
-  it('is in Settings on every menu, which Back returns to where it was', () => {
+  it('is in Settings on every menu, and closing it returns to where it was', () => {
     const { ui, press, onGuide, back, fromSettings, screen, page } = load();
     const menus = [
       () => ui.showTitle(),
@@ -244,7 +245,7 @@ describe('what the guidebook shows', () => {
     for (const node of entries()) {
       const id = node.attributes['data-id'] as keyof typeof VEHICLES;
       for (const key of [`vehicle.${id}.name`, `vehicle.${id}.desc`] as const) {
-        expect(node.textContent).toContain(t(key, { cost: DODGE_COST }));
+        expect(node.textContent).toContain(joined(t(key, { cost: DODGE_COST })));
       }
       expect(node.textContent).not.toMatch(/\{\w+\}/);
     }
@@ -253,11 +254,11 @@ describe('what the guidebook shows', () => {
     for (const node of entries()) {
       const id = node.attributes['data-id'] as keyof typeof SHELLS;
       for (const key of [`shell.${id}.name`, `shell.${id}.desc`, `shell.${id}.quote`] as const) {
-        expect(node.textContent).toContain(t(key));
+        expect(node.textContent).toContain(joined(t(key)));
       }
     }
     tab(t('guide.tab.cases'));
-    expect(entries()).toHaveLength(18);
+    expect(entries()).toHaveLength(14);
     for (const node of entries()) expect(node.textContent).not.toMatch(/\{\w+\}/);
     for (const [kind, hits] of [['Shell', 3], ['Split', 2], ['Bomb', 1]] as const) {
       expect(screen().textContent).toContain(t(`guide.value.falls${kind}`, { hits }));
@@ -273,19 +274,17 @@ describe('what the guidebook shows', () => {
       tab(t('guide.tab.cases'));
       expect(TABLES[lang]['guide.case.buildings.body']).toMatch(words);
       expect(TABLES[lang]['guide.case.buildings.body']).toContain('{points}');
-      expect(screen().textContent).toContain(t('guide.case.buildings.body', { points: BUILDING_POINTS }));
+      expect(screen().textContent).toContain(joined(t('guide.case.buildings.body', { points: BUILDING_POINTS })));
     });
 
   it.each([
-    ['en-US', /third/, /half.*single block/, /third|second throw/, /water.*blocked.*field/],
-    ['zh-TW', /第三次/, /一半.*一格/, /第二次/, /落水.*攔截.*場外/],
-  ] as const)('promises in %s no gap that the rules do not dig, and no damage from a shot that is lost', (lang, third, half, mangonel, lost) => {
+    ['en-US', /third/, /half.*single block/, /water.*blocked.*field/],
+    ['zh-TW', /第三次/, /一半.*一格/, /落水.*攔截.*場外/],
+  ] as const)('promises in %s no gap that the rules do not dig, and no damage from a shot that is lost', (lang, third, half, lost) => {
     for (const shell of ['shell', 'boulder'] as const) {
       expect(TABLES[lang][`shell.${shell}.desc`]).toMatch(third);
       expect(TABLES[lang][`shell.${shell}.desc`]).toMatch(half);
     }
-    expect(TABLES[lang]['guide.case.mangonel.body']).toMatch(mangonel);
-    expect(TABLES[lang]['guide.case.mangonel.body']).toMatch(half);
     expect(TABLES[lang]['guide.case.buildings.body']).toMatch(lost);
   });
 
@@ -300,6 +299,75 @@ describe('what the guidebook shows', () => {
   ] as const)('names in %s the harmless things of the later maps, and that a camel is no animal for the award', (lang, names, camel) => {
     for (const name of names) expect(TABLES[lang]['guide.case.animals.body']).toContain(name);
     expect(TABLES[lang]['guide.case.animals.body']).toMatch(camel);
+  });
+
+  const bodies = (lang: Lang) => Object.entries(TABLES[lang]).filter(([key]) => /^guide\.case\.\w+\.|\.desc$/.test(key));
+
+  it('parts its texts into as many paragraphs in every language, none of them long', () => {
+    const counts = (lang: Lang) => Object.fromEntries(bodies(lang).map(([key, text]) => [key, text.split('\n\n').length]));
+    for (const lang of LANGS) {
+      expect(counts(lang)).toEqual(counts('en-US'));
+      for (const [key, text] of bodies(lang)) {
+        for (const part of text.split('\n\n')) {
+          expect(part, key).toBe(part.trim());
+          expect(part.length, `${lang} ${key}: ${part}`).toBeLessThanOrEqual(lang === 'en-US' ? 270 : 100);
+        }
+      }
+    }
+  });
+
+  it.each(LANGS)('has each paragraph as an element of its own, on every tab, in %s', (lang) => {
+    const { tab, screen, entries } = open();
+    setLang(lang);
+    const shown = () => screen().querySelectorAll('p').map((n) => n.textContent);
+    expect(shown()).toEqual(vehicleIds.flatMap((id) => t(`vehicle.${id}.desc`).split('\n\n')));
+    tab(t('guide.tab.shells'));
+    expect(shown()).toEqual(SHELL_ORDER.flatMap((id) => t(`shell.${id}.desc`).split('\n\n')));
+    tab(t('guide.tab.cases'));
+    const roof = entries().find((n) => n.textContent.startsWith(t('guide.case.roof')))!.querySelectorAll('p');
+    expect(roof.map((n) => n.textContent)).toEqual(t('guide.case.roof.body', { points: SPAN_POINTS }).split('\n\n'));
+    expect(roof.length).toBeGreaterThan(1);
+    expect(shown().join('')).not.toContain('\n');
+    tab(t('guide.tab.difficulty'));
+    expect(screen().all('raf-levels-same').map((n) => n.textContent)).toEqual([t('levels.same'), t('levels.same.maps')]);
+  });
+
+  it('sets the paragraphs of a text apart', () => {
+    expect(sheet()).toMatch(/\.raf-guide-entry p \+ p \{\s*margin-top: [1-9]/);
+  });
+
+  it.each([
+    ['en-US', ['Wheels', 'Mangonel', 'Paralysis', 'The deep 1910 crater']],
+    ['zh-TW', ['輪子受損', '投石車', '麻痺', '一九一零的深坑']],
+  ] as const)('has no special case in %s for what the vehicles and shells tell', (lang, gone) => {
+    const { tab, entries } = open();
+    setLang(lang);
+    tab(t('guide.tab.cases'));
+    const titles = entries().map((n) => n.querySelector('h3')!.textContent);
+    for (const title of gone) expect(titles).not.toContain(title);
+    expect(Object.keys(TABLES[lang]).filter((key) => /^guide\.case\.(wheels|mangonel|paralysis|crater)\b/.test(key))).toEqual([]);
+  });
+
+  it.each([['en-US', 'Status display', 'Its energy bar'], ['zh-TW', '狀態顯示', '電腦的能量條']] as const)(
+    'names in %s the row of the difficulties on what is shown of the computer', (lang, label, old) => {
+      const { tab, screen } = open();
+      setLang(lang);
+      tab(t('guide.tab.difficulty'));
+      const rows = screen().querySelectorAll('small').map((n) => n.textContent);
+      expect(rows.filter((row) => row === label)).toHaveLength(3);
+      expect(rows).not.toContain(old);
+    });
+
+  it.each([
+    ['en-US', /drops one bomb a round, near itself\./, /On Hell one of them can aim at you instead, even from far away.*near where you stood at the start of the round/],
+    ['zh-TW', /每輪在自己附近投一顆炸彈/, /地獄難度會有一架改成瞄準你，就算離你很遠也一樣.*那一輪開始時你所在位置的附近/],
+  ] as const)('says in %s that helicopters bomb near themselves and that one can aim at the player on hell, without the figures', (lang, usual, aimed) => {
+    const parts = TABLES[lang]['guide.case.salvo.helicopters'].split('\n\n');
+    expect(parts).toHaveLength(5);
+    expect(parts[0]).toMatch(usual);
+    expect(parts[4]).toMatch(aimed);
+    expect(parts[0]).not.toMatch(/\{reach\}|blocks|格/);
+    expect(parts[4]).not.toMatch(/\{\w+\}|\d|blocks|格/);
   });
 
   it('reads its figures from the rules', () => {
@@ -383,14 +451,6 @@ describe('what a Mangonel changes', () => {
     tab(t('guide.tab.shells'));
     const note = t('guide.value.killPellet', { value: '', vehicle: mangonel });
     for (const id of shellIds) expect(figure(id, 'kill').includes(note), id).toBe(rolled.includes(id));
-  });
-
-  it.each(LANGS)('has the smaller, shallower crater under the deep one, in %s', (lang) => {
-    const { tab, screen } = open(lang);
-    tab(t('guide.tab.cases'));
-    expect(screen().textContent).toContain(
-      t('guide.case.crater.mangonel', { radius: MEDIUM_CRATER_RADIUS, depth: SHALLOW_CRATER_DEPTH }),
-    );
   });
 });
 

@@ -63,6 +63,7 @@ class Node extends EventTarget {
     this.children.push(child);
   }
   attributes: Record<string, string> = {};
+  focus(): void {}
   setAttribute(name: string, value: string): void {
     this.attributes[name] = value;
   }
@@ -876,7 +877,7 @@ describe('the awards screen', () => {
     expect([dialog.hidden, stored().counts]).toEqual([true, {}]);
     expect(dimmed('mode.hell.wins')).toBe(true);
 
-    click(one('raf-screen').all('raf-back')[0]);
+    click(one('raf-to-awards'));
     expect(one('raf-to-awards')).toBeDefined();
     expect(root.all('raf-award')).toHaveLength(0);
   });

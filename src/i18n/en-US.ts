@@ -15,39 +15,39 @@ export const enUS: Messages = {
   'map.warehouse.name': 'Port',
   'vehicle.ballista.name': VEHICLES.ballista.nameEn,
   'vehicle.ballista.desc':
-    'A nimble two-wheeled ballista. Shield soldiers can reflect the beam.\n20% instant kill with the Lance of Longinus.',
+    'A nimble two-wheeled ballista. Shield soldiers can reflect the beam.\n\n20% instant kill with the Lance of Longinus.',
   'vehicle.mangonel.name': VEHICLES.mangonel.nameEn,
   'vehicle.mangonel.desc':
-    'Fires 4 to 6 pellets at once; they share the damage. Shield soldiers can reflect the beam.\n10% instant kill with the Rooster.',
+    'Fires 4 to 6 pellets at once; they share the damage. Shield soldiers can reflect the beam.\n\n10% instant kill with the Rooster.',
   'vehicle.trebuchet.name': VEHICLES.trebuchet.nameEn,
   'vehicle.trebuchet.desc':
-    "Shows the full arc and landing point. Shield soldiers can reflect the beam.\n20% instant kill with Sisyphus's Boulder.",
+    "Shows the full arc and landing point. Shield soldiers can reflect the beam.\n\n20% instant kill with Sisyphus's Boulder.",
   'vehicle.howitzer.name': VEHICLES.howitzer.nameEn,
   'vehicle.howitzer.desc': '10% chance to dodge a direct hit. It needs some move energy and uses up to 5.',
   'vehicle.mortar.name': VEHICLES.mortar.nameEn,
   'vehicle.mortar.desc':
-    'Small and the fastest. 30% chance to dodge a direct hit.\nBut a direct hit that lands always does 1.5x damage.',
+    'Small and the fastest. 30% chance to dodge a direct hit.\n\nBut a direct hit that lands always does 1.5x damage.',
   'vehicle.tiger2.name': VEHICLES.tiger2.nameEn,
   'vehicle.tiger2.desc':
-    'Heavy armor: direct hits do half damage.\n10% chance each turn to break down and be unable to move.',
+    'Heavy armor: direct hits do half damage.\n\n10% chance each turn to break down and be unable to move.',
   'vehicle.abrams.name': VEHICLES.abrams.nameEn,
   'vehicle.abrams.desc':
     'Auto machine gun has a 10% chance to stop a direct hit,\nrising to 30% against the Rooster.',
   'vehicle.runner.name': VEHICLES.runner.nameEn,
   'vehicle.runner.desc':
-    'Machine gun has a 30% chance to stop the Rooster.\nWhen defeated, a Kamikaze Bike splits off and fights on.',
+    'Machine gun has a 30% chance to stop the Rooster.\n\nWhen defeated, a Kamikaze Bike splits off and fights on.',
   'vehicle.runnerBike.name': VEHICLES.runnerBike.nameEn,
   'vehicle.runnerBike.desc': 'The bike that splits off the Kamikaze Tank. Only 3000 HP.',
   'vehicle.quarryback.name': VEHICLES.quarryback.nameEn,
   'vehicle.quarryback.desc':
-    'Direct hits do half damage.\nMachine gun has a 30% chance to stop the Rooster.',
+    'Direct hits do half damage.\n\nMachine gun has a 30% chance to stop the Rooster.',
 
   'shell.lance.name': SHELLS.lance.nameEn,
   'shell.lance.desc': '1000 damage. 1% instant kill (Ballista 20%).',
   'shell.lance.quote':
     'One of the legendary weapons. It belonged to Longinus, a Roman soldier, and gained divine power once stained with holy blood.',
   'shell.boulder.name': SHELLS.boulder.nameEn,
-  'shell.boulder.desc': '1000 damage, blast radius 2. 1% instant kill (Trebuchet 20%).\nThe first hit cracks a building, the second takes at most half of it (none of a single block), the third fells it.',
+  'shell.boulder.desc': '1000 damage, blast radius 2. 1% instant kill (Trebuchet 20%).\n\nThe first hit cracks a building, the second takes at most half of it (none of a single block), the third fells it.',
   'shell.boulder.quote':
     'We must imagine Sisyphus happy, especially when he hurls his boulder at you.',
   'shell.rooster.name': SHELLS.rooster.nameEn,
@@ -55,7 +55,7 @@ export const enUS: Messages = {
   'shell.rooster.quote':
     'A rooster like you see everywhere, cock-a-doodle-dooing nonstop. So annoying.',
   'shell.shell.name': SHELLS.shell.nameEn,
-  'shell.shell.desc': '1000 damage, blast radius 2, leaves a small crater.\nThe first hit cracks a building, the second takes at most half of it (none of a single block), the third fells it.',
+  'shell.shell.desc': '1000 damage, blast radius 2, leaves a small crater.\n\nThe first hit cracks a building, the second takes at most half of it (none of a single block), the third fells it.',
   'shell.shell.quote': 'Exactly what it says.',
   'shell.mjolnir.name': SHELLS.mjolnir.nameEn,
   'shell.mjolnir.desc':
@@ -64,21 +64,21 @@ export const enUS: Messages = {
     "Thor's hammer: thrown, it never misses, and thunder follows. That is why the lightning always hits us before we hear the thunder…",
   'shell.sword.name': SHELLS.sword.nameEn,
   'shell.sword.desc':
-    'Halfway through its flight it splits into 5 swords that share 1000 damage. Where they land they stay as obstacles, broken by a shot that hits them or a vehicle that runs into them; a wheel or track that runs into one is damaged.',
+    'Halfway through its flight it splits into 5 swords that share 1000 damage.\n\nWhere they land they stay as obstacles, broken by a shot that hits them or a vehicle that runs into them; a wheel or track that runs into one is damaged.',
   'shell.sword.quote':
     'An advanced art of Mount Shu sword control. Steer the blade with your qi, subdue demons with the will of the sword, and gather spirit energy into blades of light that fall straight down like rain.',
   'shell.beam.name': SHELLS.beam.nameEn,
   'shell.beam.desc':
-    "3000 damage, straight-line range 50, can't be dodged. Cools down 1 turn.\nShield soldiers reflect it, and you take 2000 damage; their shields are then down for 2 turns.",
+    "3000 damage, straight-line range 50, can't be dodged. Cools down 1 turn.\n\nShield soldiers reflect it, and you take 2000 damage; their shields are then down for 2 turns.",
   'shell.beam.quote': 'You see the purple lock-on and it fires right away. No dodging that QwQ',
   'shell.bomb1910.name': SHELLS.bomb1910.nameEn,
   'shell.bomb1910.desc':
-    'Rolls after landing and explodes 6 s after firing.\n500 damage within radius 5, leaves a big crater.\nBuildings in reach fall at once (a Mangonel needs two throws).',
+    'Rolls after landing and explodes 6 s after firing.\n\n500 damage within radius 5, leaves a big crater.\n\nBuildings in reach fall at once (a Mangonel needs two throws).',
   'shell.bomb1910.quote':
     "Bang! One blast and it's gone. So if it doesn't take a few lives with it, that's a despicable waste!",
   'shell.molotov.name': SHELLS.molotov.nameEn,
   'shell.molotov.desc':
-    '500 damage. Breaks into 4 fireballs and sets the target on fire.\nBurn stacks up to 3 and lasts 4 turns.',
+    '500 damage. Breaks into 4 fireballs and sets the target on fire.\n\nBurn stacks up to 3 and lasts 4 turns.',
   'shell.molotov.quote':
     "You've surely had plenty of cocktails, but did you know there's one in this world you can't drink?",
 
@@ -118,13 +118,14 @@ export const enUS: Messages = {
   'levels.move.easy': 'Sometimes moves when hurt',
   'levels.move.hard': 'Looks for cover',
   'levels.move.hell': 'Dodges far more',
-  'levels.energy': 'Its energy bar',
+  'levels.energy': 'Status display',
   'levels.energy.easy': 'Shown',
   'levels.energy.hard': 'Shown',
   'levels.energy.hell': 'Hidden',
   'levels.record': 'Record',
   'levels.record.each': 'Its own wins and losses',
-  'levels.same': 'Vehicles and shells follow the same rules on every difficulty: damage, HP and chances are the same. What a map does by itself, such as trains or shelling, differs.',
+  'levels.same': 'Vehicles and shells follow the same rules on every difficulty: damage, HP and chances are the same.',
+  'levels.same.maps': 'What a map does by itself, such as trains or shelling, differs.',
   'menu.record': '{mode}\u2003Wins {wins}\u2003Losses {losses}',
   'result.won': 'Victory',
   'result.lost': 'Defeat',
@@ -413,6 +414,8 @@ export const enUS: Messages = {
   'error.webgl': "This device can't start 3D graphics, so the game can't run.",
 
   'menu.awards': 'Awards',
+  'menu.closeAwards': 'Close awards',
+  'menu.closeGuide': 'Close guide',
   'awards.title': 'Awards',
   'awards.modes': 'Wins by difficulty',
   'awards.vehicles': 'Vehicles',
@@ -467,81 +470,68 @@ export const enUS: Messages = {
   'guide.value.bladesPellet': '{value}; {vehicle}: {count} from each pellet, sharing its damage',
   'guide.value.fireballs': '{balls}; the fire burns {turns} turns, up to {stacks} stacks',
   'guide.value.fireballsPellet': '{value}; {vehicle}: {count} from each pellet',
-  'guide.case.wheels': 'Wheels',
-  'guide.case.wheels.body':
-    'Each damaged wheel or track takes {slow} off the speed (never below {least}). Damage on the left pulls the vehicle left, on the right pulls it right: {pull} degrees each, {most} at most. A damaged front wheel slows turning ({turn}% of the rate is left for each), a damaged rear wheel makes moving cost more energy (×{cost} for each).',
-  'guide.case.mangonel': 'Mangonel',
-  'guide.case.mangonel.body':
-    "Each shell of the Mangonel except the beam breaks into {min} to {max} pellets that share the damage. Each hammer shocks radius {shock}, each sword splits into {swords}, and the 1910 bombs dig only radius-{crater} craters. A Mangonel's 1910 brings a building down on its second throw; the first one takes at most half of it (none of a single block).",
   'guide.case.buildings': 'Buildings',
   'guide.case.buildings.body':
-    'How many throws bring a building down, whatever its size; barriers, cars and other cover too. It is hit when it stands within the crater radius of a shell that explodes. A shell or boulder that comes down in water, is dodged or blocked, or leaves the field damages no building. All damage adds up, and everything one throw does to a building counts once. Each has {points} points; some things have fewer or more, a market stall only one. A gap takes at most half of the blocks still standing (rounded down), so an object of one block gets no gap: it stays whole until the last hit. The other shells do nothing to buildings.',
+    'How many throws bring a building down, whatever its size; barriers, cars and other cover too.\n\nIt is hit when it stands within the crater radius of a shell that explodes. A shell or boulder that comes down in water, is dodged or blocked, or leaves the field damages no building.\n\nAll damage adds up, and everything one throw does to a building counts once. Each has {points} points; some things have fewer or more, a market stall only one.\n\nA gap takes at most half of the blocks still standing (rounded down), so an object of one block gets no gap: it stays whole until the last hit.\n\nThe other shells do nothing to buildings.',
   'guide.buildings.shell': 'Shell, Boulder',
   'guide.buildings.split': "Mangonel's 1910",
   'guide.buildings.bomb': 'Any other 1910',
   'guide.value.fallsShell': '{hits} (cracks → gap → down)',
   'guide.value.fallsSplit': '{hits} (gap → down)',
   'guide.value.fallsBomb': '{hits}',
-  'guide.case.paralysis': 'Paralysis',
-  'guide.case.paralysis.body':
-    'A paralysed vehicle loses its next turn and cannot be paralysed again during the turn after that. While paralysed it does not dodge or use its machine gun; heavy armor still reduces damage and shield soldiers still reflect.',
   'guide.case.sword': 'Standing swords',
   'guide.case.sword.body':
-    'A sword that lands on open ground or rubble stands for the rest of the match, until a shot, blast, beam, crater, vehicle, train or falling roof breaks it (the shock of Mjölnir does not). A wheel or track that runs into one is damaged, with no HP lost.',
+    'A sword that lands on open ground or rubble stands for the rest of the match, until a shot, blast, beam, crater, vehicle, train or falling roof breaks it (the shock of Mjölnir does not).\n\nA wheel or track that runs into one is damaged, with no HP lost.',
   'guide.case.animals': 'Animals and fences',
   'guide.case.animals.body':
-    'Sheep, cows, rabbits, camels, fences, forklifts, café tables and chairs, parasols and umbrellas fall when a vehicle touches them and do it no harm and give no cover; a bush can be driven through and stays. Merino sheep hide among the sheep: a wheel or track that touches one is lost, and a deer does the same. Merino sheep and deer also stop a shot, as a standing sword does. Shots, blasts, fire, craters and trains break all of these. Try not to harm the animals: winning on a map that has some without harming any yourself counts towards an award. Camels do not count as animals for it.',
+    'Sheep, cows, rabbits, camels, fences, forklifts, café tables and chairs, parasols and umbrellas fall when a vehicle touches them and do it no harm and give no cover; a bush can be driven through and stays.\n\nMerino sheep hide among the sheep: a wheel or track that touches one is lost, and a deer does the same. Merino sheep and deer also stop a shot, as a standing sword does.\n\nShots, blasts, fire, craters and trains break all of these.\n\nTry not to harm the animals: winning on a map that has some without harming any yourself counts towards an award. Camels do not count as animals for it.',
   'guide.case.cooldown': 'Beam and shield cooldowns',
   'guide.case.cooldown.body':
-    "After firing the Death Ray you cannot fire it for your next {cool} turn. When shield soldiers reflect it, the shooter takes {reflect} damage and that shield is down for the shooter's next {shield} turns.",
+    "After firing the Death Ray you cannot fire it for your next {cool} turn.\n\nWhen shield soldiers reflect it, the shooter takes {reflect} damage and that shield is down for the shooter's next {shield} turns.",
   'guide.case.fuel': 'Fuel tanks',
   'guide.case.fuel.body':
-    'Red fuel tanks lie flat on the ground. Drive the middle of your hull onto its cell to use one up for {energy} energy (a full tank of energy uses it up too). It breaks when a blast reaches it or digs its ground away, when a shot without a blast or a fireball lands on its cell, under a train, or when a beam passes over it, and then throws {balls} fireballs like a Molotov. One tank sets a vehicle alight only once. In Tokyo the great tree also breaks the tanks close to it when it is felled.',
+    'Red fuel tanks lie flat on the ground. Drive the middle of your hull onto its cell to use one up for {energy} energy (a full tank of energy uses it up too).\n\nIt breaks when a blast reaches it or digs its ground away, when a shot without a blast or a fireball lands on its cell, under a train, or when a beam passes over it, and then throws {balls} fireballs like a Molotov. One tank sets a vehicle alight only once.\n\nIn Tokyo the great tree also breaks the tanks close to it when it is felled.',
   'guide.case.burning': 'Burning grass',
   'guide.case.burning.body':
-    'A fireball that lands on grass sets that cell alight through the next {turns} turns. A vehicle catches fire if it is on burning ground as its own turn begins, if it has driven there when its move ends (a dodge: when the shot is over), or if a train shoves it there; driving through does nothing. The fire does not spread and goes out at once if the grass is dug up or buried. No other ground burns.',
+    'A fireball that lands on grass sets that cell alight through the next {turns} turns.\n\nA vehicle catches fire if it is on burning ground as its own turn begins, if it has driven there when its move ends (a dodge: when the shot is over), or if a train shoves it there; driving through does nothing.\n\nThe fire does not spread and goes out at once if the grass is dug up or buried. No other ground burns.',
   'guide.case.salvo': 'Map shells',
   'guide.case.salvo.body':
-    'Some maps fire shells of their own. An announced salvo marks each landing cell with a pulsing red ring and cross, and lands {turns} turns later, so both sides can get away. Each shell has a blast radius of {radius} and does {damage} damage; a whole salvo takes only {points} hit point from a building. Nothing lands near the starts in the first {rounds} rounds. Some salvos are not announced; whether a map fires, and whether it says so, depends on the map and the difficulty.',
+    'Some maps fire shells of their own. An announced salvo marks each landing cell with a pulsing red ring and cross, and lands {turns} turns later, so both sides can get away.\n\nEach shell has a blast radius of {radius} and does {damage} damage; a whole salvo takes only {points} hit point from a building.\n\nNothing lands near the starts in the first {rounds} rounds.\n\nSome salvos are not announced; whether a map fires, and whether it says so, depends on the map and the difficulty.',
   'guide.case.salvo.fireworks':
-    'Paris has fireworks: {turns} turns after gold marks show on the lawn, three come down and light the grass there and on the four cells beside, which burns until the end of the {burns} turns after. They do no damage of their own and break nothing. On Hell nobody is told, but the computer knows where they will land.',
+    'Paris has fireworks: {turns} turns after gold marks show on the lawn, three come down and light the grass there and on the four cells beside, which burns until the end of the {burns} turns after.\n\nThey do no damage of their own and break nothing.\n\nOn Hell nobody is told, but the computer knows where they will land.',
   'guide.case.train': 'Trains',
   'guide.case.train.body':
-    'Some maps have rail tracks. After the warning, red lights blink along the track and a horn sounds, and the train passes {turns} turns later; no train comes before turn {first}. A vehicle whose hull has its middle on the track takes {damage} damage, whatever its armour or skill, and is shoved at least {push} blocks along the track (it stays if there is no room). Only a vehicle that was actually shoved cannot drive in its next move phase; it may still dodge before that, aim and fire. The train breaks swords and fuel tanks on the track and fells trees; buildings and the ground stay. Some trains are not announced.',
+    'Some maps have rail tracks. After the warning, red lights blink along the track and a horn sounds, and the train passes {turns} turns later; no train comes before turn {first}.\n\nA vehicle whose hull has its middle on the track takes {damage} damage, whatever its armour or skill, and is shoved at least {push} blocks along the track (it stays if there is no room).\n\nOnly a vehicle that was actually shoved cannot drive in its next move phase; it may still dodge before that, aim and fire.\n\nThe train breaks swords and fuel tanks on the track and fells trees; buildings and the ground stay.\n\nSome trains are not announced.',
   'guide.case.train.tram':
-    'Hong Kong has a tram instead. A bell rings {turns} turns ahead. It takes {damage} damage and shoves a vehicle up to {push} blocks, less if something is in the way; whoever it hits cannot drive in its next move phase, shoved or not. It breaks what a train breaks and passes under the signs.',
+    'Hong Kong has a tram instead. A bell rings {turns} turns ahead.\n\nIt takes {damage} damage and shoves a vehicle up to {push} blocks, less if something is in the way; whoever it hits cannot drive in its next move phase, shoved or not.\n\nIt breaks what a train breaks and passes under the signs.',
   'guide.case.train.scooters':
-    'On Taipei scooters ride up the road through the middle, from the bottom edge, {turns} turns after green lights come on along it. They take {damage} damage from a vehicle there, shove nobody and break nothing. They do not come on Easy. On Hell neither they nor the tram are announced.',
+    'On Taipei scooters ride up the road through the middle, from the bottom edge, {turns} turns after green lights come on along it.\n\nThey take {damage} damage from a vehicle there, shove nobody and break nothing.\n\nOn Hell neither they nor the tram are announced.',
   'guide.case.water': 'Deep water and bridges',
   'guide.case.water.body':
-    'No vehicle can drive into water. Bridge spans take damage as buildings do: {points} points, more on some big bridges, and a few never break. With no points left the whole span falls. Over deep water everyone on it drowns, whatever HP they have, and the Kamikaze Tank leaves no motorbike. Over shallow water they climb out unhurt on the nearest bank. If both drown, the side whose turn it is wins. A train never pushes a vehicle into water or across it.',
+    'No vehicle can drive into water.\n\nBridge spans take damage as buildings do: {points} points, more on some big bridges, and a few never break. With no points left the whole span falls.\n\nOver deep water everyone on it drowns, whatever HP they have, and the Kamikaze Tank leaves no motorbike. Over shallow water they climb out unhurt on the nearest bank.\n\nIf both drown, the side whose turn it is wins.\n\nA train never pushes a vehicle into water or across it.',
   'guide.case.water.ferry':
-    'The river of Shanghai has no bridge, only a ferry. It waits at a pier for one round, crosses in one round and takes one vehicle at a time. As soon as you touch its deck you roll to the middle and your move ends; you can still aim and fire. On the water you cannot drive, but you can fire and be hit; drive off once it has landed, which costs no energy. If you stop before you are all the way off, you roll back to the middle. The ferry cannot be sunk; swords standing on it are lost when it leaves. The computer never boards it.',
+    'The river of Shanghai has no bridge, only a ferry. It waits at a pier for one round, crosses in one round and takes one vehicle at a time.\n\nAs soon as you touch its deck you roll to the middle and your move ends; you can still aim and fire.\n\nOn the water you cannot drive, but you can fire and be hit; drive off once it has landed, which costs no energy. If you stop before you are all the way off, you roll back to the middle.\n\nThe ferry cannot be sunk; swords standing on it are lost when it leaves. The computer never boards it.',
   'guide.case.water.barges':
-    'Every 2 to 3 rounds, from round 3 at the earliest, a row of barges stacked with containers lies in the middle of the river of Shanghai for one round. The lane of the ferry stays open. The containers stop flat shots and beams; a high arc goes over them. Each stack has 3 points and loses them as a building does; one that is gone is back the next time the barges come. The barges themselves cannot be broken, and nobody can drive onto them. A horn sounds {turns} turns ahead on Easy and Hard and with two players; on Hell there is no warning. A 1910 bomb goes off as soon as it strikes a barge or a container.',
+    'Every 2 to 3 rounds, from round 3 at the earliest, a row of barges stacked with containers lies in the middle of the river of Shanghai for one round. The lane of the ferry stays open.\n\nThe containers stop flat shots and beams; a high arc goes over them.\n\nEach stack has 3 points and loses them as a building does; one that is gone is back the next time the barges come. The barges themselves cannot be broken, and nobody can drive onto them.\n\nA horn sounds {turns} turns ahead on Easy and Hard and with two players; on Hell there is no warning.\n\nA 1910 bomb goes off as soon as it strikes a barge or a container.',
   'guide.case.deck': 'Raised roads',
   'guide.case.deck.body':
-    'Some roads run over others. You get onto a raised road only from a ramp, a hill or another raised piece; everywhere else it has a rail that nobody drives, slides or is pushed over. Who is under it is under a roof: a blast on one side of the road does not reach a vehicle on the other, and shells and the beam stop at it. No crater, sword or fire stays on it. Each piece takes damage as buildings do: {points} points unless the map says otherwise. With no points left that piece falls, and what stood on it is lost. A piece from which no way leads down any more falls with it, whole or not. A vehicle on it falls to the ground below, takes {damage} damage and stays down there. A vehicle with the middle of the hull under it is destroyed, whatever HP it has, and the Kamikaze Tank goes on as its motorbike. If both are, the side whose turn it is wins. The road below stays open.',
+    'Some roads run over others. You get onto a raised road only from a ramp, a hill or another raised piece; everywhere else it has a rail that nobody drives, slides or is pushed over.\n\nWho is under it is under a roof: a blast on one side of the road does not reach a vehicle on the other, and shells and the beam stop at it. No crater, sword or fire stays on it.\n\nEach piece takes damage as buildings do: {points} points unless the map says otherwise. With no points left that piece falls, and what stood on it is lost. A piece from which no way leads down any more falls with it, whole or not.\n\nA vehicle on it falls to the ground below, takes {damage} damage and stays down there.\n\nA vehicle with the middle of the hull under it is destroyed, whatever HP it has, and the Kamikaze Tank goes on as its motorbike. If both are, the side whose turn it is wins.\n\nThe road below stays open.',
   'guide.case.roof': 'Things that hang',
   'guide.case.roof.body':
-    'Some maps have roofs that you can drive and shoot under. A roof takes damage as buildings do: {points} points unless the map says otherwise, and no gaps. What strikes it leaves no crater, sword or fire, and hurts nothing under it: while it hangs, a blast on one side does not reach a vehicle on the other. With no points left it falls: whoever has the middle of the hull under it is destroyed, whatever HP they have, and the Kamikaze Tank goes on as its motorbike. If both are, the side whose turn it is wins. Fuel tanks under it burst, swords and scenery are lost, and the rubble can be driven over. Some things come down in stages, such as a ship in the slings of a crane: first its cargo falls, then the ship, and then its hull breaks up into rubble that blocks the way, with gaps to drive through. Each stage has its own points, and a strong shell can bring on several at once. Some fall at any shot that strikes them. A part of the load takes a part of your HP, a ship all of it. What has fallen can block the way until it is shot to pieces. What comes down in one stage takes its place all together or not at all: when a vehicle that survives the stage is where any of it would stand, or right beside that, all of it goes to flat rubble that can be driven over. Fuel tanks can come down with it, but not onto a vehicle or onto anything that is already there. The crane beam in Downtown and the signs over the street in Hong Kong fall at any shot and then lie in the way: the beam destroys whoever is under it, a sign takes part of their HP. The arch in Paris first loses a corner of a pier, then falls as a whole and destroys whoever is under it. The Pearl Tower in Shanghai falls to the east along its bank and destroys whoever is under it or has any of the hull where it lands, and the Kamikaze Tank leaves no motorbike.',
+    'Some maps have roofs that you can drive and shoot under. A roof takes damage as buildings do: {points} points unless the map says otherwise, and no gaps.\n\nWhat strikes it leaves no crater, sword or fire, and hurts nothing under it: while it hangs, a blast on one side does not reach a vehicle on the other.\n\nWith no points left it falls: whoever has the middle of the hull under it is destroyed, whatever HP they have, and the Kamikaze Tank goes on as its motorbike. If both are, the side whose turn it is wins.\n\nFuel tanks under it burst, swords and scenery are lost, and the rubble can be driven over.\n\nSome things come down in stages, such as a ship in the slings of a crane: first its cargo falls, then the ship, and then its hull breaks up into rubble that blocks the way, with gaps to drive through.\n\nEach stage has its own points, and a strong shell can bring on several at once. Some fall at any shot that strikes them.\n\nA part of the load takes a part of your HP, a ship all of it. What has fallen can block the way until it is shot to pieces.\n\nWhat comes down in one stage takes its place all together or not at all: when a vehicle that survives the stage is where any of it would stand, or right beside that, all of it goes to flat rubble that can be driven over.\n\nFuel tanks can come down with it, but not onto a vehicle or onto anything that is already there.\n\nThe crane beam in Downtown and the signs over the street in Hong Kong fall at any shot and then lie in the way: the beam destroys whoever is under it, a sign takes part of their HP.\n\nThe arch in Paris first loses a corner of a pier, then falls as a whole and destroys whoever is under it.\n\nThe Pearl Tower in Shanghai falls to the east along its bank and destroys whoever is under it or has any of the hull where it lands, and the Kamikaze Tank leaves no motorbike.',
   'guide.case.drawbridge': 'Drawbridges and boats',
   'guide.case.drawbridge.body':
-    'Some maps have a bridge whose middle opens for boats. After the warning, a bell rings and red lights blink, and it opens {turns} turns later and stays open for {open} turns. A vehicle whose hull has its middle on that part slides back to the nearer side and takes {damage} damage, whatever its armour or skill; this always leaves it at least 1 HP. Fuel tanks, swords and scenery there are lost. While the bridge is open its raised halves are walls that nothing damages: flat shots and beams stop there, high shots pass over. Each time one boat passes, with {points} points unless the map says otherwise, taken as from a building. Once {most} boats have been sunk the bridge opens no more. Some openings are not announced.',
-  'guide.case.crater': 'The deep 1910 crater',
-  'guide.case.crater.body':
-    'The 1910 bomb digs a crater of radius {radius}, {depth} blocks deep with a {rim}-block rim, never deeper than {depth} below the original ground; overlapping hits can deepen the rim to that. Speed is {slow} lower in a crater (never below {least}); drive outwards and climb one block at a time to get out.',
-  'guide.case.crater.mangonel': "A Mangonel's 1910 bombs dig only radius {radius}, {depth} deep.",
+    'Some maps have a bridge whose middle opens for boats. After the warning, a bell rings and red lights blink, and it opens {turns} turns later and stays open for {open} turns.\n\nA vehicle whose hull has its middle on that part slides back to the nearer side and takes {damage} damage, whatever its armour or skill; this always leaves it at least 1 HP. Fuel tanks, swords and scenery there are lost.\n\nWhile the bridge is open its raised halves are walls that nothing damages: flat shots and beams stop there, high shots pass over.\n\nEach time one boat passes, with {points} points unless the map says otherwise, taken as from a building. Once {most} boats have been sunk the bridge opens no more.\n\nSome openings are not announced.',
   'guide.case.storm': 'Sandstorm',
   'guide.case.storm.body':
-    'Dubai has sandstorms: one comes {turns} turns after the sky turns yellow and lasts {lasts} turns, one for each side. Meanwhile no aim line and no landing spot is shown, nor the bearing, the range or the arrow of the opponent, and the computer aims less exactly. On Hell nobody is told before.',
+    'Dubai has sandstorms: one comes {turns} turns after the sky turns yellow and lasts {lasts} turns, one for each side.\n\nMeanwhile no aim line and no landing spot is shown, nor the bearing, the range or the arrow of the opponent, and the computer aims less exactly.\n\nOn Hell nobody is told before.',
   'guide.case.fountain': 'Fountain show',
   'guide.case.fountain.body':
-    'The lake of Dubai has a fountain show: {turns} turns after lights come on along the water a wall of it rises across the middle of the lake, {high} blocks high, for {lasts} turns. A shot that flies into it is gone and does not go off; a high arc goes over it, and the beam passes. On Hell nobody is told before.',
+    'The lake of Dubai has a fountain show: {turns} turns after lights come on along the water a wall of it rises across the middle of the lake, {high} blocks high, for {lasts} turns.\n\nA shot that flies into it is gone and does not go off; a high arc goes over it, and the beam passes.\n\nOn Hell nobody is told before.',
   'guide.case.burning.hydrant':
-    'New York has fire hydrants. A shot that reaches one bursts it, once, and a jet of water rises on its cell for {turns} turns, {high} blocks high. Every shot that flies or rolls into the jet is lost, fireballs too; higher shots pass over it and the beam passes through it. A burning vehicle that is beside the jet or drives past it is put out, and so is burning grass beside it.',
+    'New York has fire hydrants. A shot that reaches one bursts it, once, and a jet of water rises on its cell for {turns} turns, {high} blocks high.\n\nEvery shot that flies or rolls into the jet is lost, fireballs too; higher shots pass over it and the beam passes through it.\n\nA burning vehicle that is beside the jet or drives past it is put out, and so is burning grass beside it.',
   'guide.case.salvo.helicopters':
-    'On the Airport the bombs come from helicopters, {most} at most. Each hovers in one place and drops one bomb a round, within {reach} blocks of itself. Any shot that hits one brings it down, and its next bomb with it. It does {damage} damage to whoever is under it, and may leave a wreck that is cover with {points} points; where there is no room for one, nothing is left. All of them share one timer: while there are fewer than {most}, another comes every {rounds} rounds, so the next one can come sooner than {rounds} rounds after a hit. On Hell their bombs are not announced and they change places every {move} rounds; that computer may shoot down one that hovers near itself.',
+    'On the Airport the bombs come from helicopters, {most} at most. Each hovers in one place and drops one bomb a round, near itself.\n\nAny shot that hits one brings it down, and its next bomb with it. It does {damage} damage to whoever is under it, and may leave a wreck that is cover with {points} points; where there is no room for one, nothing is left.\n\nAll of them share one timer: while there are fewer than {most}, another comes every {rounds} rounds, so the next one can come sooner than {rounds} rounds after a hit.\n\nOn Hell their bombs are not announced and they change places every {move} rounds; that computer may shoot down one that hovers near itself.\n\nOn Hell one of them can aim at you instead, even from far away: its bomb then lands near where you stood at the start of the round.',
 
   'vehicle.ballista.short': 'Reflects beams. Lance kills {kill}%',
   'vehicle.mangonel.short': '{min}-{max} pellets. Reflects beams.',

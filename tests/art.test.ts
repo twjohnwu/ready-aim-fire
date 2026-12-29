@@ -359,13 +359,13 @@ describe('the dialog about the difficulties', () => {
     expect(columns().map(([head]) => head)).toEqual(['Easy', 'Hard', 'Hell']);
     for (const [, ...lines] of columns()) {
       expect(lines).toHaveLength(5);
-      ['Aim', 'Shell choice', 'Movement', 'Its energy bar', 'Record'].forEach((label, i) => {
+      ['Aim', 'Shell choice', 'Movement', 'Status display', 'Record'].forEach((label, i) => {
         expect(lines[i].startsWith(label)).toBe(true);
         expect(lines[i].length).toBeGreaterThan(label.length);
       });
     }
-    expect(dialog().textContent).toContain(text('levels.same'));
-    expect(text('levels.same')).toMatch(/Vehicles and shells.*map.*differs/); // Tokyo has no trains on easy
+    for (const key of ['levels.same', 'levels.same.maps'] as const) expect(dialog().textContent).toContain(text(key));
+    expect(text('levels.same.maps')).toMatch(/map.*differs/); // what a map sends is not announced on hell
   });
 
   it('is closed by its button, by Escape and with the title, and gives the focus back', () => {

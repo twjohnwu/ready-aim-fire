@@ -26,7 +26,7 @@ export const BERTHS: readonly Range[] = [[0, 5], [11, 17], [23, 28], [34, 39]];
 export const WAGON_LENGTH = 6;
 export const WAGONS: Range = [8, 12];
 
-const SCHEDULE: Pick<Track, 'rounds' | 'modes'> = { rounds: [3, 5], modes: { hard: 'marked', hell: 'hidden', pvp: 'marked' } };
+const SCHEDULE: Pick<Track, 'rounds' | 'modes'> = { rounds: [3, 5], modes: { easy: 'marked', hard: 'marked', hell: 'hidden', pvp: 'marked' } };
 /** The roads run this far to each side of the middle of the field. */
 const ROAD_COLUMNS: Range = [17, 46];
 const cellOf = (x: number, z: number) => z * MAP_W + x;

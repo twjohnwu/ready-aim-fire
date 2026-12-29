@@ -30,6 +30,8 @@ export interface Barrage extends Scheduled {
   fires?: true;
   /** Helicopters drop them, one each, near where they hover: helicopters.ts has what they do. There are as many of them as `shells` at most. */
   helicopters?: true;
+  /** In these matches the first helicopter there is drops its bomb so many blocks from the vehicle of the player at most, instead of near itself. Only for matches against the computer. */
+  nearPlayer?: Partial<Record<Difficulty, number>>;
 }
 
 /** One in a match that names it. */

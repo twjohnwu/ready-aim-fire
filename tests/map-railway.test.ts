@@ -59,12 +59,11 @@ describe('Railway', () => {
     }
   });
 
-  it('runs trains every 3 to 5 rounds on hard, hell and between two players, unseen on hell, and none on easy', () => {
+  it('runs trains every 3 to 5 rounds on every difficulty and between two players, unseen on hell only', () => {
     const { tracks } = world(1);
     for (const track of tracks!) expect(track.rounds).toEqual([3, 5]);
     const how = (difficulty: Difficulty, pvp = false) => runningIn(tracks, { difficulty, pvp }).map((t) => [t.id, t.hidden]);
-    expect(how('easy')).toEqual([]);
-    expect(how('hard')).toEqual([['main', false], ['cross', false]]);
+    for (const difficulty of ['easy', 'hard'] as const) expect(how(difficulty)).toEqual([['main', false], ['cross', false]]);
     expect(how('hell')).toEqual([['main', true], ['cross', true]]);
     for (const difficulty of ['easy', 'hard', 'hell'] as const) expect(how(difficulty, true)).toEqual([['main', false], ['cross', false]]);
   });

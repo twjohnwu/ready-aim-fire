@@ -84,7 +84,7 @@ async function setup(role: 'host' | 'guest') {
     press('raf-settings');
     press('raf-settings-guide');
   };
-  const back = () => void page.click(screen().all('raf-back')[0]);
+  const back = () => void page.click(screen().all('raf-open')[0]);
   const running = () => scans.filter((scan) => scan.on).length;
   const videos = () => screen().all().filter((node) => node.tag === 'video').length;
   const prompt = () => !one('raf-rotate').hidden;

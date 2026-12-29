@@ -370,21 +370,7 @@
   }
 }
 
-/* The book and the trophy. Beside Back, on the screen that its button opened, the picture stands where the guide button was. */
-.raf-menu-icon {
-  position: fixed;
-  z-index: var(--z-corner);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  top: calc(var(--safe-t) + 6px);
-  left: calc(var(--safe-l) + 60px);
-  width: 48px;
-  height: 48px;
-  opacity: 0.8; /* as the buttons of the title */
-  pointer-events: none;
-}
-
+/* The book and the trophy. */
 .raf-spread,
 .raf-leaf,
 .raf-gleam,

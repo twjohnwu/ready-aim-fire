@@ -40,6 +40,7 @@ class Node extends EventTarget {
     this.children.push(child);
   }
   attributes: Record<string, string> = {};
+  focus(): void {}
   setAttribute(name: string, value: string): void {
     this.attributes[name] = value;
   }
@@ -108,10 +109,7 @@ describe('the Back button', () => {
     expect(screen().all('raf-corner')).toEqual(backs());
   };
 
-  it('is in the top left corner of the awards, vehicle, shell and two-player screens', () => {
-    click('raf-to-awards');
-    inCorner();
-    menus.showTitle();
+  it('is in the top left corner of the vehicle, shell and two-player screens', () => {
     click('raf-primary');
     inCorner();
     click('raf-card');
