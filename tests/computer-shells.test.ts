@@ -161,7 +161,7 @@ describe('trial shots and standing swords', () => {
   });
 
   it('end exactly where the real one does, for a flying sword and each of those it splits into', () => {
-    const met = { vehicle: 0, terrain: 0, none: 0 };
+    const met = { vehicle: 0, terrain: 0, fountain: 0, none: 0 };
     for (let seed = 1; seed <= 400; seed++) {
       const roll = mulberry32(seed);
       const { sim } = face('hard', 12 + Math.floor(roll() * 30), 'ballista', 'abrams', 'sword');

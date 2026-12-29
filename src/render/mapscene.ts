@@ -12,7 +12,7 @@ import { buildRun, RUN_LENGTH } from './runs';
 import { heldUntil, type SceneFx, share } from './scene';
 import { ammoFrames } from './voxmodels/ammo';
 
-export type MapStage = 'salvo' | RunKind;
+export type MapStage = 'salvo' | 'fireworks' | RunKind; // fireworks are drawn by the sky (kit/sky.ts)
 
 /** Seconds before the first of the two begins, in which the camera rises to the top view. */
 export const LEAD = 0.35;
@@ -60,6 +60,7 @@ export class MapScene {
   private trainAt = 0;
   private length = 0;
   private stage: MapStage | null = null;
+  private comes: 'salvo' | 'fireworks' = 'salvo';
   /** The two things of the picture that are its own; of the kinds of runs the one that comes is seen. */
   readonly shells: THREE.InstancedMesh;
   readonly train = new THREE.Group();
@@ -108,6 +109,7 @@ export class MapScene {
       ? { track, direction: first.direction, ...meeting(passed, state, track, first.direction) } : null;
     this.salvo = landing.length > 0 || !this.pass; // a train on a track that the map does not have is not drawn
     // Where the rules have them go off: by now there are craters.
+    this.comes = landing[0]?.type === 'salvoLanded' && landing[0].fires ? 'fireworks' : 'salvo';
     this.places = landing.flatMap((e) => (e.type === 'impact' && e.barrage !== undefined ? [e.pos] : []));
     this.trainAt = LEAD + (this.salvo ? FALL_SECONDS + AFTER_FALL : 0);
     this.length = this.pass ? this.trainAt + PASS_SECONDS : LEAD + FALL_SECONDS + AFTER_FALL;
@@ -122,8 +124,8 @@ export class MapScene {
     this.t += dt;
     if (this.salvo) {
       if (this.stage === null && this.t > 0) {
-        this.stage = 'salvo';
-        this.onBegin('salvo');
+        this.stage = this.comes;
+        this.onBegin(this.comes);
       }
       const down = share(this.t, LEAD, LEAD + FALL_SECONDS);
       this.drop(this.t < LEAD ? 0 : down);

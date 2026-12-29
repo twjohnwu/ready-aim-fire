@@ -21,6 +21,7 @@ import { VEHICLES } from './data';
 import { carriedBy, dormantsOf, hangingOf, isDue, isFinal, isHarmedBy, isNeverHeld, isUp, leftUntil, stageOf, stagesOf, strandedBy } from './drops';
 import { FALL_DAMAGE, isHeldUp, isLevelWith, isOnDeck } from './deck';
 import { raisedSpans, raisedWalls } from './drawbridge';
+import { isInFountain } from './fountain';
 import { breakFuel, fuelAt, fuelInBeam, fuelInBlast, fuelUnderTree, mayFallOn, takeFuel } from './fuel';
 import { hitPart } from './hit';
 import type { PartHit } from './hit';
@@ -33,6 +34,7 @@ import { randInt } from './rng';
 import { between, blastReaches, firstSlab, hasRoom, isSheltered, renewRoof, topBelow } from './roof';
 import type { Touch } from './roof';
 import { breakScenery, driveThrough, piecesOf, sceneryInBlast } from './scenery';
+import { startsInWater, waterBefore } from './splash';
 import { bankFor, isDeep, landFrom, mayBeSetDown, pointsLeft, sink, strikeSpans } from './span';
 import {
   cellAt, digCrater, fellTrees, heightAt, inMap, isOpenGround, isSolid, LARGE_CRATER_RADIUS, MEDIUM_CRATER_RADIUS,
@@ -543,22 +545,27 @@ export class Projectiles {
     const payload = this.payloads.get(p.id)!;
     let left = dt;
     while (left > 1e-9) {
+      if (startsInWater(state.terrain, p.pos)) return this.lose(p, { ...p.pos });
       if (payload.whole && isAtTop(p)) this.split(p, payload);
       const before = { ...p.pos };
       const { vel } = p;
       const used = moveInAir(p, left, payload.whole);
       left -= used;
       const post = firstMet(state, before, p.pos);
-      const slab = slabBefore(post, state.terrain, before, vel, used);
-      const met = slab ? null : post;
+      const over = slabBefore(post, state.terrain, before, vel, used);
+      const splash = waterBefore(over ?? post, state.terrain, before, vel, used, GRAVITY);
+      if (splash?.onGround) p.pos = splash.pos;
+      const [water, slab] = splash?.onGround ? [null, null] : [splash, over];
+      const met = slab || splash ? null : post;
       const harmless = p.fragment || payload.missed;
-      if (!harmless) this.look({ id: p.id, pos: p.pos, met: slab ?? met });
-      const part = harmless ? null : hitBefore(slab ?? met, target, p.pos);
+      if (!harmless) this.look({ id: p.id, pos: p.pos, met: water ?? slab ?? met });
+      const part = harmless ? null : hitBefore(water ?? slab ?? met, target, p.pos);
       if (part) {
         // A dodged hammer is not gone: it flies on and shocks where it comes down.
         if (p.shell !== 'mjolnir' || !isDodged(this.arena, target)) return this.hitVehicle(p, target, part, before);
         payload.missed = true;
       }
+      if (water) return this.lose(p, water.pos);
       if (slab) return this.hitSlab(p, slab);
       // A shot that meets a standing sword breaks it, and goes on as if the ground were there.
       // Meeting one comes before the ground under the end of the step: a post stands on the ground of its own cell.
@@ -569,6 +576,12 @@ export class Projectiles {
         return;
       }
     }
+  }
+
+  /** The water of a fountain takes it here. */
+  private lose(p: ProjectileState, pos: Vec3): void {
+    this.remove(p);
+    this.arena.emit({ type: 'shotLost', pos, shell: p.shell });
   }
 
   /** One sword keeps the path; the others are aimed to come down around it. */
@@ -1073,7 +1086,9 @@ export class Projectiles {
     p.fuse = Math.max(0, p.fuse - dt);
     while (body.fuse > p.fuse + 1e-9) {
       track.from = body.pos;
-      if (!tickBomb(body, state[otherSide(p.owner)], state, this.arena, look)) continue;
+      const isSetOff = tickBomb(body, state[otherSide(p.owner)], state, this.arena, look);
+      if (isInFountain(state.terrain, body.pos)) return this.lose(p, { ...body.pos });
+      if (!isSetOff) continue;
       p.pos = body.pos; // where predictBomb() ends too
       return this.explodeBomb(p, true);
     }
@@ -1289,8 +1304,8 @@ function slabUnder({ roof }: Terrain, { x, y, z }: Vec3): Block | undefined {
   return roof.slabs.find(({ cells, top }) => y === top && cells.includes(cell))?.kind;
 }
 
-const copyOf = ({ height, kind, crater, roof }: Terrain): Terrain => (
-  { height: height.slice(), kind: kind.slice(), crater: crater.slice(), ...(roof && { roof }) }
+const copyOf = ({ height, kind, crater, roof, fountain }: Terrain): Terrain => (
+  { height: height.slice(), kind: kind.slice(), crater: crater.slice(), ...(roof && { roof }), ...(fountain && { fountain }) }
 );
 
 /** The cell of a place, in a list; none off the map. */
@@ -1319,7 +1334,7 @@ export function predictBomb(
   while (body.fuse > 1e-9) {
     const isSetOff = tickBomb(body, target, { terrain, obstacles, barges }, null);
     path.push(body.pos);
-    if (isSetOff) break;
+    if (isSetOff || isInFountain(terrain, body.pos)) break;
   }
   return path;
 }
@@ -1329,11 +1344,11 @@ type BombLook = (pos: Vec3, met: Pass['met']) => void;
 
 /**
  * With an arena, of whose state `field` is a part, it breaks the swords that it meets; a prediction has none. Returns whether it has struck
- * a barge or a stack on one, by which it goes off right there, where it has come to that: it would roll off into the river.
+ * a barge or a stack on one, by which it goes off right there, where it has come to that: it would roll off into the river. The water of a fountain ends it.
  */
 function tickBomb(b: BombBody, target: VehicleState, field: BombField, arena: Arena | null, look?: BombLook): boolean {
   let left = Math.min(TICK, b.fuse);
-  while (left > 1e-9) {
+  while (left > 1e-9 && !isInFountain(field.terrain, b.pos)) {
     const before = b.rolling ? b.pos : null;
     const [used, isSetOff] = b.rolling ? [rollBomb(b, left, target, field.terrain), false] : flyBomb(b, left, target, field, arena, look);
     left -= used;
@@ -1355,20 +1370,26 @@ function flyBomb(
   const { pos: before, vel } = b;
   const used = moveInAir(b, limit);
   const post = firstMet(field, before, b.pos);
-  const slab = slabBefore(post, terrain, before, vel, used);
-  let met = slab ? null : post;
-  look?.(b.pos, slab ?? met);
+  const over = slabBefore(post, terrain, before, vel, used);
+  const splash = waterBefore(over ?? post, terrain, before, vel, used, GRAVITY);
+  if (splash?.onGround) b.pos = splash.pos;
+  const [water, slab] = splash?.onGround ? [null, null] : [splash, over];
+  let met = slab || splash ? null : post;
+  look?.(b.pos, water ?? slab ?? met);
   const contact = field.barges ? bargeContact(field, before, b.pos) : null;
-  if (contact && contact.share <= (slab ?? met ?? contact).share) { // first of all that it meets, and it does not bounce off that before
+  if (contact && contact.share <= (water ?? slab ?? met ?? contact).share) { // first of all that it meets, and it does not bounce off that before
     b.pos = contact.pos;
     return [used * contact.share, true];
   }
-  if (hitBefore(slab ?? met, target, b.pos)) {
+  if (hitBefore(water ?? slab ?? met, target, b.pos)) {
     const away = trig.atan2(before.x - target.x, before.z - target.z);
     b.vel = scale(direction(away, 0), HULL_SLIDE);
     const aside = { x: before.x + b.vel.x * used, y: before.y, z: before.z + b.vel.z * used };
     b.pos = isSolid(terrain, aside.x, aside.y, aside.z) || firstSlab(terrain, before, between(before, aside)) ? before : aside;
     met = firstMet(field, before, b.pos);
+  } else if (water) {
+    b.pos = water.pos;
+    return [used * water.share, false];
   } else if (slab?.face === 'top') {
     b.pos = slab.pos;
     comeDown(b, slab.top);
@@ -1381,6 +1402,7 @@ function flyBomb(
     const top = heightAt(terrain, b.pos.x, b.pos.z);
     if (before.y >= top) {
       comeDown(b, top);
+      return [used * (splash?.share ?? 1), false];
     } else {
       b.pos = before;
       b.vel = { x: b.vel.x * WALL_BOUNCE, y: b.vel.y, z: b.vel.z * WALL_BOUNCE };
@@ -1425,6 +1447,11 @@ function rollBomb(b: BombBody, limit: number, target: VehicleState, terrain: Ter
   } else if (touches(x, z) && !touches(b.pos.x, b.pos.z)) {
     b.vel = scale(b.vel, HULL_BOUNCE);
   } else {
+    const water = waterBefore(null, terrain, b.pos, { x: b.vel.x, y: 0, z: b.vel.z }, used);
+    if (water && !water.onGround) {
+      b.pos = water.pos;
+      return used * water.share;
+    }
     b.pos = { x, y: top, z };
     const sinks = inMap(x, z) && terrain.kind[cellAt(x, z)] === Block.Water;
     b.vel = scale(b.vel, sinks ? 0 : Math.max(0, speed - ROLL_FRICTION * used) / speed);

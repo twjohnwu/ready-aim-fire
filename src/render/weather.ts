@@ -6,7 +6,7 @@ import { MAP_D, MAP_W } from '../contract';
 import type { Quality } from './quality';
 import type { Res } from './res';
 
-export type Weather = 'clear' | 'snow' | 'dust' | 'leaves' | 'rain';
+export type Weather = 'clear' | 'snow' | 'dust' | 'leaves' | 'rain' | 'sandstorm';
 
 export const MAX_WEATHER = 300;
 /** Share of the particles that is drawn. */
@@ -41,6 +41,10 @@ const KINDS: Record<Exclude<Weather, 'clear'>, Kind> = {
   leaves: {
     count: 90, size: [0.2, 0.03, 0.14], fall: 0.7, drift: [0.9, 0.6], wobble: 0.55, spin: 3, opacity: 0.95,
     colors: [0xd9822b, 0xc2491d, 0xe6b83a, 0x7fae3c],
+  },
+  sandstorm: { // that of a match, see sandstorm.ts
+    count: 300, size: [0.5, 0.05, 0.12], fall: 0.4, drift: [17, 5], wobble: 0.5, spin: 0, opacity: 0.75,
+    colors: [0xd8a868, 0xc08a4c, 0xe6c08a],
   },
 };
 
@@ -88,6 +92,11 @@ export class WeatherView {
     this.material.opacity = opacity;
     for (let i = 0; i < this.count; i++) this.mesh.setColorAt(i, this.color.setHex(colors[i % colors.length]));
     this.mesh.instanceColor!.needsUpdate = true;
+  }
+
+  /** So much of it is seen, from 0 to 1. */
+  strength(share: number): void {
+    if (this.kind) this.material.opacity = this.kind.opacity * share;
   }
 
   update(camera: THREE.Camera, time: number): void {

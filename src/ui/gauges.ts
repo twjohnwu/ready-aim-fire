@@ -33,7 +33,7 @@ function ticks(parent: Element, min: number, max: number, side: 'bottom' | 'left
 
 /**
  * The elevation gauge goes into `edge`, the bearing strip and distance tag into `centre`.
- * The gauge turns through the same handler as the drag surface.
+ * The gauge turns through the same handler as the drag surface. In a sandstorm only it is left: the other two tell where the enemy is.
  */
 export function createGauges(edge: HTMLElement, centre: HTMLElement, turn: Turn): Gauges {
   const elevation = el('div', 'raf-elevation', '', edge);
@@ -54,6 +54,11 @@ export function createGauges(edge: HTMLElement, centre: HTMLElement, turn: Turn)
   const setYawText = textOf(yawTag);
   const setYawAt = onChange<number>((v) => (yawTag.style.left = `${v}%`));
   const setRange = textOf(range);
+
+  let [shown, stormy] = [false, false];
+  function showEnemy(): void {
+    bearing.hidden = range.hidden = !shown || stormy;
+  }
 
   let pointer: number | null = null;
   let pitch = 0; // radians: the last value shown or asked for
@@ -82,14 +87,17 @@ export function createGauges(edge: HTMLElement, centre: HTMLElement, turn: Turn)
 
   return {
     show(on) {
+      shown = on;
       elevation.hidden = !on;
-      bearing.hidden = !on;
-      range.hidden = !on;
+      showEnemy();
     },
-    update({ player, computer, yawDeg, pitchDeg }) {
+    update({ player, computer, yawDeg, pitchDeg, stormy: hides = false }) {
       pitch = pitchDeg * RAD;
       setPitchText(`${pitchDeg.toFixed(1)}°`);
       setPitchAt(percent(pitchDeg, MIN_DEG, MAX_DEG));
+      stormy = hides;
+      showEnemy();
+      if (stormy) return;
 
       const dx = computer.x - player.x;
       const dz = computer.z - player.z;

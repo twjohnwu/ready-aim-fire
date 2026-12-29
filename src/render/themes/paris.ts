@@ -12,6 +12,8 @@ export const SEINE = { z0: MAP_D + 7, z1: MAP_D + 19 } as const;
 const EMBANKMENT = 2;
 /** Beyond the river, to the bottom right. */
 export const TOWER = { x: 50, z: MAP_D + 34 } as const;
+/** The fireworks that go up from its top deck. */
+export const ROCKETS = { from: { x: TOWER.x, y: G + 36, z: TOWER.z }, colours: [0xffc040, 0xff4a5a, 0x5aa0ff, 0xffffff] };
 /** Behind the field on the left: the middle of the front of the long palace, and of the glass pyramid before it. */
 export const LOUVRE = { x: -22, z: MAP_D / 2 } as const;
 export const PYRAMID = { x: -11, z: MAP_D / 2 } as const;

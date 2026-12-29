@@ -178,6 +178,19 @@ describe('Dubai', () => {
     expect([ofType(events, 'damage'), state.harmed.player]).toEqual([[], 0]);
   });
 
+  it('has a sandstorm and a fountain show, whose water stands in the lake between the starts and off both ways around it', () => {
+    for (const seed of SEEDS) {
+      const { storm, fountain, terrain, starts } = world(seed);
+      expect([storm!.rounds, fountain!.rounds]).toEqual([[3, 5], [2, 3]]);
+      const { x0, x1, z0, z1, top } = fountain!.wall;
+      expect(top).toBe(OPEN_GROUND - 1 + 10);
+      for (let z = 0; z < MAP_D; z++) {
+        for (let x = x0; x <= x1; x++) expect(terrain.kind[cellOf(x, z)] === Block.Water).toBe(z >= z0 && z <= z1);
+      }
+      expect([starts!.first.x < x0, starts!.second.x > x1 + 1]).toEqual([true, true]);
+    }
+  });
+
   it('is the same for the same seed', () => {
     for (const seed of SEEDS) expect(world(seed)).toEqual(world(seed));
     expect(world(1).terrain.height).not.toEqual(world(2).terrain.height);

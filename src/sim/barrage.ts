@@ -26,6 +26,8 @@ export interface Barrage extends Scheduled {
   area: { cells: readonly number[] } | { rect: readonly [x0: number, x1: number, z0: number, z1: number] };
   /** How many come down at once, each on another cell. */
   shells: number;
+  /** They are fireworks: see fireworks.ts. */
+  fires?: true;
 }
 
 /** One in a match that names it. */
@@ -67,11 +69,29 @@ export function targetsOf(world: World3, { area }: Barrage, lands: number): numb
   return cells;
 }
 
+/** The first turn as which begins one can be drawn, whatever the rolls. */
+export const soonestDraw = ({ rounds: [least] }: Scheduled): number => 1 - SALVO_TURNS + ROUND_TURNS * least;
+
 /** The turn as which begins the first salvo is drawn. */
 export const firstDraw = (of: Scheduled, rng: Rng): number => nextDraw(of, 1 - SALVO_TURNS, rng);
 
 /** And the one after a draw as `turn` began. */
 export const nextDraw = ({ rounds }: Scheduled, turn: number, rng: Rng): number => turn + ROUND_TURNS * randInt(rng, ...rounds);
+
+/** Whether one drawn as `turn` began can be followed by one as `later` begins, with any number of others between the two. */
+export function mayFollow({ rounds: [least, most] }: Scheduled, turn: number, later: number): boolean {
+  const rounds = (later - turn) / ROUND_TURNS;
+  return rounds > 0 && Number.isInteger(rounds) && Math.ceil(rounds / most) * least <= rounds;
+}
+
+/** Whether the next one can be drawn as `next` begins when one was as `turn` began, the last one before `next` being such as `isLast` says: that one, or one after it. */
+export function mayBeNext(of: Scheduled, turn: number, next: number, isLast: (draw: number) => boolean): boolean {
+  const [least, most] = of.rounds.map((n) => n * ROUND_TURNS);
+  for (let draw = next - most; draw <= next - least; draw += ROUND_TURNS) {
+    if ((draw === turn || mayFollow(of, turn, draw)) && isLast(draw)) return true;
+  }
+  return false;
+}
 
 /** The salvo drawn as `turn` begins; null when there is no cell to hit. */
 export function drawSalvo(world: World3, barrage: Running, turn: number, rng: Rng): Salvo | null {
@@ -80,7 +100,7 @@ export function drawSalvo(world: World3, barrage: Running, turn: number, rng: Rn
   const cells: number[] = [];
   while (cells.length < barrage.shells && left.length > 0) cells.push(...left.splice(randInt(rng, 0, left.length - 1), 1));
   if (cells.length === 0) return null;
-  return { barrage: barrage.id, cells: cells.sort((a, b) => a - b), lands, hidden: barrage.hidden };
+  return { barrage: barrage.id, cells: cells.sort((a, b) => a - b), lands, hidden: barrage.hidden, ...(barrage.fires && { fires: true }) };
 }
 
 /** Where a shell that comes down on this cell goes off: in its middle, on the slab over it or else on the ground, under what stands there. */

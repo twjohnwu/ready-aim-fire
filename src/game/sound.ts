@@ -1,5 +1,5 @@
 // A tiny WebAudio synth: firing, explosion, hit, beam and the sequences' own, with no asset files.
-import type { SceneryCause, ShellId, Side, SimEvent, Vec3, VehicleId } from '../contract';
+import type { SceneryCause, ShellId, Side, SimEvent, SpellKind, Vec3, VehicleId } from '../contract';
 import { gainOf, load, loadVolume, setAudible, store, type Music } from './music';
 
 const MUTE_KEY = 'raf-muted';
@@ -153,14 +153,14 @@ export interface Sound {
   play(events: SimEvent[], scene?: SceneSound | 'windUp', shooter?: VehicleId, place?: Place): void;
   /**
    * A moment no event stands for: 'deflect' as the beam strikes the barrier, 'shotDown' as the
-   * rooster bursts, 'fuse' while a 1910 shell rolls, 'shellsFall', 'trainRun', 'tramRun' and 'scootersRun' as a salvo, or what
+   * rooster bursts, 'fuse' while a 1910 shell rolls, 'shellsFall', 'fireworksRun', 'trainRun', 'tramRun' and 'scootersRun' as a salvo, or what
    * runs over a track of the map, is seen to come, 'tollHigh' and 'tollLow' as a turn begins on a map with a bell tower ('strikeHigh' and
    * 'strikeLow' where it is a clock tower outside the field), 'clang' as that
    * comes down, 'truckTune' as a turn begins beside Taipei's garbage truck, 'jet' as an airliner sets out to pass over. 'hush' cuts off what is still to sound.
    */
   effect(
     name: 'deflect' | 'shotDown' | 'fuse' | 'crackle' | 'splitStart' | 'splitBurst' | 'shellsFall' | 'trainRun' | 'tramRun' | 'scootersRun'
-      | 'tollHigh' | 'tollLow' | 'strikeHigh' | 'strikeLow' | 'clang' | 'truckTune' | 'jet' | 'hush',
+      | 'tollHigh' | 'tollLow' | 'strikeHigh' | 'strikeLow' | 'clang' | 'truckTune' | 'jet' | 'hush' | 'fireworksRun',
   ): void;
   /** Once a frame: whether any ground burns, which crackles in a loop for as long. */
   burning(on: boolean): void;
@@ -944,6 +944,16 @@ export function createSound(
     rumble(audio, 1600, 0.18, 1, { into, at: 0.2, attack: 0.9, release: 0.05 }, 'bandpass');
   }
 
+  /** Three rockets go up and burst one after the other, each with a crackle after it. */
+  function fireworksRun(audio: AudioContext, into: AudioNode): void {
+    for (let i = 0; i < 3; i++) {
+      const up = i * 0.2;
+      tone(audio, 'sine', 700, 1900 + i * 150, 0.12, 0.6, { into, at: up, attack: 0.1, release: 0.05 });
+      rumble(audio, 500, 0.45, 0.35, { into, at: up + 0.6 });
+      for (let k = 0; k < 4; k++) rumble(audio, 4200, 0.12, 0.03, { into, at: up + 0.75 + k * 0.09 }, 'highpass');
+    }
+  }
+
   /** The train goes by: its weight on the rails, and the wheels over the joints. */
   function trainRun(audio: AudioContext, into: AudioNode): void {
     rumble(audio, 260, 0.6, 1, { into, attack: 0.3, release: 0.2 });
@@ -1131,6 +1141,21 @@ export function createSound(
     for (let i = 0; i < 11; i++) rumble(audio, 700, 0.16, 0.05, { into, at: 0.1 + i * 0.15 }, 'bandpass');
   }
 
+  /** Wind that rises and falls, with the sand in it. */
+  function gust(audio: AudioContext): void {
+    const into = bus(audio);
+    rumble(audio, 420, 0.4, 2.4, { into, attack: 0.9, release: 1 }, 'bandpass');
+    rumble(audio, 900, 0.22, 1.8, { into, at: 0.5, attack: 0.7, release: 0.8 }, 'bandpass');
+    rumble(audio, 5200, 0.07, 2.2, { into, attack: 0.8, release: 0.9 }, 'highpass');
+  }
+
+  /** Jets of water going up: a hiss that swells, over a low rush. */
+  function jets(audio: AudioContext): void {
+    const into = bus(audio);
+    rumble(audio, 2600, 0.24, 2, { into, attack: 0.5, release: 0.9 }, 'highpass');
+    rumble(audio, 500, 0.3, 1.8, { into, at: 0.1, attack: 0.4, release: 0.8 });
+  }
+
   const VOICES = {
     plunge,
     alarm,
@@ -1158,6 +1183,8 @@ export function createSound(
     shing,
     thunk,
     ring,
+    gust,
+    jets,
   };
 
   const VOICE_OF: Partial<Record<SimEvent['type'], keyof typeof VOICES>> = {
@@ -1166,8 +1193,11 @@ export function createSound(
     split: 'shing', swordLanded: 'thunk', swordBroken: 'ring',
     trainAnnounced: 'horn', fuelTaken: 'refill', fuelBroken: 'tankBurst', spanFell: 'plunge',
     bridgeAnnounced: 'alarm', bridgeOpened: 'winch', bridgeClosed: 'winch', boatSunk: 'plunge',
-    dropStage: 'ring', bargesAnnounced: 'bargeHorn', stackGone: 'plunge',
+    dropStage: 'ring', bargesAnnounced: 'bargeHorn', stackGone: 'plunge', shotLost: 'plunge',
   };
+
+  /** What a map lets come is heard as it is told of and as it begins. */
+  const SPELL_VOICE: Record<SpellKind, keyof typeof VOICES> = { storm: 'gust', fountain: 'jets' };
 
   /** The context to play on, if anything may sound now. */
   const audible = (): AudioContext | null => (!silent() && ctx?.state === 'running' ? ctx : null);
@@ -1296,6 +1326,7 @@ export function createSound(
         if (e.type === 'trainAnnounced' && e.kind) voice = e.kind === 'tram' ? 'tramBell' : 'revs';
         if (e.type === 'ferryMoved' && e.leaves) voice = 'shipHorn';
         if (e.type === 'damage' && e.cause === 'drowned') voice = 'plunge';
+        if (e.type === 'spell' && e.stage !== 'over') voice = SPELL_VOICE[e.kind];
         // Burn ticks have no hit sound of their own.
         if (voice && !(e.type === 'damage' && e.cause === 'burn')) wanted.add(voice);
       }
@@ -1376,6 +1407,8 @@ export function createSound(
           return truckTune(audio);
         case 'jet':
           return jet(audio);
+        case 'fireworksRun':
+          return fireworksRun(audio, (sceneBus ??= bus(audio)));
       }
     },
     burning(on) {

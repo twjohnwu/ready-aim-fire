@@ -1,11 +1,14 @@
-import type { Obstacle, ShellId, Terrain, VehicleId, VehicleState } from '../contract';
-import { MUZZLE_SPEED, PITCH_MAX, PITCH_MIN } from '../contract';
+import type { Obstacle, ShellId, Terrain, Vec3, VehicleId, VehicleState } from '../contract';
+import { GRAVITY, MUZZLE_SPEED, PITCH_MAX, PITCH_MIN } from '../contract';
 import { along, comesNear, direction, gunPivot, launchPoint, scale, solvePitch, traceShot } from './ballistics';
 import { VEHICLES } from './data';
 import { bodyCentre } from './hit';
-import { BOMB_FUSE } from './projectile';
+import { isInFountain } from './fountain';
+import { BOMB_FUSE, PELLET_PITCH_SPREAD, PELLET_YAW_SPREAD, predictBomb } from './projectile';
 import { randInt } from './rng';
 import type { Rng } from './rng';
+import { isPastWall, reachOf } from './splash';
+import { hypot } from './trig';
 
 const OTHER_SHELLS: readonly ShellId[] = ['lance', 'boulder', 'rooster', 'beam', 'bomb1910', 'molotov', 'mjolnir', 'sword'];
 const OTHER_VEHICLES: readonly VehicleId[] = [
@@ -85,6 +88,42 @@ export function exactAim(
   }
   return flat;
 }
+
+/**
+ * Whether the water may take one of the shells that a Mangonel throws from here at these angles, wherever they scatter to. Not when all of the
+ * wall is farther off than the target: only what has missed that gets there.
+ */
+function mayScatterInto(terrain: Terrain, from: Vec3, { yaw, pitch }: Aim, target: VehicleState): boolean {
+  const { fountain: wall } = terrain;
+  if (!wall) return false;
+  const [left, right] = [-1, 1].map((side) => direction(yaw + side * PELLET_YAW_SPREAD, 0));
+  const reach = reachOf(wall, from, left, right);
+  if (!reach || hypot(target.x - from.x, target.z - from.z) <= reach[0]) return false;
+  return !isPastWall(wall, from, left, right, [pitch - PELLET_PITCH_SPREAD, pitch + PELLET_PITCH_SPREAD], MUZZLE_SPEED, GRAVITY);
+}
+
+/** Whether the water of a fountain takes a shot of this shell at these angles; of a Mangonel's, any that it may throw. */
+export function isSwallowed(
+  v: VehicleState, aim: Aim, target: VehicleState, terrain: Terrain, obstacles: readonly Obstacle[], shell: ShellId,
+): boolean {
+  if (!terrain.fountain || shell === 'beam') return false;
+  const from = launchPoint({ ...v, ...aim }, target, terrain, obstacles);
+  if (v.id === 'mangonel' && mayScatterInto(terrain, from, aim, target)) return true;
+  const vel = scale(direction(aim.yaw, aim.pitch), MUZZLE_SPEED);
+  if (shell === 'bomb1910') return isInFountain(terrain, predictBomb(from, vel, target, terrain, obstacles).at(-1)!);
+  return traceShot(from, vel, terrain, target, undefined, obstacles, shell === 'sword').hit === 'fountain';
+}
+
+/** The high arc to the target, as far as the gun can be raised: it comes down behind one that is too near for that, but goes over a fountain. */
+export function highArc(v: VehicleState, target: VehicleState): Aim {
+  const goal = bodyCentre(target);
+  return { yaw: Math.atan2(goal.x - v.x, goal.z - v.z), pitch: Math.min(PITCH_MAX, Math.max(PITCH_MIN, solvePitch(v, goal, true))) };
+}
+
+/** What else it may fire at when a fountain takes its shot: no 1910 shell on the high arc, which would burn its fuse in the air. */
+export const aimsPast = (
+  v: VehicleState, target: VehicleState, shell: ShellId, terrain: Terrain, obstacles: readonly Obstacle[],
+): Aim[] => [exactAim(v, target, shell, terrain, obstacles), ...(shell === 'bomb1910' ? [] : [highArc(v, target)])];
 
 /** Half of the shots are exact, the other half drift 1 to 20 whole degrees to either side. */
 export function computerAim(

@@ -19,6 +19,7 @@ import { createSim, landmarkStage } from '../sim';
 import { drivesFree, isHeld } from '../sim/ferry';
 import { isHazard } from '../sim/kinds';
 import { OPEN_GROUND } from '../sim/maps/builder';
+import { isStormy } from '../sim/sandstorm';
 import { hasAnimals } from '../sim/scenery';
 import { movementOf } from '../sim/vehicle';
 import { createUi } from '../ui';
@@ -139,6 +140,7 @@ function hudView(state: MatchState): HudView {
       && state.playerShell === 'beam' && state.beamCooldown.player > 0,
     difficulty: state.difficulty,
     pvp: state.pvp,
+    stormy: isStormy(state),
   };
 }
 

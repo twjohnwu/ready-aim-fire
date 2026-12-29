@@ -26,7 +26,7 @@ The buttons of the tools and the dialogs act on `pointerup`. On a touch screen t
 
 A new version of the page is told by `../pwa/update.ts`, which decides when it loads. `menus.ts` shows its moving bar over every menu, never over a match, and its offer on a result screen: against the computer it counts down and every button of the result brings the update; between two humans only its own button does. From the moment a reload is asked for, `lock()` holds every button that starts or joins a match until the page is gone. A page that is still here 3 s later cannot tell a failed reload from a slow one, so it stays locked and every menu says that the update did not finish, with a button to try again: the result in its own box, the others at their foot. `updated.ts` carries across the reload that the title has to say which version it now is.
 
-The number of the elevation scale (`gauges.ts`) stands inside its bar, at the height of the angle, in both layouts.
+The number of the elevation scale (`gauges.ts`) stands inside its bar, at the height of the angle, in both layouts. In a sandstorm (`HudView.stormy`) the scale is all that is left of the gauges: the bearing and the range tell where the opponent is.
 
 On screens at most 640px high and at least 560px wide the title has two columns, Start (and Install) at the left, so that it fits a phone on its side without scrolling.
 

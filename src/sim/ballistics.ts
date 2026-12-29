@@ -6,6 +6,7 @@ import { firstMet, highestTop, hitBefore } from './obstacles';
 import type { Field, Met } from './obstacles';
 import { between, firstSlab } from './roof';
 import type { Touch } from './roof';
+import { startsInWater, waterBefore } from './splash';
 import { isSolid } from './terrain';
 import * as trig from './trig';
 
@@ -106,7 +107,8 @@ export interface TraceResult {
   time: number;
   /** The last place: inside of what ended it, or on the edge of an obstacle or a slab. */
   pos: Vec3;
-  hit: 'vehicle' | 'terrain' | 'none';
+  /** 'fountain': the water of one has taken it, and it does nothing there. */
+  hit: 'vehicle' | 'terrain' | 'fountain' | 'none';
   /** Where it comes down by the rules, when the ground ended it: the place before it was inside. */
   down?: Vec3;
   /** The slab that ended it, if one did. */
@@ -119,8 +121,8 @@ export const landingOf = ({ pos, down }: TraceResult): Vec3 => down ?? pos;
 /** `split`: where the sword was at the top of its arc and how it moved; none when something ended it before. */
 export interface SwordTrace extends TraceResult { split?: Moving }
 
-/** Whether there is a slab to meet: a shot is then followed by the steps of the flight itself, as among obstacles. */
-const hangs = ({ roof }: Terrain): boolean => roof !== undefined && roof.slabs.length > 0;
+/** Whether there is a slab to meet, or the water of a fountain: a shot is then followed by the steps of the flight itself, as among obstacles. */
+const goesByTicks = ({ roof, fountain }: Terrain): boolean => fountain !== undefined || (roof !== undefined && roof.slabs.length > 0);
 
 /**
  * Follows a ballistic shot until it touches something, falls off the map or runs out of time. An obstacle ends it
@@ -131,7 +133,7 @@ export function traceShot(
   from: Vec3, vel: Vec3, terrain: Terrain, target: VehicleState | null, maxTime = MAX_TIME,
   obstacles: readonly Obstacle[] = [], whole = false,
 ): TraceResult {
-  if (obstacles.length > 0 || hangs(terrain)) return traceTicks(from, vel, target, maxTime, { terrain, obstacles }, whole);
+  if (obstacles.length > 0 || goesByTicks(terrain)) return traceTicks(from, vel, target, maxTime, { terrain, obstacles }, whole);
   let time = 0;
   let pos = from;
   while (time < maxTime) {
@@ -178,9 +180,9 @@ const traceOf = ({ body, time, end, down, slab, split }: Flight): SwordTrace => 
 interface Clear { posts: number; all: number }
 
 function clearOf(field: Field, target: VehicleState | null): Clear {
-  const { height, roof } = field.terrain;
+  const { height, roof, fountain } = field.terrain;
   const posts = highestTop(field) + 1e-6;
-  let all = Math.max(posts, roof && roof.slabs.length > 0 ? roof.box.y[1] : 0, target ? target.y + REACH : 0);
+  let all = Math.max(posts, roof && roof.slabs.length > 0 ? roof.box.y[1] : 0, fountain?.top ?? 0, target ? target.y + REACH : 0);
   for (let cell = 0; cell < height.length; cell++) if (height[cell] > all) all = height[cell];
   return { posts, all };
 }
@@ -201,22 +203,32 @@ function flyTick(
       shot.end = 'none';
       return null;
     }
+    if (startsInWater(field.terrain, body.pos)) {
+      shot.end = 'fountain';
+      return null;
+    }
     if (whole && !shot.split && isAtTop(body)) shot.split = { ...body };
     const { pos: before, vel } = body;
     const used = moveInAir(body, Math.min(left, maxTime - shot.time), whole && !shot.split);
-    const { pos } = body;
     left -= used;
+    let { pos } = body;
     if (before.y > clear.all && pos.y > clear.all) {
       shot.time += used;
       continue;
     }
     const post = before.y > clear.posts && pos.y > clear.posts ? null : firstMet(field, before, pos);
-    const slab = slabBefore(post, field.terrain, before, vel, used);
-    const met = slab ? null : post;
-    const hit = target && hitBefore(slab ?? met, target, pos);
-    shot.time += hit ? used : used * (slab ?? met ?? { share: 1 }).share;
+    const over = slabBefore(post, field.terrain, before, vel, used);
+    const splash = waterBefore(over ?? post, field.terrain, before, vel, used, GRAVITY);
+    if (splash?.onGround) pos = body.pos = splash.pos;
+    const [water, slab] = splash?.onGround ? [null, null] : [splash, over];
+    const met = slab || splash ? null : post;
+    const hit = target && hitBefore(water ?? slab ?? met, target, pos);
+    shot.time += hit ? used : used * (splash ?? slab ?? met ?? { share: 1 }).share;
     if (hit) shot.end = 'vehicle';
-    else if (slab) {
+    else if (water) {
+      body.pos = water.pos;
+      shot.end = 'fountain';
+    } else if (slab) {
       body.pos = slab.pos;
       shot.end = 'terrain';
       shot.slab = slab;
@@ -237,7 +249,7 @@ function flyTick(
 export function traceSword(
   from: Vec3, vel: Vec3, terrain: Terrain, target: VehicleState, obstacles: readonly Obstacle[],
 ): SwordTrace {
-  if (obstacles.length > 0 || hangs(terrain)) return traceTicks(from, vel, target, MAX_TIME, { terrain, obstacles }, true);
+  if (obstacles.length > 0 || goesByTicks(terrain)) return traceTicks(from, vel, target, MAX_TIME, { terrain, obstacles }, true);
   const climb = traceShot(from, vel, terrain, target, Math.max(0, vel.y) / GRAVITY);
   if (climb.hit !== 'none') return climb;
   const split = { pos: climb.pos, vel: { ...vel, y: Math.min(0, vel.y) } };
@@ -270,7 +282,9 @@ export function traceSwords(from: Vec3, vel: Vec3, target: VehicleState, field: 
 }
 
 /** Obstacles do not count: the beam goes through them. */
-export function traceBeam(from: Vec3, dir: Vec3, terrain: Terrain, target: VehicleState): TraceResult {
+export function traceBeam(
+  from: Vec3, dir: Vec3, terrain: Terrain, target: VehicleState,
+): TraceResult & { hit: Exclude<TraceResult['hit'], 'fountain'> } {
   let distance = 0;
   let pos = from;
   while (distance < BEAM_RANGE) {

@@ -47,6 +47,8 @@ export interface Terrain {
   crater: Uint8Array;
   /** What lies over the ground, a new object whenever that changes; left out on a map with nothing of the kind. */
   roof?: Roof;
+  /** The wall of water that stands over the ground just now, for shots alone; left out when none does. It follows from MatchState.fountain. */
+  fountain?: { readonly x0: number; readonly x1: number; readonly z0: number; readonly z1: number; readonly top: number };
 }
 
 /** A slab over the ground, as a part of a building: whoever is under it drives and shoots there as anywhere. */
@@ -249,7 +251,17 @@ export interface Salvo {
   lands: number;
   /** Nobody is told: no marker is to show it, and the computer does not look at it. */
   hidden: boolean;
+  /** They are fireworks, which only light the grass (src/sim/fireworks.ts); left out for shells. The computer on hell knows of hidden ones. */
+  fires?: true;
 }
+
+/** What a map lets come for one round (src/sim/spells.ts): it is there from the turn as which it begins on, for each side's turn once. */
+export interface Spell {
+  begins: number;
+  /** Nobody is told before that: nothing is to show it. */
+  hidden: boolean;
+}
+export type SpellKind = 'storm' | 'fountain';
 
 /** What runs over a track of the map: a train, the tram of Hong Kong, or the scooters of Taipei; train.ts has the rules of each. */
 export type RunKind = 'train' | 'tram' | 'scooters';
@@ -439,6 +451,10 @@ export interface MatchState {
   /** The barges, when the map has some that come in this match, and what each of their stacks has lost in this visit, 0 while they are away; else both are left out. */
   barges?: Barges;
   stacks?: readonly number[];
+  /** The sandstorm that is to come or is there, null for none by now; left out of a match in which none comes. */
+  storm?: Spell | null;
+  /** The same of the fountain show; the wall itself is in the terrain while it stands. */
+  fountain?: Spell | null;
   /** The standing cells of the buildings that are damaged: they are drawn with cracks. */
   cracked: number[];
   playerShell: ShellId;
@@ -484,9 +500,9 @@ export type SimEvent =
    */
   | { type: 'impact'; pos: Vec3; shell: ShellId; on: 'ground' | 'vehicle'; radius: number; barrage?: string; slab?: Block; struck?: Side; vehicle?: VehicleId }
   /** The map has fired at these cells; it lands with the turn that begins so many turns from now. Not told of a hidden salvo. */
-  | { type: 'salvoAnnounced'; barrage: string; cells: number[]; turns: number }
-  /** It lands now, a hidden one too: the impact of each shell, and what comes of it, follows. */
-  | { type: 'salvoLanded'; barrage: string; cells: number[] }
+  | { type: 'salvoAnnounced'; barrage: string; cells: number[]; turns: number; fires?: true }
+  /** It lands now, a hidden one too: the impact of each shell, and what comes of it, follows. `fires`: of fireworks, the grass that they light. */
+  | { type: 'salvoLanded'; barrage: string; cells: number[]; fires?: true }
   /**
    * A train comes over this track with the turn that begins so many turns from now. Not told of a hidden one. `kind`: what it is
    * when it is no train.
@@ -597,6 +613,11 @@ export type SimEvent =
   | { type: 'stackGone'; stack: number; cells: number[] }
   /** A fuel tank has gone with the ground under it: nothing burns. */
   | { type: 'fuelLost'; cell: number }
+  /** What the map lets come for a round is told of, so many turns ahead; is there, a hidden one too; or is over. */
+  | { type: 'spell'; kind: SpellKind; stage: 'announced'; turns: number }
+  | { type: 'spell'; kind: SpellKind; stage: 'begun' | 'over' }
+  /** It has come into the water of the fountain and is gone: nothing goes off. */
+  | { type: 'shotLost'; pos: Vec3; shell: ShellId }
   | { type: 'over'; winner: Side };
 
 export interface MatchConfig {
@@ -699,6 +720,8 @@ export interface HudView {
   pvp?: boolean;
   /** The other device has yet to confirm the end of the match, so it can still be left without a result. */
   unconfirmed?: boolean;
+  /** A sandstorm is there: nothing is to tell where the opponent is, nor where a shot would come down. */
+  stormy?: boolean;
 }
 
 export interface UiHandlers {

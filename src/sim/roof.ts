@@ -130,7 +130,7 @@ function within(from: number, to: number, speed: number, time: number, lo: numbe
 }
 
 /** When something that rises so fast, and is drawn down by `fall`, comes down to a height that it is over; never in a straight line that does not go down. */
-function comesDownTo(over: number, speed: number, fall: number): number {
+export function comesDownTo(over: number, speed: number, fall: number): number {
   const root = Math.sqrt(Math.max(0, speed * speed + 2 * fall * over));
   if (speed < 0) return (2 * over) / (root - speed); // with no difference of two that are nearly the same
   return fall === 0 ? Infinity : (speed + root) / fall;

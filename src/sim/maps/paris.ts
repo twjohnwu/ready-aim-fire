@@ -31,6 +31,12 @@ export const PARASOL_ROWS = [5, 34] as const;
 export const TABLE_ROWS = [6, 33] as const;
 export const TANKS = [[17, 20], [31, 20], [46, 20]] as const;
 
+/** What the fireworks from beyond the river come down on: the lawn on both sides of the arch. */
+export const FIREWORK_CELLS: readonly number[] = Array.from({ length: MAP_W * MAP_D }, (_, cell) => cell).filter((cell) => {
+  const isIn = ([x0, x1, z0, z1]: Area) => cell % MAP_W >= x0 && cell % MAP_W <= x1 && cell >= z0 * MAP_W && cell < (z1 + 1) * MAP_W;
+  return isIn(LAWN) && !isIn(ARC);
+});
+
 const cellOf = (x: number, z: number) => z * MAP_W + x;
 
 /** What is left of a pier once a corner of it is taken out: two boxes. */
@@ -82,5 +88,9 @@ export function paris(rng: Rng): Builder {
     for (const x of PARASOL_COLUMNS) b.scenery.push({ kind: 'cafeTable', cell: cellOf(x, z) });
   }
   b.fuel = TANKS.map(([x, z]) => cellOf(x, z));
+  b.barrages.push({
+    id: 'fireworks', area: { cells: FIREWORK_CELLS }, shells: 3, rounds: [2, 4],
+    modes: { easy: 'marked', hard: 'marked', pvp: 'marked', hell: 'hidden' }, fires: true,
+  });
   return b;
 }

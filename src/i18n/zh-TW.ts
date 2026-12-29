@@ -325,6 +325,14 @@ export const zhTW = {
   'toast.updateReady': '新版本已就緒：本場結束後更新',
   'toast.updateReadyTwo': '新版本：本場結束後可按「立即更新」',
   'toast.updated': '已更新到 {version}',
+  'toast.fireworksAnnounced': '再過 {turns} 個回合煙火會落在草地上，金色標記處會起火',
+  'toast.stormAnnounced': '天色變黃：再過 {turns} 個回合沙塵暴就會來襲',
+  'toast.stormBegun': '沙塵暴來了：這一輪看不到落點預覽',
+  'toast.stormOver': '沙塵暴過去了',
+  'toast.fountainAnnounced': '湖面亮起燈光：再過 {turns} 個回合噴泉就會升起',
+  'toast.fountainBegun': '噴泉升起了：平射的砲彈會被水牆吞沒，高拋或光束才過得去',
+  'toast.fountainOver': '噴泉停了',
+  'toast.shotLost': '砲彈被噴泉吞沒了',
   'update.busy': '正在更新…',
   'update.ready': '有新版本，回主畫面更新',
   'update.countdown': '{seconds} 秒後自動更新',
@@ -438,6 +446,8 @@ export const zhTW = {
   'guide.case.salvo': '地圖砲擊',
   'guide.case.salvo.body':
     '有些地圖會自己開砲。預告之後，落點會出現閃爍的紅圈和十字，再過 {turns} 個回合砲彈落下，雙方都有時間離開。每一發的爆炸半徑 {radius} 格、傷害 {damage}，一次齊射對同一棟建築只扣 {points} 點耐久。開局前 {rounds} 輪不會打在起點附近。有些砲擊不會預告；會不會開砲、有沒有預告，依地圖和難度而定。',
+  'guide.case.salvo.fireworks':
+    '巴黎有煙火：草地上出現金色標記後再過 {turns} 個回合，三發煙火落下，點燃落點和前後左右四格的草，持續燒到之後的 {burns} 個回合結束。煙火本身不造成傷害，也不破壞任何東西。地獄難度不會預告，而電腦事先知道落點。',
   'guide.case.train': '列車',
   'guide.case.train.body':
     '有些地圖鋪有鐵軌。預告之後，鐵軌旁的紅色警示燈閃爍、汽笛響起，再過 {turns} 個回合列車通過；最早在第 {first} 回合才會有車。車體中心位在軌道上的車輛會受到 {damage} 傷害（不受裝甲和技能減免），並沿著軌道被推開至少 {push} 格（前方沒有空位就留在原地）。只有真的被推開的車輛，下一次移動階段才無法行駛，但仍能先閃避、瞄準和開火。列車會撞毀軌道上的劍和燃料桶、撞倒樹木，建築和地面不受影響。有些列車不會預告。',
@@ -464,6 +474,12 @@ export const zhTW = {
   'guide.case.crater': '一九一零的深坑',
   'guide.case.crater.body': '美國製造，一九一零炸出半徑 {radius} 的坑，中間深 {depth} 格、外圈深 {rim} 格，最深只到原地面下 {depth} 格；重疊轟炸會把外圈加深到這個深度。坑裡速度 -{slow}（最低 {least}），朝坑外一格一格開就能爬出來。',
   'guide.case.crater.mangonel': '投石車的一九一零只炸出半徑 {radius} 的坑，深 {depth} 格。',
+  'guide.case.storm': '沙塵暴',
+  'guide.case.storm.body':
+    '杜拜有沙塵暴：天色變黃後再過 {turns} 個回合來襲，持續 {lasts} 個回合，雙方各受影響一次。沙塵暴期間看不到瞄準線和落點，也看不到對手的方位、距離和標記，電腦也瞄得比較不準。地獄難度不會預告。',
+  'guide.case.fountain': '噴泉秀',
+  'guide.case.fountain.body':
+    '杜拜的湖有噴泉秀：湖面亮起燈光後再過 {turns} 個回合，湖中央會升起一道 {high} 格高的水牆，持續 {lasts} 個回合。飛進水牆的砲彈直接消失，不會爆炸；高拋可以越過，光束可以穿過。地獄難度不會預告。',
 
   'vehicle.ballista.short': '盾兵反彈光束，槍必殺 {kill}%',
   'vehicle.mangonel.short': '散彈 {min}～{max} 顆，盾兵反彈光束',

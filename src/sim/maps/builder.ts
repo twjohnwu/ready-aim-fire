@@ -2,6 +2,7 @@ import { Block, MAP_D, MAP_W } from '../../contract';
 import type { Scenery, SceneryKind, Slab, Span } from '../../contract';
 import { randInt } from '../rng';
 import type { Barrage, Scheduled } from '../barrage';
+import type { ScheduledFountain } from '../fountain';
 import type { Rng } from '../rng';
 import type { Starts, World3 } from '../terrain';
 import type { Track } from '../train';
@@ -136,6 +137,10 @@ export class Builder {
   readonly barrages: Barrage[] = [];
   /** The tracks that trains run on, in the order in which their schedules are drawn. */
   readonly tracks: Track[] = [];
+  /** When its sandstorms come, at least two rounds from one to the next. */
+  storm?: Scheduled;
+  /** The same of a fountain show; its wall is to stand on water, where no vehicle can be. */
+  fountain?: ScheduledFountain;
   /** The cells of its fuel tanks, for a map that lays them out itself; an empty list for none at all. */
   fuel?: readonly number[];
   /** Cells that the scattered cover keeps clear of: none of it stands on one or right beside it, corner to corner too. */

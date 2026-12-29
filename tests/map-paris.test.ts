@@ -13,6 +13,7 @@ import { HEADROOM } from '../src/sim/roof';
 import { cellAt, generateMap, isTree, nearStart, pathExists, startsConnected, startsOf } from '../src/sim/terrain';
 import { createVehicle, drive, refreshVehicle } from '../src/sim/vehicle';
 import { ofType, type Spot, throwOnto } from './helpers';
+import { nextTurn } from './range';
 import { playScript, SELECTABLE } from './script';
 
 const SEEDS = Array.from({ length: 20 }, (_, i) => i + 1);
@@ -170,6 +171,21 @@ describe('Paris', () => {
     hit(duel, 6);
     expect(duel.state.computer.hp).toBe(duel.state.computer.maxHp);
     expect([heights(duel, cellsOf(PASSAGE)), heights(duel, PIERS.flatMap(cellsOf))]).toEqual([[OPEN_GROUND], [OPEN_GROUND - 1]]);
+  });
+
+  it('keeps all the points of the arch through its fireworks, which never come down on it', () => {
+    const duel = duelOn();
+    const arch = new Set(cellsOf(ARC));
+    let came = 0;
+    for (let n = 0; n < 24; n++) {
+      for (const { cells, fires } of ofType(nextTurn(duel), 'salvoLanded')) {
+        came++;
+        expect([fires, cells.some((c) => arch.has(c)), cells.every(within(LAWN))]).toEqual([true, false, true]);
+      }
+    }
+    expect(came).toBeGreaterThan(2);
+    expect(duel.save().lost.every((points) => points === 0)).toBe(true);
+    expect(world(1).barrages!.map(({ id, shells, rounds }) => [id, shells, rounds])).toEqual([['fireworks', 3, [2, 4]]]);
   });
 
   it('has a fuel tank near each start and one under the arch', () => {

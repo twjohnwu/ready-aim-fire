@@ -29,6 +29,9 @@ import { GroundMarks } from './ground';
 import { Hazards } from './hazards';
 import { DESTROY_AFTER } from './killscenes';
 import { Lights } from './lights';
+import { FountainView } from './fountain';
+import { MapEvents } from './mapevents';
+import { StormView } from './sandstorm';
 import { MapScene, type MapStage } from './mapscene';
 import { Markers } from './markers';
 import { Overhead } from './overhead';
@@ -48,7 +51,7 @@ import { Swords } from './swords';
 import { DEBRIS_OF, type TerrainView } from './terrain';
 import { skyOf, THEMES } from './themes';
 import { Timber } from './timber';
-import { bigTreeOf, tracksOf } from './tracks';
+import { bigTreeOf, fountainOf, tracksOf } from './tracks';
 import { VehicleView } from './vehicle';
 import { VoxelTerrain } from './voxels';
 import { Waiting } from './waiting';
@@ -147,9 +150,12 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   const swords = new Swords(res, fx, pickQuality());
   const plating = new Plating(res, pickQuality());
   const weather = new WeatherView(res, pickQuality());
+  const storm = new StormView(res, { sky, fog, sun }, pickQuality());
   const lights = new Lights(res, pickQuality());
   const skyShow = new SkyShow(res, pickQuality());
   const hazards = new Hazards(res, fx, pickQuality(), (cell) => overhead.topOver(cell));
+  const mapEvents = new MapEvents(res);
+  const fountain = new FountainView(res, fx, pickQuality());
   const mapped = new MapScene(res, fx);
   const bridge = new DrawbridgeView(res, fx, motionReduced);
   const ferry = new FerryView(res, motionReduced);
@@ -170,7 +176,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
     cuts.root, firing.root, marks.root, ground.mesh, weather.mesh, falling.root, timber.root, broken.root, shock.root,
     split.root, swords.root,
     plating.root, lights.root, hazards.root, mapped.shells, mapped.train, scenery.root, dressing.root,
-    war.root, bridge.root, ferry.root, barges.root, overhead.root, skyShow.root,
+    war.root, bridge.root, ferry.root, barges.root, overhead.root, skyShow.root, mapEvents.root, storm.mesh, fountain.root,
   );
 
   let loaded = false;
@@ -479,6 +485,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         // As this event left it: the rules may be some craters ahead by now.
         terrain.update(timber.shown, e.cells);
         hazards.dug(timber.shown);
+        mapEvents.dug(timber.shown);
         scenery.dug(timber.shown);
         after.crater(timber.shown, e.cells.filter((i) => timber.shown.crater[i] === 1));
         falling.dug(timber.shown, e.cells);
@@ -640,6 +647,10 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       }
       case 'salvoLanded':
         hazards.landed(e.cells); // an impact for each shell follows
+        if (e.fires) mapEvents.landed();
+        break;
+      case 'shotLost':
+        fx.land(e.pos, 'shell', true, []);
         break;
       case 'swordLanded': // the standing swords are drawn from the state in frame()
       case 'paralysed': // the arcs round the vehicle are drawn from the state in frame()
@@ -654,6 +665,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       case 'ashore': // it stands on the bank from now on, by the state
       case 'groundLit':
       case 'groundOut':
+      case 'spell': // what a map lets come is drawn from the state in frame()
         break;
     }
   }
@@ -667,6 +679,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       fog.color.setHex(skyColor);
       sun.color.setHex(sunColor);
       sun.intensity = strength;
+      storm.load(state, skyColor, strength, skyOf(theme));
       hemi.color.setHex(theme.skylight ?? 0xffffff);
       hemi.groundColor.setHex(bounce);
       const seen = barges.load(state, ferry.load(state, bridge.load(state)));
@@ -705,6 +718,8 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       falling.load(seen);
       const held = heldIn(state.terrain);
       hazards.load({ ...state, terrain: timber.shown }, tracks, held);
+      mapEvents.load(state);
+      fountain.load(state, fountainOf(state.map));
       scenery.load({ ...state, terrain: timber.shown }, held);
       aiming = false;
       aim.set(null);
@@ -789,6 +804,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       skyShow.update(dt);
       ground.update(slow);
       weather.update(camera, time);
+      storm.update(state, slow, camera, time);
       lights.update(timber.shown, terrain, time);
       fx.glow.begin(camera);
       // The rest of a volley hangs still while the rules wait, so a scene leaves it out.
@@ -807,11 +823,14 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       if (!secret && !waiting.ground && !mapped.playing) {
         swords.stand(state);
         hazards.sync({ ...state, terrain: timber.shown });
+        mapEvents.sync(state);
         scenery.sync({ ...state, terrain: timber.shown });
         bridge.sync(state);
       }
       if (!secret) hazards.fires(drawn.burning);
       hazards.animate(time, dt);
+      mapEvents.animate(time);
+      fountain.update(state, time);
       bridge.blink(time);
       broken.update(player, computer, ended, slow, zoom);
       shock.update(slow, zoom);
@@ -827,6 +846,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       if (lost) return;
       showDue(state); // of a scene that was cut off since the last frame
       const comes: (ResultCue | null)[] = mapped.begin(events, state, tracks);
+      for (const e of events) if (e.type === 'salvoLanded' && e.fires) skyShow.launch(e.cells);
       struck.player = struck.computer = false;
       haveStrike = false;
       const at = killAt(events);

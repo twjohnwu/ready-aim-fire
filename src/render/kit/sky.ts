@@ -1,11 +1,14 @@
 // What moves in the sky around a map, in the picture only: Taipei's Ferris wheel turns and fireworks go up over its
-// tall tower for the winner, and an airliner passes low over Hong Kong. Chance here is the picture's own, never the
+// tall tower for the winner, others over Paris that come down on the field, and an airliner passes low over Hong Kong. Chance here is the picture's own, never the
 // match's. All that is needed is built as the map is loaded, so that no frame allocates; none of it is in the registry.
 import * as THREE from 'three';
-import { MAP_W, type MapId } from '../../contract';
+import { MAP_W, type MapId, type Vec3 } from '../../contract';
+import { OPEN_GROUND } from '../../sim/maps/builder';
+import { middleOf } from '../../sim/terrain';
 import type { Quality } from '../quality';
 import type { Res } from '../res';
 import { FLIGHT } from '../themes/hongkong';
+import { ROCKETS } from '../themes/paris';
 import { FIREWORKS, turningWheel } from '../themes/taipei';
 import { type Part, Parts } from './model';
 import { object } from './place';
@@ -18,6 +21,8 @@ const SHOW: Record<Quality, { bursts: number; gap: number; sparks: number }> = {
   high: { bursts: 12, gap: 0.45, sparks: 80 },
   low: { bursts: 6, gap: 0.9, sparks: 28 },
 };
+/** Those that come down on the field: how many at once at most and how far apart, and how high over the ground they burst. */
+const [SALVO, SALVO_GAP, BURST_HEIGHT] = [3, 0.2, 5];
 /** Seconds a rocket climbs, and a spark lasts. */
 const RISE = 0.6;
 const LIFE = 1.6;
@@ -59,13 +64,15 @@ class Fireworks {
   private time = -1;
   private launched = 0;
   private burst = 0;
+  /** Where the rockets of this show burst; without it, about the place from which they come. */
+  private over: readonly Vec3[] | null = null;
   private next = 0;
   private m = new THREE.Matrix4();
   private colour = new THREE.Color();
 
-  constructor(private res: Res, private show: (typeof SHOW)[Quality]) {
+  constructor(private res: Res, private show: (typeof SHOW)[Quality], private kind: typeof FIREWORKS = FIREWORKS) {
     const { bursts, gap, sparks } = show;
-    const size = (Math.ceil(LIFE / gap) + 1) * (sparks + 1);
+    const size = Math.min(bursts, Math.ceil(LIFE / gap) + 1) * (sparks + 1);
     this.material = res.own(new THREE.MeshBasicMaterial({ fog: false }));
     this.mesh = res.own(new THREE.InstancedMesh(res.box, this.material, size));
     this.mesh.name = 'fireworks';
@@ -84,7 +91,8 @@ class Fireworks {
     }
   }
 
-  start(): void {
+  start(over: readonly Vec3[] | null = null): void {
+    this.over = over;
     this.time = 0;
     this.launched = this.burst = 0;
     this.life.fill(0);
@@ -94,7 +102,8 @@ class Fireworks {
   update(dt: number): void {
     if (this.time < 0) return;
     this.time += dt;
-    const { bursts, gap } = this.show;
+    const { gap } = this.show;
+    const bursts = Math.min(this.show.bursts, this.over?.length ?? Infinity);
     while (this.launched < bursts && this.time >= this.launched * gap) this.launch(this.launched++);
     while (this.burst < this.launched && this.time >= this.burst * gap + RISE) this.explode(this.burst++);
     const { at, speed, age, life, rocket, m } = this;
@@ -133,16 +142,17 @@ class Fireworks {
   }
 
   private launch(n: number): void {
-    const { x, y, z } = FIREWORKS.from;
+    const { x, y, z } = this.kind.from;
     const to = this.targets;
-    to[n * 3] = x + (Math.random() - 0.5) * 18;
-    to[n * 3 + 1] = y + 6 + Math.random() * 14;
-    to[n * 3 + 2] = z + (Math.random() - 0.5) * 8;
+    const over = this.over?.[n];
+    to[n * 3] = over?.x ?? x + (Math.random() - 0.5) * 18;
+    to[n * 3 + 1] = over?.y ?? y + 6 + Math.random() * 14;
+    to[n * 3 + 2] = over?.z ?? z + (Math.random() - 0.5) * 8;
     this.spawn(x, y, z, (to[n * 3] - x) / RISE, (to[n * 3 + 1] - y) / RISE, (to[n * 3 + 2] - z) / RISE, RISE, 0xffe2a0, 1);
   }
 
   private explode(n: number): void {
-    const { colours } = FIREWORKS;
+    const { colours } = this.kind;
     const colour = colours[Math.floor(Math.random() * colours.length)];
     const [x, y, z] = [this.targets[n * 3], this.targets[n * 3 + 1], this.targets[n * 3 + 2]];
     for (let i = 0; i < this.show.sparks; i++) {
@@ -179,6 +189,7 @@ export class SkyShow {
   private wheel: THREE.Group | null = null;
   private cabins: THREE.Object3D[] = [];
   private fireworks: Fireworks | null = null;
+  private salvo: Fireworks | null = null;
   private plane: THREE.Group | null = null;
   /** Seconds until the airliner sets out again, and which way it flies: 1 towards +x. */
   private wait = 0;
@@ -197,6 +208,10 @@ export class SkyShow {
       this.raiseWheel();
       this.fireworks = new Fireworks(this.res, SHOW[this.quality]);
       this.root.add(this.fireworks.mesh);
+    } else if (map === 'paris') {
+      this.salvo = new Fireworks(this.res, { bursts: SALVO, gap: SALVO_GAP, sparks: SHOW[this.quality].sparks }, ROCKETS);
+      this.salvo.mesh.name = 'rockets';
+      this.root.add(this.salvo.mesh);
     } else if (map === 'hongkong') {
       this.plane = object(this.res, { parts: airliner() });
       this.plane.name = 'airliner';
@@ -211,6 +226,11 @@ export class SkyShow {
     this.fireworks?.start();
   }
 
+  /** Fireworks of the map go up and burst over these cells, on a map that has them. */
+  launch(cells: readonly number[]): void {
+    this.salvo?.start(cells.map((cell) => ({ ...middleOf(cell), y: OPEN_GROUND + BURST_HEIGHT })));
+  }
+
   /** Once a frame, by real time. */
   update(dt: number): void {
     const { wheel, cabins, plane } = this;
@@ -220,6 +240,7 @@ export class SkyShow {
       for (let i = 0; i < cabins.length; i++) cabins[i].rotation.x = -wheel.rotation.x;
     }
     this.fireworks?.update(dt);
+    this.salvo?.update(dt);
     if (plane) this.fly(plane, dt);
   }
 
@@ -262,11 +283,12 @@ export class SkyShow {
   /** Frees what the map has. */
   clear(): void {
     this.fireworks?.dispose();
+    this.salvo?.dispose();
     const shapes = new Set<THREE.BufferGeometry>(); // the cabins share one
     this.root.traverse((o) => void (o instanceof THREE.Mesh && shapes.add(o.geometry)));
     for (const shape of shapes) this.res.release(shape);
     this.root.clear();
-    this.wheel = this.plane = this.fireworks = null;
+    this.wheel = this.plane = this.fireworks = this.salvo = null;
     this.cabins = [];
   }
 }

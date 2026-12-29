@@ -124,7 +124,7 @@ export class Hazards {
       this.fuel = [...fuel];
       this.drawTanks(terrain);
     }
-    const marked = salvos.filter((s) => !s.hidden).flatMap((s) => s.cells);
+    const marked = salvos.filter((s) => !s.hidden && !s.fires).flatMap((s) => s.cells);
     if (marked.join() !== this.marked.join()) this.mark(marked);
     const run = trains.find((t) => !t.hidden);
     if ((run?.track ?? '') !== this.warned) this.warn(run?.track ?? '');

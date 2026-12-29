@@ -1,7 +1,8 @@
 // Aiming aids drawn over terrain: a flag where the player's last shot landed, and an
-// arrow above the computer's vehicle.
+// arrow above the computer's vehicle. In a sandstorm neither is seen: that flag too may stand where the computer does.
 import * as THREE from 'three';
 import type { MatchState, Vec3 } from '../contract';
+import { isStormy } from '../sim/sandstorm';
 import { perPixel, standingTop } from './projectiles';
 import type { Res } from './res';
 
@@ -16,6 +17,7 @@ export class Markers {
   readonly root = new THREE.Group();
   private flag = new THREE.Group();
   private arrow = new THREE.Group();
+  private hasLanded = false;
   /** Sum and number of the landings of the player's current shot. */
   private sum = new THREE.Vector3();
   private count = 0;
@@ -52,7 +54,7 @@ export class Markers {
 
   clear(): void {
     this.newShot();
-    this.flag.visible = this.arrow.visible = false;
+    this.hasLanded = this.flag.visible = this.arrow.visible = false;
   }
 
   /** The player fired: the flag stays where it is until this shot lands or misses. */
@@ -68,14 +70,16 @@ export class Markers {
     this.sum.z += pos.z;
     this.count++;
     this.flag.position.copy(this.sum).divideScalar(this.count);
-    this.flag.visible = true;
+    this.hasLanded = true;
   }
 
   update(state: MatchState, camera: THREE.Camera, viewHeight: number, time: number, barrel: boolean): void {
     const { flag, arrow } = this;
     // The player's shot is over without a landing: an older flag would mislead.
     const spent = state.turn === 'player' && state.phase === 'flight' && state.projectiles.length === 0;
-    if (spent && this.count === 0) flag.visible = false;
+    if (spent && this.count === 0) this.hasLanded = false;
+    const stormy = isStormy(state);
+    flag.visible = this.hasLanded && !stormy;
     if (flag.visible) {
       // Read every frame: the shot may dig a crater under the flag, or bring down the deck that it is on.
       flag.position.y = standingTop(state.terrain, flag.position);
@@ -83,7 +87,7 @@ export class Markers {
       flag.scale.setScalar(Math.max(1, (MIN_FLAG_PX * px) / FLAG_HEIGHT));
     }
     const foe = state.computer;
-    arrow.visible = barrel && foe.hp > 0;
+    arrow.visible = barrel && foe.hp > 0 && !stormy;
     if (!arrow.visible) return;
     arrow.position.set(foe.x, foe.y + ARROW_LIFT + Math.sin(time * 3) * 0.3, foe.z);
     const px = perPixel(camera, arrow.position, viewHeight);

@@ -44,6 +44,10 @@ export interface Snapshot {
   skipped?: number | null;
   /** Of a match with barges, and only of one: what each of their stacks had lost as the turn began. */
   stacksBefore?: readonly number[];
+  /** Of a match with sandstorms, and only of one: the turn as which begins the next one is drawn. */
+  nextStorm?: number;
+  /** The same of a match with fountain shows. */
+  nextFountain?: number;
 }
 
 const CELL_BASE = 48; // '0', the first of a run of printable characters

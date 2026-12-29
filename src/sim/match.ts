@@ -11,21 +11,25 @@ import { drawSalvo, firstDraw, nextDraw, runningIn, SALVO_TURNS } from './barrag
 import { douseGround, igniteOnGround } from './burning';
 import { crackedCells } from './collapse';
 import { BOATS_MAX, runBridge } from './drawbridge';
-import { computerAim, drawShell, drawShellButBeam, drawVehicle, evadeDirection } from './computer';
+import { aimsPast, computerAim, drawShell, drawShellButBeam, drawVehicle, evadeDirection, isSwallowed } from './computer';
 import type { Aim } from './computer';
 import { setStage } from './drops';
 import { damageBatch, endMatch, otherSide, reflectsBeam, tickBurn } from './damage';
 import type { Arena } from './damage';
 import { comeAboard, deckNow, isHeld, runFerry, stopAboard, wallsFor } from './ferry';
+import { landFireworks } from './fireworks';
+import { isInFountain } from './fountain';
 import { takeFuel } from './fuel';
 import { SCENERY } from './kinds';
 import { touchedBy, trample } from './obstacles';
 import { BOMB_FUSE, predictBomb, Projectiles, traceThrow } from './projectile';
 import type { Rng, SeededRng } from './rng';
 import { renewRoof } from './roof';
+import { blownAside, isStormy, windIn } from './sandstorm';
 import { driveThrough, settled } from './scenery';
 import { fingerprint, packTerrain, unpackTerrain } from './snapshot';
 import type { Snapshot } from './snapshot';
+import { Spells } from './spells';
 import { Tactician } from './tactics';
 import type { Drive } from './tactics';
 import { generateMap, MAP_IDS, startsOf } from './terrain';
@@ -163,6 +167,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     },
   };
   const projectiles = new Projectiles(arena, world.buildings, config.seed);
+  const spells = new Spells(arena, world);
 
   let settleLeft = 0;
   let aimTime = 0;
@@ -192,6 +197,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     if (runBridge(arena, starts, dueTracks())) skipped = state.turnNumber; // before all that may cost somebody the match
     runFerry(arena);
     runBarges(arena);
+    spells.age();
     douseGround(arena);
     damageBatch(arena, () => {
       // First of all, so that it burns at once, with the other fires. What the map sends comes after what was there before.
@@ -209,6 +215,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     drawSalvos();
     drawTrain();
     drawOpening();
+    spells.draw();
 
     const v = state[side];
     if (v.paralysis === 'paralysed') return skipTurn(v);
@@ -222,7 +229,10 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
   function landSalvos(): void {
     const due = state.salvos.filter(({ lands }) => lands === state.turnNumber);
     state.salvos = state.salvos.filter((salvo) => !due.includes(salvo));
-    for (const salvo of due) projectiles.land(salvo);
+    for (const salvo of due) {
+      if (salvo.fires) landFireworks(arena, salvo);
+      else projectiles.land(salvo);
+    }
   }
 
   /** Those whose turn has come, in the order in which the map has them: two devices have to make the same rolls. */
@@ -233,7 +243,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
       if (salvo) state.salvos.push(salvo);
       if (salvo && !salvo.hidden) {
         const { cells, lands } = salvo;
-        arena.emit({ type: 'salvoAnnounced', barrage: barrage.id, cells: [...cells], turns: lands - state.turnNumber });
+        arena.emit({ type: 'salvoAnnounced', barrage: barrage.id, cells: [...cells], turns: lands - state.turnNumber, ...(salvo.fires && { fires: true }) });
       }
       return nextDraw(barrage, state.turnNumber, rng);
     });
@@ -337,6 +347,29 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     driven = false;
   }
 
+  const swords = () => state.obstacles.filter(({ kind }) => kind === 'sword');
+
+  /** Whether the computer is to fire its shell at these angles, and not to pass. */
+  const mayFire = (aim: Aim): boolean => (
+    tactician ? tactician.mayFire(state.computerShell, aim) : !isSwallowed(state.computer, aim, state.player, state.terrain, swords(), state.computerShell)
+  );
+
+  /**
+   * What the easy computer fires instead when a fountain takes its shot: the same shell on another arc, else the beam, which passes the water,
+   * else a Shell, for which there is a high arc where the 1910 shell has none. Null, and the shell as it was, when none gets past.
+   */
+  function aimPast(): Aim | null {
+    const { computer, player, terrain, computerShell: drawn } = state;
+    for (const shell of [drawn, 'beam', 'shell'] as const) {
+      if (isCooling('computer', shell)) continue;
+      state.computerShell = shell;
+      const aim = aimsPast(computer, player, shell, terrain, swords()).find(mayFire);
+      if (aim) return aim;
+    }
+    state.computerShell = drawn;
+    return null;
+  }
+
   function beginComputerAim(): void {
     const { computer, player } = state;
     stop(computer);
@@ -347,8 +380,13 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     aimTo = tactician
       ? tactician.aim(state.computerShell)
       // It takes a hazard for one of the animals around it, which a shot passes.
-      : computerAim(rng, computer, player, state.computerShell, state.terrain, state.obstacles.filter(({ kind }) => kind === 'sword'));
-    if (tactician?.mayFire(state.computerShell, aimTo) === false) return passUp('computer');
+      : computerAim(rng, computer, player, state.computerShell, state.terrain, swords());
+    if (!tactician && !mayFire(aimTo)) aimTo = aimPast() ?? aimTo;
+    if (!mayFire(aimTo)) return passUp('computer');
+    if (isStormy(state)) {
+      const blown = blownAside(aimTo, windIn(config.seed, state.turnNumber));
+      if (mayFire(blown)) aimTo = blown;
+    }
     setPhase('aim');
   }
 
@@ -461,9 +499,10 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
   }
 
   function preview(side: Side): AimPreview {
+    if (isStormy(state)) return { points: [], landing: null };
     const { terrain } = state;
     // The player is not told that one of the animals would stop the shot: the line passes it as it does a sheep.
-    const obstacles = state.obstacles.filter(({ kind }) => kind === 'sword');
+    const obstacles = swords();
     const me = state[side];
     const foe = state[otherSide(side)];
     const shell = shellOf(side);
@@ -479,9 +518,10 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     }
 
     const vel = scale(dir, MUZZLE_SPEED);
-    if (full && shell === 'bomb1910') {
+    if (shell === 'bomb1910' && (full || terrain.fountain)) {
       const path = predictBomb(from, vel, foe, terrain, obstacles, state.barges);
-      return { points: path, landing: path[path.length - 1] };
+      const last = path[path.length - 1];
+      if (full || isInFountain(terrain, last)) return { points: path, landing: full ? last : null };
     }
     const maxTime = shell === 'bomb1910' ? BOMB_FUSE : undefined;
     // The other swords of a throw can break one in the way of the middle one, or stand in it themselves. Not of a
@@ -492,7 +532,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
         ? traceTicks(from, vel, foe, MAX_TIME, { terrain, obstacles }, false) // the marker is to be exact
         : traceShot(from, vel, terrain, foe, maxTime, obstacles, shell === 'sword');
     const landing = landingOf(end);
-    const time = full ? end.time : end.time / 2;
+    const time = full || end.hit === 'fountain' ? end.time : end.time / 2; // that the water takes it is told to all
     const points: Vec3[] = [];
     for (let i = 0; i <= PREVIEW_POINTS; i++) points.push(flightAt(from, vel, (time * i) / PREVIEW_POINTS));
     if (full) points[PREVIEW_POINTS] = landing; // the same place, but for less than a step
@@ -512,6 +552,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
       lost: pointsLost(), lostBefore, spans: spansLost(), spansBefore, nextSalvos, nextTrains,
       ...(state.passage && { nextOpening: state.passage.sunk >= BOATS_MAX ? null : nextOpening, boatBefore, skipped }),
       ...(state.stacks && { stacksBefore }),
+      ...spells.save(),
     };
   }
 
@@ -568,6 +609,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
       Object.assign(state, snapshot.state);
       ({ hpLost, beamFired, beamReflected, settleLeft, driven, lostBefore, spansBefore, nextSalvos, nextTrains } = snapshot);
       ({ nextOpening = null, boatBefore = 0, skipped = null, stacksBefore = [] } = snapshot);
+      spells.load(snapshot);
       rng.state = snapshot.rng;
       projectiles.load(snapshot.shots);
       world.buildings.forEach((building, i) => {

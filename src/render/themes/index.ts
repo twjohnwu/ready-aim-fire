@@ -35,7 +35,7 @@ export const THEMES: Record<MapId, Theme> = {
 };
 
 const SKY_OF: Record<Weather, SkyKind> = {
-  clear: 'clear', leaves: 'clear', snow: 'overcast', rain: 'overcast', dust: 'haze',
+  clear: 'clear', leaves: 'clear', snow: 'overcast', rain: 'overcast', dust: 'haze', sandstorm: 'haze',
 };
 
 export function skyOf({ sky, weather }: Theme): SkyKind {

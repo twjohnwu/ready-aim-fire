@@ -374,6 +374,14 @@ export const enUS: Messages = {
   'toast.updateReady': 'New version ready: it updates after this match',
   'toast.updateReadyTwo': 'New version: “Update now” after the match',
   'toast.updated': 'Updated to {version}',
+  'toast.fireworksAnnounced': 'Fireworks in {turns} turns: the grass will burn at the gold marks',
+  'toast.stormAnnounced': 'The sky turns yellow: a sandstorm in {turns} turns',
+  'toast.stormBegun': 'Sandstorm: no aim preview this round',
+  'toast.stormOver': 'The sandstorm is over',
+  'toast.fountainAnnounced': 'Lights on the lake: the fountain rises in {turns} turns',
+  'toast.fountainBegun': 'The fountain is up: it swallows flat shots, only high arcs and the beam get past',
+  'toast.fountainOver': 'The fountain is off',
+  'toast.shotLost': 'The fountain swallowed the shot',
   'update.busy': 'Updating…',
   'update.ready': 'New version ready: back to the title to update',
   'update.countdown': 'Updating in {seconds} s',
@@ -490,6 +498,8 @@ export const enUS: Messages = {
   'guide.case.salvo': 'Map shells',
   'guide.case.salvo.body':
     'Some maps fire shells of their own. An announced salvo marks each landing cell with a pulsing red ring and cross, and lands {turns} turns later, so both sides can get away. Each shell has a blast radius of {radius} and does {damage} damage; a whole salvo takes only {points} hit point from a building. Nothing lands near the starts in the first {rounds} rounds. Some salvos are not announced; whether a map fires, and whether it says so, depends on the map and the difficulty.',
+  'guide.case.salvo.fireworks':
+    'Paris has fireworks: {turns} turns after gold marks show on the lawn, three come down and light the grass there and on the four cells beside, which burns until the end of the {burns} turns after. They do no damage of their own and break nothing. On Hell nobody is told, but the computer knows where they will land.',
   'guide.case.train': 'Trains',
   'guide.case.train.body':
     'Some maps have rail tracks. After the warning, red lights blink along the track and a horn sounds, and the train passes {turns} turns later; no train comes before turn {first}. A vehicle whose hull has its middle on the track takes {damage} damage, whatever its armour or skill, and is shoved at least {push} blocks along the track (it stays if there is no room). Only a vehicle that was actually shoved cannot drive in its next move phase; it may still dodge before that, aim and fire. The train breaks swords and fuel tanks on the track and fells trees; buildings and the ground stay. Some trains are not announced.',
@@ -517,6 +527,12 @@ export const enUS: Messages = {
   'guide.case.crater.body':
     'The 1910 bomb digs a crater of radius {radius}, {depth} blocks deep with a {rim}-block rim, never deeper than {depth} below the original ground; overlapping hits can deepen the rim to that. Speed is {slow} lower in a crater (never below {least}); drive outwards and climb one block at a time to get out.',
   'guide.case.crater.mangonel': "A Mangonel's 1910 bombs dig only radius {radius}, {depth} deep.",
+  'guide.case.storm': 'Sandstorm',
+  'guide.case.storm.body':
+    'Dubai has sandstorms: one comes {turns} turns after the sky turns yellow and lasts {lasts} turns, one for each side. Meanwhile no aim line and no landing spot is shown, nor the bearing, the range or the arrow of the opponent, and the computer aims less exactly. On Hell nobody is told before.',
+  'guide.case.fountain': 'Fountain show',
+  'guide.case.fountain.body':
+    'The lake of Dubai has a fountain show: {turns} turns after lights come on along the water a wall of it rises across the middle of the lake, {high} blocks high, for {lasts} turns. A shot that flies into it is gone and does not go off; a high arc goes over it, and the beam passes. On Hell nobody is told before.',
 
   'vehicle.ballista.short': 'Reflects beams. Lance kills {kill}%',
   'vehicle.mangonel.short': '{min}-{max} pellets. Reflects beams.',

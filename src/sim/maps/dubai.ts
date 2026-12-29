@@ -1,4 +1,5 @@
 import { Block, MAP_D, MAP_W } from '../../contract';
+import { FOUNTAIN_HEIGHT, type Wall } from '../fountain';
 import { randInt } from '../rng';
 import type { Rng } from '../rng';
 import { Builder, houses, OPEN_GROUND, strew } from './builder';
@@ -7,6 +8,8 @@ type Area = readonly [x0: number, x1: number, z0: number, z1: number];
 
 /** The fountain lake in the middle, between the starts. */
 export const LAKE: Area = [25, 38, 13, 26];
+/** The water that its fountain throws up, along the two rows of nozzles that the picture has there: across every line from start to start. */
+export const FOUNTAIN: Wall = { x0: 31, x1: 32, z0: LAKE[2], z1: LAKE[3], top: OPEN_GROUND - 1 + FOUNTAIN_HEIGHT };
 /** The rows of the two ways around it, and the columns that they run over. */
 export const PROMENADES: readonly (readonly [z0: number, z1: number])[] = [[9, 12], [27, 30]];
 export const PROMENADE_COLUMNS = [18, 47] as const;
@@ -89,6 +92,8 @@ export function dubai(rng: Rng): Builder {
 
   const palm = (x: number, z: number) => b.fill(x, x, z, z, OPEN_GROUND + randInt(rng, 4, 5), Block.Leaf);
   for (const [count, area] of PALMS) strew(b, rng, count, area, 1, 1, palm);
+  b.storm = { id: 'storm', rounds: [3, 5], modes: { easy: 'marked', hard: 'marked', pvp: 'marked', hell: 'hidden' } };
+  b.fountain = { id: 'fountain', rounds: [2, 3], modes: { easy: 'marked', hard: 'marked', pvp: 'marked', hell: 'hidden' }, wall: FOUNTAIN };
   // Laid out once all else is there, so that none stands in a palm, the cover, a tank or a start.
   for (const area of CAMEL_AREAS) b.strewn.push({ kind: 'camel', count: randInt(rng, ...CAMELS_PER_AREA), area });
   return b;

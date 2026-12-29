@@ -14,6 +14,7 @@ import { GUARDED_ROUNDS, SALVO_TURNS } from '../sim/barrage';
 import { OPEN_TURNS } from '../sim/bridgeplan';
 import { BURNING_TURNS } from '../sim/burning';
 import { BOATS_MAX, SLIDE_DAMAGE } from '../sim/drawbridge';
+import { FOUNTAIN_HEIGHT } from '../sim/fountain';
 import { FUEL_ENERGY } from '../sim/fuel';
 import { MAPS } from '../sim/maps';
 import { SPAN_POINTS } from '../sim/maps/builder';
@@ -21,6 +22,7 @@ import { earliestRun, PUSH_LEAST, RUNS, SHOVE_MOST } from '../sim/train';
 import { BEAM_COOLDOWN, BREAKDOWN_CHANCE } from '../sim/match';
 import { FIREBALLS, PELLETS_MAX, PELLETS_MIN, swordsFrom } from '../sim/projectile';
 import { mulberry32 } from '../sim/rng';
+import { SPELL_TURNS } from '../sim/spells';
 import {
   LARGE_CRATER_DEPTH, LARGE_CRATER_RADIUS, MEDIUM_CRATER_RADIUS, SHALLOW_CRATER_DEPTH, SMALL_CRATER_RADIUS,
 } from '../sim/terrain';
@@ -215,6 +217,8 @@ function renderCases(body: HTMLElement): void {
       radius: LARGE_CRATER_RADIUS, depth: LARGE_CRATER_DEPTH, rim: SHALLOW_CRATER_DEPTH, slow: CRATER_SLOWDOWN,
       least: MIN_SPEED,
     }],
+    ['guide.case.storm', 'guide.case.storm.body', { turns: SALVO_TURNS, lasts: SPELL_TURNS }],
+    ['guide.case.fountain', 'guide.case.fountain.body', { turns: SALVO_TURNS, lasts: SPELL_TURNS, high: FOUNTAIN_HEIGHT }],
   ];
   for (const [title, text, params] of cases) {
     const node = el('section', 'raf-guide-entry raf-guide-case', '', body);
@@ -227,6 +231,7 @@ function renderCases(body: HTMLElement): void {
       el('p', '', t('guide.case.train.tram', { turns: SALVO_TURNS, damage: RUNS.tram.damage, push: SHOVE_MOST }), node);
       el('p', '', t('guide.case.train.scooters', { turns: SALVO_TURNS, damage: RUNS.scooters.damage }), node);
     }
+    if (title === 'guide.case.salvo') el('p', '', t('guide.case.salvo.fireworks', { turns: SALVO_TURNS, burns: BURNING_TURNS - 1 }), node);
     if (title === 'guide.case.water') el('p', '', t('guide.case.water.ferry'), node);
     if (title === 'guide.case.water') el('p', '', t('guide.case.water.barges', { turns: SALVO_TURNS }), node);
     if (title === 'guide.case.buildings') table(node, buildingRows());
