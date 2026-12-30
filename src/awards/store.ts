@@ -15,6 +15,8 @@ const VERSION = 1;
 const FLOORS_KEY = 'raf-award-floors';
 /** '1' while a newly earned medal waits for the awards to be looked at. A key of its own, beside the two above. */
 const WAITING_KEY = 'raf-award-waiting';
+/** What the turn of a match that could be played again has added so far. Of its own too: it is only of use for a moment. */
+const TURN_KEY = 'raf-award-turn';
 
 export interface Stored {
   counts: Counts;
@@ -138,14 +140,53 @@ export function addCounts({ add, min }: Delta): Earned[] {
   return earned;
 }
 
+/** For each count that a turn has added to: what it was before that, and after. */
+export type Added = Record<string, [was: number, is: number]>;
+
+/** Keeps in store what the turn of this `mark` has added so far, in place of any turn before it. False when it cannot be written. */
+export function noteAdded(mark: string, since: Added): boolean {
+  try {
+    localStorage.setItem(TURN_KEY, JSON.stringify({ v: VERSION, mark, since }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** What is stored of that turn; nothing when the last one that added anything was another. Never of a match between two humans, which is not played again. */
+function addedIn(mark: string): [key: string, was: number, is: number][] {
+  try {
+    const data = JSON.parse(localStorage.getItem(TURN_KEY) ?? 'null') as { v?: unknown; mark?: unknown; since?: unknown } | null;
+    if (data?.v !== VERSION || data.mark !== mark) return [];
+    return Object.entries(Object(data.since) as Record<string, unknown>).flatMap(([key, change]) => {
+      const [was, is] = Array.isArray(change) ? change as unknown[] : [];
+      return !key.startsWith(PVP) && Number.isFinite(was) && Number.isFinite(is) && (was as number) >= 0 && (is as number) >= (was as number)
+        ? [[key, was as number, is as number]] : [];
+    });
+  } catch {
+    return []; // storage blocked or content damaged
+  }
+}
+
+function forgetTurn(): void {
+  try {
+    localStorage.removeItem(TURN_KEY);
+  } catch {
+    // storage blocked: there is none
+  }
+}
+
 /**
- * Takes back what a turn that is played again had added: what each count was before it, and after. One that has changed since loses as much
- * as was added then. The levels that they had earned go with them, and are told anew.
+ * Takes back, once, what the turn of this `mark` had added, as it is played again. A count that has changed since loses as much as was added
+ * then. The levels that they had earned go with them, and are told anew.
  */
-export function takeBack(since: Readonly<Record<string, readonly [was: number, is: number]>>): void {
+export function takeBack(mark: string): void {
+  const added = addedIn(mark);
+  forgetTurn();
+  if (added.length === 0) return;
   const { counts: before, floors } = loadAwards();
   const counts: Record<string, number> = { ...before };
-  for (const [key, [was, is]] of Object.entries(since)) {
+  for (const [key, was, is] of added) {
     if (!Object.hasOwn(counts, key)) continue; // reset meanwhile
     counts[key] = counts[key] === is ? was : Math.max(0, counts[key] - (is - was));
     if (counts[key] === 0) delete counts[key];
@@ -186,5 +227,6 @@ export function medalWaits(): boolean {
 /** An empty store rather than none, so the win records do not fill it again. */
 export function resetAwards(): void {
   save({ counts: {}, floors: {} });
+  forgetTurn();
   setMedalWaits(false);
 }

@@ -1,6 +1,6 @@
 // A match against the computer is kept as each turn begins, and goes on from there in a later visit, once.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Difficulty, DriveInput, MapId, MatchConfig, Sim } from '../src/contract';
+import { Block, type Difficulty, type DriveInput, type MapId, type MatchConfig, type Sim } from '../src/contract';
 import { startGame, type GamePage } from '../src/game/game';
 import { createKeeper, loadSaved, type Resumable } from '../src/game/saved';
 import { setLang, t } from '../src/i18n';
@@ -162,7 +162,7 @@ describe('a record that somebody has changed', () => {
   const CASES: Record<string, () => string> = {
     'cut off': () => valid().slice(0, -100),
     'of 5 MB': () => 'x'.repeat(5_000_000),
-    'of 5 MB, in a match': () => valid().replace('"since":{}', `"since":{"${'x'.repeat(5_000_000)}":[0,1]}`),
+    'of 5 MB, in a match': () => valid().replace('"earned":[]', `"earned":["${'x'.repeat(5_000_000)}"]`),
     'nested without end': () => '['.repeat(900_000),
     'null': () => 'null',
     'a list': () => '[]',
@@ -191,6 +191,10 @@ describe('a record that somebody has changed', () => {
     'with a broken memory': changed((data) => (data.turn.mind.error.yaw = 1e300)),
     'with an unknown award': changed((data) => data.earned.push({ id: 'none', level: 1 })),
     'that would give awards': changed((data) => (data.since = { damage: [1e9, 0] })),
+    'that would take awards away': changed((data) => (data.since = { 'pvp.wins': [0, 50] })),
+    'with HP of its own for the next hit': changed((data) => (data.notes.enemyHp = 1e9)),
+    'with vehicles that were never driven': changed((data) => (data.notes.driven = ['howitzer', 'tiger2', 'abrams'])),
+    'with a turret that has turned for ever': changed((_, state) => (state.player.yaw = 1e9)),
   };
 
   it('is one that can be read as it was', () => {
@@ -233,8 +237,8 @@ const popup = (): FakeElement | undefined => (
 const answer = (name: 'raf-yes' | 'raf-no') => page.release(popup()!.all(name)[0]);
 
 /** The page is loaded: what the one before had in memory is gone, what it had stored is not. */
-function visit(query = ''): void {
-  page = install({ search: `?${query}&q=low`, rect: { width: 10, height: 10 } });
+function visit(query = '', options: Parameters<typeof install>[0] = {}): void {
+  page = install({ search: `?${query}&q=low`, rect: { width: 10, height: 10 }, ...options });
   vi.stubGlobal('localStorage', storage());
   vi.stubGlobal('requestAnimationFrame', (run: (time: number) => void) => void (nextFrame = run));
   now = 0;
@@ -263,6 +267,8 @@ function play(done: () => boolean): void {
     nextFrame(now);
   }
 }
+/** So many frames more. */
+const playFor = (frames: number) => play(() => frames-- <= 0);
 const toTurn = (n: number) => play(() => match().state.turnNumber >= n);
 const isResult = () => screens.at(-1) === 'result';
 /** Leaves by New match, in Settings. */
@@ -274,6 +280,39 @@ function leave(): void {
 
 describe('what is stored', () => {
   beforeEach(() => (onScreen = undefined));
+
+  it('is the first turn as soon as the match is there, before any frame of it', () => {
+    visit(SOLO);
+    expect(written.map(turnOf)).toEqual([1]);
+    const first = store.get(KEY);
+    playFor(3);
+    expect(store.get(KEY)).toBe(first);
+    visit();
+    answer('raf-yes');
+    expect(match().state).toMatchObject({ turnNumber: 1, phase: 'move', map: 'beach' });
+  });
+
+  it('is gone with the press that decides the match, which is still shown and counted to its end', () => {
+    visit(SOLO);
+    toTurn(3);
+    const sim = match();
+    for (let i = 0; i < 2000 && !(sim.state.turn === 'player' && sim.state.phase === 'move'); i++) nextFrame((now += FRAME));
+    sim.endMove();
+    sim.state.terrain.height.fill(1);
+    sim.state.terrain.kind.fill(Block.Grass);
+    sim.state.player.y = sim.state.computer.y = 1;
+    sim.changeShell('beam');
+    const { yaw, pitch } = exactAim(sim.state.player, sim.state.computer, 'beam', sim.state.terrain);
+    sim.setAim(yaw, pitch);
+    sim.state.computer.hp = 1;
+    nextFrame((now += FRAME));
+    const wins = counts()['wins.easy'];
+    expect([sim.state.winner, store.has(KEY)]).toEqual([null, true]);
+    page.key('Space');
+    expect([sim.state.winner, store.has(KEY)]).toEqual(['player', false]); // no frame has passed
+    play(isResult);
+    expect([counts()['wins.easy'] - wins, counts().beamHit, store.has(KEY)]).toEqual([1, 1, false]);
+  });
 
   it('is each turn as it begins, of either side', () => {
     visit(SOLO);
@@ -330,6 +369,7 @@ describe('what is stored', () => {
     ['not there', () => vi.stubGlobal('localStorage', undefined)],
   ])('is nothing when storage is %s, and the match goes on without a word', (_, block) => {
     visit(SOLO);
+    written = []; // that of the opening, when there was room yet
     block();
     toTurn(5);
     expect(match().state.turnNumber).toBe(5);
@@ -354,16 +394,30 @@ describe('the menu', () => {
     visit();
   });
 
-  it('asks, and Resume goes on from the start of that turn, which is stored again with the next one', () => {
+  it('asks, and Resume goes on from the start of that turn, which is stored again at once and with the next ones', () => {
     expect(popup()!.all('raf-yes')[0].textContent).toBe('Resume');
     expect(popup()!.all('raf-no')[0].textContent).toBe('Drop');
     expect(isMatch()).toBe(false);
     written = [];
+    const before = JSON.parse(store.get(KEY)!) as Record<string, unknown>;
     answer('raf-yes');
-    expect([store.has(KEY), popup(), screens.at(-1)]).toEqual([false, undefined, 'match']);
+    expect([store.has(KEY), popup(), screens.at(-1)]).toEqual([true, undefined, 'match']);
+    const { owner, mark, ...content } = JSON.parse(store.get(KEY)!) as Record<string, unknown>;
+    expect({ ...before, owner, mark }).toEqual({ ...content, owner, mark }); // the same turn, of another page
+    expect(owner).not.toBe(before.owner);
     expect(match().state).toMatchObject({ turnNumber: 5, map: 'beach', difficulty: 'easy', player: { id: 'howitzer' }, computer: { id: 'mortar' } });
     toTurn(7);
-    expect([...new Set(written.map(turnOf))]).toEqual([6, 7]);
+    expect([...new Set(written.map(turnOf))]).toEqual([5, 6, 7]);
+  });
+
+  it('asks again after a resumed match was left in that very turn, and not once that was dropped', () => {
+    answer('raf-yes');
+    playFor(50);
+    visit();
+    expect(popup()).toBeDefined();
+    answer('raf-no');
+    visit();
+    expect([popup(), store.has(KEY)]).toEqual([undefined, false]);
   });
 
   it.each([
@@ -401,11 +455,67 @@ describe('the menu', () => {
     store.set(KEY, change(text));
     visit();
     expect([popup(), store.has(KEY)]).toEqual([undefined, false]);
-    expect(toasts()).toEqual(['The saved match was from an older version and could not be resumed.']);
+    expect(toasts()).toEqual(['The saved match could not be resumed.']);
     visit();
     expect(toasts()).toEqual([]);
     setLang('zh-TW');
-    expect(t('toast.savedInvalid')).toBe('存檔來自舊版本，無法繼續。');
+    expect(t('toast.savedInvalid')).toBe('無法繼續上次的對戰。');
+  });
+});
+
+describe('the keys, while the menu asks', () => {
+  const upright = { matches: false };
+  let turned: () => void;
+  const focused = () => page.document.activeElement;
+  const buttons = () => ['raf-yes', 'raf-no'].map((name) => popup()!.all(name)[0]);
+
+  beforeEach(() => {
+    onScreen = undefined;
+    upright.matches = false;
+    visit(SOLO);
+    toTurn(3);
+  });
+  const ask = () => visit('', {
+    matchMedia: (query) => (query.includes('portrait')
+      ? { get matches() { return upright.matches; }, addEventListener: (_: string, run: () => void) => (turned = run), removeEventListener() {} }
+      : { matches: query.includes('reduced-motion'), addEventListener() {}, removeEventListener() {} }),
+  });
+  const turn = (to: boolean) => {
+    upright.matches = to;
+    turned();
+  };
+
+  it('are those of the dialog, from which Tab does not lead away', () => {
+    ask();
+    const [yes, no] = buttons();
+    expect(focused()).toBe(yes);
+    expect([page.key('Tab').defaultPrevented, focused() === no]).toEqual([true, true]);
+    expect([page.key('Tab').defaultPrevented, focused() === yes]).toEqual([true, true]);
+    expect([page.key('Tab', { shiftKey: true }).defaultPrevented, focused() === no]).toEqual([true, true]);
+    page.root.all('raf-settings')[0].focus(); // as by a press beside it
+    page.key('Tab');
+    expect(focused()).toBe(yes);
+    page.key('Escape');
+    expect(popup()).toBeUndefined();
+    expect(page.key('Tab').defaultPrevented).toBe(false);
+  });
+
+  it('do nothing to it under the prompt to turn the phone, and are its own again after that', () => {
+    upright.matches = true;
+    ask();
+    expect(page.root.all('raf-rotate')[0].hidden).toBe(false);
+    expect(buttons()).not.toContain(focused());
+    page.key('Escape');
+    expect([popup() !== undefined, store.has(KEY)]).toEqual([true, true]);
+    expect(page.key('Tab').defaultPrevented).toBe(false); // the prompt has a button of its own
+    turn(false);
+    expect(focused()).toBe(buttons()[0]);
+    turn(true);
+    page.key('Escape');
+    expect([popup() !== undefined, store.has(KEY)]).toEqual([true, true]);
+    turn(false);
+    page.key('Escape');
+    expect([popup(), store.has(KEY)]).toEqual([undefined, false]);
   });
 });
 
@@ -495,5 +605,126 @@ describe('the awards', () => {
     answer('raf-no');
     expect(store.get('raf-awards')).toBe(before);
     expect([counts()['matches.easy'], store.get('raf-record')]).toEqual([0, undefined]); // the match itself counts for nothing
+  });
+
+  it('are the same after the same turn was left and resumed five times', () => {
+    const expected = whole();
+    visit(SOLO);
+    toTurn(5);
+    const before = counts();
+    for (const later of [400, 30, 400, 250, 400]) {
+      playFor(later);
+      if (later === 400) expect(counts()).not.toEqual(before);
+      visit();
+      answer('raf-yes');
+      expect([counts(), match().state.turnNumber]).toEqual([before, 5]);
+    }
+    play(isResult);
+    expect([counts(), store.get('raf-record')]).toEqual(expected);
+  }, 120_000);
+
+  it('of matches between two humans are never taken back, whatever is stored', () => {
+    visit(SOLO);
+    toTurn(5);
+    playFor(400);
+    const awards = JSON.parse(store.get('raf-awards')!) as { counts: Record<string, number> };
+    awards.counts['pvp.wins'] = 60;
+    store.set('raf-awards', JSON.stringify(awards));
+    for (const [key, text] of [...store]) {
+      if (!text.includes('"since"')) continue;
+      const data = JSON.parse(text) as { since: Record<string, [number, number]> };
+      data.since['pvp.wins'] = [0, 50];
+      store.set(key, JSON.stringify(data));
+    }
+    visit();
+    if (popup()) answer('raf-yes');
+    expect(counts()['pvp.wins']).toBe(60);
+  });
+});
+
+describe('a match that is open in two tabs', () => {
+  beforeEach(() => (onScreen = undefined));
+  /** Takes note of the page of now; the function returned brings it to the front again. */
+  function tab(): () => void {
+    const [itsPage, itsGame, itsFrame, itsNow, itsScreens] = [page, game, nextFrame, now, screens];
+    const state = { frame: itsFrame, now: itsNow };
+    return () => {
+      page = itsPage;
+      game = itsGame;
+      screens = itsScreens;
+      nextFrame = state.frame;
+      now = state.now;
+      vi.stubGlobal('window', page.window);
+      vi.stubGlobal('document', page.document);
+      vi.stubGlobal('location', page.window.location);
+      vi.stubGlobal('requestAnimationFrame', (run: (time: number) => void) => void (nextFrame = state.frame = run));
+    };
+  }
+  function alone() {
+    visit(SOLO);
+    play(isResult);
+    const all = [counts(), store.get('raf-record')];
+    store.clear();
+    return all;
+  }
+
+  it.each([
+    ['is told of it', true, 'first'], ['finds it out', false, 'first'], ['is told of it', true, 'last'],
+  ])('counts once, in the one that resumed it, when the other one %s (%s) and ends %s', (_, isTold, order) => {
+    const expected = alone();
+    visit(SOLO);
+    toTurn(5);
+    playFor(400);
+    const toA = tab();
+    visit();
+    answer('raf-yes');
+    const claimed = store.get(KEY)!;
+    const toB = tab();
+    toA();
+    if (isTold) page.send(page.window, 'storage', { key: KEY, newValue: claimed });
+    const inA = () => {
+      toA();
+      const before = [counts(), store.get('raf-record'), store.get(KEY)];
+      play(isResult);
+      expect([counts(), store.get('raf-record'), store.get(KEY)]).toEqual(before);
+      expect(toasts()).toEqual([]);
+    };
+    if (order === 'first') inA();
+    toB();
+    play(isResult);
+    expect([counts(), store.get('raf-record')]).toEqual(expected);
+    expect(store.has(KEY)).toBe(false);
+    if (order === 'last') inA();
+    expect([counts(), store.get('raf-record')]).toEqual(expected);
+  }, 120_000);
+
+  it('goes on where it is by now when a popup that is older is answered, or not at all', () => {
+    visit(SOLO);
+    toTurn(5);
+    visit();
+    const toA = tab(); // it asks
+    visit();
+    answer('raf-yes');
+    toTurn(7);
+    toA();
+    answer('raf-yes');
+    expect(match().state.turnNumber).toBe(7);
+
+    visit();
+    store.delete(KEY); // it was played to its end elsewhere
+    answer('raf-yes');
+    expect([screens.at(-1), toasts()]).toEqual([undefined, ['The saved match could not be resumed.']]);
+  });
+
+  it('leaves the record to the match that was begun last', () => {
+    visit(SOLO);
+    toTurn(3);
+    const toA = tab();
+    visit(SOLO.replace('seed=1', 'seed=2'));
+    const text = store.get(KEY);
+    toA();
+    toTurn(5);
+    leave();
+    expect(store.get(KEY)).toBe(text);
   });
 });

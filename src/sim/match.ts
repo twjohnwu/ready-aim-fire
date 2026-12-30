@@ -694,7 +694,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Rules {
       return last;
     },
     resume({ snapshot, mind }) {
-      if (!fitsMatch({ snapshot, mind }, outline(), world, barrages, tracks)) return false;
+      if (!fitsMatch({ snapshot, mind }, outline(), world, state, barrages, tracks)) return false;
       load(snapshot);
       if (tactician && mind) tactician.load(mind, world, barrages);
       begun = null;

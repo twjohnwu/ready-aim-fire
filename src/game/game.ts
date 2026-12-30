@@ -33,7 +33,7 @@ import { addResult, loadRecord } from '../ui/record';
 import { SceneHold } from './hold';
 import { createMusic } from './music';
 import { readParams } from './params';
-import { createKeeper, dropSaved, loadSaved, type Keeper, type Resumable } from './saved';
+import { createKeeper, dropSaved, loadSaved, newName, type Keeper, type Resumable } from './saved';
 import { createSound, type Place, type SceneSound } from './sound';
 import { installTestRange, TEST_RANGE } from './testrange';
 import { createAnnouncer, type Announcer } from './toasts';
@@ -229,6 +229,8 @@ export function startGame(
     match?.hold.on === true && ['raf-main', 'raf-fine', 'raf-card'].some((name) => pressed.classList.contains(name))
   ), music.attach);
   let match: Match | null = null;
+  /** Tells this page from any other one that plays the same match. */
+  const pageName = newName();
   /** The session with another human, from the open link until it ends. */
   let versus: Versus | null = null;
   let last: number | null = null;
@@ -259,8 +261,19 @@ export function startGame(
     else awake.release();
   }
 
+  /** Another page has written in the storage: it may have gone on with this very match. */
+  window.addEventListener('storage', (e) => match?.solo?.keeper.heard(e));
+
   /** The rules for the player's controls to act on; none while they wait for a scene or for the picture. */
   const live = (): Sim | null => (match && !match.hold.on && !renderer.contextLost() ? match.sim : null);
+
+  /** What a button does in the rules. When that decides the match nothing is left to go on with, though it has yet to be told. */
+  function press(act: (sim: Sim) => unknown): void {
+    const sim = live();
+    if (!sim) return;
+    act(sim);
+    if (sim.state.winner) match?.solo?.keeper.drop();
+  }
 
   /**
    * A drawbridge or its boat, or a ferry, is not yet seen where the rules have it, while somebody is to move and aim by what is seen. Not during
@@ -302,15 +315,15 @@ export function startGame(
 
   const ui = createUi(root, {
     onStart: start,
-    onEndMove: () => void live()?.endMove(),
+    onEndMove: () => press((sim) => sim.endMove()),
     onAimDelta(dYaw, dPitch) {
       const sim = live();
       if (!sim) return;
       const { yaw, pitch } = sim.state.player;
       sim.setAim(yaw + dYaw, pitch + dPitch);
     },
-    onFire: () => void live()?.fire(),
-    onPass: () => void live()?.passTurn(),
+    onFire: () => press((sim) => sim.fire()),
+    onPass: () => press((sim) => sim.passTurn()),
     onChangeShell(id) {
       if (live()?.changeShell(id) === false) ui.toast(t('toast.noShellChange'));
     },
@@ -501,7 +514,7 @@ export function startGame(
   }
 
   function backToTitle(notice?: readonly MessageKey[]): void {
-    if (match?.solo) dropSaved(); // it was left on purpose
+    match?.solo?.keeper.drop(); // it was left on purpose
     drop();
     ui.showTitle(notice); // takes the award's notice away too
     onScreen('title');
@@ -518,8 +531,10 @@ export function startGame(
       return;
     }
     ui.askResume((yes) => {
-      dropSaved(); // first of all: whatever comes of it, nobody is asked again
-      if (yes) resume(saved);
+      const now = yes ? loadSaved() : null; // another page may have gone on with it meanwhile
+      if (now !== null && now !== 'invalid') return resume(now);
+      dropSaved();
+      if (yes) ui.toast(t('toast.savedInvalid'), 'page');
     });
   }
 
@@ -546,16 +561,19 @@ export function startGame(
     const luck = vehicle === 'random' && shell === 'random' && !chosen && !seeded;
     const loadout = { vehicle, shell, ...(map && { map }) };
     const setup = { config, loadout, luck, animals: hasAnimals(sim.state) };
-    open(sim, luck, loadout, ranged ? undefined : { sim, keeper: createKeeper(setup) }); // the range is on no other page
+    const { solo, tally } = open(sim, luck, loadout, ranged ? undefined : { sim, keeper: createKeeper(setup, pageName) }); // the range is on no other page
+    const begun = solo?.sim.turnBegun();
+    if (begun) solo?.keeper.save(begun, { notes: tally.save(), earned: [] });
   }
 
-  /** Goes on with a match that was left, from the start of the turn in which that was. */
-  function resume({ sim, config, loadout, luck, animals, notes, earned, takeBack }: Resumable): void {
+  /** Goes on with a match that was left, from the start of the turn in which that was. That is written again, as this page's own: it may be left again. */
+  function resume({ sim, turn, config, loadout, luck, animals, notes, earned, takeBack }: Resumable): void {
     takeBack();
     const { playerVehicle: vehicle, computerVehicle = sim.state.computer.id } = config;
     const tally = createTally({ vehicle, computerVehicle, mode: sim.state.difficulty, animals, luck });
     tally.load(notes);
-    const opened = open(sim, luck, loadout, { sim, keeper: createKeeper({ config, loadout, luck, animals }) }, tally);
+    const opened = open(sim, luck, loadout, { sim, keeper: createKeeper({ config, loadout, luck, animals }, pageName) }, tally);
+    opened.solo?.keeper.save(turn, { notes, earned });
     opened.earned = earned;
   }
 
@@ -743,7 +761,7 @@ export function startGame(
       solo.keeper.save(begun, { notes: tally.save(), earned: [...earned] });
     }
     count(current, events.slice(begun?.told ?? 0));
-    if (solo && sim.state.winner) dropSaved(); // nothing is left to go on with
+    if (sim.state.winner) solo?.keeper.drop(); // nothing is left to go on with
     return events;
   }
 
@@ -761,7 +779,7 @@ export function startGame(
     const delta = current.tally.count(events, factsOf(current));
     if (Object.keys(delta.add).length === 0 && Object.keys(delta.min).length === 0) return; // most steps
     const add = () => addCounts(delta);
-    const earned = current.solo ? current.solo.keeper.adding(add) : add();
+    const earned = current.solo ? current.solo.keeper.adding(add) ?? [] : add();
     for (const item of earned) {
       // Only the highest level of an award is told.
       for (const list of [current.earned, current.notices]) {
@@ -903,7 +921,7 @@ export function startGame(
       music.result(state.winner === 'player', current.pvp !== null);
       wake();
       if (current.pvp && versus) return finishVersus(current, current.pvp.total, versus);
-      ui.showResult(state.winner, current.earned, current.loadout); // which lists what was not announced yet
+      ui.showResult(state.winner, current.earned, current.loadout, !current.solo?.keeper.isTaken()); // which lists what was not announced yet
       sound.outcome?.(state.winner === 'player' ? 'won' : 'lost', current.earned.length);
       onScreen('result');
     }

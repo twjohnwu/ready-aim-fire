@@ -9,7 +9,7 @@ import { tracksOf } from '../render/tracks';
 import type { AudioHandlers } from './audio';
 import { earnedLine } from './awards';
 import { createBannerSlot, type HitBanner } from './banner';
-import { createConfirm } from './confirm';
+import { createConfirm, type Question } from './confirm';
 import { getDirection } from './direction';
 import { button, el, localized, shownOf, tap, textOf, translated } from './dom';
 import { fullscreenMode, keepScreenTurned, readDevice, toggleFullscreen, turnScreen } from './fullscreen';
@@ -66,8 +66,8 @@ export interface OverlayUi extends Ui {
   showMap(map: MapId): void;
   /** The notice of an earned award; null takes it away. The game decides when and how long. */
   awardNotice(item: Earned | null): void;
-  /** earned: the awards of the match, listed on the result screen. loadout: what its next battle starts with. */
-  showResult(winner: Side, earned?: readonly Earned[], loadout?: Loadout): void;
+  /** earned: the awards of the match, listed on the result screen. loadout: what its next battle starts with. counts: false for one that goes into no record. */
+  showResult(winner: Side, earned?: readonly Earned[], loadout?: Loadout, counts?: boolean): void;
   /** The moving bar over the menus while a new version is on its way. */
   updating(on: boolean): void;
   /** The result screen's offer to update now; null takes it away. */
@@ -135,6 +135,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
   const mustTurn = () => !!portrait?.matches && getDirection() === 'landscape';
   let confirming = false;
   let hinting = false;
+  let resumeDialog: Question | null = null; // made further down, over the others
   let adjusting = false;
   /** A match against the computer is on screen, its result not yet. */
   let solo = false;
@@ -163,6 +164,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     hud.setUpright(upright);
     hud.block(true); // the controls move under the fingers that hold them
     syncBlock();
+    resumeDialog?.uncovered();
   };
   portrait?.addEventListener?.('change', syncRotate);
   syncRotate();
@@ -233,10 +235,13 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     onResume = null;
     answer?.(resume);
   }
-  const resumeDialog = createConfirm(wrap, 'resume.question', () => answerResume(true), (open) => {
+  resumeDialog = createConfirm(wrap, 'resume.question', () => answerResume(true), (open) => {
     confirming = open;
     syncBlock();
-  }, { yes: 'resume.yes', no: 'resume.no', name: 'raf-resume', onNo: () => answerResume(false) });
+  }, {
+    yes: 'resume.yes', no: 'resume.no', name: 'raf-resume', onNo: () => answerResume(false),
+    isCovered: () => !rotate.hidden || mustTurn(),
+  });
 
   let onSwitch: (() => void) | null = null;
   const switchButton = translated(button('raf-tool', '', tools), 'pvp.switchSide');
@@ -310,16 +315,16 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
       menus.showTitle(notice);
     },
     showTwoPlayers(notice) {
-      resumeDialog.close();
+      resumeDialog?.close();
       clearMatch();
       menus.showVersus(notice);
     },
     showPairing(role, invitation) {
-      resumeDialog.close();
+      resumeDialog?.close();
       menus.showPairing(role, invitation);
     },
     showHud(two = false) {
-      resumeDialog.close();
+      resumeDialog?.close();
       resultShown = false;
       pvp = two;
       menus.close();
@@ -362,7 +367,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     },
     hitBanner: banners.show,
     awardNotice,
-    showResult(winner, earned, loadout) {
+    showResult(winner, earned, loadout, counts) {
       if (resultShown) return; // one result, one count in the record
       resultShown = true;
       setSolo(false);
@@ -371,17 +376,17 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
       banners.clear();
       awardNotice(null);
       toasts.textContent = ''; // a message still up would cover the buttons of the result
-      menus.showResult(winner, earned, loadout);
+      menus.showResult(winner, earned, loadout, counts);
     },
     updating: menus.setUpdating,
     offerUpdate: menus.offerUpdate,
     lock(on) {
-      if (on) resumeDialog.close();
+      if (on) resumeDialog?.close();
       menus.lock(on);
     },
     askResume(answer) {
       onResume = answer;
-      resumeDialog.open();
+      resumeDialog?.open();
     },
     stick: () => hud.stick(),
     paused,

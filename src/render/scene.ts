@@ -1,7 +1,7 @@
 // What the slow-motion scenes have in common: the cues they give, the events that wait for a cue, and
 // the arithmetic of time, arcs and heights they are drawn with.
 import * as THREE from 'three';
-import { GRAVITY, type ProjectileState, type Side, type SimEvent, type VehicleId, type VehicleState } from '../contract';
+import { GRAVITY, MUZZLE_SPEED, type ProjectileState, type Side, type SimEvent, type VehicleId, type VehicleState } from '../contract';
 import { VEHICLES } from '../sim/data';
 import type { StageView } from './camera';
 import type { Effects } from './effects';
@@ -89,9 +89,14 @@ export function roof(id: VehicleId): number {
   return Math.max(VEHICLES[id].pivot[1], ...tops);
 }
 
+/** A gun raised farther than this has its shot come down so near that the way to the side does not tell for how long it flew. */
+const STEEP = 80 * THREE.MathUtils.DEG2RAD;
+
 /** How long a shot had been in the air when the rules took it out of play. */
 export function flownFor(shot: ProjectileState, shooter: VehicleState): number {
   const speed = Math.hypot(shot.vel.x, shot.vel.z);
+  // Then it is told by how much slower it rises than as it left the gun.
+  if (shooter.pitch > STEEP) return (Math.sqrt(Math.max(0, MUZZLE_SPEED ** 2 - speed ** 2)) - shot.vel.y) / GRAVITY;
   const gone = Math.hypot(shot.pos.x - shooter.x, shot.pos.z - shooter.z) - VEHICLES[shooter.id].muzzleLen * Math.cos(shooter.pitch);
   return gone / Math.max(speed, 1e-6);
 }

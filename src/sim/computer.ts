@@ -7,6 +7,7 @@ import { type Lighters, lightersOf } from './contact';
 import { PELLET_PITCH_SPREAD, PELLET_YAW_SPREAD, landBomb } from './projectile';
 import { randInt } from './rng';
 import type { Rng } from './rng';
+import { comesDownTo } from './roof';
 import { isPastWall, reachOf } from './splash';
 import * as trig from './trig';
 
@@ -103,7 +104,13 @@ function mayScatterInto(terrain: Terrain, from: Vec3, { yaw, pitch }: Aim, targe
   const [left, right] = sidesOf(yaw);
   const reach = reachOf(wall, from, left, right);
   if (!reach || trig.hypot(target.x - from.x, target.z - from.z) <= reach[0]) return false;
-  return !isPastWall(wall, from, left, right, [pitch - PELLET_PITCH_SPREAD, Math.min(Math.PI / 2, steepest)], MUZZLE_SPEED, GRAVITY);
+  const flattest = pitch - PELLET_PITCH_SPREAD;
+  // From halfway up on, the one that is thrown the flattest gets the farthest, on level 0 if nothing ends it before: none comes to a wall beyond that.
+  if (flattest >= Math.PI / 4) {
+    const farthest = MUZZLE_SPEED * trig.cos(flattest) * comesDownTo(from.y, MUZZLE_SPEED * trig.sin(flattest), GRAVITY);
+    if (reach[0] > farthest) return false;
+  }
+  return !isPastWall(wall, from, left, right, [flattest, Math.min(Math.PI / 2, steepest)], MUZZLE_SPEED, GRAVITY);
 }
 
 /** Whether the water of a fountain takes a shot of this shell at these angles; of a Mangonel's, any that it may throw. `lighters`: what lights a 1910 shell. */

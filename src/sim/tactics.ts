@@ -61,6 +61,8 @@ const STEEP = 80 * DEG;
 const NEAR_TIME = 1.5;
 /** Blocks between any pellet of a Mangonel and the nearest of nine by which it reckons with all of them, as far off as a helicopter over itself is. */
 const PELLET_GAP = 0.4;
+/** Blocks between the places at which it has the steepest pellets of a Mangonel come down, half of a cell. */
+const RETURN_STEP = 0.5;
 const within = (at: number, cell: number): number => Math.min(cell + 1 - EDGE, Math.max(cell + EDGE, at));
 
 /** How well it plays. Angles are the largest errors; the first shot is off by up to that much. */
@@ -317,7 +319,9 @@ export class Tactician {
   private leavesLane = false;
   /** Whether a 1910 shell at these angles goes off next to itself, for those looked at in this choice and as it aims. */
   private blasts = new Map<string, boolean>();
-  /** And where those go off. */
+  /** The same for whether another shell, raised so far, comes back to it. */
+  private returns = new Map<string, boolean>();
+  /** And where those 1910 shells go off. */
   private landings = new Map<string, BombLanding>();
   /** It has chosen a shell and is yet to aim it: what it knows of its 1910 shells still holds. */
   private isChosen = false;
@@ -1391,7 +1395,7 @@ export class Tactician {
 
   /** Nothing that it has found out about its shots holds any more. */
   private forget(): void {
-    for (const known of [this.escapes, this.exact, this.burials, this.swallowed, this.spent, this.blasts, this.landings]) known.clear();
+    for (const known of [this.escapes, this.exact, this.burials, this.swallowed, this.spent, this.blasts, this.returns, this.landings]) known.clear();
     this.above = null;
   }
 
@@ -1850,11 +1854,11 @@ export class Tactician {
   }
 
   /**
-   * Whether it may fire at these angles: nothing comes down on it by that, no 1910 shell goes off next to it, and no fountain takes the shot. Where it
-   * cannot, aim() has found no others, and it passes, but for what instead() has.
+   * Whether it may fire at these angles: nothing comes down on it by that, no 1910 shell goes off next to it, no other comes back to it from high up, and
+   * no fountain takes the shot. Where it cannot, aim() has found no others, and it passes, but for what instead() has.
    */
   mayFire(shell: ShellId, aim: Aim): boolean {
-    return !this.isSwallowed(shell, aim) && !this.mayBury(shell, aim) && !this.blastsItself(shell, aim);
+    return !this.isSwallowed(shell, aim) && !this.mayBury(shell, aim) && !this.blastsItself(shell, aim) && !this.comesBack(shell, aim);
   }
 
   /**
@@ -1905,11 +1909,11 @@ export class Tactician {
   }
 
   /**
-   * What it fires instead of a 1910 shell that at no angles near those that it meant would go off away from itself: another shell at the player whose blast
+   * What it fires instead of a shell that at no angles near those that it meant would go off away from itself, a 1910 shell or one that comes back to it: another shell at the player whose blast
    * does not reach it either, or else the same one at nothing, or else another one all the same. Null when there is no need, or nothing else that it may fire.
    */
   instead(shell: ShellId, aim: Aim): { shell: ShellId; aim: Aim } | null {
-    if (!this.blastsItself(shell, aim)) return null;
+    if (!this.blastsItself(shell, aim) && !this.comesBack(shell, aim)) return null;
     this.meant = null; // it has not fired what it learns from
     let last: { shell: ShellId; aim: Aim } | null = null;
     for (const other of CHOICES) {
@@ -1961,22 +1965,41 @@ export class Tactician {
 
   /**
    * Whether a shot with this shell that is raised so far that it comes back near this vehicle reaches it with its blast, or that of the expert
-   * with its shock; of a Mangonel's, any that it may throw. For 1910 shells see blastsItself().
+   * with its shock, unless there is no next turn to lose; of a Mangonel's, any that it may throw. For 1910 shells see blastsItself().
    */
   comesBack(shell: ShellId, aim: Aim): boolean {
     if (aim.pitch <= STEEP || shell === 'beam' || shell === 'bomb1910') return false;
     const { computer, player, terrain, obstacles } = this.state;
-    const radius = shell === 'mjolnir' && this.skill.expert ? shockRadius(computer.id) : BLAST_RADIUS[shell];
-    return radius > 0 && this.spreadOf(aim).some((one) => {
-      const end = landingOf(traceShot(...this.launched(one), terrain, player, undefined, obstacles));
-      return !isInJet(terrain, end) && blastReaches(terrain, computer, end, radius);
-    });
+    const radius = shell === 'mjolnir' && this.skill.expert && !this.mjolnirWins(player) ? shockRadius(computer.id) : BLAST_RADIUS[shell];
+    if (radius === 0) return false;
+    const key = `${radius} ${aim.yaw} ${aim.pitch}`; // all that is thrown flies alike until it strikes something
+    let is = this.returns.get(key);
+    if (is === undefined) {
+      const [from] = this.launched(aim); // all of a Mangonel's leave it there
+      this.returns.set(key, is = [...this.steepOf(aim, radius), ...this.spreadOf(aim)].some((one) => {
+        const end = landingOf(traceShot(from, scale(direction(one.yaw, one.pitch), MUZZLE_SPEED), terrain, player, undefined, obstacles));
+        return !isInJet(terrain, end) && blastReaches(terrain, computer, end, radius);
+      }));
+    }
+    return is;
   }
 
-  /** The angles `off` by its error, unless that alone has the shot come back to it: then the nearest to them on the way to those that it `meant` at which it does not. */
+  /**
+   * The angles of a Mangonel's pellets that may come down within this radius of its hull, one for each RETURN_STEP of the way there: spreadOf() has none
+   * between a wall that stops the steepest one and the player.
+   */
+  private steepOf({ yaw, pitch }: Aim, radius: number): Aim[] {
+    const { id } = this.state.computer;
+    if (id !== 'mangonel') return [];
+    const steps = Math.ceil((radius + VEHICLES[id].radius + 1) / RETURN_STEP);
+    return Array.from({ length: 2 * steps + 1 }, (_, i) => ({ yaw, pitch: PITCH_MAX + ((i - steps) * RETURN_STEP * GRAVITY) / (2 * MUZZLE_SPEED ** 2) }))
+      .filter((one) => Math.abs(one.pitch - pitch) <= PELLET_PITCH_SPREAD);
+  }
+
+  /** The angles `off` by its error, unless those have the shot come back to it: then the nearest to them on the way to those that it `meant` at which it does not. With none it is for instead() to have another shot. */
   private clearOfItself(shell: ShellId, off: Aim, meant: Aim): Aim {
     if (!this.comesBack(shell, off)) return off;
-    return [...wayTo(off, meant), meant].find((aim) => !this.comesBack(shell, aim) && this.mayFire(shell, aim)) ?? off;
+    return [...wayTo(off, meant), meant].find((aim) => this.mayFire(shell, aim)) ?? off;
   }
 
   /** Whether the blast of a shot with this shell at just these angles reaches this vehicle, with this player in its way. */
@@ -1994,7 +2017,7 @@ export class Tactician {
     return spread.flatMap((a) => spread.map((b) => ({ yaw: yaw + a * PELLET_YAW_SPREAD, pitch: pitch + b * PELLET_PITCH_SPREAD })));
   }
 
-  /** The same as mayFire(), but that a Mangonel's 1910 shells are left for aim() to ask for: at the one aim that it has in the end. */
+  /** The same as mayFire(), but that a Mangonel's 1910 shells, and all that comes back to it, are left for aim() to ask for: at the one aim that it has in the end. */
   private isOpen(shell: ShellId, aim: Aim): boolean {
     return !this.isSwallowed(shell, aim) && !this.mayBury(shell, aim) && (this.state.computer.id === 'mangonel' || !this.blastsItself(shell, aim));
   }
@@ -2156,7 +2179,7 @@ export class Tactician {
    * Whether a hit with Mjölnir ends the match. The Kamikaze Tank goes on as a motorbike. A Mangonel's hammers
    * share the damage, and only the least that one of them can carry is certain.
    */
-  private mjolnirWins({ hp }: Outlook): boolean {
+  private mjolnirWins({ hp }: Pick<Outlook, 'hp'>): boolean {
     const certain = BASE_DAMAGE.mjolnir / (this.state.computer.id === 'mangonel' ? MANGONEL_MOST_PELLETS : 1);
     return this.state.player.id !== 'runner' && certain * this.directFactor() >= hp;
   }
@@ -2210,12 +2233,13 @@ export class Tactician {
 
   // ---------- aim ----------
 
-  /** The angles to fire at, if it mayFire() at them: a fountain may take a shot at any, a roof come down on it, or a 1910 shell go off next to it. */
+  /** The angles to fire at, if it mayFire() at them: a fountain may take a shot at any, a roof come down on it, or the shell go off next to it. */
   aim(shell: ShellId): Aim {
     const { computer, player, terrain, obstacles } = this.state;
     const { skill } = this;
     if (!this.isChosen) {
       this.blasts.clear();
+      this.returns.clear();
       this.landings.clear();
       this.above = null;
     }

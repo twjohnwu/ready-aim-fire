@@ -12,7 +12,7 @@ import { exactAim, isSwallowed } from '../src/sim/computer';
 import { BLAST_RADIUS, shockRadius } from '../src/sim/damage';
 import { VEHICLES } from '../src/sim/data';
 import { createMatch } from '../src/sim/match';
-import { mayHaveReached } from '../src/sim/projectile';
+import { mayHaveReached, PELLET_PITCH_SPREAD, PELLET_YAW_SPREAD } from '../src/sim/projectile';
 import { mulberry32 } from '../src/sim/rng';
 import { blastReaches } from '../src/sim/roof';
 import { type Mind, Tactician } from '../src/sim/tactics';
@@ -140,7 +140,7 @@ describe('a steep shot', () => {
 
   it('is filmed from when it left the gun, also where the target is nearer than the gun is long', () => {
     const { player } = rig('tiger2', 'abrams').sim.state;
-    for (const pitch of [0.2, 1.2, 87 * DEG, 89 * DEG]) {
+    for (const pitch of [0.2, 1.2, 87 * DEG, 89 * DEG, 89.9 * DEG, PITCH_MAX]) {
       const v = { ...player, yaw: EAST, pitch };
       const vel = scale(direction(EAST, pitch), MUZZLE_SPEED);
       const time = 2;
@@ -323,6 +323,65 @@ describe('a smart computer near a target behind a wall', () => {
     expect(steep).toBeGreaterThan(150);
   });
 
+  /** Whether a pellet of a throw at these angles, one of many between those that are off by the most, takes this vehicle into its blast. */
+  function mayStrikeItself({ computer, player, terrain }: Sim['state'], { yaw, pitch }: { yaw: number; pitch: number }): boolean {
+    const from = launchPoint({ ...computer, yaw, pitch }, player, terrain);
+    return Array.from({ length: 5 * 21 }, (_, i) => [(i % 5) / 2 - 1, Math.floor(i / 5) / 10 - 1]).some(([a, b]) => {
+      const vel = scale(direction(yaw + a * PELLET_YAW_SPREAD, pitch + b * PELLET_PITCH_SPREAD), MUZZLE_SPEED);
+      const { down, pos } = traceTicks(from, vel, player, MAX_TIME, { terrain, obstacles: [] }, false);
+      return blastReaches(terrain, computer, down ?? pos, BLAST_RADIUS.shell);
+    });
+  }
+
+  it.each(['hard', 'hell'] as const)('%s fires no throw of a Mangonel that may come back to it, also where all that it could mean would, and fires all the same', (level) => {
+    vi.spyOn(Tactician.prototype, 'chooseShell').mockReturnValue('shell');
+    const seen = { meant: 0, others: 0 };
+    for (let seed = 1; seed <= 90; seed++) {
+      const sim = createMatch({ playerVehicle: SELECTABLE[seed % 9], computerVehicle: 'mangonel', playerShell: 'lance', seed, map: 'forest', difficulty: level }, mulberry32(seed));
+      const { state } = sim;
+      state.terrain.height.fill(3);
+      state.terrain.kind.fill(Block.Grass);
+      Object.assign(state, { fuel: [], scenery: [] });
+      const gap = 5 + (seed % 5);
+      put(state, state.player, 30.5, 20.5);
+      put(state, state.computer, 30.5 + gap, 20.5);
+      state.computer.energy = 0;
+      wall(state, Math.floor(30.5 + gap / 2), 3 + (seed % 4));
+      sim.endMove();
+      sim.setAim(-EAST, 1.2);
+      sim.fire();
+      const events = runUntil(sim, () => state.turn === 'computer' && state.phase === 'aim');
+      const meant = exactAim(state.computer, state.player, 'shell', state.terrain);
+      seen.meant += Number(mayStrikeItself(state, meant));
+      events.push(...runUntil(sim, () => state.turn !== 'computer' || state.phase === 'flight'));
+      expect([state.turn, ofType(events, 'passed')], `seed ${seed}`).toEqual(['computer', []]);
+      const { computer, computerShell: shell } = state;
+      seen.others += Number(shell !== 'shell');
+      if (BLAST_RADIUS[shell] > 0 && computer.pitch > 80 * DEG) expect(mayStrikeItself(state, computer), `seed ${seed}: ${computer.pitch / DEG}`).toBe(false);
+    }
+    expect(Math.min(seen.meant, seen.others), JSON.stringify(seen)).toBeGreaterThan(10);
+  });
+
+  it('a shot that comes back to itself is not one that it may fire, and it has another for it', () => {
+    const { state } = rig('abrams', 'mangonel').sim;
+    put(state, state.computer, 40.5, 20.5);
+    put(state, state.player, 34.5, 20.5);
+    for (const level of ['hard', 'hell'] as const) {
+      // At 89 degrees nine pellets may come down to either side of a hull that is across their way, and one between them on it.
+      for (const [heading, pitch] of [[0, 88], [0, 89], [EAST, 89], [EAST, 89.02], [0, 90]]) {
+        Object.assign(state.computer, { heading });
+        const brain = new Tactician(level, state, mulberry32(1));
+        const aim = { yaw: -EAST, pitch: pitch * DEG };
+        expect([mayStrikeItself(state, aim), brain.mayFire('shell', aim)], `${level} ${heading} ${pitch}`).toEqual([true, false]);
+        const other = brain.instead('shell', aim)!;
+        expect(brain.mayFire(other.shell, other.aim)).toBe(true);
+      }
+      const brain = new Tactician(level, state, mulberry32(1));
+      expect(brain.mayFire('shell', { yaw: -EAST, pitch: 1 })).toBe(true);
+      expect(brain.instead('shell', { yaw: -EAST, pitch: 1 })).toBeNull();
+    }
+  });
+
   it('learns nothing of its direction from a shot that has come down on itself', () => {
     const { state } = rig('abrams', 'howitzer').sim;
     const { computer: { x, y, z }, player } = state;
@@ -367,5 +426,30 @@ describe('a smart computer near a target behind a wall', () => {
       return isSwallowed(computer, { yaw: EAST, pitch }, player, terrain, [], 'shell');
     };
     expect([takes(24, PITCH_MAX), takes(24, 87 * DEG), takes(5, PITCH_MAX), takes(33, PITCH_MAX)]).toEqual([true, false, false, true]);
+  });
+
+  it('a Mangonel fires steeply before a fountain that none of its pellets gets as far as, and never where one does', () => {
+    const { state } = rig('abrams', 'mangonel').sim;
+    const { computer, player, terrain } = state;
+    put(state, computer, 20.5, 20.5);
+    put(state, player, 56.5, 20.5);
+    const seen = { free: 0, taken: 0 };
+    for (let pitch = 84; pitch <= 90; pitch += 0.5) {
+      for (let x0 = 23; x0 <= 50; x0 += 1.5) {
+        terrain.fountain = { x0, x1: x0 + 3, z0: 10, z1: 30, top: 12 };
+        const aim = { yaw: EAST, pitch: pitch * DEG };
+        const from = launchPoint({ ...computer, ...aim }, player, terrain);
+        const wet = Array.from({ length: 3 * 9 }, (_, i) => [(i % 3) - 1, Math.floor(i / 3) / 4 - 1]).some(([a, b]) => (
+          traceTicks(from, scale(direction(aim.yaw + a * PELLET_YAW_SPREAD, aim.pitch + b * PELLET_PITCH_SPREAD), MUZZLE_SPEED), player, MAX_TIME, { terrain, obstacles: [] }, false).hit === 'fountain'
+        ));
+        const is = isSwallowed(computer, aim, player, terrain, [], 'shell');
+        if (wet) expect(is, `${pitch} ${x0}`).toBe(true);
+        else if (x0 > from.x + MUZZLE_SPEED * Math.cos(aim.pitch - PELLET_PITCH_SPREAD) * 8.5) expect(is, `${pitch} ${x0}`).toBe(false);
+        seen[wet ? 'taken' : 'free'] += 1;
+      }
+    }
+    expect(Math.min(seen.free, seen.taken), JSON.stringify(seen)).toBeGreaterThan(30);
+    terrain.fountain = { x0: 35, x1: 38, z0: 10, z1: 30, top: 12 }; // 15 blocks off
+    expect(isSwallowed(computer, { yaw: EAST, pitch: PITCH_MAX }, player, terrain, [], 'shell')).toBe(false);
   });
 });

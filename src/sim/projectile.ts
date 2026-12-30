@@ -1412,6 +1412,8 @@ export function mayHaveReached(
   const fastest = MUZZLE_SPEED * trig.cos(Math.max(0, Math.abs(shooter.pitch) - PELLET_PITCH_SPREAD));
   const farthest = VEHICLES[shooter.id].muzzleLen + fastest * flown + radius + EDGE;
   const [ahead, aside] = [trig.cos(PELLET_YAW_SPREAD), trig.sin(PELLET_YAW_SPREAD)];
+  // Those that fly back do so from the muzzle, which is still a little before the middle of the hull, and so pass a little beside the spread from there.
+  const beside = radius + EDGE + (isBack ? VEHICLES[shooter.id].muzzleLen * trig.cos(shooter.pitch) : 0);
   return cells.some((cell) => {
     const { x, z } = middleOf(cell);
     const [dx, dz] = [x - shooter.x, z - shooter.z];
@@ -1422,7 +1424,7 @@ export function mayHaveReached(
     const across = Math.abs(dx * trig.cos(shooter.yaw) - dz * trig.sin(shooter.yaw));
     // From the nearer edge of the spread, or from the gun when that is nearer still.
     const off = along * ahead + across * aside > 0 ? across * ahead - along * aside : away;
-    return off <= radius + EDGE;
+    return off <= beside;
   });
 }
 

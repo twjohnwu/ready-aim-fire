@@ -8,6 +8,12 @@ export interface Confirm {
   close(): void;
 }
 
+/** A dialog that something can cover. */
+export interface Question extends Confirm {
+  /** What covered it has gone: the focus is its own again. For one with a Choice. */
+  uncovered(): void;
+}
+
 /** For a question that is not one of yes and no; without it the buttons say those, and to close it does nothing. */
 export interface Choice {
   yes: MessageKey;
@@ -16,6 +22,8 @@ export interface Choice {
   name: string;
   /** However it is closed but by `yes`. */
   onNo(): void;
+  /** Something else is over it: then no key is meant for it. */
+  isCovered(): boolean;
 }
 
 export function createConfirm(
@@ -23,8 +31,8 @@ export function createConfirm(
   question: MessageKey,
   onYes: () => void,
   onToggle: (open: boolean) => void,
-  choice: Choice = { yes: 'confirm.yes', no: 'confirm.no', name: '', onNo: () => {} },
-): Confirm {
+  choice: Choice = { yes: 'confirm.yes', no: 'confirm.no', name: '', onNo: () => {}, isCovered: () => false },
+): Question {
   const root = el('div', `raf-confirm ${choice.name}`.trim(), '', parent);
   root.hidden = true;
   const panel = el('div', 'raf-confirm-panel', '', root);
@@ -40,6 +48,12 @@ export function createConfirm(
     root.hidden = !open;
     for (const release of releases) release();
     onToggle(open);
+    if (open) takeFocus();
+  }
+
+  /** On what loses nothing. The dialogs over a match leave the keys to that. */
+  function takeFocus(): void {
+    if (choice.name && !root.hidden && !choice.isCovered()) yes.focus();
   }
 
   function refuse(): void {
@@ -56,8 +70,13 @@ export function createConfirm(
     tap(no, refuse),
   ];
   window.addEventListener('keydown', (e) => {
+    if (root.hidden || choice.isCovered()) return;
     if (e.code === 'Escape') refuse();
+    else if (e.code === 'Tab' && choice.name) {
+      e.preventDefault(); // the focus goes round between the two, wherever it was
+      (e.target === yes ? no : yes).focus();
+    }
   });
 
-  return { open: () => set(true), close: refuse };
+  return { open: () => set(true), close: refuse, uncovered: takeFocus };
 }

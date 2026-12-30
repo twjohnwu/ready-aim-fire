@@ -141,6 +141,7 @@ beforeEach(() => {
   setLang('en-US');
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => void store.set(key, value),
+    removeItem: (key: string) => void store.delete(key),
   });
 });
 afterEach(() => {

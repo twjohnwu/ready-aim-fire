@@ -332,7 +332,7 @@ export const zhTW = {
   'toast.noFullscreen': '無法切換全螢幕',
   'toast.suddenDeath': '血量判定：血量較高者獲勝',
   'toast.bothDestroyed': '雙方同時被擊毀：抽籤決定勝負',
-  'toast.savedInvalid': '存檔來自舊版本，無法繼續。',
+  'toast.savedInvalid': '無法繼續上次的對戰。',
   'toast.updateReady': '新版本已就緒：本場結束後更新',
   'toast.updateReadyTwo': '新版本：本場結束後可按「立即更新」',
   'toast.updated': '已更新到 {version}',
