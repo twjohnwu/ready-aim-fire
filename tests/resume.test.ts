@@ -58,24 +58,33 @@ const storage = () => ({
   },
 });
 
-/** The locks of the browser, as far as the game asks for them: the answer comes later, and one is held until its page is gone. */
+type Run = (lock: { name: string } | null) => unknown;
+
+/** The locks of the browser, as far as the game asks for them: the answer comes later, those that wait get theirs in turn, and one is held until its page is gone. */
 class FakeLocks {
   private holder: string | null = null;
+  private queue: { page: string; grant: () => void }[] = [];
   asked: string[] = [];
   /** `page`: a name for it. */
   of = (page: string) => ({
-    request: async (name: string, { ifAvailable }: { ifAvailable?: boolean }, run: (lock: { name: string } | null) => unknown) => {
+    request: async (name: string, ...rest: [Run] | [{ ifAvailable?: boolean }, Run]) => {
+      const [{ ifAvailable = false }, run] = rest.length === 1 ? [{}, rest[0]] : rest;
       this.asked.push(`${page}: ${name}${ifAvailable ? '' : ', waits'}`);
       await Promise.resolve();
-      if (this.holder !== null) return run(null);
-      this.holder = page;
+      if (this.holder === null) this.holder = page;
+      else if (ifAvailable) return run(null);
+      else await new Promise<void>((grant) => this.queue.push({ page, grant }));
       await run({ name });
-      this.holder = null;
+      this.gone(page);
     },
   });
-  /** That page is gone. */
+  /** That page is gone, and what it held or waited for with it. */
   gone(page: string): void {
-    if (this.holder === page) this.holder = null;
+    this.queue = this.queue.filter((waiting) => waiting.page !== page);
+    if (this.holder !== page) return;
+    const next = this.queue.shift();
+    this.holder = next?.page ?? null;
+    next?.grant();
   }
 }
 
@@ -843,8 +852,9 @@ describe('pages that are open at the same time', () => {
   });
   /** The answer about the lock has come. */
   const settle = () => vi.advanceTimersByTimeAsync(0);
-  /** Opens a page beside those that are open. */
+  /** Opens a page beside those that are open, in place of the one of this name. */
   async function open(name: string, query = ''): Promise<void> {
+    locks.gone(name);
     visit(query, {}, locks.of(name));
     await settle();
   }
@@ -874,18 +884,19 @@ describe('pages that are open at the same time', () => {
   const addedSince = (before: Record<string, number>) => Object.keys(counts()).filter((key) => counts()[key] !== (before[key] ?? 0));
   const journal = () => (JSON.parse(store.get('raf-awards')!) as { turn?: unknown }).turn;
 
-  it('ask once for one lock, without waiting for it', async () => {
+  it('ask once for one lock, and wait for it', async () => {
     await open('a', SOLO);
     await open('b');
-    expect(locks.asked).toEqual(['a: raf-match', 'b: raf-match']);
+    expect(locks.asked).toEqual(['a: raf-match, waits', 'b: raf-match, waits']);
   });
 
-  it('keep matches in the one that has the lock: from the first turn on, and asking at the menu', async () => {
+  it('keep matches in the one that has the lock: from the next turn on, and asking at the menu', async () => {
     visit(SOLO, {}, locks.of('a'));
     expect(written).toEqual([]); // not before the answer
     await settle();
-    expect(written.map(turnOf)).toEqual([1]);
+    expect(written).toEqual([]); // nor by it: the turn is under way
     toTurn(3);
+    expect(written.map(turnOf)).toEqual([2, 3]);
     expect(saved().turn.snapshot.state.turnNumber).toBe(3);
     locks.gone('a');
     visit('', {}, locks.of('b'));
@@ -897,13 +908,86 @@ describe('pages that are open at the same time', () => {
     expect([store.has(KEY), popup()]).toEqual([false, undefined]);
   });
 
-  it('ask nothing over the screens of two players that were opened before the answer', async () => {
-    visit(SOLO);
-    const text = store.get(KEY);
-    visit('', {}, locks.of('a'));
-    page.click(page.root.all('raf-btn').find((node) => node.textContent.includes(t('pvp.menu')))!);
+  /** A page `a` is left with a match in its third turn, and `b` is there before the lock of `a` is free. Returns the record. */
+  async function overtaken(query = ''): Promise<string> {
+    await open('a', SOLO);
+    toTurn(3);
+    const text = store.get(KEY)!;
+    touches = [];
+    await open('b', query);
+    expect([popup(), store.get(KEY), touches]).toEqual([undefined, text, []]);
+    return text;
+  }
+  /** Page `a` is gone at last. */
+  const release = () => {
+    locks.gone('a');
+    return settle();
+  };
+  /** On the menu that is open. */
+  const press = (name: string) => page.click(page.root.all('raf-screen')[0].all(name)[0]);
+
+  it('ask at the menu as soon as the page before a reload has let go of the lock, once', async () => {
+    await overtaken();
+    await release();
+    expect(popup()).toBeDefined();
+    expect(touches).toEqual(['read']);
     await settle();
-    expect([popup(), store.get(KEY)]).toEqual([undefined, text]);
+    expect(touches).toEqual(['read']);
+    answer('raf-yes');
+    expect([match().state.turnNumber, popup()]).toEqual([3, undefined]);
+    toTurn(4);
+    expect(turnOf(store.get(KEY)!)).toBe(4);
+  });
+
+  it('ask nothing when the lock comes during a match, which takes the place of the older one as its next turn begins', async () => {
+    const text = await overtaken(SOLO.replace('seed=1', 'seed=2'));
+    toTurn(2);
+    expect(touches).toEqual([]);
+    await release();
+    playFor(1);
+    expect([popup(), store.get(KEY), touches]).toEqual([undefined, text, []]);
+    toTurn(3);
+    expect(popup()).toBeUndefined();
+    expect(JSON.parse(store.get(KEY)!)).toMatchObject({ config: { seed: 2 }, turn: { snapshot: { state: { turnNumber: 3 } } } });
+    leave();
+    expect([store.has(KEY), popup()]).toEqual([false, undefined]);
+  });
+
+  it('keep the older match when the one under way is left before that, and ask about it at the menu', async () => {
+    const text = await overtaken(SOLO.replace('seed=1', 'seed=2'));
+    await release();
+    leave();
+    expect([popup() !== undefined, store.get(KEY)]).toEqual([true, text]);
+  });
+
+  it('ask nothing over the screens of two players, but at the menu after them', async () => {
+    const text = await overtaken();
+    press('raf-to-versus');
+    await release();
+    expect([popup(), store.get(KEY), touches]).toEqual([undefined, text, []]);
+    press('raf-back');
+    expect([screens.at(-1), popup() !== undefined, store.get(KEY)]).toEqual(['title', true, text]);
+    answer('raf-yes');
+    expect(match().state.turnNumber).toBe(3);
+  });
+
+  it.each([
+    ['Settings', () => page.release(page.root.all('raf-settings')[0])],
+    ['the table of the difficulties', () => press('raf-info')],
+    ['an update that is about to load the page', () => game.lock(true)],
+  ])('ask nothing, and leave the record alone, when the lock comes under %s', async (_, cover) => {
+    const text = await overtaken();
+    cover();
+    await release();
+    expect([popup(), store.get(KEY), touches]).toEqual([undefined, text, []]);
+  });
+
+  it('leave the record as it is for as long as the lock does not come', async () => {
+    const text = await overtaken();
+    press('raf-to-versus');
+    press('raf-back');
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect([popup(), store.get(KEY), touches]).toEqual([undefined, text, []]);
   });
 
   it.each([
@@ -957,6 +1041,7 @@ describe('pages that are open at the same time', () => {
     expect(addedSince(before).length).toBeGreaterThan(0);
     await open('b', SOLO);
     play(isResult);
+    locks.gone('b');
     locks.gone('a');
     await open('c');
     answer('raf-yes');

@@ -63,16 +63,14 @@ export interface Resumable extends Setup, Progress {
 /** Keeps one match. When it cannot be written, or this is not the page that keeps matches, the match is played on without. */
 export interface Keeper {
   /**
-   * As a turn begins. The first time it takes the place of whatever is there. `isCounted`: the turn is played again, and what it had added to the
-   * awards could not be taken back: until the next one nothing is added.
+   * As a turn begins. The first time on the page that keeps matches it takes the place of whatever is there. `isCounted`: the turn is played
+   * again, and what it had added to the awards could not be taken back: until the next one nothing is added.
    */
   save(turn: Begun, progress: Progress, isCounted?: boolean): void;
   /** Adds to the awards, and keeps in mind with them what the turn has added. */
   add(delta: Delta): Earned[];
-  /** Nothing is left to go on with, for good. */
+  /** Nothing is left to go on with, for good. An older match whose place this one has not taken yet stays. */
   drop(): void;
-  /** This page has become the one that keeps matches: what has waited for that is written. */
-  held(): void;
 }
 
 /** A name that nothing else has, on no page. */
@@ -83,39 +81,29 @@ export function createKeeper(setup: Setup, id = newName(), isHeld = (): boolean 
   let mark: string | null = null; // null while none is written
   let isCounted = false;
   let isOver = false;
-  /** The turn that has begun before it was known whether this page keeps matches. */
-  let waits: (() => void) | null = null;
+  /** The record is of this match, or gone. One that has begun before the page kept matches takes that place as its next turn begins. */
+  let hasPlace = isHeld();
 
   return {
     save(turn, progress, again = false) {
       isCounted = again;
-      waits = null;
-      if (isOver) return;
-      const run = () => {
-        const { snapshot, mind } = turn;
-        const { notes: { shooter, enemyShell, myFire }, earned } = progress;
-        const before = openJournal(newName());
-        const name = newName();
-        const isKept = write({
-          build: buildVersion(), id, mark: name, before, isCounted, ...setup, notes: { shooter, enemyShell, myFire }, earned, turn: { snapshot, mind },
-        });
-        mark = isKept ? name : null;
-      };
-      if (isHeld()) run();
-      else waits = run;
+      if (isOver || !isHeld()) return;
+      hasPlace = true;
+      const { snapshot, mind } = turn;
+      const { notes: { shooter, enemyShell, myFire }, earned } = progress;
+      const before = openJournal(newName());
+      const name = newName();
+      const isKept = write({
+        build: buildVersion(), id, mark: name, before, isCounted, ...setup, notes: { shooter, enemyShell, myFire }, earned, turn: { snapshot, mind },
+      });
+      mark = isKept ? name : null;
     },
     add(delta) {
-      waits = null; // what it adds from here on would not be in the journal of that turn
       return isCounted ? [] : addCounts(delta, mark ?? undefined);
     },
     drop() {
       isOver = true;
-      waits = null;
-      if (isHeld()) dropSaved();
-    },
-    held() {
-      waits?.();
-      waits = null;
+      if (hasPlace) dropSaved();
     },
   };
 }

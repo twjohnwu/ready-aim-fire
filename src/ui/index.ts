@@ -76,6 +76,8 @@ export interface OverlayUi extends Ui {
   lock(on: boolean): void;
   /** Asks whether the match that was left goes on. The answer comes once: no, too, when a match or the two-player screens open, or on lock(). */
   askResume(answer: (resume: boolean) => void): void;
+  /** Any dialog is open, Settings too. */
+  asking(): boolean;
 }
 
 /**
@@ -388,6 +390,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
       onResume = answer;
       resumeDialog?.open();
     },
+    asking: () => [...wrap.querySelectorAll<HTMLElement>('.raf-confirm')].some((dialog) => !dialog.hidden),
     stick: () => hud.stick(),
     paused,
     showError(text) {

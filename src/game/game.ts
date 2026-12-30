@@ -349,6 +349,7 @@ export function startGame(
       onPairing(open) {
         isPairing = open;
         onScreen(open ? 'match' : 'title', open ? 'two' : 'single');
+        if (!open) offerResume();
       },
       onSearch(on) {
         searching = on;
@@ -393,11 +394,10 @@ export function startGame(
     return page;
   }
 
-  /** Whether this page keeps matches. Any other one plays without, and leaves the record alone. */
+  /** Whether this page keeps matches by now. Any other one plays without, and leaves the record alone. */
   const isKeeping = claimMatches(() => {
     forgetOldJournal();
-    match?.solo?.keeper.held();
-    if (!match && !versus && !isPairing) offerResume();
+    if (!match && !versus && !isPairing && !locked && !ui.asking()) offerResume(); // else at the next title
   });
   if (isKeeping()) forgetOldJournal();
 
@@ -525,6 +525,7 @@ export function startGame(
   function backToTitle(notice?: readonly MessageKey[]): void {
     match?.solo?.keeper.drop(); // it was left on purpose
     drop();
+    isPairing = false; // a session has ended
     ui.showTitle(notice); // takes the award's notice away too
     onScreen('title');
     offerResume();
