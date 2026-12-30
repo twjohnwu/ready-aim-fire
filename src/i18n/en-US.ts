@@ -12,32 +12,33 @@ export const enUS: Messages = {
   ...maps,
   'vehicle.ballista.name': VEHICLES.ballista.nameEn,
   'vehicle.ballista.desc':
-    'A nimble two-wheeled ballista. Shield soldiers can reflect the beam.\n\n20% instant kill with the Lance of Longinus.',
+    'A Greek and Roman siege weapon. Twisted rope springs drive a heavy bolt in a flat, accurate line.',
   'vehicle.mangonel.name': VEHICLES.mangonel.nameEn,
   'vehicle.mangonel.desc':
-    'Fires 4 to 6 pellets at once; they share the damage. Shield soldiers can reflect the beam.\n\n10% instant kill with the Rooster.',
+    'A medieval catapult. One swinging arm hurls stones in an arc over walls.',
   'vehicle.trebuchet.name': VEHICLES.trebuchet.nameEn,
   'vehicle.trebuchet.desc':
-    "Shows the full arc and landing point. Shield soldiers can reflect the beam.\n\n20% instant kill with Sisyphus's Boulder.",
+    'A counterweight siege engine from the 12th century on. Slow to set up, it battered castle walls from long range.',
   'vehicle.howitzer.name': VEHICLES.howitzer.nameEn,
-  'vehicle.howitzer.desc': '10% chance to dodge a direct hit. It needs some move energy and uses up to 5.',
+  'vehicle.howitzer.desc':
+    'The American-built version of a French 155 mm howitzer, made during the First World War but too late to fight in it.',
   'vehicle.mortar.name': VEHICLES.mortar.nameEn,
   'vehicle.mortar.desc':
-    'Small and the fastest. 30% chance to dodge a direct hit. But a direct hit that lands always does 1.5x damage.',
+    'A British trench mortar of 1915: a plain tube, a bomb dropped in from the top. Most modern mortars follow it.',
   'vehicle.tiger2.name': VEHICLES.tiger2.nameEn,
   'vehicle.tiger2.desc':
-    'Heavy armor: direct hits do half damage.\n\n10% chance each turn to break down and be unable to move.',
+    "Germany's heaviest tank in service, 1944. Nearly 70 tonnes with an 88 mm gun; fewer than 500 were built.",
   'vehicle.abrams.name': VEHICLES.abrams.nameEn,
   'vehicle.abrams.desc':
-    'Auto machine gun has a 10% chance to stop a direct hit, rising to 30% against the Rooster.',
+    "The next Abrams, announced by the US Army in 2023: planned to be lighter than today's Abrams and easier to upgrade.",
   'vehicle.runner.name': VEHICLES.runner.nameEn,
   'vehicle.runner.desc':
-    'Machine gun has a 30% chance to stop the Rooster.\n\nWhen defeated, a Kamikaze Bike splits off and fights on.',
+    'A black prototype built for speed, not for the line. When the hull is finished, its rider leaves on the bike inside.',
   'vehicle.runnerBike.name': VEHICLES.runnerBike.nameEn,
   'vehicle.runnerBike.desc': 'The bike that splits off the Kamikaze Tank. Only 3000 HP.',
   'vehicle.quarryback.name': VEHICLES.quarryback.nameEn,
   'vehicle.quarryback.desc':
-    'Direct hits do half damage.\n\nMachine gun has a 30% chance to stop the Rooster.',
+    'A siege tank from no known army. It was built to hold one street and let nothing through.',
 
   'shell.lance.name': SHELLS.lance.nameEn,
   'shell.lance.desc': '1000 damage. 1% instant kill (Ballista 20%).',
@@ -453,6 +454,7 @@ export const enUS: Messages = {
   'guide.ability.blockRooster': 'Machine gun stops the Rooster {chance}% of the time',
   'guide.ability.halved': 'Direct hits do ×{factor} damage',
   'guide.ability.wooden': 'Wooden: burns for {extra} more',
+  'guide.ability.arc': 'Shows the full arc and landing point',
   'guide.ability.shield': 'Shield soldiers reflect the beam',
   'guide.ability.kill': '{chance}% instant kill with {shell}',
   'guide.ability.killPellet': '{chance}% instant kill with {shell}, rolled for each pellet',
@@ -500,7 +502,7 @@ export const enUS: Messages = {
     "After firing the Death Ray you cannot fire it for your next {cool} turn.\n\nWhen shield soldiers reflect it, the shooter takes {reflect} damage and that shield is down for the shooter's next {shield} turns.",
   'guide.case.fuel': 'Fuel tanks',
   'guide.case.fuel.body':
-    'Red fuel tanks lie flat on the ground. Drive the middle of your hull onto its cell to use one up for {energy} energy (a full tank of energy uses it up too).\n\nIt breaks when a blast reaches it or digs its ground away, when a shot without a blast or a fireball lands on its cell, under a train, or when a beam passes over it, and then throws {balls} fireballs like a Molotov. One tank sets a vehicle alight only once.\n\nIn Tokyo the great tree also breaks the tanks close to it when it is felled.',
+    'Red fuel tanks lie flat on the ground. Touch one with any part of your vehicle, hull or wheels, to use it up for {energy} energy (a full tank of energy uses it up too).\n\nIt breaks when a blast reaches it or digs its ground away, when a shot without a blast or a fireball lands on its cell, under a train, or when a beam passes over it, and then throws {balls} fireballs like a Molotov. One tank sets a vehicle alight only once.\n\nIn Tokyo the great tree also breaks the tanks close to it when it is felled.',
   'guide.case.burning': 'Burning grass',
   'guide.case.burning.body':
     'A fireball that lands on grass sets that cell alight through the next {turns} turns.\n\nA vehicle catches fire if it is on burning ground as its own turn begins, if it has driven there when its move ends (a dodge: when the shot is over), or if a train shoves it there; driving through does nothing.\n\nThe fire does not spread and goes out at once if the grass is dug up or buried. No other ground burns.',
@@ -551,7 +553,7 @@ export const enUS: Messages = {
   'vehicle.ballista.short': 'Reflects beams. Lance kills {kill}%',
   'vehicle.mangonel.short': '{min}-{max} pellets. Reflects beams.',
   'vehicle.trebuchet.short': 'Full arc shown. Reflects beams.',
-  'vehicle.howitzer.short': '{dodge}% dodge, uses up to {cost} energy',
+  'vehicle.howitzer.short': '{dodge}% dodge',
   'vehicle.mortar.short': '{dodge}% dodge. Direct hits do {crit}x.',
   'vehicle.tiger2.short': 'Half direct damage. {broken}% breakdown.',
   'vehicle.abrams.short': 'Gun stops {block}%, Rooster {rooster}%',

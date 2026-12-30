@@ -82,7 +82,8 @@ function abilities(id: VehicleId): string[] {
       lines.push(t(key, { shell: t(`shell.${shell}.name`), chance: percent(killChance(id, shell)) }));
     }
   }
-  // These three are of one vehicle each, which the rules name where they apply them.
+  // These four are of one vehicle each, which the rules name where they apply them.
+  if (id === 'trebuchet') lines.push(t('guide.ability.arc'));
   if (id === 'tiger2') lines.push(t('guide.ability.breakdown', { chance: percent(BREAKDOWN_CHANCE) }));
   if (id === 'mortar') lines.push(t('guide.ability.crit', { factor: CRIT }));
   if (id === 'mangonel') lines.push(t('guide.ability.pellets', { min: PELLETS_MIN, max: PELLETS_MAX }));

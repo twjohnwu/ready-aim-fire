@@ -3,7 +3,7 @@
 import type { ShellId, VehicleId } from '../contract';
 import { t, type MessageKey } from '../i18n';
 import {
-  BASE_DAMAGE, BLAST_RADIUS, BLAST_SHARE, blockChance, CRIT, DODGE_CHANCE, DODGE_COST, killChance, SHOCK_CHANCE,
+  BASE_DAMAGE, BLAST_RADIUS, BLAST_SHARE, blockChance, CRIT, DODGE_CHANCE, killChance, SHOCK_CHANCE,
   shockRadius, WOOD_BURN,
 } from '../sim/damage';
 import { VEHICLES } from '../sim/data';
@@ -51,7 +51,6 @@ function figures(kind: 'vehicle' | 'shell', id: VehicleId | ShellId, thrower?: V
     min: PELLETS_MIN,
     max: PELLETS_MAX,
     dodge: percent(DODGE_CHANCE[vehicle] ?? 0),
-    cost: DODGE_COST,
     crit: CRIT,
     broken: percent(BREAKDOWN_CHANCE),
     block: percent(blockChance(vehicle, 'shell')),

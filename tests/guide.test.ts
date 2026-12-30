@@ -478,9 +478,9 @@ it.each([
 describe('what is said about the dodge', () => {
   // The rule (sim/damage.ts): some energy is needed, and a dodge spends what there is, up to DODGE_COST.
   it.each([
-    ['en-US', /up to 5\b/, /energy left/, /needs some move energy/],
-    ['zh-TW', /最多\D*5(?!\d)/, /需有能量/, /需有移動能量/],
-  ] as const)('is that it takes at most that much energy, in %s', (lang, most, some, desc) => {
+    ['en-US', /up to 5\b/, /energy left/],
+    ['zh-TW', /最多\D*5(?!\d)/, /需有能量/],
+  ] as const)('is that it takes at most that much energy, in %s', (lang, most, some) => {
     const { ui, press, entries } = load();
     ui.showTitle();
     press('raf-to-guide');
@@ -491,10 +491,6 @@ describe('what is said about the dodge', () => {
       expect(line).toMatch(most);
       expect(line).toMatch(some);
     }
-    const text = entry('howitzer').querySelector('.raf-guide-desc')!.textContent;
-    expect(text).toMatch(most);
-    expect(text).toMatch(desc);
-    expect(shortLine('vehicle', 'howitzer')).toMatch(most);
   });
 });
 

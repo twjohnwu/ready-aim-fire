@@ -4,7 +4,7 @@ import { Block, MAP_W } from '../src/contract';
 import type { SimEvent, VehicleId } from '../src/contract';
 import { setLang, t, TABLES, type Lang } from '../src/i18n';
 import { createDuel, createSim, VEHICLES, type Duel } from '../src/sim';
-import { burnDamage, igniteVehicle, WOOD_BURN } from '../src/sim/damage';
+import { burnDamage, DODGE_COST, igniteVehicle, WOOD_BURN } from '../src/sim/damage';
 import type { Arena } from '../src/sim/damage';
 import { mulberry32 } from '../src/sim/rng';
 import { Tactician } from '../src/sim/tactics';
@@ -177,6 +177,6 @@ describe('what is said of it', () => {
     const about = Object.values(TABLES[lang]).filter((text) => /dodg|閃避/i.test(text));
     expect(about.length).toBeGreaterThan(5);
     for (const text of about) expect(text.replace(/\d+%/g, ''), text).not.toMatch(/\b10\b/);
-    expect(t('vehicle.howitzer.desc')).toMatch(lang === 'en-US' ? /up to 5\./ : /最多消耗 5 點/);
+    expect(t('guide.ability.dodge', { chance: 10, cost: DODGE_COST })).toMatch(lang === 'en-US' ? /up to 5\b/ : /最多耗 5 能量/);
   });
 });

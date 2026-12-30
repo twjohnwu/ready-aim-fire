@@ -25,6 +25,16 @@ const maps = Object.fromEntries(
 
 export const zhTW = {
   ...vehicles,
+  // Over the descriptions of data.ts, which tell of abilities: these tell of the vehicle's history.
+  'vehicle.ballista.desc': '古希臘與羅馬的攻城武器。以絞緊的繩束為彈力，平直而精準地射出重型弩箭。',
+  'vehicle.mangonel.desc': '中世紀的投石車。以單一拋臂將石塊拋過城牆。',
+  'vehicle.trebuchet.desc': '12 世紀起使用的配重式投石機。架設緩慢，能從遠處轟擊城牆。',
+  'vehicle.howitzer.desc': '法國 155 公釐榴彈砲的美製版本，於第一次世界大戰期間生產，卻來不及參戰。',
+  'vehicle.mortar.desc': '1915 年的英國戰壕迫擊砲：一根簡單的砲管，砲彈由砲口放入。現代迫擊砲大多源於此。',
+  'vehicle.tiger2.desc': '1944 年服役的德國最重型戰車。重近 70 噸，配備 88 公釐主砲，產量不到 500 輛。',
+  'vehicle.abrams.desc': '美國陸軍於 2023 年公布的新一代艾布拉姆斯：預計比現役型號更輕，也更容易升級。',
+  'vehicle.runner.desc': '為速度而非陣線打造的黑色原型車。車體報銷時，駕駛會騎著藏在車內的機車離開。',
+  'vehicle.quarryback.desc': '來歷不明的攻城重坦。它只為守住一條街而生，不讓任何東西通過。',
   ...shells,
   ...maps,
 
@@ -407,6 +417,7 @@ export const zhTW = {
   'guide.ability.blockRooster': '機槍有 {chance}% 擋下公雞',
   'guide.ability.halved': '直接攻擊傷害 ×{factor}',
   'guide.ability.wooden': '木造：燃燒傷害 +{extra}',
+  'guide.ability.arc': '可看到完整彈道與著彈點',
   'guide.ability.shield': '盾兵可反彈光束',
   'guide.ability.kill': '{shell}必殺率 {chance}%',
   'guide.ability.killPellet': '{shell}必殺率 {chance}%，每顆散彈各自判定',
@@ -451,7 +462,7 @@ export const zhTW = {
   'guide.case.cooldown.body': '破壞死光發射後，自己接下來 {cool} 個回合不能再用。\n\n盾兵反彈後，射擊者受 {reflect} 傷害，盾牌在對方接下來 {shield} 個回合失效。',
   'guide.case.fuel': '燃料桶',
   'guide.case.fuel.body':
-    '紅色燃料桶平放在地上。車輛中心開到它所在的那一格，就會用掉它並回復 {energy} 點能量（能量全滿時一樣會用掉）。\n\n爆炸波及它或炸掉它腳下的地面、不會爆炸的砲彈或火球落在它那一格、列車輾過、光束從它上方掠過，都會讓它炸開，像燃燒彈一樣噴出 {balls} 團火球。同一個燃料桶最多讓同一輛車著火一次。\n\n東京的大樹被撞倒時，也會壓爆旁邊的燃料桶。',
+    '紅色燃料桶平放在地上。車輛任何部位（車體或輪子）碰到燃料桶即可吸收，獲得 {energy} 點能量（能量已滿時也會用掉）。\n\n爆炸波及它或炸掉它腳下的地面、不會爆炸的砲彈或火球落在它那一格、列車輾過、光束從它上方掠過，都會讓它炸開，像燃燒彈一樣噴出 {balls} 團火球。同一個燃料桶最多讓同一輛車著火一次。\n\n東京的大樹被撞倒時，也會壓爆旁邊的燃料桶。',
   'guide.case.burning': '燃燒的草地',
   'guide.case.burning.body':
     '火球落在草地上，那一格就會起火，並持續燒到之後的 {turns} 個回合結束。\n\n輪到自己時正在火上、開上去後在移動結束（閃避則是砲擊結束）時還在火上，或被列車推到火上，車輛就會著火；只是開過去不會。\n\n火勢不會蔓延，草地被挖開或掩埋就立刻熄滅；其他地面燒不起來。',
@@ -502,7 +513,7 @@ export const zhTW = {
   'vehicle.ballista.short': '盾兵反彈光束，槍必殺 {kill}%',
   'vehicle.mangonel.short': '散彈 {min}～{max} 顆，盾兵反彈光束',
   'vehicle.trebuchet.short': '看得到完整彈道，盾兵反彈光束',
-  'vehicle.howitzer.short': '{dodge}% 閃避直擊，最多耗能量 {cost}',
+  'vehicle.howitzer.short': '{dodge}% 閃避直擊',
   'vehicle.mortar.short': '{dodge}% 閃避，被直擊傷害 ×{crit}',
   'vehicle.tiger2.short': '直擊減半，{broken}% 故障不能動',
   'vehicle.abrams.short': '機槍擋直擊 {block}%，公雞 {rooster}%',
