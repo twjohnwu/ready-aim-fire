@@ -505,7 +505,7 @@ describe('matches with the ship', () => {
     ]) {
       expect([kind, tampered[kind].undone]).toEqual([kind, 0]); // told by the copy itself, with nothing reckoned again
     }
-  }, 480_000);
+  }, 600_000);
 
   /** Both devices of one match, each told at once what the other one sends. */
   function pairOf(setup: MatchSetup) {

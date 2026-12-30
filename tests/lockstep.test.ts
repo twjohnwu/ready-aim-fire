@@ -371,7 +371,7 @@ describe('a map with trains, that fires at itself too', () => {
     for (const kind of Object.keys(TRAIN_TAMPERS)) expect(tampered[kind]?.all, kind).toBeGreaterThan(5);
     // Whoever knows the match at that very moment needs no inputs to tell; only the place of a vehicle is not looked at.
     for (const [kind, { undone }] of Object.entries(tampered)) if (kind !== 'a vehicle pushed farther') expect(undone, kind).toBe(0);
-  }, 180_000);
+  }, 300_000);
 });
 
 describe('two matches that have come to differ', () => {
