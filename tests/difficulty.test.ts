@@ -377,6 +377,28 @@ describe('what a smart computer knows', () => {
     }
   });
 
+  it.each(SMART)('%s does not use how many shells the player may still change on the highway either, where that brings down no deck', (mode) => {
+    let decks = 0;
+    for (const seed of [3, 12, 21, 30, 39, 48]) { // of the highway
+      /** Both on the road in the north, under open sky and far from the bridges; whether it is asked what the player can bring down. */
+      const decided = (left: number) => {
+        const { sim, seen } = shot(mode, seed, ({ state }) => {
+          expect(state.map).toBe('highway');
+          Object.assign(state.player, { x: 12.5, z: 2.5, deck: undefined });
+          Object.assign(state.computer, { x: 50.5, z: 2.5, deck: undefined });
+          for (let z = 0; z < 5; z++) for (let x = 10; x < 54; x++) state.terrain.height[z * MAP_W + x] = 3; // no traffic
+          for (const v of [state.player, state.computer]) refreshVehicle(v, state.terrain);
+          state.shellChangesLeft = left;
+        });
+        expect(sim.state.shellChangesLeft).toBe(left);
+        decks += Number(sim.state.computer.deck !== undefined);
+        return seen;
+      };
+      expect(decided(0), `seed ${seed}`).toEqual(decided(5));
+    }
+    expect(decks).toBe(0);
+  });
+
   it.each(SMART)('%s does not follow a dodge after it has fired', (mode) => {
     for (let seed = 1; seed <= 18; seed++) {
       const paths = [IDLE, { x: 0, z: 1 }].map((input) => {

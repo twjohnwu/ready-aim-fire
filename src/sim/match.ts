@@ -487,7 +487,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Rules {
     if (isHeld(state, v)) return 0;
     const from = { x: v.x, z: v.z };
     const way = [from];
-    const { heading } = v;
+    const { heading, y, deck } = v;
     const moved = drive(v, state[otherSide(v.side)], state.terrain, x, z, dt, way, wallsFor(state, v.side), deckNow(state));
     if (moved > 0) trample(arena, v);
     // It may only turn, against a wall: what it was against before is spared, as a train may have left it there.
@@ -498,7 +498,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Rules {
     if (moved > 0) {
       driven = true;
       driveThrough(arena, v, from, v.side);
-      takeFuel(arena, v, way);
+      takeFuel(arena, v, way, { y, deck });
       projectiles.passJets(v, way);
       // To come aboard is the end of its move; a dodge that led there goes no farther, as isHeld() has it.
       if (comeAboard(arena, v) && state.phase === 'move') endDrive(v);

@@ -5,6 +5,7 @@ import type { MatchState, Side, SimEvent, VehicleId, VehicleState } from '../src
 import { duelOf, isCopyOf, mapOf, type MatchSetup, PROTOCOL, readMessage } from '../src/net/protocol';
 import { createDuel, VEHICLES, type Duel } from '../src/sim';
 import { breakFuel, FUEL_SHAPE, takeFuel } from '../src/sim/fuel';
+import { footEntry } from '../src/sim/hit';
 import { MAP_IDS, generateMap, startsOf } from '../src/sim/terrain';
 import { mulberry32 } from '../src/sim/rng';
 import { createVehicle, refreshVehicle } from '../src/sim/vehicle';
@@ -111,6 +112,62 @@ describe('driving past one', () => {
       takeFuel({ state, emit: () => {} }, v, []);
       expect(state.fuel, `${rise}`).toEqual(isTaken ? [] : [TANK]);
     }
+  });
+
+  describe('over an edge within one tick', () => {
+    const PATCH = { x: FUEL_SHAPE.x.map((x) => X + x) as [number, number], z: FUEL_SHAPE.z.map((z) => Z + z) as [number, number] };
+
+    /**
+     * Drives for one tick over the edge between two levels, so many blocks over the tank, from many places and in many directions. `isMeant` picks those to
+     * look at by where it touches the tank, seen from above: where it starts, as its middle comes to the edge, and where it ends.
+     */
+    function over(edge: number, before: number, after: number, isMeant: (start: boolean, atEdge: boolean, end: boolean) => boolean) {
+      const found: boolean[] = [];
+      for (const id of ['abrams', 'ballista', 'mortar'] as const) {
+        const duel = duelWith([TANK], id);
+        const { terrain } = duel.state;
+        for (let z = 20; z < MAP_D - 1; z++) for (let x = 12; x < 30; x++) terrain.height[cellOf(x, z)] = 3 + (z < edge ? before : after);
+        terrain.height[TANK] = 3;
+        const saved = duel.save();
+        for (let degrees = -60; degrees <= 60; degrees += 3) {
+          const heading = (degrees * Math.PI) / 180;
+          const way = { x: Math.sin(heading), z: Math.cos(heading) };
+          for (let i = 0; i < 48; i++) {
+            const [beside, back] = [((i % 8) - 3.5) / 2, (Math.floor(i / 8) + 0.5) * 0.016];
+            const start = { x: X + beside, z: edge - back };
+            const long = VEHICLES[id].speed / 60;
+            if (back >= long * way.z) continue; // it does not get there
+            const v = { ...duel.state.player, id, heading };
+            const touches = (far: number) => {
+              const at = { x: start.x + way.x * far, z: start.z + way.z * far };
+              return footEntry(v, at, at, PATCH) !== null;
+            };
+            if (!isMeant(touches(0), touches(back / way.z), touches(long))) continue;
+            duel.load(saved);
+            const driven = put(duel, 'player', { ...start, heading, energy: 50 });
+            duel.state.fuel = [TANK];
+            const events = duel.step(1 / 60, { ...STILL, player: way });
+            expect([driven.y, Math.hypot(driven.x - start.x, driven.z - start.z)]).toEqual([3 + after, expect.closeTo(long, 6)]);
+            found.push(taken(events).length > 0);
+          }
+        }
+      }
+      expect(found.length).toBeGreaterThan(3);
+      return new Set(found);
+    }
+
+    it('takes none that it has left behind, two blocks below, before it goes down to a block above it', () => {
+      expect(over(32, 2, 1, (start, atEdge, end) => start && !atEdge && !end)).toEqual(new Set([false]));
+    });
+
+    it('takes one a block below that it touches before it goes up to two', () => {
+      expect(over(29, 1, 2, (start, atEdge) => !start && atEdge)).toEqual(new Set([true]));
+    });
+
+    it('takes one that it is still over as it has gone down, and none that it comes to only once it has gone up', () => {
+      expect(over(32, 2, 1, (_, atEdge, end) => atEdge && end)).toEqual(new Set([true]));
+      expect(over(29, 1, 2, (start, atEdge, end) => !start && !atEdge && end)).toEqual(new Set([false]));
+    });
   });
 
   it('a tank that a blast has broken gives nothing to who drives over the place', () => {

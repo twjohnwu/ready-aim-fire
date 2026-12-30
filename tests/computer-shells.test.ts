@@ -112,6 +112,19 @@ describe('the worth of the hammer', () => {
     expect(near(150, 'runner')).not.toBe('mjolnir'); // it goes on as a motorbike
   });
 
+  it('hell counts on no hit to win that the player may dodge or stop, nor on one that something is in the way of', () => {
+    const throws = (change: (state: Sim['state']) => void, player: VehicleId = 'ballista') => choice('hell', 6, (state) => {
+      state.computer.paralysis = 'immune';
+      state.player.hp = 150;
+      change(state);
+    }, player) === 'mjolnir';
+    expect(throws(() => {})).toBe(true);
+    for (const id of ['howitzer', 'abrams'] as const) expect(throws(() => {}, id), id).toBe(false);
+    expect(throws(({ terrain }) => { // up to the edge of the field
+      for (let z = 0; z < MAP_D; z++) for (const x of [13, 14]) terrain.height[cellOf(x, z)] = 60;
+    }), 'a wall').toBe(false);
+  });
+
   it('hell counts on one piece alone of a Mangonel\'s hammer to win', () => {
     const wins = (computer: VehicleId, hp: number) => {
       const { sim } = face('hell', 4, 'ballista', computer);

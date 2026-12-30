@@ -553,7 +553,7 @@ export const enUS: Messages = {
   'vehicle.ballista.short': 'Reflects beams. Lance kills {kill}%',
   'vehicle.mangonel.short': '{min}-{max} pellets. Reflects beams.',
   'vehicle.trebuchet.short': 'Full arc shown. Reflects beams.',
-  'vehicle.howitzer.short': '{dodge}% dodge',
+  'vehicle.howitzer.short': '{dodge}% dodge of direct hits',
   'vehicle.mortar.short': '{dodge}% dodge. Direct hits do {crit}x.',
   'vehicle.tiger2.short': 'Half direct damage. {broken}% breakdown.',
   'vehicle.abrams.short': 'Gun stops {block}%, Rooster {rooster}%',

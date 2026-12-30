@@ -1239,7 +1239,7 @@ export function distinctWays(ways: readonly Banks[]): Banks[] | null {
  * side boards from the bank that it is on, at the pier of that and with nobody aboard, and gets off in a later turn at the pier where the ferry is
  * then. In each turn the side whose turn it is drives first, and the other one dodges after that, if anything flew. The way to the deck, which is
  * at the pier of its bank the first time, has cost energy, also of who has crossed since, and until then only the tanks of that bank can have given
- * any; nothing after that costs any for certain. What cannot be told from the two moments counts as possible: a wrong refusal ends an honest match.
+ * any, but for those beside a pier that who is aboard has touched from there; nothing after that costs any for certain. What cannot be told from the two moments counts as possible: a wrong refusal ends an honest match.
  */
 function isFerriedRight(world: GeneratedMap, ferry: Ferry, snapshot: Snapshot, then: Earlier, setup: MatchSetup): boolean {
   const { state, driven, lost } = snapshot;
@@ -1303,22 +1303,38 @@ function isFerriedRight(world: GeneratedMap, ferry: Ferry, snapshot: Snapshot, t
       .flatMap((place) => ferry.places[place].map((cell) => distanceToCell(start.x, start.z, cell % MAP_W, Math.floor(cell / MAP_W))));
     return away.length > 0 ? Math.max(0, Math.min(...away) - Math.max(VEHICLES[start.id].radius, VEHICLES[state[of].id].radius)) : 0;
   };
-  /** How many of the tanks that are gone this side can have touched before it first boarded: those of its bank, no farther off than its energy and the others of them last. */
-  const tanksBefore = (of: Side): number => {
+  /** Those of the tanks that are gone that this side can have touched before it first boarded: those of its bank, no farther off than its energy and the others of them last. */
+  const tanksBefore = (of: Side): number[] => {
     const start = startOf(of);
-    if (start.energy <= 0) return 0;
+    if (start.energy <= 0) return [];
     const reach = Math.max(fuelReach(start.id), fuelReach(state[of].id));
-    const near = gone.filter((cell) => banks[cell] === bankAt(start)).map((cell) => distanceToCell(start.x, start.z, cell % MAP_W, Math.floor(cell / MAP_W)) - reach)
-      .sort((a, b) => a - b);
-    const missed = near.findIndex((away, i) => away > start.energy + FUEL_ENERGY * i + ROUNDING);
-    return missed < 0 ? near.length : missed;
+    const near = gone.filter((cell) => banks[cell] === bankAt(start))
+      .map((cell) => ({ cell, away: distanceToCell(start.x, start.z, cell % MAP_W, Math.floor(cell / MAP_W)) - reach })).sort((a, b) => a.away - b.away);
+    const missed = near.findIndex(({ away }, i) => away > start.energy + FUEL_ENERGY * i + ROUNDING);
+    return near.slice(0, missed < 0 ? near.length : missed).map(({ cell }) => cell);
+  };
+  /**
+   * Those that who is aboard can have touched since it boarded, without ever leaving the deck: in a later turn in which the ferry was at a pier and it
+   * could drive, by an end of its hull, wheels or tracks while the hull was still over the deck.
+   */
+  const tanksAboard = (of: Side): number[] => {
+    if (!on || on.side !== of || gone.length === 0) return [];
+    const ids = [startOf(of).id, state[of].id];
+    const reach = Math.max(...ids.map((id) => VEHICLES[id].radius)) + Math.max(...ids.map(fuelReach));
+    const piers = new Set<number>();
+    for (let t = Math.max(first, on.since + 1); t <= turn && piers.size < 2; t++) if (isDocked(t) && drives(of, t)) piers.add(placeAt(t)); // both within a course
+    return gone.filter((cell) => {
+      const { x, z } = middleOf(cell);
+      return [...piers].some((place) => ferry.places[place].some((one) => distanceToCell(x, z, one % MAP_W, Math.floor(one / MAP_W)) < reach + ROUNDING));
+    });
   };
   const [wayTo, tanksTo] = [{ player: wayOf('player'), computer: wayOf('computer') }, { player: tanksBefore('player'), computer: tanksBefore('computer') }];
+  const aboardOf = { player: tanksAboard('player'), computer: tanksAboard('computer') };
   /** Whether it can have driven to the deck at all: without energy it gets nowhere on land, not even to a fuel tank, unless it comes over one as it gets off. */
   const boards = (of: Side, { rode }: Banks): boolean => {
     const { energy } = startOf(of);
     if (was?.side === of) return energy > 0 || gone.length > 0;
-    return rode[of] || (energy > 0 && energy + FUEL_ENERGY * tanksTo[of] >= wayTo[of] - ROUNDING);
+    return rode[of] || (energy > 0 && energy + FUEL_ENERGY * tanksTo[of].length >= wayTo[of] - ROUNDING);
   };
 
   /** All that can come of this once this side has driven, or has only come off, with the ferry at the pier of this bank. */
@@ -1328,13 +1344,13 @@ function isFerriedRight(world: GeneratedMap, ferry: Ferry, snapshot: Snapshot, t
     if (!mayBoard) return all;
     return [...all, ...all.filter((way) => way.on === null && way.at[of] === bank && boards(of, way)).map((way) => ({ ...way, at: { ...way.at, [of]: 0 }, on: of, fresh: true }))];
   };
-  /** Whether it has no more energy than the way to the deck has left: each block costs at least one point. A fuel tank gives some back, but none to who stays aboard. */
+  /** Whether it has no more energy than the way to the deck has left: each block costs at least one point. A fuel tank gives some back, to who stays aboard only one beside a pier. */
   const isPaid = (of: Side, { rode }: Banks): boolean => {
     const [start, v] = [startOf(of), state[of]];
     const wasOn = was?.side === of;
     if (!wasOn && on?.side !== of && bankAt(v) === bankAt(start)) return true; // as far as anybody knows it has not been aboard
-    const tanks = stays === of ? 0 : wasOn || rode[of] ? gone.length : tanksTo[of];
-    return start.energy + FUEL_ENERGY * tanks - v.energy >= wayTo[of] - ROUNDING;
+    const tanks = stays === of ? aboardOf[of] : wasOn || rode[of] ? gone : [...new Set([...tanksTo[of], ...aboardOf[of]])];
+    return start.energy + FUEL_ENERGY * tanks.length - v.energy >= wayTo[of] - ROUNDING;
   };
   const isRight = (way: Banks): boolean => (
     way.on === (on?.side ?? null) && (!on || way.fresh || stays !== null) && SIDES.every((of) => (of === way.on || way.at[of] === bankAt(state[of])) && isPaid(of, way))

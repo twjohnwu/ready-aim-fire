@@ -591,6 +591,152 @@ describe('a copy of a match with a ferry', () => {
     expect([takes(half, then), takes(copyOf(duel), then), takes(copyOf(duel), half), duel.state.aboard]).toEqual([true, true, true, null]);
   });
 
+  describe('with fuel tanks on its piers', () => {
+    const [NEAR, OVER, AWAY] = [cellOf(37, 10), cellOf(50, 10), cellOf(54, 10)]; // the deck is 5 long, from 40 on or from 43 on; the piers end at 39 and 48
+    const [WEST, EAST] = [{ x: -1, z: 0 }, { x: 1, z: 0 }];
+    const setup: MatchSetup = { ...setupOf('abrams', 'howitzer'), map: RANGE };
+
+    const lay = (tanks: readonly number[]) => range([], undefined, tanks, [], Block.Wood, (b) => {
+      b.deepWater(40, 47, 0, MAP_D - 1);
+      b.ferry(40, 44, 8, 12, 'x', 3, { kind: Block.Wood });
+    });
+    /** An Abrams that has boarded in the first turn; `then`: from before that. */
+    function aboard() {
+      lay([NEAR, OVER, AWAY]);
+      try {
+        const world = mapOf(setup);
+        const duel = createDuel(duelOf(setup));
+        const { state } = duel;
+        place(duel, 'player', { x: 37.5, z: 5.5 });
+        place(duel, 'computer', { x: 60.5, z: 30.5 });
+        const then = copyOf(duel);
+        stepWhile(() => state.player.x < 41 && !state.aboard, () => void duel.step(1 / 60, { ...STILL, player: { x: 1, z: 1 } }));
+        expect([state.aboard, state.fuel]).toEqual([{ side: 'player', since: 1 }, [NEAR, OVER, AWAY]]);
+        const taken = (s: Snapshot, from?: Snapshot) => isRead(s) && isCopyOf(s, setup, RANGE, world, from);
+        return { duel, state, then, taken };
+      } finally {
+        vi.restoreAllMocks();
+      }
+    }
+    /** Drives half off until it has the tank there, and rolls back. */
+    const reach = (duel: Duel, way: DriveInput) => {
+      const { state } = duel;
+      const [{ length }, { since }] = [state.fuel, state.aboard!];
+      stepWhile(() => state.fuel.length === length, () => void duel.step(1 / 60, { ...STILL, player: way }), 'no tank', 60);
+      expect(state.aboard).toEqual({ side: 'player', since });
+    };
+
+    it('is taken with the energy that a rider has got from one of them without ever leaving it', () => {
+      const { duel, state, then: before, taken } = aboard();
+      state.player.energy = 0;
+      const boarded = copyOf(duel);
+      until(duel, 5);
+      const then = copyOf(duel);
+      reach(duel, EAST);
+      const half = copyOf(duel);
+      duel.endMove('player');
+      const s = copyOf(duel);
+      expect([s.state.aboard, s.state.fuel, s.state.player.x, s.state.player.energy]).toEqual([{ side: 'player', since: 1 }, [NEAR, AWAY], 45.5, 10]);
+      expect([taken(half, then), taken(s, then), taken(s, boarded), taken(s, half), taken(s, before), taken(s)]).toEqual(Array(6).fill(true));
+      const later = copyOf(until(duel, 7));
+      expect([taken(later, then), taken(later, s), taken(later, boarded)]).toEqual([true, true, true]);
+      // No more than one tank gives, and nothing from then on.
+      const more = forged(duel, (of) => void (of.state.player.energy += 0.1));
+      expect([taken(more, then), taken(more, s)]).toEqual([false, false]);
+    });
+
+    it('is taken with what it has got in a dodge, back at the first pier too, but not in the turn in which it boarded', () => {
+      const { duel, state, taken } = aboard();
+      state.player.energy = 0;
+      const boarded = copyOf(duel);
+      until(duel, 2);
+      duel.endMove('computer');
+      duel.setAim('computer', Math.PI / 2, 1.3);
+      const then = copyOf(duel);
+      duel.fire('computer');
+      reach(duel, WEST);
+      const s = copyOf(duel);
+      expect([s.state.fuel, s.state.phase, taken(s, then), taken(s, boarded)]).toEqual([[OVER, AWAY], 'flight', true, true]);
+      const early = structuredClone(boarded);
+      Object.assign(early.state, { fuel: [OVER, AWAY] });
+      early.state.player.energy = 10;
+      expect(taken(early, boarded)).toBe(false);
+    });
+
+    it('is taken with one from the far pier since before it boarded', () => {
+      const { duel, state, then, taken } = aboard();
+      const had = state.player.energy;
+      until(duel, 5);
+      reach(duel, EAST);
+      duel.endMove('player');
+      expect(state.player.energy).toBeCloseTo(had + 10, 6);
+      expect(state.player.energy).toBeGreaterThan(then.state.player.energy);
+      expect([taken(copyOf(duel), then)]).toEqual([true]);
+    });
+
+    it('is taken at every moment, whoever rides and goes half off it, by who knew any earlier one', () => {
+      let gained = 0;
+      try {
+        lay([37, 38, 50, 51].flatMap((x) => [8, 10, 12].map((z) => cellOf(x, z))));
+        for (const [seed, id] of SELECTABLE.entries()) {
+          const of: MatchSetup = { ...setup, player: { vehicle: id, shell: 'shell' } };
+          const world = mapOf(of);
+          const duel = createDuel(duelOf(of));
+          const { state } = duel;
+          const dice = mulberry32(seed);
+          place(duel, 'player', { x: 37.5, z: 5.5 });
+          place(duel, 'computer', { x: 60.5, z: 30.5 });
+          state.player.energy = 40;
+          const known: Snapshot[] = [];
+          let way = { x: 1, z: 1 };
+          for (let i = 0; state.turnNumber < 11; i++) {
+            if (state.phase === 'over') throw new Error('over');
+            for (const v of [state.player, state.computer]) v.hp = v.maxHp;
+            if (state.phase === 'aim' || (state.phase === 'move' && i % 40 === 39)) {
+              duel.endMove(state.turn);
+              duel.setAim(state.turn, Math.PI / 2, 1.3);
+              if (!duel.fire(state.turn)) duel.passTurn(state.turn);
+            }
+            if (state.aboard && i % 9 === 0) way = { x: dice() - 0.5, z: (dice() - 0.5) / 2 };
+            const { aboard: was, player: { energy } } = state;
+            duel.step(1 / 60, { ...STILL, player: way });
+            if (was && state.aboard && state.player.energy > energy) gained++;
+            if (i % 31) continue;
+            const s = copyOf(duel);
+            for (const then of [undefined, ...known]) expect(isRead(s) && isCopyOf(s, of, RANGE, world, then), `${id} ${i}`).toBe(true);
+            known.unshift(s);
+            known.splice(5);
+          }
+        }
+      } finally {
+        vi.restoreAllMocks();
+      }
+      expect(gained).toBeGreaterThan(5);
+    }, 120_000);
+
+    it('is refused with that of a tank that no part of it can have got to from there, or not in that time', () => {
+      const { duel, state, taken } = aboard();
+      state.player.energy = 0;
+      const boarded = copyOf(duel);
+      const without = (cell: number, more: Partial<VehicleState> = {}) => forged(duel, (s) => {
+        s.state.fuel = s.state.fuel.filter((one) => one !== cell);
+        Object.assign(s.state.player, { energy: 10 }, more);
+      });
+      until(duel, 3);
+      const sailing = copyOf(duel);
+      until(duel, 4);
+      expect([NEAR, OVER, AWAY].map((cell) => taken(without(cell), sailing)), 'on the water').toEqual([false, false, false]);
+      until(duel, 5);
+      const docked = copyOf(duel);
+      duel.endMove('player');
+      expect([NEAR, OVER, AWAY].map((cell) => taken(without(cell), docked)), 'at the far pier').toEqual([false, true, false]);
+      expect([NEAR, OVER, AWAY].map((cell) => taken(without(cell), boarded)), 'at both').toEqual([true, true, false]);
+      expect(taken(without(OVER, { brokenDown: true }), docked), 'broken down').toBe(false);
+      expect(taken(without(OVER, { energy: 10.1 }), docked), 'too much').toBe(false);
+      expect(taken(without(AWAY, { energy: 0 }), docked), 'by the other one').toBe(true);
+    });
+  });
+
   it('is refused with who was aboard gone from it on the water', () => {
     const duel = until(boarded(), 3);
     const then = copyOf(duel);

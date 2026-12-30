@@ -66,6 +66,8 @@ const HULL_BOUNCE = -0.15;
 export const HULL_SLIDE = 3; // blocks / s, sideways off a vehicle it fell on
 const ROLL_FRICTION = 3; // blocks / s^2
 const BOMB_RADIUS = 0.3;
+/** The way of a vehicle that is pushed is looked at by steps of so many blocks at most, for what lies on it. */
+const PUSH_STEP = 0.1;
 const EDGE = 1e-6; // blocks to either side of a place on the edge of a cell, more than rounding can move it
 
 const SWORDS = 5;
@@ -374,7 +376,9 @@ export class Projectiles {
   private comeTo(v: VehicleState, from: Vec3): void {
     const to = { x: v.x, z: v.z };
     driveThrough(this.arena, v, from, null); // as a sword, a hazard beside the track is left standing
-    takeFuel(this.arena, v, [from, to]);
+    const steps = Math.ceil(trig.hypot(to.x - from.x, to.z - from.z) / PUSH_STEP);
+    const way = Array.from({ length: steps }, (_, i) => ({ x: from.x + ((to.x - from.x) * i) / steps, z: from.z + ((to.z - from.z) * i) / steps }));
+    takeFuel(this.arena, v, [...way, to], from); // on each level that it comes over
     this.passJets(v, [from, to]);
     this.stopOn(v);
     this.passJets();

@@ -10,8 +10,8 @@ export interface Confirm {
 
 /** A dialog that something can cover. */
 export interface Question extends Confirm {
-  /** What covered it has gone: the focus is its own again. For one with a Choice. */
-  uncovered(): void;
+  /** Something may have come over it, or gone: under that it hears nothing, and after it the focus is its own again. For one with a Choice. */
+  syncCover(): void;
 }
 
 /** For a question that is not one of yes and no; without it the buttons say those, and to close it does nothing. */
@@ -22,7 +22,7 @@ export interface Choice {
   name: string;
   /** However it is closed but by `yes`. */
   onNo(): void;
-  /** Something else is over it: then no key is meant for it. */
+  /** Something else is over it: then no key and no press is meant for it. */
   isCovered(): boolean;
 }
 
@@ -48,13 +48,20 @@ export function createConfirm(
     root.hidden = !open;
     for (const release of releases) release();
     onToggle(open);
-    if (open) takeFocus();
+    if (open) syncCover();
   }
 
-  /** On what loses nothing. The dialogs over a match leave the keys to that. */
-  function takeFocus(): void {
-    if (choice.name && !root.hidden && !choice.isCovered()) yes.focus();
+  /** The focus goes on what loses nothing. The dialogs over a match leave the keys to that. */
+  function syncCover(): void {
+    root.inert = choice.isCovered();
+    if (root.inert) for (const release of releases) release();
+    else if (choice.name && !root.hidden) yes.focus();
   }
+
+  /** Not by a press that a browser without `inert` lets through, or that comes before the page has heard of its turn. */
+  const unlessCovered = (act: () => void) => () => {
+    if (!choice.isCovered()) act();
+  };
 
   function refuse(): void {
     if (root.hidden) return;
@@ -63,11 +70,11 @@ export function createConfirm(
   }
 
   const releases = [
-    tap(yes, () => {
+    tap(yes, unlessCovered(() => {
       set(false);
       onYes();
-    }),
-    tap(no, refuse),
+    })),
+    tap(no, unlessCovered(refuse)),
   ];
   window.addEventListener('keydown', (e) => {
     if (root.hidden || choice.isCovered()) return;
@@ -78,5 +85,5 @@ export function createConfirm(
     }
   });
 
-  return { open: () => set(true), close: refuse, uncovered: takeFocus };
+  return { open: () => set(true), close: refuse, syncCover };
 }

@@ -126,7 +126,7 @@ export interface Menus extends VersusMenus {
   /** invitation: the code of the link the page was opened with. */
   showPairing(role: Role, invitation?: string): void;
   /** earned: the awards of the match that ended. loadout: what the next battle starts with at once. */
-  showResult(winner: Side, earned?: readonly Earned[], loadout?: Loadout, counts?: boolean): void;
+  showResult(winner: Side, earned?: readonly Earned[], loadout?: Loadout): void;
   close(): void;
   /** The moving bar over every menu while a new version is on its way. */
   setUpdating(on: boolean): void;
@@ -699,10 +699,10 @@ export function createMenus(
     }
   }
 
-  function showResult(winner: Side, earned: readonly Earned[] = [], loadout?: Loadout, counts = true): void {
+  function showResult(winner: Side, earned: readonly Earned[] = [], loadout?: Loadout): void {
     const won = winner === 'player';
     const mode = getDifficulty(); // the menus, where it can change, are closed during a match
-    const record = counts ? addResult(mode, won) : loadRecord(mode); // once: a redraw must not count it again
+    const record = addResult(mode, won); // once: a redraw must not count it again
     const result = () => show(() => renderResult(won, mode, record, earned, loadout, result));
     result();
   }

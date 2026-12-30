@@ -145,9 +145,9 @@ export type Patch = Record<'x' | 'z', readonly [from: number, to: number]>;
 
 /**
  * The share of a straight way at which a vehicle, headed as it is, first touches this patch with any of its hull, a wheel or a track, seen
- * from above; null when it does not. Two rectangles are apart just when they are so along a side of one of them.
+ * from above; null when it does not. Two rectangles are apart just when they are so along a side of one of them. `within`: only this part of the way counts.
  */
-export function footEntry(v: VehicleState, from: Pick<Vec3, 'x' | 'z'>, to: Pick<Vec3, 'x' | 'z'>, { x: [x0, x1], z: [z0, z1] }: Patch): number | null {
+export function footEntry(v: VehicleState, from: Pick<Vec3, 'x' | 'z'>, to: Pick<Vec3, 'x' | 'z'>, { x: [x0, x1], z: [z0, z1] }: Patch, within: readonly [since: number, until: number] = [0, 1]): number | null {
   const [sin, cos] = [trig.sin(v.heading), trig.cos(v.heading)];
   const [along, across] = [Math.abs(cos), Math.abs(sin)];
   const [wide, deep] = [(x1 - x0) / 2, (z1 - z0) / 2];
@@ -159,7 +159,7 @@ export function footEntry(v: VehicleState, from: Pick<Vec3, 'x' | 'z'>, to: Pick
       [1, 0, wide + (w * along + d * across) / 2], [0, 1, deep + (w * across + d * along) / 2],
       [cos, -sin, w / 2 + wide * along + deep * across], [sin, cos, d / 2 + wide * across + deep * along],
     ];
-    let [enters, exits] = [0, 1];
+    let [enters, exits] = within;
     for (const [ux, uz, reach] of sides) {
       const [off, way] = [offX * ux + offZ * uz, wayX * ux + wayZ * uz];
       if (way === 0) {

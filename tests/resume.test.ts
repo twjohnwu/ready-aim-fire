@@ -1,6 +1,7 @@
 // A match against the computer is kept as each turn begins, and goes on from there in a later visit, once.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Block, type Difficulty, type DriveInput, type MapId, type MatchConfig, type Sim } from '../src/contract';
+import { Block, SUDDEN_DEATH_TURNS, type Difficulty, type DriveInput, type MapId, type MatchConfig, type Sim } from '../src/contract';
+import { addCounts, resetAwards } from '../src/awards/store';
 import { startGame, type GamePage } from '../src/game/game';
 import { createKeeper, loadSaved, type Resumable } from '../src/game/saved';
 import { setLang, t } from '../src/i18n';
@@ -33,22 +34,58 @@ let store: Map<string, string>;
 let written: string[];
 /** Makes a write fail, by its key. */
 let refuses: (key: string) => boolean;
+/** Called after each change of what is stored, as a page can be gone at any of them. */
+let changed: () => void;
+/** Every time that a page has read, written or taken away the record. */
+let touches: string[];
 
 const storage = () => ({
-  getItem: (key: string) => store.get(key) ?? null,
+  getItem(key: string) {
+    if (key === KEY) touches.push('read');
+    return store.get(key) ?? null;
+  },
   setItem(key: string, value: string) {
+    if (key === KEY) touches.push('write');
     if (refuses(key)) throw new Error('QuotaExceededError');
     store.set(key, value);
     if (key === KEY) written.push(value);
+    changed();
   },
-  removeItem: (key: string) => void store.delete(key),
+  removeItem(key: string) {
+    if (key === KEY) touches.push('remove');
+    store.delete(key);
+    changed();
+  },
 });
+
+/** The locks of the browser, as far as the game asks for them: the answer comes later, and one is held until its page is gone. */
+class FakeLocks {
+  private holder: string | null = null;
+  asked: string[] = [];
+  /** `page`: a name for it. */
+  of = (page: string) => ({
+    request: async (name: string, { ifAvailable }: { ifAvailable?: boolean }, run: (lock: { name: string } | null) => unknown) => {
+      this.asked.push(`${page}: ${name}${ifAvailable ? '' : ', waits'}`);
+      await Promise.resolve();
+      if (this.holder !== null) return run(null);
+      this.holder = page;
+      await run({ name });
+      this.holder = null;
+    },
+  });
+  /** That page is gone. */
+  gone(page: string): void {
+    if (this.holder === page) this.holder = null;
+  }
+}
 
 beforeEach(() => {
   vi.useFakeTimers();
   store = new Map();
   written = [];
   refuses = () => false;
+  changed = () => {};
+  touches = [];
   vi.stubGlobal('localStorage', storage());
 });
 afterEach(() => {
@@ -154,7 +191,7 @@ describe('a record that somebody has changed', () => {
     let text = '';
     return () => (text ||= record({ playerVehicle: 'howitzer', playerShell: 'shell', seed: 4, map: 'airport', difficulty: 'hell' }, 8).starts.at(-1)!.text);
   })();
-  const changed = (change: (data: Json, state: Json) => void) => () => {
+  const altered = (change: (data: Json, state: Json) => void) => () => {
     const data = JSON.parse(valid()) as Json;
     change(data, data.turn.snapshot.state);
     return JSON.stringify(data);
@@ -166,35 +203,38 @@ describe('a record that somebody has changed', () => {
     'nested without end': () => '['.repeat(900_000),
     'null': () => 'null',
     'a list': () => '[]',
-    'of a wrong type': changed((_, state) => (state.turnNumber = '7')),
-    'without a field': changed((data) => delete data.turn.snapshot.rng),
-    'with a field too many': changed((_, state) => (state.pvp = true)),
-    'with a huge list': changed((data) => (data.turn.snapshot.nextSalvos = Array(200_000).fill(9))),
-    'with a list that is too short': changed((data) => data.turn.snapshot.lost.pop()),
-    'of an unknown map': changed((data, state) => (data.config.map = state.map = 'moon')),
-    'of another map': changed((data) => (data.config.map = 'beach')),
-    'of an unknown vehicle': changed((_, state) => (state.player.id = 'toString')),
-    'of an unknown shell': changed((_, state) => (state.playerShell = 'nuke')),
-    'of a vehicle that nobody can pick': changed((data) => (data.config.playerVehicle = 'runnerBike')),
+    'of a wrong type': altered((_, state) => (state.turnNumber = '7')),
+    'without a field': altered((data) => delete data.turn.snapshot.rng),
+    'with a field too many': altered((_, state) => (state.pvp = true)),
+    'with a huge list': altered((data) => (data.turn.snapshot.nextSalvos = Array(200_000).fill(9))),
+    'with a list that is too short': altered((data) => data.turn.snapshot.lost.pop()),
+    'of an unknown map': altered((data, state) => (data.config.map = state.map = 'moon')),
+    'of another map': altered((data) => (data.config.map = 'beach')),
+    'of an unknown vehicle': altered((_, state) => (state.player.id = 'toString')),
+    'of an unknown shell': altered((_, state) => (state.playerShell = 'nuke')),
+    'of a vehicle that nobody can pick': altered((data) => (data.config.playerVehicle = 'runnerBike')),
     'with an infinite number': () => valid().replace(/"energy":[^,]+/, '"energy":1e999'),
     'with no number': () => valid().replace(/"yaw":[^,]+/, '"yaw":NaN'),
-    'with null for a number': changed((_, state) => (state.player.x = null)),
-    'with negative HP': changed((_, state) => (state.player.hp = -5)),
-    'with more HP than there is': changed((_, state) => (state.player.hp = 1e9)),
-    'beside the map': changed((_, state) => (state.player.x = -40)),
+    'with null for a number': altered((_, state) => (state.player.x = null)),
+    'with negative HP': altered((_, state) => (state.player.hp = -5)),
+    'with more HP than there is': altered((_, state) => (state.player.hp = 1e9)),
+    'beside the map': altered((_, state) => (state.player.x = -40)),
     'with __proto__ in it': () => valid().replace('"config":{', '"config":{"__proto__":{"seed":1},'),
     'with __proto__ in the match': () => valid().replace('"state":{', '"state":{"__proto__":{"map":"airport"},'),
-    'with constructor for a map': changed((data) => (data.config.map = 'constructor')),
-    'with a salvo of no battery': changed((_, state) => state.salvos.push({ barrage: 'none', cells: [5], lands: state.turnNumber + 1, hidden: false })),
-    'with a train of no track': changed((_, state) => state.trains.push({ track: 'none', direction: 1, arrives: state.turnNumber + 1, hidden: false })),
-    'with the memory of the computer gone': changed((data) => (data.turn.mind = null)),
-    'with a broken memory': changed((data) => (data.turn.mind.error.yaw = 1e300)),
-    'with an unknown award': changed((data) => data.earned.push({ id: 'none', level: 1 })),
-    'that would give awards': changed((data) => (data.since = { damage: [1e9, 0] })),
-    'that would take awards away': changed((data) => (data.since = { 'pvp.wins': [0, 50] })),
-    'with HP of its own for the next hit': changed((data) => (data.notes.enemyHp = 1e9)),
-    'with vehicles that were never driven': changed((data) => (data.notes.driven = ['howitzer', 'tiger2', 'abrams'])),
-    'with a turret that has turned for ever': changed((_, state) => (state.player.yaw = 1e9)),
+    'with constructor for a map': altered((data) => (data.config.map = 'constructor')),
+    'with a salvo of no battery': altered((_, state) => state.salvos.push({ barrage: 'none', cells: [5], lands: state.turnNumber + 1, hidden: false })),
+    'with a train of no track': altered((_, state) => state.trains.push({ track: 'none', direction: 1, arrives: state.turnNumber + 1, hidden: false })),
+    'with the memory of the computer gone': altered((data) => (data.turn.mind = null)),
+    'with a broken memory': altered((data) => (data.turn.mind.error.yaw = 1e300)),
+    'with an unknown award': altered((data) => data.earned.push({ id: 'none', level: 1 })),
+    'that would give awards': altered((data) => (data.since = { damage: [1e9, 0] })),
+    'that would take awards away': altered((data) => (data.since = { 'pvp.wins': [0, 50] })),
+    'with HP of its own for the next hit': altered((data) => (data.notes.enemyHp = 1e9)),
+    'with vehicles that were never driven': altered((data) => (data.notes.driven = ['howitzer', 'tiger2', 'abrams'])),
+    'without the name of its match': altered((data) => delete data.id),
+    'of a turn that may or may not count': altered((data) => (data.isCounted = 0)),
+    'of a match that is decided': altered((_, state) => Object.assign(state, { phase: 'over', winner: 'player' })),
+    'with a turret that has turned for ever': altered((_, state) => (state.player.yaw = 1e9)),
   };
 
   it('is one that can be read as it was', () => {
@@ -237,8 +277,9 @@ const popup = (): FakeElement | undefined => (
 const answer = (name: 'raf-yes' | 'raf-no') => page.release(popup()!.all(name)[0]);
 
 /** The page is loaded: what the one before had in memory is gone, what it had stored is not. */
-function visit(query = '', options: Parameters<typeof install>[0] = {}): void {
+function visit(query = '', options: Parameters<typeof install>[0] = {}, locks?: unknown): void {
   page = install({ search: `?${query}&q=low`, rect: { width: 10, height: 10 }, ...options });
+  if (locks) vi.stubGlobal('navigator', { ...navigator, locks });
   vi.stubGlobal('localStorage', storage());
   vi.stubGlobal('requestAnimationFrame', (run: (time: number) => void) => void (nextFrame = run));
   now = 0;
@@ -312,6 +353,42 @@ describe('what is stored', () => {
     expect([sim.state.winner, store.has(KEY)]).toEqual(['player', false]); // no frame has passed
     play(isResult);
     expect([counts()['wins.easy'] - wins, counts().beamHit, store.has(KEY)]).toEqual([1, 1, false]);
+  });
+
+  /** At the player's aim, with the verdict by HP one lost turn of the computer away. */
+  function nearVerdict() {
+    visit(SOLO);
+    toTurn(3);
+    const { state } = match();
+    for (let i = 0; i < 2000 && !(state.turn === 'player' && state.phase === 'move'); i++) nextFrame((now += FRAME));
+    match().endMove();
+    nextFrame((now += FRAME));
+    expect([state.turn, state.phase, state.winner]).toEqual(['player', 'aim', null]);
+    state.quietTurns = SUDDEN_DEATH_TURNS - 2;
+    state.computer.paralysis = 'paralysed';
+    return match();
+  }
+
+  it('is nothing more once a pass has decided the match by the lost turn after it', () => {
+    const sim = nearVerdict();
+    sim.changeShell('beam');
+    sim.state.beamCooldown.player = 1;
+    nextFrame((now += FRAME));
+    written = [];
+    page.key('KeyP');
+    expect([sim.state.winner !== null, store.has(KEY)]).toEqual([true, false]);
+    play(isResult);
+    expect([written, store.has(KEY)]).toEqual([[], false]);
+  });
+
+  it('is nothing of a turn that decides the match in the very step in which it begins', () => {
+    const sim = nearVerdict();
+    sim.changeShell('shell');
+    sim.setAim(-Math.PI / 2, 0.8); // to where nothing is
+    written = [];
+    sim.fire();
+    play(isResult);
+    expect([sim.state.quietTurns, written, store.has(KEY)]).toEqual([SUDDEN_DEATH_TURNS, [], false]);
   });
 
   it('is each turn as it begins, of either side', () => {
@@ -402,9 +479,9 @@ describe('the menu', () => {
     const before = JSON.parse(store.get(KEY)!) as Record<string, unknown>;
     answer('raf-yes');
     expect([store.has(KEY), popup(), screens.at(-1)]).toEqual([true, undefined, 'match']);
-    const { owner, mark, ...content } = JSON.parse(store.get(KEY)!) as Record<string, unknown>;
-    expect({ ...before, owner, mark }).toEqual({ ...content, owner, mark }); // the same turn, of another page
-    expect(owner).not.toBe(before.owner);
+    const { mark, before: last, ...content } = JSON.parse(store.get(KEY)!) as Record<string, unknown>;
+    expect({ ...before, mark, before: last }).toEqual({ ...content, mark, before: last }); // the same turn of the same match, in a record of its own
+    expect(mark).not.toBe(before.mark);
     expect(match().state).toMatchObject({ turnNumber: 5, map: 'beach', difficulty: 'easy', player: { id: 'howitzer' }, computer: { id: 'mortar' } });
     toTurn(7);
     expect([...new Set(written.map(turnOf))]).toEqual([5, 6, 7]);
@@ -436,6 +513,21 @@ describe('the menu', () => {
     toTurn(2);
     leave();
     expect(popup()).toBeUndefined();
+  });
+
+  it.each([
+    ['Resume', 'raf-yes', 'another match'], ['Drop', 'raf-no', 'another match'], ['Resume', 'raf-yes', 'nothing'],
+  ] as const)('does nothing but say so for %s (%s) when there is %s by then', (_, name, what) => {
+    const first = store.get(KEY)!;
+    visit(SOLO.replace('seed=1', 'seed=2'));
+    const other = store.get(KEY)!;
+    store.set(KEY, first);
+    visit();
+    if (what === 'nothing') store.delete(KEY);
+    else store.set(KEY, other);
+    answer(name);
+    expect(store.get(KEY)).toBe(what === 'nothing' ? undefined : other);
+    expect([popup(), isMatch(), toasts()]).toEqual([undefined, false, ['The saved match could not be resumed.']]);
   });
 
   it('pauses the resumed match behind Settings like any other', () => {
@@ -515,6 +607,41 @@ describe('the keys, while the menu asks', () => {
     expect([popup() !== undefined, store.has(KEY)]).toEqual([true, true]);
     turn(false);
     page.key('Escape');
+    expect([popup(), store.has(KEY)]).toEqual([undefined, false]);
+  });
+});
+
+describe('the buttons, while the menu asks', () => {
+  it('do nothing under the prompt to turn the phone, also the one with the focus', () => {
+    onScreen = undefined;
+    visit(SOLO);
+    toTurn(3);
+    const text = store.get(KEY);
+    let isUpright = false;
+    let turned = () => {};
+    visit('', {
+      matchMedia: (query) => (query.includes('portrait')
+        ? { get matches() { return isUpright; }, addEventListener: (_: string, run: () => void) => (turned = run), removeEventListener() {} }
+        : { matches: query.includes('reduced-motion'), addEventListener() {}, removeEventListener() {} }),
+    });
+    const dialog = popup() as FakeElement & { inert?: boolean };
+    const [yes, no] = ['raf-yes', 'raf-no'].map((name) => dialog.all(name)[0]);
+    page.key('Tab');
+    expect([page.document.activeElement === no, dialog.inert]).toEqual([true, false]);
+    isUpright = true;
+    page.click(no); // the page has yet to hear of the turn
+    expect([popup() !== undefined, store.get(KEY)]).toEqual([true, text]);
+    turned();
+    expect(dialog.inert).toBe(true);
+    for (const node of [no, yes]) {
+      page.click(node); // as Enter does
+      page.release(node);
+    }
+    expect([popup() !== undefined, store.get(KEY), isMatch()]).toEqual([true, text, false]);
+    isUpright = false;
+    turned();
+    expect([dialog.inert, page.document.activeElement === yes]).toEqual([false, true]);
+    page.click(no);
     expect([popup(), store.has(KEY)]).toEqual([undefined, false]);
   });
 });
@@ -630,24 +757,101 @@ describe('the awards', () => {
     const awards = JSON.parse(store.get('raf-awards')!) as { counts: Record<string, number> };
     awards.counts['pvp.wins'] = 60;
     store.set('raf-awards', JSON.stringify(awards));
-    for (const [key, text] of [...store]) {
-      if (!text.includes('"since"')) continue;
-      const data = JSON.parse(text) as { since: Record<string, [number, number]> };
-      data.since['pvp.wins'] = [0, 50];
-      store.set(key, JSON.stringify(data));
-    }
+    const { turn } = JSON.parse(store.get('raf-awards')!) as { turn: { since: Record<string, [number, number]> } };
+    turn.since['pvp.wins'] = [0, 50];
+    store.set('raf-awards', JSON.stringify({ ...awards, turn }));
     visit();
     if (popup()) answer('raf-yes');
     expect(counts()['pvp.wins']).toBe(60);
   });
+
+  /** The fifth turn, with what it had added when it was left. */
+  function interrupted() {
+    visit(SOLO);
+    toTurn(5);
+    const before = counts();
+    playFor(400);
+    expect([match().state.turnNumber, isSame(counts(), before)]).toEqual([5, false]);
+    return before;
+  }
+  const isSame = (a: object, b: object) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+
+  it('are the same wherever between two writes the page is gone, in the turn and in the resuming of it', () => {
+    visit(SOLO);
+    toTurn(5);
+    const before = counts();
+    const moments: [string, string][][] = [[...store]];
+    changed = () => void moments.push([...store]);
+    playFor(400);
+    const inTurn = moments.length;
+    visit();
+    answer('raf-yes');
+    changed = () => {};
+    expect([inTurn > 1, moments.length > inTurn]).toEqual([true, true]);
+    for (const [i, moment] of moments.entries()) {
+      store = new Map(moment);
+      visit();
+      expect(popup(), `after write ${i}`).toBeDefined();
+      answer('raf-yes');
+      expect(counts(), `after write ${i}`).toEqual(before);
+      expect(JSON.parse(store.get(KEY)!)).toMatchObject({ isCounted: false });
+    }
+  }, 120_000);
+
+  /** Takes the journal out of its place, in this build and in the ones before the release. */
+  const spoil = (change: (data: Record<string, unknown>) => void) => {
+    const data = JSON.parse(store.get('raf-awards')!) as Record<string, unknown>;
+    change(data);
+    store.set('raf-awards', JSON.stringify(data));
+    store.delete('raf-award-turn');
+  };
+
+  it.each([
+    ['gone', (data: Record<string, unknown>) => delete data.turn],
+    ['no journal', (data: Record<string, unknown>) => (data.turn = 7)],
+    ['of another turn', (data: Record<string, unknown>) => (data.turn = { mark: 'other', since: {} })],
+    ['damaged in one place', (data: Record<string, unknown>) => (data.turn = { ...(data.turn as object), since: { damage: [0, '5'] } })],
+    ['without its list', (data: Record<string, unknown>) => (data.turn = { ...(data.turn as object), since: null })],
+  ])('are neither taken back nor given twice when the journal is %s, and count again from the next turn on', (_, change) => {
+    interrupted();
+    spoil(change);
+    const given = counts();
+    for (let again = 0; again < 3; again++) { // also when the same turn is left once more
+      visit();
+      answer('raf-yes');
+      expect([match().state.turnNumber, counts()]).toEqual([5, given]);
+      playFor(400);
+      expect([match().state.turnNumber, counts()]).toEqual([5, given]);
+    }
+    play(isResult);
+    expect(counts().damage).toBeGreaterThan(given.damage);
+    expect(counts()['matches.easy']).toBe(1);
+  }, 120_000);
+
+  it('do not keep the journal of the builds before the release', () => {
+    store.set('raf-award-turn', '{"v":1,"mark":"x","since":{"damage":[0,5]}}');
+    visit();
+    expect([store.has('raf-award-turn'), counts().damage ?? 0]).toEqual([false, 0]);
+  });
 });
 
-describe('a match that is open in two tabs', () => {
-  beforeEach(() => (onScreen = undefined));
+describe('pages that are open at the same time', () => {
+  let locks: FakeLocks;
+  beforeEach(() => {
+    onScreen = undefined;
+    locks = new FakeLocks();
+  });
+  /** The answer about the lock has come. */
+  const settle = () => vi.advanceTimersByTimeAsync(0);
+  /** Opens a page beside those that are open. */
+  async function open(name: string, query = ''): Promise<void> {
+    visit(query, {}, locks.of(name));
+    await settle();
+  }
   /** Takes note of the page of now; the function returned brings it to the front again. */
   function tab(): () => void {
-    const [itsPage, itsGame, itsFrame, itsNow, itsScreens] = [page, game, nextFrame, now, screens];
-    const state = { frame: itsFrame, now: itsNow };
+    const [itsPage, itsGame, itsScreens] = [page, game, screens];
+    const state = { frame: nextFrame, now };
     return () => {
       page = itsPage;
       game = itsGame;
@@ -663,68 +867,118 @@ describe('a match that is open in two tabs', () => {
   function alone() {
     visit(SOLO);
     play(isResult);
-    const all = [counts(), store.get('raf-record')];
+    const all = [counts(), store.get('raf-record')] as const;
     store.clear();
     return all;
   }
+  const addedSince = (before: Record<string, number>) => Object.keys(counts()).filter((key) => counts()[key] !== (before[key] ?? 0));
+  const journal = () => (JSON.parse(store.get('raf-awards')!) as { turn?: unknown }).turn;
 
-  it.each([
-    ['is told of it', true, 'first'], ['finds it out', false, 'first'], ['is told of it', true, 'last'],
-  ])('counts once, in the one that resumed it, when the other one %s (%s) and ends %s', (_, isTold, order) => {
-    const expected = alone();
-    visit(SOLO);
-    toTurn(5);
-    playFor(400);
-    const toA = tab();
-    visit();
-    answer('raf-yes');
-    const claimed = store.get(KEY)!;
-    const toB = tab();
-    toA();
-    if (isTold) page.send(page.window, 'storage', { key: KEY, newValue: claimed });
-    const inA = () => {
-      toA();
-      const before = [counts(), store.get('raf-record'), store.get(KEY)];
-      play(isResult);
-      expect([counts(), store.get('raf-record'), store.get(KEY)]).toEqual(before);
-      expect(toasts()).toEqual([]);
-    };
-    if (order === 'first') inA();
-    toB();
-    play(isResult);
-    expect([counts(), store.get('raf-record')]).toEqual(expected);
-    expect(store.has(KEY)).toBe(false);
-    if (order === 'last') inA();
-    expect([counts(), store.get('raf-record')]).toEqual(expected);
-  }, 120_000);
-
-  it('goes on where it is by now when a popup that is older is answered, or not at all', () => {
-    visit(SOLO);
-    toTurn(5);
-    visit();
-    const toA = tab(); // it asks
-    visit();
-    answer('raf-yes');
-    toTurn(7);
-    toA();
-    answer('raf-yes');
-    expect(match().state.turnNumber).toBe(7);
-
-    visit();
-    store.delete(KEY); // it was played to its end elsewhere
-    answer('raf-yes');
-    expect([screens.at(-1), toasts()]).toEqual([undefined, ['The saved match could not be resumed.']]);
+  it('ask once for one lock, without waiting for it', async () => {
+    await open('a', SOLO);
+    await open('b');
+    expect(locks.asked).toEqual(['a: raf-match', 'b: raf-match']);
   });
 
-  it('leaves the record to the match that was begun last', () => {
-    visit(SOLO);
+  it('keep matches in the one that has the lock: from the first turn on, and asking at the menu', async () => {
+    visit(SOLO, {}, locks.of('a'));
+    expect(written).toEqual([]); // not before the answer
+    await settle();
+    expect(written.map(turnOf)).toEqual([1]);
     toTurn(3);
-    const toA = tab();
-    visit(SOLO.replace('seed=1', 'seed=2'));
-    const text = store.get(KEY);
-    toA();
-    toTurn(5);
+    expect(saved().turn.snapshot.state.turnNumber).toBe(3);
+    locks.gone('a');
+    visit('', {}, locks.of('b'));
+    expect(popup()).toBeUndefined();
+    await settle();
+    answer('raf-yes');
+    expect(match().state.turnNumber).toBe(3);
     leave();
-    expect(store.get(KEY)).toBe(text);
+    expect([store.has(KEY), popup()]).toEqual([false, undefined]);
+  });
+
+  it('ask nothing over the screens of two players that were opened before the answer', async () => {
+    visit(SOLO);
+    const text = store.get(KEY);
+    visit('', {}, locks.of('a'));
+    page.click(page.root.all('raf-btn').find((node) => node.textContent.includes(t('pvp.menu')))!);
+    await settle();
+    expect([popup(), store.get(KEY)]).toEqual([undefined, text]);
+  });
+
+  it.each([
+    ['is missing', undefined],
+    ['refuses to answer', { request: () => Promise.reject(new Error('SecurityError')) }],
+  ])('keep matches when the API %s', async (_, api) => {
+    visit(SOLO, {}, api);
+    await settle();
+    toTurn(3);
+    expect(saved().turn.snapshot.state.turnNumber).toBe(3);
+    visit('', {}, api);
+    await settle();
+    answer('raf-yes');
+    expect(match().state.turnNumber).toBe(3);
+  });
+
+  it('leave the record alone in any other one, through New match and a whole match, which counts as ever', async () => {
+    const expected = alone();
+    await open('a', SOLO);
+    const [text, noted] = [store.get(KEY), journal()];
+    const toA = tab();
+    touches = [];
+
+    await open('b');
+    expect([popup(), toasts()]).toEqual([undefined, []]);
+    await open('b', SOLO);
+    toTurn(2);
+    leave();
+    expect([screens.at(-1), popup(), store.get(KEY)]).toEqual(['title', undefined, text]);
+    await open('b', SOLO);
+    const before = counts();
+    play(isResult);
+    expect(addedSince(before)).toEqual(expect.arrayContaining(['damage', 'matches.easy']));
+    expect([counts()['matches.easy'], store.get('raf-record')]).toEqual([expected[0]['matches.easy'], expected[1]]);
+    expect([store.get(KEY), touches, journal()]).toEqual([text, [], noted]);
+    page.click(page.root.all('raf-leave')[0]);
+    expect([popup(), store.get(KEY), touches]).toEqual([undefined, text, []]);
+
+    toA(); // an honest match of its own, which counts too
+    play(isResult);
+    expect([counts()['matches.easy'], store.has(KEY)]).toEqual([2, false]);
+    expect((Object.values(JSON.parse(store.get('raf-record')!) as object) as number[]).reduce((a, b) => a + b)).toBe(2);
+  }, 120_000);
+
+  it('take back only what the interrupted turn has added, not what another page has meanwhile', async () => {
+    const [whole] = alone();
+    await open('a', SOLO);
+    toTurn(5);
+    const before = counts();
+    playFor(400);
+    expect(addedSince(before).length).toBeGreaterThan(0);
+    await open('b', SOLO);
+    play(isResult);
+    locks.gone('a');
+    await open('c');
+    answer('raf-yes');
+    for (const key of Object.keys(whole).filter((name) => !name.startsWith('fastest'))) {
+      expect(counts()[key] ?? 0, key).toBeCloseTo((before[key] ?? 0) + whole[key], 6);
+    }
+  }, 120_000);
+
+  it('forget what the turn has added once another page has reset the awards, and count it anew', async () => {
+    await open('a', SOLO);
+    toTurn(5);
+    const before = counts();
+    playFor(400);
+    const [key] = addedSince(before);
+    const added = counts()[key] - (before[key] ?? 0);
+    resetAwards();
+    addCounts({ add: { [key]: 7 }, min: {} }); // by that other page
+    locks.gone('a');
+    await open('b');
+    answer('raf-yes');
+    expect(counts()).toEqual({ [key]: 7 });
+    playFor(400);
+    expect(counts()[key]).toBeCloseTo(7 + added, 6);
   });
 });

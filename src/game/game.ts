@@ -4,7 +4,7 @@ import {
   type DriveInput, type HudView, type MapId, type MatchState, type Phase, type Renderer,
   type ShellId, type Side, type Sim, type SimEvent, type Ui, type Vec3, type VehicleId, type VehicleState, type ViewMode,
 } from '../contract';
-import { addCounts, forPvp, loadCounts, type Earned } from '../awards/store';
+import { addCounts, forgetOldJournal, forPvp, loadCounts, type Earned } from '../awards/store';
 import { AWARDS, metalOf } from '../awards/table';
 import { addTo, createLedger, createTally, type Delta, type Ledger, type MatchFacts, type Tally } from '../awards/tally';
 import { onLangChange, t, type MessageKey } from '../i18n';
@@ -30,10 +30,11 @@ import { BANNER_MS } from '../ui/banner';
 import { forceDifficulty, getDifficulty } from '../ui/difficulty';
 import { forceMap, type Loadout } from '../ui/menus';
 import { addResult, loadRecord } from '../ui/record';
+import { claimMatches } from './claim';
 import { SceneHold } from './hold';
 import { createMusic } from './music';
 import { readParams } from './params';
-import { createKeeper, dropSaved, loadSaved, newName, type Keeper, type Resumable } from './saved';
+import { createKeeper, dropSaved, loadSaved, type Keeper, type Resumable } from './saved';
 import { createSound, type Place, type SceneSound } from './sound';
 import { installTestRange, TEST_RANGE } from './testrange';
 import { createAnnouncer, type Announcer } from './toasts';
@@ -229,8 +230,6 @@ export function startGame(
     match?.hold.on === true && ['raf-main', 'raf-fine', 'raf-card'].some((name) => pressed.classList.contains(name))
   ), music.attach);
   let match: Match | null = null;
-  /** Tells this page from any other one that plays the same match. */
-  const pageName = newName();
   /** The session with another human, from the open link until it ends. */
   let versus: Versus | null = null;
   let last: number | null = null;
@@ -251,6 +250,8 @@ export function startGame(
   const chimed = new WeakSet<Earned>();
   /** A host or join screen is open. */
   let searching = false;
+  /** One of the screens of two players is. */
+  let isPairing = false;
   /** The page is about to be loaded anew: an invitation waits for it. */
   let locked = false;
   loadCounts(); // the first time, takes over the win records before a new result joins them
@@ -260,9 +261,6 @@ export function startGame(
     if (searching || (versus && !versus.ended()) || (match && !match.resultShown)) awake.hold();
     else awake.release();
   }
-
-  /** Another page has written in the storage: it may have gone on with this very match. */
-  window.addEventListener('storage', (e) => match?.solo?.keeper.heard(e));
 
   /** The rules for the player's controls to act on; none while they wait for a scene or for the picture. */
   const live = (): Sim | null => (match && !match.hold.on && !renderer.contextLost() ? match.sim : null);
@@ -348,7 +346,10 @@ export function startGame(
     picture: createPortraits(),
     pairing: ranged ? undefined : {
       // The screens of two players count as a match: a new version must not reload the page under a link.
-      onPairing: (open) => onScreen(open ? 'match' : 'title', open ? 'two' : 'single'),
+      onPairing(open) {
+        isPairing = open;
+        onScreen(open ? 'match' : 'title', open ? 'two' : 'single');
+      },
       onSearch(on) {
         searching = on;
         wake();
@@ -391,6 +392,14 @@ export function startGame(
     onLangChange(showError);
     return page;
   }
+
+  /** Whether this page keeps matches. Any other one plays without, and leaves the record alone. */
+  const isKeeping = claimMatches(() => {
+    forgetOldJournal();
+    match?.solo?.keeper.held();
+    if (!match && !versus && !isPairing) offerResume();
+  });
+  if (isKeeping()) forgetOldJournal();
 
   /** Puts the match on the HUD, as far as it has been seen. */
   function updateHud(current: Match): void {
@@ -523,6 +532,7 @@ export function startGame(
 
   /** At the title: asks once whether a match that was left by accident goes on. An update that is about to load the page anew goes first. */
   function offerResume(): void {
+    if (!isKeeping()) return;
     const saved = loadSaved();
     if (saved === null) return;
     if (locked || saved === 'invalid') {
@@ -531,10 +541,11 @@ export function startGame(
       return;
     }
     ui.askResume((yes) => {
-      const now = yes ? loadSaved() : null; // another page may have gone on with it meanwhile
-      if (now !== null && now !== 'invalid') return resume(now);
-      dropSaved();
-      if (yes) ui.toast(t('toast.savedInvalid'), 'page');
+      const now = loadSaved();
+      if (now === null || now === 'invalid' || now.id !== saved.id) { // it is not the one that was asked about
+        if (!locked) ui.toast(t('toast.savedInvalid'), 'page');
+      } else if (yes) resume(now);
+      else dropSaved();
     });
   }
 
@@ -561,19 +572,19 @@ export function startGame(
     const luck = vehicle === 'random' && shell === 'random' && !chosen && !seeded;
     const loadout = { vehicle, shell, ...(map && { map }) };
     const setup = { config, loadout, luck, animals: hasAnimals(sim.state) };
-    const { solo, tally } = open(sim, luck, loadout, ranged ? undefined : { sim, keeper: createKeeper(setup, pageName) }); // the range is on no other page
+    const { solo, tally } = open(sim, luck, loadout, ranged ? undefined : { sim, keeper: createKeeper(setup, undefined, isKeeping) }); // the range is on no other page
     const begun = solo?.sim.turnBegun();
     if (begun) solo?.keeper.save(begun, { notes: tally.save(), earned: [] });
   }
 
-  /** Goes on with a match that was left, from the start of the turn in which that was. That is written again, as this page's own: it may be left again. */
-  function resume({ sim, turn, config, loadout, luck, animals, notes, earned, takeBack }: Resumable): void {
-    takeBack();
+  /** Goes on with a match that was left, from the start of the turn in which that was. That is written again: it may be left again. */
+  function resume({ id, sim, turn, config, loadout, luck, animals, notes, earned, takeBack }: Resumable): void {
+    const isCounted = !takeBack();
     const { playerVehicle: vehicle, computerVehicle = sim.state.computer.id } = config;
     const tally = createTally({ vehicle, computerVehicle, mode: sim.state.difficulty, animals, luck });
     tally.load(notes);
-    const opened = open(sim, luck, loadout, { sim, keeper: createKeeper({ config, loadout, luck, animals }, pageName) }, tally);
-    opened.solo?.keeper.save(turn, { notes, earned });
+    const opened = open(sim, luck, loadout, { sim, keeper: createKeeper({ config, loadout, luck, animals }, id, isKeeping) }, tally);
+    if (!sim.state.winner) opened.solo?.keeper.save(turn, { notes, earned }, isCounted);
     opened.earned = earned;
   }
 
@@ -751,14 +762,17 @@ export function startGame(
     return events;
   }
 
-  /** One step of a match against the computer. It counts for the awards at once, and is saved between the two when a turn begins in it. */
+  /**
+   * One step of a match against the computer. It counts for the awards at once, and is saved between the two when a turn begins in it, unless the
+   * match is decided by the end of the step: then nothing is written, not even for a moment.
+   */
   function stepSolo(current: Match, dt: number, input: DriveInput): SimEvent[] {
     const { sim, solo, tally, earned } = current;
     const events = sim.step(dt, input);
     const begun = solo?.sim.turnBegun();
     if (solo && begun) {
       count(current, events.slice(0, begun.told));
-      solo.keeper.save(begun, { notes: tally.save(), earned: [...earned] });
+      if (!sim.state.winner) solo.keeper.save(begun, { notes: tally.save(), earned: [...earned] });
     }
     count(current, events.slice(begun?.told ?? 0));
     if (sim.state.winner) solo?.keeper.drop(); // nothing is left to go on with
@@ -778,9 +792,7 @@ export function startGame(
     }
     const delta = current.tally.count(events, factsOf(current));
     if (Object.keys(delta.add).length === 0 && Object.keys(delta.min).length === 0) return; // most steps
-    const add = () => addCounts(delta);
-    const earned = current.solo ? current.solo.keeper.adding(add) ?? [] : add();
-    for (const item of earned) {
+    for (const item of current.solo ? current.solo.keeper.add(delta) : addCounts(delta)) {
       // Only the highest level of an award is told.
       for (const list of [current.earned, current.notices]) {
         const at = list.findIndex((e) => e.id === item.id);
@@ -921,7 +933,7 @@ export function startGame(
       music.result(state.winner === 'player', current.pvp !== null);
       wake();
       if (current.pvp && versus) return finishVersus(current, current.pvp.total, versus);
-      ui.showResult(state.winner, current.earned, current.loadout, !current.solo?.keeper.isTaken()); // which lists what was not announced yet
+      ui.showResult(state.winner, current.earned, current.loadout); // which lists what was not announced yet
       sound.outcome?.(state.winner === 'player' ? 'won' : 'lost', current.earned.length);
       onScreen('result');
     }

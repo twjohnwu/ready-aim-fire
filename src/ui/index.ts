@@ -66,8 +66,8 @@ export interface OverlayUi extends Ui {
   showMap(map: MapId): void;
   /** The notice of an earned award; null takes it away. The game decides when and how long. */
   awardNotice(item: Earned | null): void;
-  /** earned: the awards of the match, listed on the result screen. loadout: what its next battle starts with. counts: false for one that goes into no record. */
-  showResult(winner: Side, earned?: readonly Earned[], loadout?: Loadout, counts?: boolean): void;
+  /** earned: the awards of the match, listed on the result screen. loadout: what its next battle starts with. */
+  showResult(winner: Side, earned?: readonly Earned[], loadout?: Loadout): void;
   /** The moving bar over the menus while a new version is on its way. */
   updating(on: boolean): void;
   /** The result screen's offer to update now; null takes it away. */
@@ -164,7 +164,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     hud.setUpright(upright);
     hud.block(true); // the controls move under the fingers that hold them
     syncBlock();
-    resumeDialog?.uncovered();
+    resumeDialog?.syncCover();
   };
   portrait?.addEventListener?.('change', syncRotate);
   syncRotate();
@@ -367,7 +367,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     },
     hitBanner: banners.show,
     awardNotice,
-    showResult(winner, earned, loadout, counts) {
+    showResult(winner, earned, loadout) {
       if (resultShown) return; // one result, one count in the record
       resultShown = true;
       setSolo(false);
@@ -376,7 +376,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
       banners.clear();
       awardNotice(null);
       toasts.textContent = ''; // a message still up would cover the buttons of the result
-      menus.showResult(winner, earned, loadout, counts);
+      menus.showResult(winner, earned, loadout);
     },
     updating: menus.setUpdating,
     offerUpdate: menus.offerUpdate,

@@ -1,7 +1,7 @@
 // The gun raised to straight up: where such a shot comes down, what the computer makes of it, and what a copy of it may tell.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Block, GRAVITY, MAP_W, MUZZLE_SPEED, PITCH_MAX } from '../src/contract';
-import type { ProjectileState, ShellId, Sim, SimEvent, VehicleState } from '../src/contract';
+import type { ProjectileState, ShellId, Sim, SimEvent, VehicleId, VehicleState } from '../src/contract';
 import { mayBurstBy } from '../src/net/bursts';
 import { isCopyOf, mapOf, PROTOCOL, readMessage, type MatchSetup } from '../src/net/protocol';
 import { flownFor } from '../src/render/scene';
@@ -380,6 +380,74 @@ describe('a smart computer near a target behind a wall', () => {
       expect(brain.mayFire('shell', { yaw: -EAST, pitch: 1 })).toBe(true);
       expect(brain.instead('shell', { yaw: -EAST, pitch: 1 })).toBeNull();
     }
+  });
+
+  describe('the hammer of hell', () => {
+    /** The computer with so many blocks between it and a player that any hit with it would end. */
+    function facing(player: VehicleId, blocks: number, more: Partial<VehicleState> = {}, computer: VehicleId = 'howitzer') {
+      const { sim } = rig(player, computer, 'shell', { difficulty: 'hell' });
+      const { state } = sim;
+      put(state, state.computer, 40.5, 20.5);
+      put(state, state.player, 40.5 - blocks, 20.5);
+      Object.assign(state.player, { hp: 500, brokenDown: false }, more);
+      const strikes = (pitch: number) => {
+        const from = launchPoint({ ...state.computer, yaw: -EAST, pitch }, state.player, state.terrain);
+        return traceTicks(from, scale(direction(-EAST, pitch), MUZZLE_SPEED), state.player, MAX_TIME, { terrain: state.terrain, obstacles: [] }, false);
+      };
+      /** The high arc that comes down in the middle of those that strike the player. */
+      const pitches = Array.from({ length: 1000 }, (_, i) => (80.01 + i * 0.00999) * DEG).filter((pitch) => strikes(pitch).hit === 'vehicle');
+      const onto = { yaw: -EAST, pitch: pitches[pitches.length >> 1] };
+      const comesBack = (aim: { yaw: number; pitch: number }) => new Tactician('hell', state, mulberry32(1)).comesBack('mjolnir', aim);
+      return { sim, onto, comesBack };
+    }
+    const UP = { yaw: -EAST, pitch: PITCH_MAX };
+    const STUCK = { brokenDown: true };
+
+    it('is not thrown straight up beside itself, however little the player has left who is far from there', () => {
+      for (const more of [{}, STUCK, { paralysis: 'paralysed' as const }]) {
+        const { sim: { state }, comesBack } = facing('ballista', 15, more);
+        expect(comesBack(UP), JSON.stringify(more)).toBe(true);
+        const brain = new Tactician('hell', state, mulberry32(1));
+        expect(brain.mayFire('mjolnir', UP)).toBe(false);
+        const other = brain.instead('mjolnir', UP)!;
+        expect([other.shell === 'mjolnir' && other.aim.pitch > 80 * DEG, brain.mayFire(other.shell, other.aim)]).toEqual([false, true]);
+      }
+    });
+
+    it('may shock itself with one that comes down on a player who can do nothing about it, and wins by that', () => {
+      const { sim, onto, comesBack } = facing('ballista', 5, STUCK);
+      const { state } = sim;
+      expect([onto.pitch > 80 * DEG, comesBack(onto), comesBack(UP)]).toEqual([true, false, true]);
+      vi.spyOn(Tactician.prototype, 'chooseShell').mockReturnValue('mjolnir');
+      vi.spyOn(Tactician.prototype, 'aim').mockReturnValue(onto);
+      vi.spyOn(Tactician.prototype, 'planDrive').mockReturnValue(null);
+      state.computer.energy = 0; // it stays there while the player shoots away from it
+      sim.endMove();
+      sim.setAim(-EAST, 1.2);
+      sim.fire();
+      const events = runUntil(sim, () => state.phase === 'over' || (state.turn === 'player' && state.phase === 'move'));
+      expect(ofType(events, 'fired').map(({ shell }) => shell)).toEqual(['shell', 'mjolnir']);
+      expect([state.phase, state.winner, state.computer.paralysis]).toEqual(['over', 'computer', null]);
+    });
+
+    it.each<[VehicleId, string, Partial<VehicleState>, boolean]>([
+      ['ballista', 'can drive out of its way', {}, true],
+      ['ballista', 'cannot, being paralysed', { paralysis: 'paralysed' }, false],
+      ['ballista', 'has more left than it takes', { ...STUCK, hp: 1001 }, true],
+      ['runner', 'goes on as a motorbike', STUCK, true],
+      ['howitzer', 'may dodge it where it stands', STUCK, true],
+      ['howitzer', 'is paralysed, and does not', { paralysis: 'paralysed' }, false],
+      ['abrams', 'may stop it with its machine gun', STUCK, true],
+      ['abrams', 'is paralysed, and does not', { paralysis: 'paralysed' }, false],
+    ])('keeps off a %s next to it that %s', (id, _, more, is) => {
+      const { onto, comesBack } = facing(id, 5, more);
+      expect(comesBack(onto)).toBe(is);
+    });
+
+    it('of a Mangonel never counts on the one that strikes: another may come down first', () => {
+      const { onto, comesBack } = facing('ballista', 4.5, { ...STUCK, hp: 100 }, 'mangonel');
+      expect(comesBack(onto)).toBe(true);
+    });
   });
 
   it('learns nothing of its direction from a shot that has come down on itself', () => {

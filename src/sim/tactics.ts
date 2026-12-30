@@ -16,7 +16,7 @@ import { lightersOf } from './contact';
 import { arcs, exactAim, highArc, isSwallowed, reaches } from './computer';
 import type { Aim } from './computer';
 import {
-  BASE_DAMAGE, blockChance, BLAST_RADIUS, BLAST_SHARE, BURN_TURNS, burnDamage, CRIT, DODGE_COST, HALVES_DIRECT,
+  BASE_DAMAGE, blockChance, BLAST_RADIUS, BLAST_SHARE, BURN_TURNS, burnDamage, CRIT, DODGE_CHANCE, DODGE_COST, HALVES_DIRECT,
   killChance, MAX_BURN_STACKS, reflectsBeam, SHOCK_CHANCE, shockRadius,
 } from './damage';
 import { VEHICLES } from './data';
@@ -295,8 +295,11 @@ export class Tactician {
   private playerAtShot: { x: number; z: number } | null = null;
   private dodges: { x: number; z: number }[] = [];
   private trials: Trials = { inShock: { player: false, computer: false }, pieces: [], spent: { hammer: false, swords: false } };
-  /** What tryOut() came to in this choice: the shots take most of the time that it has, and none comes out otherwise the second time. */
-  private tried: { trials: Trials; onArc: Intent } | null = null;
+  /**
+   * What tryOut() came to in this choice: the shots take most of the time that it has, and none comes out otherwise the second time. `isSure`: Mjölnir
+   * strikes the player there, who has neither a skill nor a machine gun that may keep that from it.
+   */
+  private tried: { trials: Trials; isSure: boolean; onArc: Intent } | null = null;
   /** What overItself() has found, and of what. */
   private above: { up: readonly Helicopter[]; x: number; z: number; list: readonly Helicopter[]; crushes: Map<string, boolean> } | null = null;
   /** The helicopter that had to aim at the player as the last bombs were drawn, by its cell, and where that bomb may come down; `next` is that of the coming round. */
@@ -774,10 +777,11 @@ export class Tactician {
     let left = distance;
     while (left > 1e-6) {
       const [way, seconds] = [[{ x: v.x, z: v.z }], Math.min(DRIVE_TICK, left / v.speed)];
+      const { y, deck } = v;
       const moved = this.go(v, { x, z }, seconds, undefined, way);
       left -= moved;
       time += seconds;
-      takeFuel(stage, v, way); // also when it has only turned
+      takeFuel(stage, v, way, { y, deck }); // also when it has only turned
       if (moved === 0 || v.energy < reserve || time > longest) return null;
       if (tank !== undefined && !fuel.includes(tank)) break;
     }
@@ -1639,9 +1643,9 @@ export class Tactician {
     const stage = { state: { ...this.state, fuel: [cell] }, emit: () => {} };
     for (let time = 0; time < DRIVE_TIME; time += DRIVE_TICK) {
       const { x, z } = steerFor(probe, trig.atan2(goal.x - probe.x, goal.z - probe.z));
-      const way = [{ x: probe.x, z: probe.z }];
+      const [way, began] = [[{ x: probe.x, z: probe.z }], { y: probe.y, deck: probe.deck }];
       const moved = drive(probe, other, terrain, x, z, DRIVE_TICK, way, walls, deck);
-      takeFuel(stage, probe, way);
+      takeFuel(stage, probe, way, began);
       if (stage.state.fuel.length === 0) return true;
       if (moved === 0) return false;
     }
@@ -1994,23 +1998,35 @@ export class Tactician {
 
   /**
    * Whether a shot with this shell that is raised so far that it comes back near this vehicle reaches it with its blast, or that of the expert
-   * with its shock, unless there is no next turn to lose; of a Mangonel's, any that it may throw. For 1910 shells see blastsItself().
+   * with its shock, unless just that shot decides the match; of a Mangonel's, any that it may throw. For 1910 shells see blastsItself().
    */
   comesBack(shell: ShellId, aim: Aim): boolean {
     if (aim.pitch <= STEEP || shell === 'beam' || shell === 'bomb1910') return false;
     const { computer, player, terrain, obstacles } = this.state;
-    const radius = shell === 'mjolnir' && this.skill.expert && !this.mjolnirWins(player) ? shockRadius(computer.id) : BLAST_RADIUS[shell];
+    const isShock = shell === 'mjolnir' && this.skill.expert;
+    const radius = isShock ? shockRadius(computer.id) : BLAST_RADIUS[shell];
     if (radius === 0) return false;
-    const key = `${radius} ${aim.yaw} ${aim.pitch}`; // all that is thrown flies alike until it strikes something
+    const key = `${radius} ${aim.yaw} ${aim.pitch} ${isShock}`; // all that is thrown flies alike until it strikes something
     let is = this.returns.get(key);
     if (is === undefined) {
       const [from] = this.launched(aim); // all of a Mangonel's leave it there
       this.returns.set(key, is = [...this.steepOf(aim, radius), ...this.spreadOf(aim)].some((one) => {
         const end = landingOf(traceShot(from, scale(direction(one.yaw, one.pitch), MUZZLE_SPEED), terrain, player, undefined, obstacles));
-        return !isInJet(terrain, end) && blastReaches(terrain, computer, end, radius);
+        return !isInJet(terrain, end) && blastReaches(terrain, computer, end, radius) && !(isShock && this.decides(one));
       }));
     }
     return is;
+  }
+
+  /**
+   * Whether a throw of Mjölnir at just these angles, which is long in the air, ends the match for certain: it takes all that the player has, strikes it as
+   * the match has it fly, and the player can neither stop it nor get out of its way. Of a Mangonel's hammers another one may come down first.
+   */
+  private decides(aim: Aim): boolean {
+    const { computer, player, terrain, obstacles, helicopters } = this.state;
+    const isStuck = player.brokenDown || player.paralysis === 'paralysed' || isHeld(this.state, player); // its energy is a secret
+    if (computer.id === 'mangonel' || !isStuck || this.mayStop() || !this.mjolnirWins(player)) return false;
+    return traceTicks(...this.launched(aim), player, MAX_TIME, { terrain, obstacles, helicopters }, false).hit === 'vehicle';
   }
 
   /**
@@ -2194,7 +2210,7 @@ export class Tactician {
     const pieces = swords.filter(({ hit }) => hit === 'vehicle').map(() => BASE_DAMAGE.sword / swords.length);
     const spent = { hammer: hammer.over !== undefined, swords: swords.every(({ over }) => over !== undefined) };
     const trials = { inShock: { player: inShock(target), computer: inShock(computer) }, pieces, spent };
-    this.tried = { trials, onArc: this.onArc };
+    this.tried = { trials, isSure: hammer.hit === 'vehicle' && !this.mayStop(), onArc: this.onArc };
     return trials;
   }
 
@@ -2213,9 +2229,15 @@ export class Tactician {
     return this.state.player.id !== 'runner' && certain * this.directFactor() >= hp;
   }
 
+  /** Whether the player may dodge a hit with Mjölnir where it stands, or stop that with its machine gun. */
+  private mayStop(): boolean {
+    const { id, paralysis } = this.state.player;
+    return paralysis !== 'paralysed' && (DODGE_CHANCE[id] !== undefined || blockChance(id, 'mjolnir') > 0);
+  }
+
   /** The expert stays out of its own shock, unless there is no next turn to lose. */
   private mayThrow(now: Outlook): boolean {
-    return !this.skill.expert || !this.trials.inShock.computer || this.mjolnirWins(now);
+    return !this.skill.expert || !this.trials.inShock.computer || (this.tried?.isSure === true && this.mjolnirWins(now));
   }
 
   /** Chance that Mjölnir goes off where the trial shot did, on or beside the player, and has not won the match. */
