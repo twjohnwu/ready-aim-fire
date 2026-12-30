@@ -887,8 +887,9 @@ describe('a copy of a match with a ferry', () => {
       }), copyOf(poor));
     };
     expect([across(20, 14), across(20, 16), across(4, 0), across(0, 0)]).toEqual([true, false, false, false]);
-    // The tank of its own bank may have brought it there, but not from farther off than it could go; that of the other one only what it had after that.
-    expect([across(4, 0, south), across(3, 0, south), across(4, 0, north), across(0, 0, south), across(0, 0, north)]).toEqual([true, false, false, false, false]);
+    // The tank of its own bank may have brought it there, but not from farther off than it could go to touch it with an end of its hull, half a block;
+    // that of the other one only what it had after that.
+    expect([across(4, 0, south), across(0.6, 0, south), across(0.4, 0, south), across(4, 0, north), across(0, 0, south), across(0, 0, north)]).toEqual([true, true, false, false, false, false]);
     expect([across(20, 24, north), across(20, 26, north)]).toEqual([true, false]);
     // Nor has one that is aboard for the first time had anything of it.
     const first = match();

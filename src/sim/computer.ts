@@ -2,13 +2,14 @@ import type { Obstacle, ShellId, Terrain, Vec3, VehicleId, VehicleState } from '
 import { GRAVITY, MUZZLE_SPEED, PITCH_MAX, PITCH_MIN } from '../contract';
 import { along, comesNear, direction, gunPivot, launchPoint, scale, solvePitch, traceShot } from './ballistics';
 import { VEHICLES } from './data';
-import { bodyCentre } from './hit';
+import { bodyCentre, sideReach } from './hit';
 import { type Lighters, lightersOf } from './contact';
 import { PELLET_PITCH_SPREAD, PELLET_YAW_SPREAD, landBomb } from './projectile';
 import { randInt } from './rng';
 import type { Rng } from './rng';
 import { comesDownTo } from './roof';
 import { isPastWall, reachOf } from './splash';
+import { cellAt, inMap } from './terrain';
 import * as trig from './trig';
 
 const OTHER_SHELLS: readonly ShellId[] = ['lance', 'boulder', 'rooster', 'beam', 'bomb1910', 'molotov', 'mjolnir', 'sword'];
@@ -19,6 +20,9 @@ const EVADE_BELOW = 0.7;
 const EVADE_CHANCE = 0.3;
 const MAX_DRIFT_DEG = 20;
 const SCAN_STEP = (0.25 * Math.PI) / 180;
+const LOOK_STEP = 0.5; // blocks over the ground between two looks along an arc
+const LOOK_MARGIN = 0.2; // blocks inside a column: more than a step of a traced shot, so that one of those ends in there too
+const LOOK_NEAR = 1; // blocks around the target in which only the trace itself tells
 
 /** First entry has the given share; the rest of the list splits what is left evenly. */
 function draw<T>(rng: Rng, first: T, share: number, others: readonly T[]): T {
@@ -45,6 +49,24 @@ export function drawVehicle(rng: Rng): VehicleId {
 
 export interface Aim { yaw: number; pitch: number }
 
+export const arcs = {
+  /**
+   * Whether the ground is sure to end a shot from here before it is anywhere near the target, by its parabola alone: then nothing has to be traced to tell
+   * that it does not hit that. False says nothing.
+   */
+  endsShort(from: Vec3, vel: Vec3, target: VehicleState, { height }: Terrain): boolean {
+    const step = LOOK_STEP / Math.sqrt(vel.x * vel.x + vel.z * vel.z);
+    const near = sideReach(target.id) + LOOK_NEAR;
+    for (let t = 0; ; t += step) {
+      const [x, z] = [from.x + vel.x * t, from.z + vel.z * t];
+      if (!inMap(x, z) || (x - target.x) ** 2 + (z - target.z) ** 2 <= near * near) return false;
+      const [east, south] = [x - Math.floor(x), z - Math.floor(z)];
+      const isInside = Math.min(east, south) >= LOOK_MARGIN && Math.max(east, south) <= 1 - LOOK_MARGIN;
+      if (isInside && from.y + vel.y * t - (GRAVITY * t * t) / 2 < height[cellAt(x, z)] - LOOK_MARGIN) return true;
+    }
+  },
+};
+
 /** Whether a shot of this shell, any but the beam, at these angles meets the target before anything else. */
 export function reaches(
   v: VehicleState, aim: Aim, target: VehicleState, terrain: Terrain, obstacles: readonly Obstacle[],
@@ -55,6 +77,7 @@ export function reaches(
   const half = VEHICLES[v.id].muzzleLen / 2;
   if (!comesNear(along(gunPivot(v), dir, half), vel, target, half)) return false; // most of a scan of every pitch
   const from = launchPoint({ ...v, ...aim }, target, terrain, obstacles);
+  if (arcs.endsShort(from, vel, target, terrain)) return false;
   return traceShot(from, vel, terrain, target, undefined, obstacles, shell === 'sword').hit === 'vehicle';
 }
 

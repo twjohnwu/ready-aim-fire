@@ -223,7 +223,7 @@ describe('what a train does to a vehicle', () => {
     expect(both(-1)).toEqual({ order: ['player', 'computer'], pushes: ['player', 'computer'], at: [16.5, 12.5] });
   });
 
-  it('it takes the fuel tank on whose cell it lands', () => {
+  it('it takes the fuel tank that it lands on', () => {
     const cell = cellOf(17, LANE);
     const { player, state, events } = crossed((duel) => {
       put(duel.state.player, 14.5);
@@ -239,11 +239,11 @@ describe('what a train does to a vehicle', () => {
     const { player, events } = crossed((duel) => {
       put(duel.state.player, 14.5);
       duel.state.player.energy = 50;
-    }, { fuel: [way(1), way(2), way(1) + MAP_W, way(8)], direction });
+    }, { fuel: [way(3), way(4), way(3) + MAP_W, way(8), way(-4)], direction });
     expect(player.x).toBe(14.5 + 3 * direction);
-    expect(ofType(events, 'fuelTaken').map(({ cell }) => cell)).toEqual([way(1), way(2)]);
-    expect(player.energy).toBe(70);
-    expect(ofType(events, 'fuelBroken').map(({ cell }) => cell).sort()).toEqual([way(1) + MAP_W, way(8)].sort());
+    expect(ofType(events, 'fuelTaken').map(({ cell }) => cell)).toEqual([way(3), way(3) + MAP_W, way(4)]); // the one beside its lane under its side
+    expect(player.energy).toBe(80);
+    expect(ofType(events, 'fuelBroken').map(({ cell }) => cell).sort()).toEqual([way(8), way(-4)].sort());
   });
 });
 

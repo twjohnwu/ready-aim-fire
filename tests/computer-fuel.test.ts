@@ -61,8 +61,8 @@ describe('a way by a tank', () => {
   });
 
   it.each(SMART)('%s goes back behind its wall with it, and does not stop in the open', (mode) => {
-    // It stands behind the end of a wall that hides nothing beside it; the tank lies out there.
-    const tank = cellOf(50, 24);
+    // It stands behind the end of a wall that hides nothing beside it; the tank lies so far out there that its hull has to follow.
+    const tank = cellOf(50, 26);
     const sim = scene(mode, [tank], ({ state }) => wall(state, 47, 17, 22));
     const { computer } = sim.state;
     const plan = brainOf(sim, mode).planDrive();
@@ -70,6 +70,17 @@ describe('a way by a tank', () => {
     const from = { x: computer.x, z: computer.z };
     expect(ofType(driven(sim), 'fuelTaken')).toHaveLength(1);
     expect(Math.hypot(computer.x - from.x, computer.z - from.z)).toBeLessThan(0.4);
+  });
+
+  it.each(SMART)('%s goes only as far as it takes to touch one, also where its middle does not get to the cell', (mode) => {
+    const tank = cellOf(50, 24);
+    const fence = ({ state }: Sim) => void (state.terrain.height[cellOf(48, 25)] = state.terrain.height[cellOf(52, 25)] = 8); // it does not fit between them
+    const sim = scene(mode, [tank], fence);
+    const plan = brainOf(sim, mode).planDrive();
+    expect([plan !== null, plan?.then]).toEqual([true, undefined]);
+    expect(plan!.distance).toBeLessThan(2.2); // 4 to the middle of it, less the 1.85 that it is long ahead
+    expect(ofType(driven(sim), 'fuelTaken').map(({ side, cell }) => [side, cell])).toEqual([['computer', tank]]);
+    expect(sim.state.computer.z).toBeLessThan(22.7);
   });
 
   it.each(SMART)('%s goes to the same place as without one, by way of it', (mode) => {
@@ -114,7 +125,7 @@ describe('a way by a tank', () => {
   });
 
   it.each(SMART)('%s goes for none across a salvo that is about to land on it', (mode) => {
-    const tank = cellOf(50, 24);
+    const tank = cellOf(50, 26);
     const sim = scene(mode, [tank], ({ state }) => {
       wall(state, 47, 17, 22);
       state.salvos.push({ barrage: 'guns', cells: [cellOf(50, 27)], lands: 4, hidden: false });
@@ -309,11 +320,11 @@ describe('a shot at a tank', () => {
       expect(player.energy).toBe(energy);
     }
     expect(brain.aimAtTank(100)).toBeNull();
-    expect(brain.gainsBy(cellOf(23, 20), player)).toBe(0);
+    expect([cellOf(23, 20), cellOf(26, 20)].map((cell) => brain.gainsBy(cell, player))).toEqual([100, 0]); // it only has to touch it
     // Of its own it knows how much it has.
     const { computer } = sim.state;
-    const own = [100, 50, 5].map((energy) => brain.gainsBy(cellOf(44, 20), Object.assign(computer, { energy })));
-    expect(own).toEqual([0, 100, 0]);
+    const own = [100, 50, 5, 3].map((energy) => brain.gainsBy(cellOf(44, 20), Object.assign(computer, { energy })));
+    expect(own).toEqual([0, 100, 100, 0]);
     for (const held of [{ pushed: true }, { paralysis: 'paralysed' }, { brokenDown: true }] as const) {
       const was = { pushed: player.pushed, paralysis: player.paralysis, brokenDown: player.brokenDown };
       expect(brain.gainsBy(far, Object.assign(player, held)), Object.keys(held)[0]).toBe(0);

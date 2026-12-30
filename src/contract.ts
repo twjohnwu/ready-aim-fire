@@ -579,7 +579,7 @@ export type SimEvent =
   | { type: 'split'; pos: Vec3 } // a flying sword split at the top of its arc: into five, a Mangonel's into three
   | { type: 'swordLanded'; cell: number } // it stays standing there
   | { type: 'swordBroken'; cell: number; cause: BreakCause }
-  | { type: 'fuelTaken'; side: Side; cell: number; energy: number } // driven over: used up, for as much energy as there was room for
+  | { type: 'fuelTaken'; side: Side; cell: number; energy: number } // touched by a vehicle: used up, for as much energy as there was room for
   /** A fuel tank is gone; its fireballs are in the air as those of a Molotov, unless the match is over, and land with the same impacts. */
   | { type: 'fuelBroken'; cell: number }
   /** This grass is alight from now on, or again, and until the turn with the turnNumber `until` begins, if nothing puts it out before. */

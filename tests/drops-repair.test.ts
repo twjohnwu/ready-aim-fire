@@ -247,7 +247,7 @@ describe('a copy of a match with the ship', () => {
     const second = played(2);
     expect(second.now.state.fuel).toEqual([beside, TANK]);
     expect(both(second, fuel(TANK, beside, below))).toEqual([false, false]);
-    // A hull kept its cell free of it: no tank is there, nor may there be one later on.
+    // A hull had it as it came down: no tank is there, nor may there be one later on.
     const kept = played(1, setupOf(), ship(), ({ state }) => (Object.assign(state.player, FAR), Object.assign(state.computer, { x: 16.5, z: 26.5 })));
     expect([kept.now.state.fuel, kept.takes(), kept.takes(() => {}, kept.before)]).toEqual([[below, TANK], true, true]);
     expect(kept.takes(fuel(TANK, beside, below), kept.now)).toBe(false);

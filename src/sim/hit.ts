@@ -125,6 +125,56 @@ export function sideReach(id: VehicleId, margin = 0): number {
   return reach;
 }
 
+/** What of a vehicle can be against something that lies on the ground: the boxes of its hull, and of its wheels or tracks. */
+const lowerParts = (id: VehicleId): PartBox[] => VEHICLES[id].parts.filter(({ role, attach }) => role !== 'deco' && attach === 'hull');
+
+/** The answers of footReach(), which every step of a drive among fuel tanks asks for. */
+const footReaches = new Map<VehicleId, number>();
+
+/** Seen from above, none of those reaches farther than this from the vehicle's origin, wherever it is headed. */
+export function footReach(id: VehicleId): number {
+  const known = footReaches.get(id);
+  if (known !== undefined) return known;
+  const reach = trig.exactly(() => Math.max(...lowerParts(id).map(({ center: [x, , z], size: [w, , d] }) => trig.hypot(Math.abs(x) + w / 2, Math.abs(z) + d / 2))));
+  footReaches.set(id, reach);
+  return reach;
+}
+
+/** A rectangle on the ground: from where to where along x and z. */
+export type Patch = Record<'x' | 'z', readonly [from: number, to: number]>;
+
+/**
+ * The share of a straight way at which a vehicle, headed as it is, first touches this patch with any of its hull, a wheel or a track, seen
+ * from above; null when it does not. Two rectangles are apart just when they are so along a side of one of them.
+ */
+export function footEntry(v: VehicleState, from: Pick<Vec3, 'x' | 'z'>, to: Pick<Vec3, 'x' | 'z'>, { x: [x0, x1], z: [z0, z1] }: Patch): number | null {
+  const [sin, cos] = [trig.sin(v.heading), trig.cos(v.heading)];
+  const [along, across] = [Math.abs(cos), Math.abs(sin)];
+  const [wide, deep] = [(x1 - x0) / 2, (z1 - z0) / 2];
+  const [wayX, wayZ] = [to.x - from.x, to.z - from.z];
+  let first: number | null = null;
+  for (const { center: [x, , z], size: [w, , d] } of lowerParts(v.id)) {
+    const [offX, offZ] = [(x0 + x1) / 2 - from.x - (x * cos + z * sin), (z0 + z1) / 2 - from.z - (z * cos - x * sin)];
+    const sides = [
+      [1, 0, wide + (w * along + d * across) / 2], [0, 1, deep + (w * across + d * along) / 2],
+      [cos, -sin, w / 2 + wide * along + deep * across], [sin, cos, d / 2 + wide * across + deep * along],
+    ];
+    let [enters, exits] = [0, 1];
+    for (const [ux, uz, reach] of sides) {
+      const [off, way] = [offX * ux + offZ * uz, wayX * ux + wayZ * uz];
+      if (way === 0) {
+        if (Math.abs(off) > reach) exits = -1;
+        continue;
+      }
+      const side = way > 0 ? reach : -reach;
+      enters = Math.max(enters, (off - side) / way);
+      exits = Math.min(exits, (off + side) / way);
+    }
+    if (enters <= exits && (first === null || enters < first)) first = enters;
+  }
+  return first;
+}
+
 /** Distance from a point to the vehicle's hull, taken as an upright cylinder of its driving radius. */
 export function distanceToHull(v: VehicleState, p: Vec3): number {
   const flat = Math.max(0, trig.hypot(p.x - v.x, p.z - v.z) - VEHICLES[v.id].radius);

@@ -256,12 +256,12 @@ describe('where they lie', () => {
 });
 
 describe('taking one', () => {
-  /** Drives the player on from the left of the tank until it is on the cell, or for a second. */
+  /** Drives the player on from the left of the tank until it has it, or for a second. */
   function drivenOnto(energy: number, change: (duel: Duel) => void = () => {}, side: Side = 'player') {
     const duel = duelWith([TANK]);
     change(duel);
     const v = duel.state[side];
-    Object.assign(v, { x: X - 2, z: Z, energy, brokenDown: false });
+    Object.assign(v, { x: X - 3, z: Z, heading: EAST, energy, brokenDown: false });
     const events: SimEvent[] = [];
     let had = energy;
     for (let i = 0; i < 60 && ofType(events, 'fuelTaken').length === 0; i++) {
@@ -271,12 +271,13 @@ describe('taking one', () => {
     return { duel, v, had, events, taken: ofType(events, 'fuelTaken') };
   }
 
-  it('gives 10 energy as the middle of the hull comes onto the cell, once', () => {
+  it('gives 10 energy as the front of the hull comes against it, once', () => {
     const { duel, v, had, taken } = drivenOnto(50);
     expect(FUEL_ENERGY).toBe(10);
     expect(taken).toEqual([{ type: 'fuelTaken', side: 'player', cell: TANK, energy: 10 }]);
-    expect(v.x).toBeGreaterThanOrEqual(X - 0.5);
-    expect(v.x).toBeLessThan(X - 0.3); // not by the hull, and not later
+    const front = v.x + 1.85; // what the Abrams reaches ahead
+    expect(front).toBeGreaterThanOrEqual(X - 0.55); // where the tank begins
+    expect(front).toBeLessThan(X - 0.35); // and not later
     expect(v.energy - had).toBeGreaterThan(9.5); // less what the way of that tick took
     expect(v.energy - had).toBeLessThan(10);
     expect(duel.state.fuel).toEqual([]);
@@ -321,15 +322,13 @@ describe('taking one', () => {
     expect(duel.state.fuel).toEqual([TANK + 5]);
   });
 
-  it('those of several cells crossed in one go, in the order of the way, and none that is only touched at its corner', () => {
-    const { state } = duelWith([TANK, TANK + 1, TANK + 2, TANK + MAP_W]);
+  it('those of several cells crossed in one go, in the order of the way, and none that lies clear of that', () => {
+    const { state } = duelWith([TANK, TANK + 1, TANK + 2, TANK + 2 * MAP_W]);
     const events: SimEvent[] = [];
-    const v = { ...state.player, x: X - 1, z: Z, energy: 0 };
-    takeFuel({ state, emit: (e) => events.push(e) }, v, [{ x: X + 2, z: Z }, { x: X + 1, z: Z }, { x: X - 1, z: Z }]);
+    const v = { ...state.player, x: X - 1, z: Z, heading: -EAST, energy: 0 };
+    takeFuel({ state, emit: (e) => events.push(e) }, v, [{ x: X + 6, z: Z }, { x: X + 1, z: Z }, { x: X - 1, z: Z }]);
     expect(ofType(events, 'fuelTaken').map(({ cell }) => cell)).toEqual([TANK + 2, TANK + 1, TANK]);
-    expect([v.energy, state.fuel]).toEqual([30, [TANK + MAP_W]]);
-    takeFuel({ state, emit: (e) => events.push(e) }, { ...v, x: X + 0.5, z: Z + 1.5 }, [{ x: X - 1.5, z: Z - 0.5 }, { x: X + 0.5, z: Z + 1.5 }]);
-    expect(state.fuel).toEqual([]);
+    expect([v.energy, state.fuel]).toEqual([30, [TANK + 2 * MAP_W]]);
   });
 
   it('not by a vehicle that stands still', () => {
@@ -349,7 +348,7 @@ describe('taking one', () => {
     sim.setAim(-EAST, 1);
     sim.fire();
     const events = runUntil(sim, () => sim.state.projectiles.length === 0);
-    expect(ofType(events, 'fuelTaken')).toMatchObject([{ side: 'computer', energy: 10 }]);
+    expect(ofType(events, 'fuelTaken')).toMatchObject([{ side: 'computer', energy: expect.closeTo(10, 6) }]);
   });
 });
 
@@ -659,10 +658,11 @@ describe('two devices', () => {
     seed: 1, map: RANGE, host: 'player', delay: 6, player: { vehicle: 'mangonel', shell: 'molotov' }, computer: { vehicle: 'runner', shell: 'shell' },
   };
   const isTaken = (s: Snapshot) => readMessage({ v: PROTOCOL, t: 'snap', m: 1, n: 1, e: 1, s: structuredClone(s) }) !== null;
+  const PACE = 0.2;
   const around = (x: number) => [...Array(40).keys()].map((i) => cellOf(x + (i % 8), 16 + 2 * Math.floor(i / 8)));
 
   /**
-   * Both shoot at each other among many tanks, and dodge; `each` is told of every moment, and by its second argument does
+   * Both shoot at each other among many tanks, and dodge, slowly, for each takes all that it gets to; `each` is told of every moment, and by its second argument does
    * the last step in another match too.
    */
   function fight(seed: number, each: (duel: Duel, again: (other: Duel) => SimEvent[]) => void, vehicle: VehicleId = 'mangonel', shell: ShellId = 'molotov'): { duel: Duel; events: SimEvent[]; match: MatchSetup } {
@@ -671,11 +671,12 @@ describe('two devices', () => {
     const duel = createDuel(duelOf(match));
     const { state } = duel;
     const dice = mulberry32(seed + 77);
+    const slowly = () => (dice() * 2 - 1) * PACE;
     const events: SimEvent[] = [];
     let ways: Record<Side, DriveInput> = STILL;
     for (let i = 0; state.phase !== 'over' && state.turnNumber < 9; i++) {
       if (i > 20_000) throw new Error('no end');
-      if (i % 20 === 0) ways = { player: { x: dice() * 2 - 1, z: dice() * 2 - 1 }, computer: { x: dice() * 2 - 1, z: dice() * 2 - 1 } };
+      if (i % 20 === 0) ways = { player: { x: slowly(), z: slowly() }, computer: { x: slowly(), z: slowly() } };
       const { turn } = state;
       let shoots = (_: Duel) => {};
       if (state.phase === 'move' && dice() < 0.03) {

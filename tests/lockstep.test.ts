@@ -312,7 +312,7 @@ describe('a map with trains, that fires at itself too', () => {
   it('a copy is taken after every step, and none that was tampered with', () => {
     const tampered: Record<string, { all: number; undone: number }> = {};
     let pushes = 0;
-    for (let seed = 1; seed <= 12; seed++) {
+    for (let seed = 1; seed <= 16; seed++) {
       onTracks();
       const match: MatchSetup = { ...randomSetup(seed), map: RANGE, host: 'player' };
       const world = mapOf(match);

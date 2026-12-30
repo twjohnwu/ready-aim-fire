@@ -1,12 +1,14 @@
 // The fuel tanks that lie flat on the ground, one to a cell. MatchState.fuel has the cells of those that are left, in their
 // order. Nothing stands in the way there: they are driven over, shot over, and are no cover; a 1910 shell that touches one is lit by it.
 import { Block, MAP_W } from '../contract';
-import type { MatchState, Vec3, VehicleState } from '../contract';
+import type { MatchState, Vec3, VehicleId, VehicleState } from '../contract';
 import type { Stage } from './damage';
-import { isHeldUp, isLevelWith, lyingOn } from './deck';
+import { deckTop, isHeldUp, isLevelWith, lyingOn } from './deck';
+import { footEntry, footReach } from './hit';
 import { isSheltered } from './roof';
-import { cellAt, isTree, middleOf, withinBlast } from './terrain';
+import { isTree, middleOf, withinBlast } from './terrain';
 import type { Spot, World3 } from './terrain';
+import * as trig from './trig';
 import { START_ENERGY } from './vehicle';
 
 /** The most that a map with tanks that come down in stages may have, those that lie there and all that fall: as many as are drawn. */
@@ -14,7 +16,7 @@ export const FUEL_MAX = 256;
 /** So many are scattered on a map that lays out none. */
 export const FUEL_SCATTERED = 3;
 
-/** What a vehicle gains that drives over one. */
+/** What a vehicle gains that touches one. */
 export const FUEL_ENERGY = 10;
 
 /** What one takes up about that place, as it is drawn: from where to where along x and z, and how high. */
@@ -25,8 +27,8 @@ export const fuelAt = (world: World3, cell: number): Vec3 => ({ ...middleOf(cell
 
 /**
  * Whether one that comes down may lie on this cell: on no water, where nothing is that is in its way, no sword, no animal, no other
- * piece of scenery and no other tank, and on ground that does not burn. Nor does one fall where a hull is, which is for the moment
- * of the fall to say: a copy of a match is asked for the rest, as nothing of that can come to a cell with a tank on it later.
+ * piece of scenery and no other tank, and on ground that does not burn. Nothing of that can come to a cell with a tank on it later, so a
+ * copy of a match is asked for it as well.
  */
 export function mayFallOn({ terrain, fuel, burning, scenery, obstacles }: Pick<MatchState, 'terrain' | 'fuel' | 'burning' | 'scenery' | 'obstacles'>, cell: number): boolean {
   return terrain.kind[cell] !== Block.Water && !fuel.includes(cell) && ![...burning, ...scenery, ...obstacles].some((one) => one.cell === cell);
@@ -101,15 +103,46 @@ export function loseFuel({ state, emit }: Stage, cells: readonly number[]): void
   for (const cell of cells) if (remove(state, cell)) emit({ type: 'fuelLost', cell });
 }
 
+/** A tank so much higher or lower than what a vehicle stands on is out of its touch, but for one that its middle comes over. */
+const TOUCH_RISE = 1;
+const CORNER = trig.exactly(() => trig.hypot(Math.max(...FUEL_SHAPE.x.map(Math.abs)), Math.max(...FUEL_SHAPE.z.map(Math.abs))));
+
+/** No tank whose place is farther than this from the middle of the hull touches the vehicle. */
+export const fuelReach = (id: VehicleId): number => footReach(id) + CORNER;
+
 /**
- * After a vehicle has moved, by whatever moved it: the tanks that the middle of its hull has come over are used up one after
- * the other, by a full one too, each on its own level: from under a deck none that is on it, nor the other way round. `way` has the places it was moved straight between, the first and the last one included.
+ * The tanks that a vehicle, headed as it is, touches on a straight way with any of its hull, a wheel or a track, in the order in which it
+ * comes to them, or of their cells: each on its own level, from under a deck none that is on it, nor the other way round.
+ */
+function touched(state: Pick<MatchState, 'fuel' | 'terrain'>, v: VehicleState, from: Spot, to: Spot): number[] {
+  const { fuel, terrain } = state;
+  const reach = fuelReach(v.id);
+  const near = fuel.filter((cell) => {
+    const { x, z } = middleOf(cell);
+    return x >= Math.min(from.x, to.x) - reach && x <= Math.max(from.x, to.x) + reach && z >= Math.min(from.z, to.z) - reach && z <= Math.max(from.z, to.z) + reach;
+  });
+  if (near.length === 0) return [];
+  const under = new Map(passed({ fuel: near }, from, to).map(({ cell, enters }) => [cell, enters]));
+  return near.flatMap((cell) => {
+    if (!isLevelWith(terrain, cell, v.y)) return [];
+    const { x, z } = middleOf(cell);
+    const rise = (isHeldUp(terrain, cell) ? deckTop(terrain, cell) : terrain.height[cell]) - v.y;
+    const [[x0, x1], [z0, z1]] = [FUEL_SHAPE.x, FUEL_SHAPE.z];
+    const met = Math.abs(rise) <= TOUCH_RISE ? footEntry(v, from, to, { x: [x + x0, x + x1], z: [z + z0, z + z1] }) : null;
+    const enters = Math.min(met ?? Infinity, under.get(cell) ?? Infinity);
+    return enters < Infinity ? [{ cell, enters }] : [];
+  }).sort((a, b) => a.enters - b.enters || a.cell - b.cell).map(({ cell }) => cell);
+}
+
+/**
+ * After a vehicle has moved or turned, by whatever did that, or a tank has come down: those that it touches are used up one after the other, by a
+ * full one too. `way` has the places it was moved straight between, the first and the last one included; without any it is asked where it stands.
  */
 export function takeFuel({ state, emit }: Stage, v: VehicleState, way: readonly Spot[]): void {
   if (state.fuel.length === 0) return; // asked at every step of a drive
-  const crossed = way.slice(1).flatMap((to, i) => fuelUnder(state, way[i], to));
-  for (const cell of [...crossed, cellAt(v.x, v.z)]) { // the last one also when it has only come to the edge of it
-    if (!isLevelWith(state.terrain, cell, v.y) || !remove(state, cell)) continue;
+  const met = way.length > 1 ? way.slice(1).flatMap((to, i) => touched(state, v, way[i], to)) : touched(state, v, v, v);
+  for (const cell of met) {
+    if (!remove(state, cell)) continue;
     const had = v.energy;
     v.energy = Math.min(START_ENERGY, had + FUEL_ENERGY);
     emit({ type: 'fuelTaken', side: v.side, cell, energy: v.energy - had });

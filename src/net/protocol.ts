@@ -16,7 +16,7 @@ import { BURN_TURNS, killChance, MAX_BURN_STACKS, otherSide, SHIELD_COOLDOWN } f
 import { BOATS_MAX, columnsOf, isAfloat, isOnMiddle, landingsOf, openIn } from '../sim/drawbridge';
 import { OPEN_TURNS, type ScheduledBridge } from '../sim/bridgeplan';
 import { downBy, hangingOf, isFinal, isHarmedBy, isNeverHeld, isUp, isWreckUp, stagedSince, stageOf, stagesAt, stagesBy, stagesOf, tanksSince, withLosses } from '../sim/drops';
-import { FUEL_ENERGY, fuelUnderTree, mayFallOn } from '../sim/fuel';
+import { FUEL_ENERGY, fuelReach, fuelUnderTree, mayFallOn } from '../sim/fuel';
 import { cellsOfWreck, HELICOPTERS_MAX, WRECK_POINTS } from '../sim/helicopters';
 import { hydrantsOf, isSprayed, isWetted, JET_TURNS } from '../sim/hydrants';
 import { BEAM_COOLDOWN, SETTLE_TIME, SHELL_CHANGES } from '../sim/match';
@@ -1303,11 +1303,12 @@ function isFerriedRight(world: GeneratedMap, ferry: Ferry, snapshot: Snapshot, t
       .flatMap((place) => ferry.places[place].map((cell) => distanceToCell(start.x, start.z, cell % MAP_W, Math.floor(cell / MAP_W))));
     return away.length > 0 ? Math.max(0, Math.min(...away) - Math.max(VEHICLES[start.id].radius, VEHICLES[state[of].id].radius)) : 0;
   };
-  /** How many of the tanks that are gone this side can have come over before it first boarded: those of its bank, no farther off than its energy and the others of them last. */
+  /** How many of the tanks that are gone this side can have touched before it first boarded: those of its bank, no farther off than its energy and the others of them last. */
   const tanksBefore = (of: Side): number => {
     const start = startOf(of);
     if (start.energy <= 0) return 0;
-    const near = gone.filter((cell) => banks[cell] === bankAt(start)).map((cell) => distanceToCell(start.x, start.z, cell % MAP_W, Math.floor(cell / MAP_W)))
+    const reach = Math.max(fuelReach(start.id), fuelReach(state[of].id));
+    const near = gone.filter((cell) => banks[cell] === bankAt(start)).map((cell) => distanceToCell(start.x, start.z, cell % MAP_W, Math.floor(cell / MAP_W)) - reach)
       .sort((a, b) => a - b);
     const missed = near.findIndex((away, i) => away > start.energy + FUEL_ENERGY * i + ROUNDING);
     return missed < 0 ? near.length : missed;

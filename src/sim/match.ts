@@ -482,7 +482,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Rules {
     setPhase('aim');
   }
 
-  /** Drives, breaks what the vehicle has run into and takes the fuel it has come over. Returns the distance covered. */
+  /** Drives, breaks what the vehicle has run into and takes the fuel it has touched. Returns the distance covered. */
   function driveOn(v: VehicleState, x: number, z: number, dt: number): number {
     if (isHeld(state, v)) return 0;
     const from = { x: v.x, z: v.z };
@@ -491,7 +491,10 @@ export function createRules(config: MatchConfig, rng: SeededRng): Rules {
     const moved = drive(v, state[otherSide(v.side)], state.terrain, x, z, dt, way, wallsFor(state, v.side), deckNow(state));
     if (moved > 0) trample(arena, v);
     // It may only turn, against a wall: what it was against before is spared, as a train may have left it there.
-    else if (v.heading !== heading) trample(arena, v, 'vehicle', v.side, touchedBy(state, { ...v, heading }));
+    else if (v.heading !== heading) {
+      trample(arena, v, 'vehicle', v.side, touchedBy(state, { ...v, heading }));
+      takeFuel(arena, v, []);
+    }
     if (moved > 0) {
       driven = true;
       driveThrough(arena, v, from, v.side);

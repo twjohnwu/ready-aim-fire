@@ -646,6 +646,7 @@ describe('hell and a helicopter near itself', () => {
     const at = cellAt(computer.x - 5, computer.z);
     alone(state, at);
     state.helicopters = { ...state.helicopters!, up: [{ cell: at, bomb: at }] };
+    state.fuel = []; // to keep one from the player would be worth more than its 10 HP
     [state.turnNumber, computer.hp, player.hp] = [6, 20, 10]; // one bomb is still to come from there, and hits it one time in some
     const brain = brainOf(state);
     const aim = brain.aim(brain.chooseShell());

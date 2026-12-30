@@ -459,7 +459,7 @@ describe('matches with a drawbridge', () => {
       const dice = mulberry32(seed);
       const pick = <T>(of: readonly T[]): T => of[Math.floor(dice() * of.length)];
       const rounds = pick([[2, 2], [2, 3], [3, 4]] as const);
-      range(seed % 4 ? [] : [guns([cellOf(45, 5), cellOf(47, 15), cellOf(45, 14)])], undefined, [cellOf(44, 15), cellOf(41, 16)], TRACKS[seed % 5] ?? [], Block.Grass, (b) => {
+      range(seed % 4 ? [] : [guns([cellOf(45, 5), cellOf(47, 15), cellOf(45, 14)])], undefined, [cellOf(44, 15), cellOf(41, 16), cellOf(43, 14), cellOf(48, 18)], TRACKS[seed % 5] ?? [], Block.Grass, (b) => {
         drawbridge({ deep: seed % 3 === 0, points: 2 + (seed % 3), kind: Block.Grass, rounds, boat: { lane: [45, 46], from: 2, to: 36, points: 1 + (seed % 3) } })(b);
         b.scenery.push({ kind: 'bush', cell: cellOf(45, 18) }, { kind: 'sheep', cell: cellOf(44, 14) }, { kind: 'cow', cell: cellOf(47, 17) }, { kind: 'fence', cell: cellOf(41, 15) });
       });

@@ -453,11 +453,12 @@ describe('what then stands there', () => {
 });
 
 describe('its fuel tanks', () => {
-  it('lie there from the first stage on, but not where a hull is', () => {
+  it('lie there from the first stage on, but for one that comes down on a hull, which has it at once', () => {
     const duel = dropped(0, {}, { computer: { x: 16.5, z: 26.5 } });
     expect(duel.state.fuel).toEqual([]);
     const events = throwOnto(duel, 'player', [{ ...TOP, x: 26 }]);
-    expect([duel.state.fuel, ofType(events, 'fuelDropped')]).toEqual([[DROPPED[1]], [{ type: 'fuelDropped', cells: [DROPPED[1]] }]]);
+    expect([duel.state.fuel, ofType(events, 'fuelDropped')]).toEqual([[DROPPED[1]], [{ type: 'fuelDropped', cells: DROPPED }]]);
+    expect(ofType(events, 'fuelTaken').map(({ side, cell }) => [side, cell])).toEqual([['computer', DROPPED[0]]]);
     put(duel.state.computer, OPEN, duel.state.terrain);
     throwOnto(duel, 'computer', []);
     expect(duel.state.fuel).toEqual([DROPPED[1]]); // nor later

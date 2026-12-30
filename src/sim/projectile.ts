@@ -998,7 +998,7 @@ export class Projectiles {
 
   /**
    * The next stage of each of these. All that stands or lies where something falls, or goes, is broken, the dormant buildings of the
-   * stage rise, all of them whole or none at all, which who is lost to that very stage does not hinder, its fuel tanks come down where they may lie by then, and then whoever is under it is
+   * stage rise, all of them whole or none at all, which who is lost to that very stage does not hinder, its fuel tanks come down where they may lie by then, for whoever touches one and lives on to take at once, and then whoever is under it is
    * hurt, or loses all that it has, and so is whose hull is in the way of what lands under the open sky (isHarmedBy()): the opponent of the side whose turn it is first. Of a vehicle that the stage kills, the motorbike
    * that may be left has the next stage of the same blast fall on it as well, and none is left by a stage that isFinal().
    * With a deck goes what stands on it, and each other one that has no way off without it, as if that had lost its points too. Who is on it comes to the ground, before what is under it is hurt.
@@ -1058,7 +1058,7 @@ export class Projectiles {
       const model = roof.slabs!.find((slab) => slab.model)?.model;
       emit({ type: 'dropStage', drop: this.buildings.indexOf(roof), cells: [...stage.cells], parts: [...stage.parts], stage: at, stages: roof.drop.length, harm: stage.harm, kind, ...(model && { model }) });
     }
-    const tanks = fallen.flatMap(({ stage }) => stage.tanks).filter((cell) => mayFallOn(state, cell) && !isUnderHull(this.vehicles(), cell));
+    const tanks = fallen.flatMap(({ stage }) => stage.tanks).filter((cell) => mayFallOn(state, cell) && !isUnderHull(this.vehicles().filter(({ hp }) => hp === 0), cell));
     if (tanks.length > 0) {
       state.fuel = [...state.fuel, ...tanks].sort((a, b) => a - b);
       this.droppedFuel = [...this.droppedFuel, ...tanks];
@@ -1070,6 +1070,7 @@ export class Projectiles {
       applyDamage(this.arena, v, harm === Infinity ? v.hp : harm, harm === Infinity ? 'crushed' : 'fell');
       if (v.hp > 0 && isFinal(stage)) applyDamage(this.arena, v, v.hp, 'crushed'); // the bike that was left of it
     }
+    if (tanks.length > 0) for (const v of this.inTurn(this.vehicles())) takeFuel(this.arena, v, []);
     return fuel;
   }
 
@@ -1143,6 +1144,12 @@ export class Projectiles {
     return this.parked ?? [player, computer];
   }
 
+  /** Those of them that live, the side whose turn it is first: of two that touch the same fuel tank it gets that. */
+  private inTurn(vehicles: readonly VehicleState[]): VehicleState[] {
+    const { turn } = this.arena.state;
+    return vehicles.filter(({ hp }) => hp > 0).sort((a, b) => Number(b.side === turn) - Number(a.side === turn));
+  }
+
   private other(side: Side): VehicleState {
     return this.vehicles().find((v) => v.side !== side)!;
   }
@@ -1182,7 +1189,7 @@ export class Projectiles {
   /**
    * The last thing that a shot does: a vehicle that it has let down against a standing sword or a hazard, which it has left
    * standing, breaks that and loses the wheel or track that came against it, as if it had driven there; but the doing is the
-   * shot's, not the vehicle's. What the vehicle was against before is spared: a train has pushed it there.
+   * shot's, not the vehicle's. What the vehicle was against before is spared: a train has pushed it there. A fuel tank that it has come down to is its own.
    */
   private landDropped(): void {
     if (this.dropped.size === 0) return; // asked for every shot at every step
@@ -1191,6 +1198,7 @@ export class Projectiles {
       const against = this.dropped.get(v.side);
       if (against && v.hp > 0 && state.phase !== 'over') trample(this.arena, v, 'crater', this.by, against);
     }
+    if (state.phase !== 'over') for (const v of this.inTurn([state.player, state.computer])) if (this.dropped.has(v.side)) takeFuel(this.arena, v, []);
     this.dropped.clear();
   }
 

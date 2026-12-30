@@ -60,6 +60,7 @@ describe('the easy computer', () => {
    * All were recorded again, the hard ones below too, when the maps got their fuel tanks: laying them out takes rolls of the
    * match. Without tanks and those rolls all of them matched; with the rolls alone the first difference was always a tank.
    * Seeds 1, 8, 14 and 20 were recorded again when guns could be raised to 90 degrees; with 80 all of them matched.
+   * Seeds 26 and 28 were recorded again when any part of a vehicle that touches a fuel tank began to take it.
    */
   const SEEDS = Array.from({ length: 31 }, (_, i) => i + 1).filter((seed) => seed !== 17);
 
@@ -81,6 +82,7 @@ describe('the hard computer', () => {
    * As above, recorded before the hell computer learned to look where a shot comes down and to keep its distance.
    * Seeds 14, 20 and 28 were recorded again when boulders began to damage buildings, and 14 and 21 when they began to
    * do so where they hit a vehicle. Seeds 1, 3, 21 and 33 were recorded again when guns could be raised to 90 degrees.
+   * 18 of them were recorded again when any part of a vehicle that touches a fuel tank began to take it.
    */
   const SEEDS = Array.from({ length: 36 }, (_, i) => i + 1);
 
@@ -367,7 +369,7 @@ describe('what a smart computer knows', () => {
       const plain = shot(mode, seed, () => {}).seen;
       const other = shot(mode, seed, ({ state }) => {
         state.player.energy = 3;
-        state.shellChangesLeft = 0;
+        if (state.map !== 'highway') state.shellChangesLeft = 0; // there it asks whether the player can bring down a deck: isWeak()
         state.playerShell = 'beam';
         state.beamCooldown.player = 1;
       }).seen;

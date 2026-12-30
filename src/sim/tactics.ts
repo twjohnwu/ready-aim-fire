@@ -13,7 +13,7 @@ import { boatCells } from './boat';
 import { isBurning } from './burning';
 import { isHeldDown, isReached, pointsTaken, SHELL_POINTS } from './collapse';
 import { lightersOf } from './contact';
-import { exactAim, highArc, isSwallowed, reaches } from './computer';
+import { arcs, exactAim, highArc, isSwallowed, reaches } from './computer';
 import type { Aim } from './computer';
 import {
   BASE_DAMAGE, blockChance, BLAST_RADIUS, BLAST_SHARE, BURN_TURNS, burnDamage, CRIT, DODGE_COST, HALVES_DIRECT,
@@ -30,7 +30,7 @@ import { aimedCells, BOMB_REACH, bombShare, crushedBy, dropsLeft, helicopterOn, 
 import type { InAir, Sky } from './helicopters';
 import { bodyCentre, hitPart, partCentre, sideReach } from './hit';
 import { dry, firstJet, isInJet, isSprayed, isSprayedOn } from './hydrants';
-import { FUEL_ENERGY, fuelAt, takeFuel } from './fuel';
+import { FUEL_ENERGY, fuelAt, fuelReach, takeFuel } from './fuel';
 import { hitBefore, obstaclesNear, touchedBy, trample } from './obstacles';
 import {
   BOMB_FUSE, type BombLanding, FIREBALL_REACH, FIREBALL_SCATTER, FIREBALLS, HULL_SLIDE, landBomb, PELLET_PITCH_SPREAD, PELLET_YAW_SPREAD, swordsFrom, traceBomb, traceThrow,
@@ -323,6 +323,10 @@ export class Tactician {
   private returns = new Map<string, boolean>();
   /** And where those 1910 shells go off. */
   private landings = new Map<string, BombLanding>();
+  /** What bestZone() has found, by the player that it was asked of and how the shell flies; none known once the decision is made. */
+  private zones = new Map<VehicleState, Map<ShellId, Aim | null>>();
+  /** And where that will be: see whereItWillBe(). */
+  private foreseen: VehicleState | null = null;
   /** It has chosen a shell and is yet to aim it: what it knows of its 1910 shells still holds. */
   private isChosen = false;
   /** The terrain by which it is seen from the player's gun in the turn after this one, as terrainAhead() has it; null until it is asked for, and whenever it has changed. */
@@ -349,6 +353,7 @@ export class Tactician {
       this.ahead = null;
       this.drops.clear();
     }
+    if (event.type === 'phase' || event.type === 'fired') this.forgetZones();
     if (event.type === 'damage') {
       const shot = event.cause === 'direct' || event.cause === 'kill';
       if (turn === 'player' && event.side === 'computer' && (shot || event.cause === 'blast')) this.wasHit = true;
@@ -393,6 +398,7 @@ export class Tactician {
     for (const p of projectiles) if (!p.fragment) this.seen.set(p.id, p.pos);
     const { player } = this.state;
     const from = this.playerAtShot;
+    this.forgetZones(); // it goes by the dodges
     if (from) this.dodges[this.dodges.length - 1] = { x: player.x - from.x, z: player.z - from.z };
   }
 
@@ -670,7 +676,7 @@ export class Tactician {
   /** Whether both parts of it, driven as the match does, end at such a place. */
   private leadsOut({ way, hazard }: { way: Drive; hazard: number }, reserve: number): boolean {
     const run = { v: { ...this.state.computer }, fuel: [...this.state.fuel] };
-    return this.follow(run, way, undefined, reserve) && this.follow(run, way.then!, undefined, reserve) && this.hazardOf(run.v) <= hazard;
+    return this.follow(run, way, undefined, reserve) !== null && this.follow(run, way.then!, undefined, reserve) !== null && this.hazardOf(run.v) <= hazard;
   }
 
   /** How bad a place is that it flees to: 0 where nothing threatens it, and Infinity where it is no better off than under a shell that is aimed at it. */
@@ -698,7 +704,7 @@ export class Tactician {
 
   /**
    * Where it drives: to the best place, or stays, but by way of a fuel tank when it has more energy at the end for that. The tank is a
-   * stop on the way to the same place, or the end of it when that is worth as much and takes away no cover. Not while anything threatens it, nor
+   * stop on the way to the same place, or the end of it, as it comes to touch that or in its middle, when that is worth as much and takes away no cover. Not while anything threatens it, nor
    * while the wall of a fountain stands: from another place its only shot past the water may be gone, and that is over after this round.
    * From under a shell that is aimed at a side it goes to the best place out of that where nothing threatens it, or gets out at all: see wayOut().
    */
@@ -730,16 +736,21 @@ export class Tactician {
     const nearest = this.skill.expert ? Math.min(KEEP_AWAY, this.gap(goal)) : 0;
     const far = (a: Spot, b: Spot) => trig.hypot(a.x - b.x, a.z - b.z);
     const direct = far(computer, goal);
+    const reach = fuelReach(computer.id); // so much shorter at most is a way that only comes to touch it
     const ways = usual.fuel.flatMap((cell) => {
       const tank = middleOf(cell);
       const there = far(computer, tank);
-      return [{ cell, tank, on: false, extra: there - direct }, { cell, tank, on: true, extra: there + far(tank, goal) - direct }];
+      return [
+        { cell, end: 'edge', extra: there - reach - direct }, { cell, end: 'middle', extra: there - direct }, // the one place may be worth less than the other
+        { cell, end: 'goal', extra: there + far(tank, goal) - 2 * reach - direct },
+      ];
     }).filter(({ extra }) => extra < FUEL_ENERGY).sort((a, b) => a.extra - b.extra || a.cell - b.cell);
     let worth: number | null = null; // of where it was to go
-    for (const { cell, tank, on } of ways) {
+    for (const { cell, end } of ways) {
       const run = { v: { ...computer }, fuel: [...fuel] };
-      const first = this.legTo(run, tank);
+      const first = this.legTo(run, middleOf(cell), end === 'middle' ? undefined : cell);
       if (!first || run.fuel.includes(cell)) continue;
+      const on = end === 'goal';
       const then = on ? this.legTo(run, goal) : null;
       if (on && !then) continue;
       const { v } = run;
@@ -753,27 +764,38 @@ export class Tactician {
     return null;
   }
 
-  /** Drives a copy on from where it is as the match would, tick by tick, over the tanks that are left; false when it is stopped short, or runs out of its energy or time. */
-  private follow({ v, fuel }: { v: VehicleState; fuel: number[] }, { x, z, distance }: Drive, longest = DRIVE_TIME, reserve = this.reserve()): boolean {
+  /**
+   * Drives a copy on from where it is as the match would, tick by tick, past the tanks that are left, or only until it has taken the one on the cell `tank`.
+   * Returns how far it came; null when it is stopped short, or runs out of its energy or time.
+   */
+  private follow({ v, fuel }: { v: VehicleState; fuel: number[] }, { x, z, distance }: Drive, longest = DRIVE_TIME, reserve = this.reserve(), tank?: number): number | null {
     const stage = { state: { ...this.state, fuel }, emit: () => {} };
     let time = 0;
-    for (let left = distance; left > 1e-6;) {
+    let left = distance;
+    while (left > 1e-6) {
       const [way, seconds] = [[{ x: v.x, z: v.z }], Math.min(DRIVE_TICK, left / v.speed)];
       const moved = this.go(v, { x, z }, seconds, undefined, way);
       left -= moved;
       time += seconds;
-      if (moved === 0 || v.energy < reserve || time > longest) return false;
-      takeFuel(stage, v, way);
+      takeFuel(stage, v, way); // also when it has only turned
+      if (moved === 0 || v.energy < reserve || time > longest) return null;
+      if (tank !== undefined && !fuel.includes(tank)) break;
     }
-    return true;
+    return distance - left;
   }
 
-  /** The straight way from where a copy is to a place, and drives it there; null when it does not get there, or loses a wheel or track on it. */
-  private legTo(run: { v: VehicleState; fuel: number[] }, goal: Spot): Drive | null {
+  /**
+   * The straight way from where a copy is to a place, and drives it there; null when it does not get there, or loses a wheel or track on it. To a `tank`
+   * it is only as far as it takes to touch that.
+   */
+  private legTo(run: { v: VehicleState; fuel: number[] }, goal: Spot, tank?: number): Drive | null {
     const { v } = run;
+    const from = { ...v };
     const [dx, dz] = [goal.x - v.x, goal.z - v.z];
     const way: Drive = { ...steerFor(v, trig.atan2(dx, dz)), distance: trig.hypot(dx, dz), time: DRIVE_TIME + 1 };
-    if (this.wheelCost(way, way.distance, v) > 0 || !this.follow(run, way)) return null;
+    const covered = this.follow(run, way, undefined, undefined, tank);
+    if (covered === null || this.wheelCost(way, covered, from) > 0) return null;
+    if (tank !== undefined) return run.fuel.includes(tank) ? null : { ...way, distance: covered };
     return trig.hypot(goal.x - v.x, goal.z - v.z) <= SAME_PLACE ? way : null;
   }
 
@@ -1397,6 +1419,12 @@ export class Tactician {
   private forget(): void {
     for (const known of [this.escapes, this.exact, this.burials, this.swallowed, this.spent, this.blasts, this.returns, this.landings]) known.clear();
     this.above = null;
+    this.forgetZones();
+  }
+
+  private forgetZones(): void {
+    this.zones.clear();
+    this.foreseen = null;
   }
 
   /** Whether anything hangs that a throw of the expert can let fall on the player where that stands. Hard does not think of it. */
@@ -1594,7 +1622,7 @@ export class Tactician {
     const { x, z } = middleOf(cell);
     const farthest = Math.min(STOPS[STOPS.length - 1], v.speed * DRIVE_TIME, this.energyOf(v));
     const lacks = v.side === 'player' ? FUEL_ENERGY : START_ENERGY - v.energy;
-    return trig.hypot(v.x - x, v.z - z) <= farthest ? ENERGY_DENIED * Math.min(FUEL_ENERGY, lacks) : 0;
+    return trig.hypot(v.x - x, v.z - z) - fuelReach(v.id) <= farthest ? ENERGY_DENIED * Math.min(FUEL_ENERGY, lacks) : 0;
   }
 
   /** What it has to drive with. How much the player has is its secret: it is taken to get as far as with all of it, and still to have room for all that a tank gives. */
@@ -1612,9 +1640,10 @@ export class Tactician {
     for (let time = 0; time < DRIVE_TIME; time += DRIVE_TICK) {
       const { x, z } = steerFor(probe, trig.atan2(goal.x - probe.x, goal.z - probe.z));
       const way = [{ x: probe.x, z: probe.z }];
-      if (drive(probe, other, terrain, x, z, DRIVE_TICK, way, walls, deck) === 0) return false;
+      const moved = drive(probe, other, terrain, x, z, DRIVE_TICK, way, walls, deck);
       takeFuel(stage, probe, way);
       if (stage.state.fuel.length === 0) return true;
+      if (moved === 0) return false;
     }
     return false;
   }
@@ -2242,6 +2271,7 @@ export class Tactician {
       this.returns.clear();
       this.landings.clear();
       this.above = null;
+      this.forgetZones();
     }
     this.isChosen = false;
     this.learn();
@@ -2322,8 +2352,12 @@ export class Tactician {
     return traceShot(from, vel, terrain, gone, undefined, obstacles, shell === 'sword');
   }
 
-  /** The player as it stands, or where it will be if it dodges the way it did the last two times. */
+  /** The player as it stands, or where it will be if it dodges the way it did the last two times, asked for once in a decision. */
   private whereItWillBe(): VehicleState {
+    return (this.foreseen ??= this.foreseePlayer());
+  }
+
+  private foreseePlayer(): VehicleState {
     const { player, computer, terrain } = this.state;
     const [a, b] = this.dodges.slice(-2);
     if (!a || !b || isHeld(this.state, player)) return player;
@@ -2337,9 +2371,21 @@ export class Tactician {
     return there;
   }
 
-  /** Angles at the part that pays most, allowing for the spread of the shot; null when none is in reach. */
+  /**
+   * Angles at the part that pays most, allowing for the spread of the shot; null when none is in reach. It is looked for once in a decision for all
+   * that flies alike, as in exactly().
+   */
   private bestZone(shell: ShellId, target: VehicleState): Aim | null {
     if (shell === 'bomb1910') return null;
+    const like = shell === 'beam' || shell === 'sword' ? shell : 'shell';
+    let known = this.zones.get(target);
+    if (!known) this.zones.set(target, known = new Map());
+    let aim = known.get(like);
+    if (aim === undefined) known.set(like, aim = this.findZone(like, target));
+    return aim;
+  }
+
+  private findZone(shell: ShellId, target: VehicleState): Aim | null {
     const { computer: v } = this.state;
     const { jitter } = this.skill;
     const most = Math.max(CRIT, 1 + WHEEL_BONUS); // of one shot
@@ -2374,9 +2420,11 @@ export class Tactician {
     const { computer, terrain, obstacles } = this.state;
     const from = launchPoint({ ...computer, ...aim }, target, shell === 'beam' ? dry(terrain) : terrain, shell === 'beam' ? [] : obstacles);
     const dir = direction(aim.yaw, aim.pitch);
+    const vel = scale(dir, MUZZLE_SPEED);
+    if (shell !== 'beam' && arcs.endsShort(from, vel, target, terrain)) return 0;
     const end = shell === 'beam'
       ? traceBeam(from, dir, terrain, target)
-      : traceShot(from, scale(dir, MUZZLE_SPEED), terrain, target, undefined, obstacles, shell === 'sword');
+      : traceShot(from, vel, terrain, target, undefined, obstacles, shell === 'sword');
     const part = end.hit === 'vehicle' ? hitPart(target, end.pos) : null;
     if (!part) return 0;
     if (part.role === 'barrel' && target.id !== 'mortar') return CRIT; // every hit on a mortar pays that
