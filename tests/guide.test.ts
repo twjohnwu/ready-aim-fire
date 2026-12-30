@@ -665,14 +665,14 @@ describe('the line on a card', () => {
     }
   });
 
-  it('is that of the chosen vehicle in both pickers', () => {
+  it('is that of the chosen vehicle in the swap menu, whose cards before a match show the quotes', () => {
     const { ui, press, screen, page, one } = load();
     const expected = (vehicle: VehicleId) => SHELL_ORDER.map((id) => shortLine(id, vehicle));
     const texts = (node: FakeElement) => node.all('raf-short').map((n) => n.textContent);
     ui.showTitle();
     press('raf-start');
     void page.click(screen().all('raf-card').find((n) => n.textContent.includes(VEHICLES.mangonel.nameEn))!);
-    expect(texts(screen())).toEqual(expected('mangonel'));
+    expect(texts(screen())).toEqual(SHELL_ORDER.map((id) => t('menu.quote', { quote: t(`shell.${id}.quote`) })));
     ui.showHud();
     const side = { id: 'trebuchet', hp: 5000, maxHp: 5000, burnStacks: 0, brokenDown: false, energy: 50, speed: 3, shieldTurns: null, x: 0, z: 0 };
     ui.updateHud({
@@ -726,7 +726,31 @@ describe('the line on a card', () => {
     }
   });
 
-  it('is all the text of a card: of a vehicle its history alone, of a shell no quote and no description', () => {
+  it.each(LANGS)('of a shell before a match is its quote, from the text that the guidebook reads, in %s', (lang) => {
+    const { ui, press, screen, page, one } = load();
+    setLang(lang);
+    const table = TABLES[lang] as Record<MessageKey, string>;
+    const kept = shellIds.map((id) => [`shell.${id}.quote`, table[`shell.${id}.quote`]] as const);
+    try {
+      for (const [key, text] of kept) table[key] = `${text} (${key})`; // a second copy of a text would miss this
+      const expected = SHELL_ORDER.map((id) => t('menu.quote', { quote: t(`shell.${id}.quote`) }));
+      ui.showTitle();
+      press('raf-start');
+      void page.click(screen().all('raf-card')[1]); // a vehicle, after the random one
+      const cards = screen().all('raf-card');
+      expect(cards.map((card) => card.all('raf-short').map((n) => n.textContent))).toEqual(expected.map((text) => [text]));
+      ui.showTitle();
+      press('raf-to-guide');
+      void page.click(one('raf-screen').all('raf-guide-tab').find((n) => n.textContent === t('guide.tab.shells'))!);
+      const entries = one('raf-screen').all('raf-guide-entry');
+      expect(SHELL_ORDER.map((id) => entries.find((n) => n.attributes['data-id'] === id)!
+        .querySelectorAll('em').map((n) => n.textContent))).toEqual(expected.map((text) => [text]));
+    } finally {
+      for (const [key, text] of kept) table[key] = text;
+    }
+  });
+
+  it('is all the text of a card: of a vehicle its history alone, of a shell its quote and no description', () => {
     const { ui, press, screen, page, one } = load();
     const bare = (cards: FakeElement[], kind: 'vehicle' | 'shell') => {
       expect(cards.length).toBeGreaterThan(0);
@@ -734,8 +758,8 @@ describe('the line on a card', () => {
         for (const id of shellIds) {
           if (kind !== 'shell') break;
           expect(card.textContent).not.toContain(t(`shell.${id}.desc`));
-          expect(card.textContent).not.toContain(t(`shell.${id}.quote`));
         }
+        if (kind === 'shell') expect(shellIds.filter((id) => card.textContent.includes(t(`shell.${id}.quote`)))).toHaveLength(1);
         if (kind === 'vehicle') expect(vehicleIds.filter((id) => card.textContent.includes(t(`vehicle.${id}.desc`)))).toHaveLength(1);
         expect(card.all('raf-short')).toHaveLength(1);
       }
@@ -755,7 +779,10 @@ describe('the line on a card', () => {
     expect(picker).toHaveLength(shellIds.length);
     for (const card of picker) {
       expect(card.textContent).not.toMatch(/instant kill|Breaks into|stay as obstacles/);
-      for (const id of shellIds) expect(card.textContent).not.toContain(t(`shell.${id}.desc`));
+      for (const id of shellIds) {
+        expect(card.textContent).not.toContain(t(`shell.${id}.desc`));
+        expect(card.textContent).not.toContain(t(`shell.${id}.quote`));
+      }
     }
   });
 });

@@ -23,7 +23,7 @@ export function killChances(shell: ShellId): { usual: number; better: { id: Vehi
 }
 
 /**
- * What the one line of a shell card says in numbers; a line takes what it names. `thrower`: the vehicle that is to
+ * What the one line of a shell in the swap menu says in numbers; a line takes what it names. `thrower`: the vehicle that is to
  * throw the shell, when it is known; without it the figures are those of any vehicle, and the better kill.
  */
 function figures(shell: ShellId, thrower?: VehicleId): Record<string, number> {
@@ -53,7 +53,7 @@ function shellKey(id: ShellId, thrower?: VehicleId): MessageKey {
   return `shell.${id}.short`;
 }
 
-/** The one line of a shell card, with the figures of `thrower`, where one is chosen. */
+/** The one line of a shell in the swap menu of a match, with the figures of `thrower`, where one is chosen. */
 export function shortLine(id: ShellId, thrower?: VehicleId): string {
   return t(shellKey(id, thrower), figures(id, thrower));
 }

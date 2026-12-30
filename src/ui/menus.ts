@@ -14,7 +14,7 @@ import { createConfirm } from './confirm';
 import { DIFFICULTIES, getDifficulty, setDifficulty } from './difficulty';
 import { button, el, shownOf, textOf, translated } from './dom';
 import type { Installer } from './install';
-import { shortLine, woodenLine } from './facts';
+import { woodenLine } from './facts';
 import { renderGuide, type GuideTab } from './guide';
 import { createLevels } from './levels';
 import { createMapPictures } from './mappic';
@@ -696,7 +696,7 @@ export function createMenus(
       addPicture(card, 'shell', s.id, name);
       el('strong', 'raf-shell-name', name, card);
       el('small', '', secondName(name, s.nameEn), card);
-      el('span', 'raf-short', shortLine(s.id, vehicle), card);
+      el('span', 'raf-short', t('menu.quote', { quote: t(`shell.${s.id}.quote`) }), card);
       onClick(card, pick(s.id));
     }
   }
