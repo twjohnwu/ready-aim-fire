@@ -816,6 +816,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       shots.loaded = firing.windingUp;
       shots.over = drawn.phase === 'over';
       rig.loading = firing.windingUp || firing.recoiling;
+      terrain.bombs = state.projectiles.filter((p) => p.rolling).map((p) => p.pos); // before the camera asks
       // The top view holds still while an aim line is up.
       const camera = rig.update(drawn, slow, aiming && rig.mode === 'top' ? 0 : fx.shake);
       rig.fog(fog);

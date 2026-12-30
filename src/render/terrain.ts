@@ -2,7 +2,7 @@
 // barrel camera and their see-through ghosts, lane marks, and the heights other views ask for.
 // boxes.ts draws one box per cell (low quality), voxels.ts quarter-block voxels (high quality).
 import * as THREE from 'three';
-import { Block, MAP_D, MAP_W, type Terrain, type VehicleState } from '../contract';
+import { Block, MAP_D, MAP_W, type Terrain, type Vec3, type VehicleState } from '../contract';
 import { VEHICLES } from '../sim/data';
 import { OPEN_GROUND } from '../sim/terrain';
 import { Buildings, Style } from './buildings';
@@ -85,6 +85,8 @@ export abstract class TerrainView {
   /** True where the surface is voxels, so marks on the ground follow it voxel by voxel. */
   abstract readonly fine: boolean;
   readonly buildings = new Buildings();
+  /** Where the 1910 shells on the ground lie. */
+  bombs: readonly Vec3[] = [];
   /** The removed upper part of each cut column: it still blocks shots and driving. */
   private ghosts: THREE.InstancedMesh;
   /** 1 on a road cell that carries a lane dash: 1 along x, 2 along z. */
@@ -349,11 +351,17 @@ export abstract class TerrainView {
   private mayCut(
     h: number, level: number, cx: number, cz: number, player: VehicleState, computer: VehicleState,
   ): boolean {
-    // The ground a vehicle stands on stays, or the vehicle would float.
-    return h > level + 1 && !this.carries(player, cx, cz, h) && !this.carries(computer, cx, cz, h);
+    // The ground a vehicle stands on or a shell lies on stays, or it would float.
+    return h > level + 1 && !this.carries(player, cx, cz, h) && !this.carries(computer, cx, cz, h)
+      && !this.bombs.some((bomb) => this.holds(bomb, cx, cz, h));
   }
 
   private carries(v: VehicleState, cx: number, cz: number, h: number): boolean {
     return h <= v.y && Math.hypot(cx + 0.5 - v.x, cz + 0.5 - v.z) <= VEHICLES[v.id].radius;
+  }
+
+  /** Of the cell under its middle; on the edge of two, the rules let the higher one hold it, so of both. */
+  private holds({ x, y, z }: Vec3, cx: number, cz: number, h: number): boolean {
+    return h <= y && Math.abs(cx + 0.5 - x) <= 0.5 + 1e-6 && Math.abs(cz + 0.5 - z) <= 0.5 + 1e-6;
   }
 }
