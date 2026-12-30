@@ -305,7 +305,7 @@ describe.each([
     stubAudio(page);
     const sound = actual.createSound();
     page.dispatchEvent(new Event('click'));
-    const audio = FakeContext.made.at(-1)!;
+    const audio = FakeContext.made[0];
     const sources = () => audio.nodes.filter((n) => n.from >= 0).length;
     sound.play([event]);
     const once = sources();
@@ -733,9 +733,10 @@ async function alone(muted = false, root?: EventTarget, ignored?: (node: HTMLEle
   stubAudio(page, muted);
   const sound = actual.createSound(root as HTMLElement | undefined, ignored);
   page.dispatchEvent(new Event('click'));
-  const audio = FakeContext.made[0];
-  const before = audio.nodes.length;
-  return { sound, audio, actual, made: () => audio.nodes.slice(before) };
+  // The match's own context, and that of the buttons.
+  const contexts = [...FakeContext.made];
+  const before = contexts.map(({ nodes }) => nodes.length);
+  return { sound, audio: contexts[0], actual, made: () => contexts.flatMap(({ nodes }, i) => nodes.slice(before[i])) };
 }
 /** Lets the sources that were told to stop say so, and returns the nodes still wired up. */
 function left(nodes: Node[]): Node[] {
@@ -1079,12 +1080,12 @@ describe('a result', () => {
     const music = createMusic();
     const sound = actual.createSound(undefined, undefined, music.attach);
     page.dispatchEvent(new Event('click'));
-    const audio = FakeContext.made[0];
+    const [effects, front] = FakeContext.made;
     sound.medal(4);
     sound.outcome('won', 3);
-    expect(audio.sources).toHaveLength(0);
+    expect([effects.sources.length, front.sources.length]).toEqual([0, 0]);
     music.result(true, false);
-    expect(audio.sources.length).toBeGreaterThan(0);
+    expect(front.sources.length).toBeGreaterThan(0);
     music.setOn(false); // stops its timer
   });
 });

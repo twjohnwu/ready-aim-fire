@@ -282,14 +282,15 @@ describe('the screen direction', () => {
     touch(choice('Follow the phone'));
     expect(chosen()).toEqual(['Follow the phone']);
     turn('upright');
-    expect(state()).toEqual({ prompt: false, paused: false, upright: true });
+    expect(state()).toEqual({ prompt: false, paused: true, upright: true }); // for the panel, all along
     touch(choice('Landscape only'));
     expect(state()).toEqual({ prompt: true, paused: true, upright: false });
     turn('sideways'); // the prompt goes, and the panel under it can be reached again
-    expect(state()).toEqual({ prompt: false, paused: false, upright: false });
+    expect(state()).toEqual({ prompt: false, paused: true, upright: false });
     expect(dialog().hidden).toBe(false);
     touch(choice('Follow the phone'));
     expect(chosen()).toEqual(['Follow the phone']);
+    close();
     turn('upright');
     expect(state()).toEqual({ prompt: false, paused: false, upright: true });
     turn('sideways');

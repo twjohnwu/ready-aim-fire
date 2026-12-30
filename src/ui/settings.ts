@@ -30,12 +30,14 @@ export type Playing = 'solo' | 'pvp' | null;
 export interface Settings {
   setMuted(muted: boolean): void;
   chooseDirection(id: Direction): void;
+  /** Opens the panel without a press, whatever is under it. */
+  open(): void;
   /** The screen under the panel has changed: what the panel offers only over some screens follows. */
   refresh(): void;
   setMatch(playing: Playing): void;
 }
 
-/** Pressing `opener` opens the panel, over a match that goes on, or closes it. Its tools are out while the panel is open. */
+/** Pressing `opener` opens the panel, or closes it; a match against the computer waits meanwhile, one between two devices goes on. Its tools are out while the panel is open. */
 export function createSettings(
   parent: HTMLElement,
   opener: HTMLButtonElement,
@@ -196,5 +198,5 @@ export function createSettings(
     if (e.code === 'Escape') set(false);
   });
 
-  return { setMuted: sound.setMuted, chooseDirection, refresh, setMatch };
+  return { setMuted: sound.setMuted, chooseDirection, open: () => set(true), refresh, setMatch };
 }

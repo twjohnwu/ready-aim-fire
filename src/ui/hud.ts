@@ -13,6 +13,7 @@ import { createMovement } from './movement';
 import { createPictures, type AddPicture, type Placed } from './pictures';
 import { SHELL_ORDER } from './shell-order';
 import { createStick } from './stick';
+import { createMatchTimers, type MatchTimers } from './timers';
 
 export interface Hud {
   show(): void;
@@ -61,6 +62,7 @@ export function createHud(
   parent: HTMLElement,
   handlers: UiHandlers,
   addPicture: AddPicture = createPictures(),
+  timers: MatchTimers = createMatchTimers(),
 ): Hud {
   const root = el('div', 'raf-hud', '', parent);
   root.hidden = true;
@@ -354,7 +356,7 @@ export function createHud(
   let upright = false;
   /** The side shown because something happened to it, until the timer is up. */
   let glance: Side | null = null;
-  let glanceTimer = 0;
+  let cancelGlance = () => {};
   const shownSide = (): Side => glance ?? view?.turn ?? 'player';
   function showFighters(): void {
     player.box.hidden = upright && shownSide() !== 'player';
@@ -362,7 +364,7 @@ export function createHud(
     ownEnergy.hidden = !player.box.hidden || !view?.canDrive;
   }
   function endGlance(): void {
-    window.clearTimeout(glanceTimer);
+    cancelGlance();
     glance = null;
     showFighters();
   }
@@ -371,8 +373,8 @@ export function createHud(
     const side = next.turn === 'player' ? 'computer' : 'player';
     if (!struck(last[side], next[side])) return;
     glance = side;
-    window.clearTimeout(glanceTimer);
-    glanceTimer = window.setTimeout(endGlance, GLANCE_MS);
+    cancelGlance();
+    cancelGlance = timers.after(GLANCE_MS, endGlance);
   }
 
   function update(next: HudView, isWaiting = false): void {

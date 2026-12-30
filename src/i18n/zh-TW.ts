@@ -228,6 +228,7 @@ export const zhTW = {
   'hud.countdownLast': '血量判定倒數：{turns} 回合',
   'hud.round': '第 {round} 輪',
   'hud.roundSudden': '第 {round} 輪：驟死戰',
+  'hud.paused': '已暫停',
   'phase.move': '移動',
   'phase.aim': '瞄準',
   'phase.flight': '砲彈飛行中',

@@ -217,6 +217,10 @@ export function startGame(
   const seeded = params.seed !== undefined;
   let renderer: SceneRenderer;
   const music = createMusic();
+  // Before the sound hears of it, which would end what is to go on later; the overlay sees to it that the match still waits as the page is back.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && canWait()) freeze();
+  });
   // While a scene holds the match the controls that act on it are heard no more than obeyed.
   const sound = createSound(root, (pressed) => (
     match?.hold.on === true && ['raf-main', 'raf-fine', 'raf-card'].some((name) => pressed.classList.contains(name))
@@ -231,6 +235,12 @@ export function startGame(
   let blindFor = 0;
   /** What the other device was last told: whether this one's player cannot play for now. */
   let away = false;
+  /** When the match began to wait, by the clock of the page; null while it runs. */
+  let frozenAt: number | null = null;
+  /** ms that matches have waited so far. */
+  let waited = 0;
+  /** What was drawn last may be gone, or of another size: it is drawn again also while the match waits. */
+  let stale = false;
   const awake = createAwake();
   /** Awards whose notice has chimed: one cut off by a wind-up is shown again in silence. */
   const chimed = new WeakSet<Earned>();
@@ -254,6 +264,23 @@ export function startGame(
    * a shot, in which a boat may go down: that would stand still in the air.
    */
   const isShifting = ({ sim: { state: { phase } } }: Match): boolean => (phase === 'move' || phase === 'aim') && renderer.moving();
+
+  /** A match against the computer that is not over and covered. Between two humans none waits. */
+  const canWait = (): boolean => match !== null && versus === null && !match.resultShown;
+
+  /** The match waits: beside the rules and the picture, which get no more frames, its sounds and its clock stand still. */
+  function freeze(): void {
+    if (frozenAt !== null) return;
+    frozenAt = performance.now();
+    sound.hold?.(true);
+  }
+
+  function thaw(): void {
+    if (frozenAt === null) return;
+    waited += performance.now() - frozenAt;
+    frozenAt = null;
+    sound.hold?.(false);
+  }
 
   /** Between two humans: the other device has yet to come to the end this one has come to, if any. */
   const unconfirmed = (): boolean => versus !== null && !versus.confirmed();
@@ -514,6 +541,7 @@ export function startGame(
           created.bannerLeft = BANNER_MS / 1000;
           ui.hitBanner(banner);
         },
+        () => performance.now() - waited,
       ),
       tally,
       loadout: loadout ?? { vehicle, shell: sim.state.playerShell },
@@ -838,6 +866,7 @@ export function startGame(
     if (lost === blind) return;
     blind = lost;
     if (lost) return;
+    stale = true;
     blindFor = 0;
     ui.offerReload(false);
     ui.peerNotice(null);
@@ -863,6 +892,15 @@ export function startGame(
       if (match) ui.peerNotice('error.graphicsLost');
       return;
     }
+    if (ui.paused() && match && canWait()) {
+      freeze();
+      // Without time, and not after a press that the rules have yet to tell of: the picture would be ahead of it.
+      if (stale && match.sim.state.phase === match.phase) renderer.frame(match.sim.state, 0);
+      stale = false;
+      return;
+    }
+    thaw();
+    stale = false;
     if (ui.paused()) {
       stopDriving();
       sound.burning?.(false);
@@ -879,10 +917,15 @@ export function startGame(
   // Time spent hidden does not count.
   document.addEventListener('visibilitychange', () => {
     last = null;
+    stale = true;
     tellAway();
   });
-  window.addEventListener('resize', () => renderer.resize());
-  window.addEventListener('orientationchange', () => renderer.resize());
+  const resize = () => {
+    renderer.resize();
+    stale = true;
+  };
+  window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', resize);
 
   music.menu();
   if (params.pvp === 'loopback') {

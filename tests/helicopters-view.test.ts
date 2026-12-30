@@ -306,12 +306,13 @@ describe('what is told of the helicopters', () => {
     expect(loops.size).toBe(0);
   });
 
-  it('is told by the game whether any hovers, and stops with a pause', async () => {
+  it('is told by the game whether any hovers, and waits with the match', async () => {
     const heard: boolean[] = [];
     const ui = { paused: false };
+    let held = false;
     vi.resetModules();
     vi.doMock('../src/game/sound', () => ({
-      createSound: () => ({ play() {}, effect() {}, drive() {}, rotor: (on: boolean) => void heard.push(on), muted: () => false, setMuted() {} }),
+      createSound: () => ({ play() {}, effect() {}, drive() {}, rotor: (on: boolean) => void heard.push(on), hold: (on: boolean) => (held = on), muted: () => false, setMuted() {} }),
     }));
     vi.doMock('../src/ui', () => ({
       createUi: () => new Proxy({ stick: () => ({ x: 0, y: 0 }), paused: () => ui.paused }, { get: (of, name) => of[name as keyof typeof of] ?? (() => {}) }),
@@ -334,9 +335,10 @@ describe('what is told of the helicopters', () => {
       expect(sim.state.helicopters!.up).toHaveLength(1);
       expect(last()).toBe(true);
       ui.paused = true;
-      expect(last()).toBe(false);
+      const before = heard.length;
+      expect([last(), heard.length, held]).toEqual([true, before, true]); // the loop itself is stopped, and goes on
       ui.paused = false;
-      expect(last()).toBe(true);
+      expect([last(), held]).toEqual([true, false]);
       sim.state.helicopters = { up: [], wrecks: [], next: null };
       expect(last()).toBe(false);
     } finally {

@@ -285,7 +285,7 @@ export function createMenus(
 
   const canReadInMatch = () => current === null;
 
-  /** As openGuide(), with no screen to go back to: the match, which goes on. A screen that it brings up does too. */
+  /** As openGuide(), with no screen to go back to: the match, which waits if it is against the computer. A screen that it brings up does too. */
   function openMatchGuide(): void {
     if (!canReadInMatch() || busy()) return;
     overMatch = true; // before it is drawn, which tells the watcher

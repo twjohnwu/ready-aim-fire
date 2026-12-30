@@ -58,7 +58,7 @@ afterEach(() => {
 describe('the sound group of the settings', () => {
   it('is behind the Settings button, which has taken the place of three', () => {
     const { tools } = setup();
-    expect(tools.children.map((n) => n.attributes['aria-label'] ?? n.textContent)).toEqual([t('tool.settings'), t('pvp.switchSide')]);
+    expect(tools.children.filter((n) => !n.classes().includes('raf-paused-label')).map((n) => n.attributes['aria-label'] ?? n.textContent)).toEqual([t('tool.settings'), t('pvp.switchSide')]);
   });
 
   it('opens and closes, and gives the focus back', () => {
@@ -234,11 +234,11 @@ describe('the sound group of the settings', () => {
     expect(backdrop.hidden).toBe(false);
   });
 
-  it('keeps the focus inside, and the keys away from the match, which goes on', () => {
+  it('keeps the focus inside, and the keys away from the match, which waits', () => {
     const { ui, opener, soundSwitch, close, other } = setup();
     ui.showHud();
     press(opener);
-    expect(ui.paused()).toBe(false);
+    expect(ui.paused()).toBe(true);
     expect(page.focused).toBe(soundSwitch); // where it starts, so the way back below is a real move
     key(soundSwitch, 'Tab', { shiftKey: true });
     expect(page.focused).toBe(close);

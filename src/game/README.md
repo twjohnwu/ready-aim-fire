@@ -1,3 +1,5 @@
 # game: wiring between sim, render and ui.
 Against the computer, what was left to chance is drawn in `start()` from the seed of the match (`net/draw.ts`); `versus.ts` only passes the wishes of two players on to the session. It tells the screens what the other player does only when that changes something, and at most every `PEER_PAUSE`: the wait and the result keep their buttons, the others are drawn anew. For `PROPOSAL_PAUSE` after a proposal has come or gone Rematch, Accept and, after a match, All random do nothing.
+A match against the computer waits while `ui.paused()` (Settings, the guidebook, a dialog or the rotate prompt) and while the page is hidden: `freeze()` and `thaw()` in `game.ts`. The loop then gives neither the rules nor the picture a frame, and the time that passes is dropped, so the match goes on as if it had never waited. Its sounds stop where they are (`Sound.hold`), for which they have an audio context of their own; the buttons and the music play in another. Between two devices Settings and the guidebook stop nothing.
+
 Toasts remember which fires they told of; a repair or a switch of sides reads them anew from the match, silently.

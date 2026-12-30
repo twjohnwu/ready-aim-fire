@@ -19,6 +19,7 @@ import { createMenus, type Loadout, type PairingHandlers, type Start, type Versu
 import { followMotion } from './motion';
 import { createPictures, type Picture } from './pictures';
 import { createSettings } from './settings';
+import { createMatchTimers } from './timers';
 import './ui.css';
 import { lockZoom } from './zoom';
 
@@ -89,7 +90,8 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
   followMotion();
   const wrap = el('div', 'raf', '', root);
   const addPicture = createPictures(handlers.picture); // one for both, so that each picture is made once
-  const hud = createHud(wrap, handlers, addPicture);
+  const timers = createMatchTimers();
+  const hud = createHud(wrap, handlers, addPicture, timers);
   const device = readDevice();
   const installer = createInstaller(
     { iOS: isIOS(device.userAgent, device.touchPoints), standalone: device.standalone },
@@ -105,7 +107,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     addPicture,
     handlers.onResultMenu,
   );
-  const banners = createBannerSlot(wrap);
+  const banners = createBannerSlot(wrap, timers);
   const toasts = el('div', 'raf-toasts', '', wrap);
   toasts.setAttribute('aria-live', 'polite');
   const noticeSlot = el('div', 'raf-award-slot', '', wrap);
@@ -131,9 +133,26 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
   const mustTurn = () => !!portrait?.matches && getDirection() === 'landscape';
   let confirming = false;
   let hinting = false;
-  let adjusting = false; // unlike the other dialogs, this one does not pause the match
-  // Nor does the guidebook over a match, which is read with the controls off.
-  const syncBlock = () => hud.block(mustTurn() || confirming || hinting || adjusting || menus.coversMatch());
+  let adjusting = false;
+  /** A match against the computer is on screen, its result not yet. */
+  let solo = false;
+  // Settings and the guidebook over a match turn its controls off. A match against the computer waits for them
+  // too; one between two devices goes on. No shot may land behind any other dialog. The query itself is asked
+  // too: on a page that was turned while hidden, the prompt appears a moment after the page.
+  const reading = () => adjusting || menus.coversMatch();
+  const paused = () => !rotate.hidden || mustTurn() || confirming || hinting || (solo && reading());
+  const pausedLabel = translated(el('span', 'raf-paused-label'), 'hud.paused');
+  /** What the match shows stands still with it, and says so. */
+  function syncPause(): void {
+    const still = solo && paused();
+    pausedLabel.hidden = !still;
+    wrap.classList.toggle('raf-paused', still);
+    timers.hold(still);
+  }
+  const syncBlock = () => {
+    hud.block(mustTurn() || confirming || hinting || reading());
+    syncPause();
+  };
   const syncRotate = () => {
     rotate.hidden = !mustTurn();
     menus.setTurned(mustTurn()); // no code is read on a screen that the prompt hides
@@ -175,6 +194,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
       quit: () => (pvp ? leaveDialog : quitDialog).open(), // only after a yes
     },
   });
+  tools.appendChild(pausedLabel);
   // A match may begin or end under the open panel, and the guidebook come over it or go.
   menus.onScreen(() => {
     settings.refresh();
@@ -185,6 +205,16 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     hinting = open;
     syncBlock();
   });
+
+  // A match that was left for another app does not go on unseen: it waits behind Settings until that is closed.
+  // Where it waits already, it is left as it is.
+  function leavePage(): void {
+    if (solo && !confirming && !hinting && !menus.coversMatch()) settings.open();
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) leavePage();
+  });
+  window.addEventListener('pagehide', leavePage);
 
   // New match, in the panel of Settings: only while a match is running, and only after a yes.
   let pvp = false;
@@ -204,6 +234,11 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     e.preventDefault();
     onSwitch();
   });
+
+  function setSolo(on: boolean): void {
+    solo = on;
+    syncPause();
+  }
 
   function setInMatch(on: boolean): void {
     settings.setMatch(on ? (pvp ? 'pvp' : 'solo') : null);
@@ -240,11 +275,14 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     const node = el('div', `raf-toast raf-toast-${kind}`, text, toasts);
     if (ms !== undefined) node.style.animationDuration = `${ms}ms`; // the stylesheet's fade is over sooner
     // Longer sentences stay up longer, so they can be read.
-    window.setTimeout(() => node.remove(), ms ?? Math.min(4000, Math.max(least, text.length * 120)));
+    const time = ms ?? Math.min(4000, Math.max(least, text.length * 120));
+    if (kind === 'page') window.setTimeout(() => node.remove(), time);
+    else timers.after(time, () => node.remove());
   }
 
   function clearMatch(): void {
     resultShown = false;
+    setSolo(false);
     setInMatch(false);
     peerNotice(null);
     toasts.textContent = ''; // messages of an abandoned match
@@ -268,6 +306,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
       pvp = two;
       menus.close();
       hud.show();
+      setSolo(!two);
       setInMatch(true);
     },
     updateHud(view, waiting) {
@@ -308,6 +347,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     showResult(winner, earned, loadout) {
       if (resultShown) return; // one result, one count in the record
       resultShown = true;
+      setSolo(false);
       setInMatch(false);
       hud.freeze();
       banners.clear();
@@ -319,9 +359,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     offerUpdate: menus.offerUpdate,
     lock: menus.lock,
     stick: () => hud.stick(),
-    // No shot may land behind a dialog. The query itself is asked too: on a page that was turned while
-    // hidden, the prompt appears a moment after the page.
-    paused: () => !rotate.hidden || mustTurn() || confirming || hinting,
+    paused,
     showError(text) {
       if (!errorNode) {
         errorNode = el('p', '', '', el('div', 'raf-error', '', wrap));

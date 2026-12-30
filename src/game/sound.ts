@@ -175,6 +175,11 @@ export interface Sound {
   medal(level: number): void;
   /** The result as it comes on screen, `awards` of them listed; 'none' for a match cut off. */
   outcome(result: 'won' | 'lost' | 'none', awards?: number): void;
+  /**
+   * While on, the sounds of the match wait where they are, to go on from there; those of the buttons and the
+   * music do not.
+   */
+  hold(on: boolean): void;
   /** Takes the button listeners away. */
   dispose(): void;
   muted(): boolean;
@@ -213,6 +218,13 @@ export function createSound(
   const master = () => (muted ? 0 : VOLUME * gainOf(volume));
   let ctx: AudioContext | null = null;
   let out: GainNode | null = null;
+  // The buttons and the music have a context of their own: only a whole context can be stopped and go on later.
+  let front: AudioContext | null = null;
+  let frontOut: GainNode | null = null;
+  /** The match waits, and its context with it. */
+  let stopped = false;
+  /** Its context has been told to go on, and is about to. */
+  let waking = false;
   let noise: AudioBuffer | null = null;
   // Everything that goes on for a while sounds through a bus of its own, so that it can be cut off.
   /** Each bus still wired up, with the number of its sources that have yet to end. */
@@ -251,35 +263,56 @@ export function createSound(
     return true;
   }
 
+  /** The way out of a context: a master gain for its effects, and what keeps the loud ones from clipping. */
+  function wire(audio: AudioContext): { out: GainNode; limiter: DynamicsCompressorNode } {
+    const gain = audio.createGain();
+    gain.gain.value = master();
+    const limiter = audio.createDynamicsCompressor();
+    gain.connect(limiter);
+    limiter.connect(audio.destination);
+    return { out: gain, limiter };
+  }
+
   // Browsers only allow audio from a user gesture.
   function unlock(): void {
     if (typeof AudioContext === 'undefined') return;
     if (!ctx) {
       ctx = new AudioContext();
-      out = ctx.createGain();
-      out.gain.value = master();
-      const limiter = ctx.createDynamicsCompressor();
-      out.connect(limiter);
-      limiter.connect(ctx.destination);
+      ({ out } = wire(ctx));
+      front = new AudioContext();
+      const { out: into, limiter } = wire(front);
+      frontOut = into;
       noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
       const data = noise.getChannelData(0);
       for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
       setAudible('effects', !silent());
-      attach?.(ctx, limiter, noise); // beside `out`: the music has a volume of its own
+      attach?.(front, limiter, noise); // beside `frontOut`: the music has a volume of its own
     }
-    if (!resume(ctx)) return;
-    // Older iOS also wants a sound started inside the gesture: one silent sample.
-    const kick = ctx.createBufferSource();
-    kick.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
-    kick.connect(ctx.destination);
-    kick.start();
+    for (const audio of stopped ? [front!] : [ctx, front!]) {
+      if (!resume(audio)) continue;
+      // Older iOS also wants a sound started inside the gesture: one silent sample.
+      const kick = audio.createBufferSource();
+      kick.buffer = audio.createBuffer(1, 1, audio.sampleRate);
+      kick.connect(audio.destination);
+      kick.start();
+    }
   }
   // Capture: audio is unlocked before the button that was pressed acts.
   for (const type of GESTURES) window.addEventListener(type, unlock, true);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) quiet();
-    else if (ctx) resume(ctx);
+    if (document.hidden) {
+      if (!stopped) quiet();
+    } else if (ctx) {
+      if (!stopped) resume(ctx);
+      resume(front!);
+    }
   });
+
+  function setMaster(seconds: number): void {
+    if (!ctx) return;
+    out!.gain.setTargetAtTime(master(), ctx.currentTime, seconds);
+    frontOut!.gain.setTargetAtTime(master(), front!.currentTime, seconds);
+  }
 
   interface Voice {
     id: VehicleId;
@@ -1276,8 +1309,10 @@ export function createSound(
   /** What a map lets come is heard as it is told of and as it begins. */
   const SPELL_VOICE: Record<SpellKind, keyof typeof VOICES> = { storm: 'gust', fountain: 'jets' };
 
-  /** The context to play on, if anything may sound now. */
-  const audible = (): AudioContext | null => (!silent() && ctx?.state === 'running' ? ctx : null);
+  /** The context to play on, if anything of the match may sound now. */
+  const audible = (): AudioContext | null => (!silent() && (ctx?.state === 'running' || waking) ? ctx : null);
+  /** The same for the buttons. */
+  const audibleFront = (): AudioContext | null => (!silent() && front?.state === 'running' ? front : null);
 
   /** Short notes, each with a fainter partial out of tune above it: the ring of metal. */
   function medal(audio: AudioContext, level: number): void {
@@ -1317,24 +1352,25 @@ export function createSound(
 
   /** A press: about 40 ms of it, but for the sweep of a reset, the page of the guide and the chime of the awards. */
   function press(audio: AudioContext, kind: NonNullable<ReturnType<typeof toneOf>>): void {
-    if (kind === 'click') tone(audio, 'triangle', 950, 620, 0.18, 0.04);
+    const into = frontOut!;
+    if (kind === 'click') tone(audio, 'triangle', 950, 620, 0.18, 0.04, { into });
     else if (kind === 'confirm') {
-      tone(audio, 'triangle', 1050, 1050, 0.16, 0.05);
-      tone(audio, 'sine', 1575, 1575, 0.12, 0.07);
-    } else if (kind === 'back') tone(audio, 'triangle', 420, 290, 0.2, 0.05);
+      tone(audio, 'triangle', 1050, 1050, 0.16, 0.05, { into });
+      tone(audio, 'sine', 1575, 1575, 0.12, 0.07, { into });
+    } else if (kind === 'back') tone(audio, 'triangle', 420, 290, 0.2, 0.05, { into });
     else if (kind === 'sweep') {
-      tone(audio, 'sine', 320, 70, 0.3, 0.3);
-      rumble(audio, 600, 0.2, 0.3, { attack: 0.08 });
+      tone(audio, 'sine', 320, 70, 0.3, 0.3, { into });
+      rumble(audio, 600, 0.2, 0.3, { into, attack: 0.08 });
     }
     else if (kind === 'page') {
-      rumble(audio, 2600, 0.12, 0.08, { attack: 0.03 }, 'bandpass');
-      rumble(audio, 4200, 0.08, 0.07, { at: 0.07, attack: 0.015 }, 'bandpass');
+      rumble(audio, 2600, 0.12, 0.08, { into, attack: 0.03 }, 'bandpass');
+      rumble(audio, 4200, 0.08, 0.07, { into, at: 0.07, attack: 0.015 }, 'bandpass');
     } else if (kind === 'chime') {
       press(audio, 'click');
-      tone(audio, 'sine', 2637, 2637, 0.06, 0.2, { at: 0.04 });
-      tone(audio, 'sine', 3520, 3520, 0.04, 0.24, { at: 0.11 });
+      tone(audio, 'sine', 2637, 2637, 0.06, 0.2, { into, at: 0.04 });
+      tone(audio, 'sine', 3520, 3520, 0.04, 0.24, { into, at: 0.11 });
     }
-    else tone(audio, 'square', 1900, 1700, 0.07, 0.018);
+    else tone(audio, 'square', 1900, 1700, 0.07, 0.018, { into });
   }
 
   /** A lift of the finger that the menus may yet ignore: it waits for its click, which they stop if they do. */
@@ -1346,12 +1382,12 @@ export function createSound(
     if (event.type === 'click' && (event as MouseEvent).detail !== 0) {
       const waited = held?.button === button ? held : null;
       held = null;
-      const audio = waited && audible();
+      const audio = waited && audibleFront();
       if (audio) press(audio, waited.kind);
       return;
     }
     if (event.type === 'pointerup') held = null;
-    const audio = audible();
+    const audio = audibleFront();
     if (!audio || !button || button.disabled || ignored(button)) return;
     if (event.type === 'pointerup') {
       const { button: which, clientX: x, clientY: y } = event as PointerEvent;
@@ -1396,6 +1432,17 @@ export function createSound(
       jetUntil = Infinity; // none before the next 'hush'
       const audio = audible();
       if (audio) outcome(audio, result, awards);
+    },
+    hold(on) {
+      if (on === stopped) return;
+      stopped = on;
+      waking = false;
+      if (!ctx || ctx.state === 'closed') return;
+      if (on) return void ctx.suspend().catch(() => {});
+      // Asked also while it still runs: it may be about to stop. A refusal leaves it to the next gesture.
+      waking = true;
+      const settle = () => (waking = false);
+      ctx.resume().then(settle, settle);
     },
     dispose() {
       for (const type of ['pointerup', 'click']) root?.removeEventListener(type, pressed);
@@ -1516,7 +1563,7 @@ export function createSound(
       muted = value;
       if (value) quiet();
       // What is already scheduled goes quiet with it, over some 30 ms so as not to click.
-      if (ctx) out!.gain.setTargetAtTime(master(), ctx.currentTime, 0.01);
+      setMaster(0.01);
       setAudible('effects', !silent());
       store(MUTE_KEY, value ? '1' : '0');
     },
@@ -1524,13 +1571,13 @@ export function createSound(
     setVolume(value) {
       volume = value;
       if (value === 0) quiet();
-      if (ctx) out!.gain.setTargetAtTime(master(), ctx.currentTime, 0.02);
+      setMaster(0.02);
       setAudible('effects', !silent());
       store(VOLUME_KEY, String(value));
     },
     sample() {
-      const audio = audible();
-      if (audio) tone(audio, 'triangle', 520, 780, 0.6, 0.18);
+      const audio = audibleFront();
+      if (audio) tone(audio, 'triangle', 520, 780, 0.6, 0.18, { into: frontOut! });
     },
   };
 }

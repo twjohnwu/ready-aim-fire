@@ -24,7 +24,7 @@
   --z-picker: 2; /* the shell picker, over the tools */
   --z-confirm: 3; /* the dialogs, and the backdrop of Settings */
   --z-settings-panel: 4;
-  --z-open-gear: 5;
+  --z-open-gear: 5; /* and the label "Paused" beside it */
   --z-rotate: 10;
   --z-error: 11;
   /* Without a z-index, what is made later is on top (index.ts): HUD, screens, hit banner, toasts, award notice, tools, peer notice. */

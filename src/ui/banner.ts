@@ -1,6 +1,7 @@
 // Hit banner at the top centre: a CSS badge over the name of what happened. One at a time.
 import { onLangChange, t, type MessageKey } from '../i18n';
 import { el } from './dom';
+import { createMatchTimers, type MatchTimers } from './timers';
 
 export const BANNER_MS = 1400; // same as the raf-pop animation in css/notices.css
 
@@ -23,17 +24,17 @@ export interface BannerSlot {
   clear(): void;
 }
 
-export function createBannerSlot(parent: HTMLElement): BannerSlot {
+export function createBannerSlot(parent: HTMLElement, timers: MatchTimers = createMatchTimers()): BannerSlot {
   const slot = el('div', 'raf-hit-slot', '', parent);
   slot.setAttribute('aria-live', 'polite');
-  let timer = 0;
+  let cancel = () => {};
   /** Writes the text of the banner on screen; a language change calls it again. */
   let paint: (() => void) | null = null;
   onLangChange(() => paint?.());
 
   function clear(): void {
     paint = null;
-    window.clearTimeout(timer);
+    cancel();
     slot.textContent = '';
   }
 
@@ -51,7 +52,7 @@ export function createBannerSlot(parent: HTMLElement): BannerSlot {
         what.textContent = t(label) + suffix;
       };
       paint();
-      timer = window.setTimeout(clear, BANNER_MS);
+      cancel = timers.after(BANNER_MS, clear);
     },
     clear,
   };

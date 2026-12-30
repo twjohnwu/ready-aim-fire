@@ -279,6 +279,7 @@ export const enUS: Messages = {
   'hud.countdownLast': 'HP verdict in {turns} turn',
   'hud.round': 'Round {round}',
   'hud.roundSudden': 'Round {round}: sudden death',
+  'hud.paused': 'Paused',
   'phase.move': 'Move',
   'phase.aim': 'Aim',
   'phase.flight': 'Shot in the air',

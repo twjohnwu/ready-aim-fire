@@ -28,6 +28,32 @@
   right: calc(var(--safe-r) + 8px);
 }
 
+/* Beside the gear, over the backdrop of Settings and of the dialogs; the guidebook covers the match, and the label with it. */
+.raf-paused-label {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 12px); /* past the ends of the crossed tools */
+  z-index: var(--z-open-gear);
+  transform: translateY(-50%);
+  padding: 2px 4px;
+  background: #1b1f2a;
+  color: #ffd84a;
+  font-size: 12px;
+  font-weight: bold;
+  white-space: nowrap;
+}
+
+.raf-screen:not([hidden]) ~ .raf-tools > .raf-paused-label {
+  display: none;
+}
+
+/* What moves over a match that waits stands still with it, but for the messages of the page. */
+.raf-paused > .raf-hud *,
+.raf-paused > .raf-hit-slot *,
+.raf-paused > .raf-toasts > .raf-toast:not(.raf-toast-page) {
+  animation-play-state: paused;
+}
+
 .raf-rotate {
   position: fixed;
   inset: 0;

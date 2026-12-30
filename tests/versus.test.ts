@@ -1998,6 +1998,7 @@ describe('the screen stays awake', () => {
     expect(await held()).toEqual([1, 1]);
     hideAndShow(phone);
     expect(await held()).toEqual([1, 1]);
+    phone.touch(phone.one('raf-settings')!); // the match waits behind the panel, which the page came back with
     Object.assign(phone.page.__raf!.sim.state, { phase: 'over', winner: 'player' });
     for (let ms = 100; ms < 6000; ms += 40) phone.run(ms);
     expect(phone.screen).toContain('Victory');

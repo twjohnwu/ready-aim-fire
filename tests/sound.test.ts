@@ -88,7 +88,7 @@ describe('sound unlock', () => {
     expect(audio.resumes).toBe(3);
     gesture();
     expect(audio.resumes).toBe(3);
-    expect(FakeContext.made).toHaveLength(1);
+    expect(FakeContext.made.map(({ state }) => state)).toEqual(['running', 'running']); // the match's and that of the buttons
   });
 
   it('plays through the iOS silent switch only while not muted', () => {

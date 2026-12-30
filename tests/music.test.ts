@@ -117,7 +117,9 @@ class FakeContext {
   live = () => [...this.playing].filter((s) => this.isMusic(s));
 }
 
-const audio = () => FakeContext.made[0];
+/** The context of the music and the buttons, and that of the sounds of the match. */
+const audio = () => FakeContext.made[1];
+const match = () => FakeContext.made[0];
 let page: EventTarget & { location?: unknown };
 let shown: EventTarget & { hidden: boolean };
 let stored: Map<string, string>;
@@ -126,8 +128,8 @@ const session = { type: 'auto' };
 /** Moves both clocks on; a source that has come to its end says so, while the context runs. */
 function pass(seconds: number, each = 0.05): void {
   for (let n = Math.round(seconds / each); n > 0; n--) {
-    const context = audio();
-    if (context?.state === 'running') {
+    for (const context of FakeContext.made) {
+      if (context.state !== 'running') continue;
       context.currentTime += each;
       for (const node of context.playing) {
         if (node.until > context.currentTime) continue;
@@ -470,7 +472,9 @@ describe('the settings', () => {
     music.menu();
     gesture();
     expect([sound.muted(), sound.volume(), music.on(), music.volume()]).toEqual([false, 100, true, 60]);
-    expect(audio().effects.gain.value).toBe(0.5);
+    expect(match().effects.gain.value).toBe(0.5);
+    expect(match().effects.to).toBe(match().limiter);
+    expect(audio().effects.gain.value).toBe(0.5); // that of the buttons
     expect(audio().master.gain.read(0) / 0.5).toBeCloseTo(0.25, 2);
     expect(audio().effects.to).toBe(audio().limiter);
     expect(audio().master.to).toBe(audio().limiter);
@@ -506,9 +510,9 @@ describe('the settings', () => {
     music.menu();
     gesture();
     pass(1);
-    const before = audio().sources.length;
+    const before = match().sources.length;
     fire(sound);
-    expect(audio().sources.length > before).toBe(effects);
+    expect(match().sources.length > before).toBe(effects);
     expect(audio().notes().length > 0).toBe(tunes);
     expect(vi.getTimerCount()).toBe(tunes ? 1 : 0);
     expect(session.type).toBe(effects || tunes ? 'playback' : 'ambient');
@@ -520,17 +524,19 @@ describe('the settings', () => {
     gesture();
     pass(1);
     sound.setVolume(50);
-    expect(audio().effects.gain.steps.at(-1)).toMatchObject({ kind: 'target', value: 0.5 * gainOf(50) });
+    for (const { effects } of [match(), audio()]) {
+      expect(effects.gain.steps.at(-1)).toMatchObject({ kind: 'target', value: 0.5 * gainOf(50) });
+    }
     const before = audio().master.gain.read(audio().currentTime);
     music.setVolume(100);
     expect(audio().master.gain.read(audio().currentTime)).toBeCloseTo(before, 6);
     pass(0.1);
     expect(audio().master.gain.read(audio().currentTime)).toBeCloseTo(0.35, 6);
     sound.setVolume(0);
-    const count = audio().sources.length;
+    const [count, shots] = [audio().sources.length, match().sources.length];
     fire(sound);
     sound.sample();
-    expect(audio().sources).toHaveLength(count);
+    expect([audio().sources.length, match().sources.length]).toEqual([count, shots]);
     expect(sound.muted()).toBe(false);
     sound.setVolume(20);
     sound.sample();

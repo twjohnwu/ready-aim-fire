@@ -88,10 +88,11 @@ export interface Announcer {
   sync(state: Pick<MatchState, Side>): void;
 }
 
-/** vehicleOf tells which vehicle a side drives now: a wheel event does not say. */
+/** vehicleOf tells which vehicle a side drives now: a wheel event does not say. `clock`: ms, for a match that can wait. */
 export function createAnnouncer(
   toast: (text: string) => void, vehicleOf?: (side: Side) => VehicleId,
   showBanner?: (banner: HitBanner) => void,
+  clock: () => number = () => performance.now(),
 ): Announcer {
   const shownAt = new Map<string, number>();
   const burn: Record<Side, number> = { player: 0, computer: 0 };
@@ -175,7 +176,7 @@ export function createAnnouncer(
       burn.computer = computer.burnStacks;
     },
     announce(events) {
-      const now = performance.now();
+      const now = clock();
       let best: Ranked | null = null;
       const dropped = new Set(events.flatMap((e) => (e.type === 'droppedOff' ? [e.side] : [])));
       for (const e of events) {
