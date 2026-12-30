@@ -249,7 +249,7 @@ describe('a map with trains, that fires at itself too', () => {
   it('gives the same match at every tick on two devices', () => {
     onTracks();
     const seen = { trainPassed: 0, pushed: 0, salvoLanded: 0 };
-    for (let seed = 1; seed <= 12; seed++) {
+    for (let seed = 1; seed <= 16; seed++) {
       const played = play({ ...randomSetup(seed), map: RANGE }, [steady(1000 / 120), steady(1000 / 35)]);
       expectAlike(played);
       for (const type of ['trainPassed', 'pushed', 'salvoLanded'] as const) {
@@ -1307,7 +1307,7 @@ describe('what the other device sends', () => {
     ['a vehicle off the map', ({ state }) => (state.computer.x = 64)],
     ['a vehicle that never gets anywhere', ({ state }) => (state.computer.speed = 0)],
     ['too much energy', ({ state }) => (state.computer.energy = 101)],
-    ['a gun turned beyond its range', ({ state }) => (state.computer.pitch = 1.5)],
+    ['a gun turned beyond its range', ({ state }) => (state.computer.pitch = 1.6)],
     ['shields nobody carries', ({ state }) => (state.computer.shieldTurns = 0)],
     ['a fire that never goes out', ({ state }) => (state.computer.burnStacks = 1)],
     ['too many swaps', ({ state }) => (state.shellChangesLeft = 6)],

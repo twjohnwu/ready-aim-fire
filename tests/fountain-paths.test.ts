@@ -485,7 +485,7 @@ describe('the computer that is too near to the fountain for its high arc', () =>
           const turn = state.turnNumber;
           for (const e of sim.step(1 / 60, IDLE)) {
             if ((e.type === 'passed' || e.type === 'fired') && e.side === 'computer') did.push([turn, e.type]);
-            if (e.type === 'shotLost' && state.turn === 'computer') lost++;
+            if (e.type === 'shotLost' && !e.fragment && state.turn === 'computer') lost++; // fireballs fly where they like
           }
         }
         const passes = did.filter(([, what]) => what === 'passed').map(([turn]) => turn);

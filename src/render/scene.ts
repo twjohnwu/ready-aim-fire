@@ -92,7 +92,7 @@ export function roof(id: VehicleId): number {
 /** How long a shot had been in the air when the rules took it out of play. */
 export function flownFor(shot: ProjectileState, shooter: VehicleState): number {
   const speed = Math.hypot(shot.vel.x, shot.vel.z);
-  const gone = Math.hypot(shot.pos.x - shooter.x, shot.pos.z - shooter.z) - VEHICLES[shooter.id].muzzleLen;
+  const gone = Math.hypot(shot.pos.x - shooter.x, shot.pos.z - shooter.z) - VEHICLES[shooter.id].muzzleLen * Math.cos(shooter.pitch);
   return gone / Math.max(speed, 1e-6);
 }
 

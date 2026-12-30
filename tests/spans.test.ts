@@ -267,12 +267,13 @@ describe('what the computer makes of a span', () => {
   });
 
   /** From where around the span a plan would end on it, were it a strong one; and how many of those still do when it is weak. */
-  const stopsOn = (difficulty: (typeof SMART)[number], player: { x: number; z: number }, plan: 'planDrive' | 'retreat') => {
+  const stopsOn = (difficulty: (typeof SMART)[number], player: { x: number; z: number }, plan: 'planDrive' | 'retreat', wasHit = false) => {
     let [strong, weak] = [0, 0];
     for (let x = 38; x <= 53; x += 1.5) {
       for (let z = 7; z <= 14; z += 1.75) {
         const ends = [9, 1].map((points) => {
           const { state, tactician } = thinks(difficulty, strip({ points }));
+          Object.assign(tactician!, { wasHit });
           put(state.player, player);
           put(state.computer, { x, z });
           const on = (v: VehicleState) => spanAt(state, v) !== null;
@@ -289,7 +290,7 @@ describe('what the computer makes of a span', () => {
   };
 
   it.each(SMART)('%s never plans to stop on a weak one, where it would on a strong one', (difficulty) => {
-    const { strong, weak } = stopsOn(difficulty, { x: 20.5, z: 10.5 }, 'planDrive');
+    const { strong, weak } = stopsOn(difficulty, { x: 30.5, z: 30.5 }, 'planDrive', true); // behind the house from there, which it looks for once it was hit
     expect(strong).toBeGreaterThan(0);
     expect(weak).toBe(0);
   });

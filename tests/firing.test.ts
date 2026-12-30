@@ -142,7 +142,7 @@ describe.each(['high', 'low'] as Quality[])('Firing, %s quality', (quality) => {
       ['on flat ground', []], ['with a wall on one side', [-1]], ['with a wall on the other side', [1]],
       ['between two walls', [-1, 1]],
     ] as [string, number[]][])('has all of it in the picture %s', (_, walls) => {
-      for (const pitch of [-0.26, 0.6, 1.39]) {
+      for (const pitch of [-0.26, 0.6, 1.39, Math.PI / 2]) {
         for (const aspect of [4 / 3, 2.1]) {
           const { state, v, view, firing, camera } = film(walls, pitch, aspect);
           for (let t = 0; t < windUpOf(id) + RELEASE_BEAT - FRAME; t += FRAME) {
@@ -179,7 +179,7 @@ describe.each(['high', 'low'] as Quality[])('Firing, %s quality', (quality) => {
     for (const id of IDS) expect(windUpOf(id)).toBeLessThanOrEqual(1.4);
   });
 
-  it.each([-0.26, 0.6, 1.39])('swings the trebuchet clear of the ground at pitch %s', (pitch) => {
+  it.each([-0.26, 0.6, 1.39, Math.PI / 2])('swings the trebuchet clear of the ground at pitch %s', (pitch) => {
     const { v, view, firing, fire } = stage('trebuchet', pitch);
     const tip = new THREE.Vector3();
     fire();

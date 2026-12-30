@@ -430,7 +430,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Rules {
     if (!mayFire(aimTo)) return passUp('computer');
     if (isStormy(state)) {
       const blown = blownAside(aimTo, windIn(config.seed, state.turnNumber));
-      if (mayFire(blown)) aimTo = blown;
+      if (mayFire(blown) && !tactician?.comesBack(state.computerShell, blown)) aimTo = blown;
     }
     setPhase('aim');
   }

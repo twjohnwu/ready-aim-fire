@@ -793,7 +793,7 @@ describe('what the computer makes of a deck', () => {
     up(state.computer, 0, state.terrain, { x: 20.6, z: 26.5 });
     down(state.player, { x: 50.5, z: 26.5 }, state.terrain);
     sim.endMove();
-    sim.setAim(-EAST, solvePitch(state.player, { x: 24.3, y: DECK.top, z: 26.5 }, true));
+    sim.setAim(-EAST, (80 * Math.PI) / 180); // onto the first one alone
     sim.fire();
     const events: SimEvent[] = [];
     for (let i = 0; state.projectiles.length > 0 && i < 900; i++) events.push(...sim.step(1 / 60, IDLE));

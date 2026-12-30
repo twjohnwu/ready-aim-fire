@@ -7,7 +7,7 @@ import { SALVO_TURNS } from '../sim/barrage';
 import { BLAST_RADIUS } from '../sim/damage';
 import { VEHICLES } from '../sim/data';
 import { STRIKE_HIGH } from '../sim/hydrants';
-import { PELLET_YAW_SPREAD } from '../sim/projectile';
+import { mayThrowBack, PELLET_YAW_SPREAD } from '../sim/projectile';
 import { cellAt, inMap, middleOf, SMALL_CRATER_RADIUS } from '../sim/terrain';
 import * as trig from '../sim/trig';
 
@@ -43,8 +43,10 @@ export function mayBurstBy(shooter: VehicleState, shell: ShellId, then: Terrain,
   const [ahead, aside] = [trig.sin(shooter.yaw), trig.cos(shooter.yaw)];
   const along = dx * ahead + dz * aside;
   const across = Math.abs(dx * aside - dz * ahead);
-  if (along < -near) return false;
-  if (shooter.id === 'mangonel' && shell !== 'beam') return across <= near + SLACK + (Math.max(0, along) * trig.sin(PELLET_YAW_SPREAD)) / trig.cos(PELLET_YAW_SPREAD); // and as far as each of its pellets likes
+  const scatters = shooter.id === 'mangonel' && shell !== 'beam';
+  const far = scatters && mayThrowBack(shooter) ? Math.abs(along) : along;
+  if (far < -near) return false;
+  if (scatters) return across <= near + SLACK + (Math.max(0, far) * trig.sin(PELLET_YAW_SPREAD)) / trig.cos(PELLET_YAW_SPREAD); // and as far as each of its pellets likes
   if (across > near) return false;
 
   // It has gone off there, or without a blast struck a vehicle over that. Whether one was there nobody can tell: it may have driven on since.

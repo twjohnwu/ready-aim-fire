@@ -21,7 +21,7 @@ function setup() {
   const tag = scale.children.at(-1)!;
   const send = (type: string, clientY = 150, pointerId = 1) =>
     void page.send(elevation, type, { pointerId, clientY });
-  return { gauges, turn, tag, send };
+  return { gauges, turn, scale, tag, send };
 }
 const view = (pitchDeg: number) => ({ player: { x: 0, z: 0 }, computer: { x: 0, z: 10 }, yawDeg: 0, pitchDeg }) as HudView;
 
@@ -43,6 +43,15 @@ describe('the number of the elevation scale', () => {
     expect(turn.mock.calls[1][1]).toBeCloseTo(PITCH_MIN - PITCH_MAX);
     gauges.update(view(30));
     expect(tag.textContent).toBe('30.0°');
+  });
+
+  it('is 90 at the top of the scale, where the last of the numbers beside it stands', () => {
+    const { gauges, scale, tag } = setup();
+    gauges.update(view(90));
+    expect([tag.textContent, tag.style.bottom]).toEqual(['90.0°', '100%']);
+    const labels = scale.children.filter((tick) => tick.className === 'raf-major').map((tick) => [tick.children[0].textContent, tick.style.bottom]);
+    expect(labels.map(([text]) => text)).toEqual(['-15', '0', '15', '30', '45', '60', '75', '90']);
+    expect(labels.at(-1)).toEqual(['90', '100%']);
   });
 });
 

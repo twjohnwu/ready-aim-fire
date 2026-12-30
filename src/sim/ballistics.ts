@@ -185,7 +185,10 @@ export function traceTicks(
 ): SwordTrace {
   const shot: Flight = { body: { pos: from, vel }, time: 0, end: null };
   const clear = clearOf(field, target);
-  while (!shot.end) flyTick(shot, target, maxTime, field, clear, whole);
+  while (!shot.end) {
+    if (!whole || shot.split) flyOver(shot, maxTime, clear);
+    flyTick(shot, target, maxTime, field, clear, whole);
+  }
   return traceOf(shot);
 }
 
@@ -208,6 +211,32 @@ function clearOf(field: Air, target: VehicleState | null): Clear {
 export function slabBefore(met: Met | null, terrain: Terrain, before: Vec3, vel: Vec3, used: number): Touch | null {
   const slab = terrain.roof ? firstSlab(terrain, before, vel, used, GRAVITY) : null;
   return slab && met && met.share <= slab.share ? null : slab;
+}
+
+/**
+ * Moves a shot on over all that there is, by all the ticks that end up there too: what flyTick() would do, to the last digit, but
+ * without a look at anything. A near target is hit from above by an arc of eight seconds, of which that is nearly all.
+ */
+function flyOver(shot: Flight, maxTime: number, { all, sky }: Clear): void {
+  if (sky) return;
+  const { body } = shot;
+  const { x: vx, z: vz } = body.vel;
+  let [{ x, y, z }, rise, { time }] = [body.pos, body.vel.y, shot];
+  while (y > all) {
+    for (let left = TICK; left > 1e-9;) {
+      const h = Math.min(left, maxTime - time, MAX_STEP / Math.max(1, trig.hypot(vx, rise, vz) + 1)); // as moveInAir()
+      x += vx * h;
+      y = y + rise * h - (GRAVITY * h * h) / 2;
+      z += vz * h;
+      rise -= GRAVITY * h;
+      left -= h;
+      time += h;
+      if (y <= all || time >= maxTime) return; // that tick is for flyTick()
+    }
+    body.pos = { x, y, z };
+    body.vel = { x: vx, y: rise, z: vz };
+    shot.time = time;
+  }
 }
 
 /** Moves a shot on by one tick and returns the obstacle that it met, if that ended it. */

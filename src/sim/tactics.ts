@@ -38,7 +38,7 @@ import {
 } from './projectile';
 import type { Forecast, Foreseen, Laid, Pass } from './projectile';
 import type { Rng } from './rng';
-import { blastReaches, HEADROOM, isCovered, isUnderFall, topBelow } from './roof';
+import { blastReaches, comesDownTo, HEADROOM, isCovered, isUnderFall, topBelow } from './roof';
 import { isDeep, pointsLeft, spanAt } from './span';
 import { cellAt, inMap, isSolid, middleOf, LARGE_CRATER_RADIUS, MEDIUM_CRATER_RADIUS, SMALL_CRATER_RADIUS, withinBlast } from './terrain';
 import type { Spot, World3 } from './terrain';
@@ -55,7 +55,9 @@ const ROUTE_LEAST = 0.9238;
 const ROUTE_SLACK = 0.25;
 /** So far over the edge of a cell it is asked whether a hull may be there. */
 const EDGE = 0.01;
-/** Seconds in which a shot at any angle it can fire at has flown over a helicopter near itself or past it: that is at most some 9 blocks off. */
+/** Raised no more than this, the gun has a shot come down far from it: some 27 blocks off on level ground. */
+const STEEP = 80 * DEG;
+/** Seconds in which a shot that is no steeper than that has flown over a helicopter near itself or past it: that is at most some 9 blocks off. */
 const NEAR_TIME = 1.5;
 /** Blocks between any pellet of a Mangonel and the nearest of nine by which it reckons with all of them, as far off as a helicopter over itself is. */
 const PELLET_GAP = 0.4;
@@ -99,6 +101,7 @@ export const SKILLS: Record<Exclude<Difficulty, 'easy'>, Skill> = {
 
 const NEW_RANGE = 12; // blocks the two have to move against each other for the ranging to be worth nothing
 const MAX_CORRECTION = 6 * DEG; // from one miss
+const NO_WAY = 1; // block; what comes down no farther off than that does not tell which way it flew
 const MIN_SLOPE = 40; // blocks per radian; near 45 degrees the pitch hardly changes the range
 
 // Shell choice.
@@ -161,7 +164,7 @@ const MEANT = 'meant';
 const OFF_A_WALL = -WALL_BOUNCE * MUZZLE_SPEED * BOMB_FUSE;
 /** Where it fires when it can fire at nothing without that: in so many directions, each flat, down to the ground and up. */
 const AWAY_WAYS = 8;
-const AWAY_PITCHES = [0, PITCH_MIN, 45 * DEG, PITCH_MAX];
+const AWAY_PITCHES = [0, PITCH_MIN, 45 * DEG, STEEP]; // no steeper: it is not to come down on itself
 const BOMB_AWAY_PITCHES = [0, 45 * DEG]; // it rolls back from the ground beside it, and falls back from high up
 /** At a hydrant beside it that is to put it out it fires past the middle of that by so many radians, flat or down: its water is what counts. */
 const HYDRANT_YAWS = [0, 0.2, -0.2, 0.4, -0.4];
@@ -1343,9 +1346,11 @@ export class Tactician {
     const [[from], [, speed]] = [this.launched(held), this.launched(aim)];
     if (shell === 'bomb1910') return traceBomb(from, speed, player, { ...air, barges, ...lightersOf(this.state), own: { ...computer, ...held } }).over ?? undefined;
     // Most come to none, whatever is in their way: that the arc alone tells, all of it at once.
-    const used = NEAR_TIME + TICK;
+    // A steeper one comes down among them again.
+    const time = aim.pitch > STEEP ? comesDownTo(from.y - HOVER, speed.y, GRAVITY) : NEAR_TIME;
+    const used = time + TICK;
     if (!helicopterOn({ helicopters, spare: (spare ?? 0) + 1e-6 }, from, flightAt(from, speed, used), { vel: speed, used })) return undefined;
-    return traceTicks(from, speed, player, NEAR_TIME, air, shell === 'sword').over;
+    return traceTicks(from, speed, player, time, air, shell === 'sword').over;
   }
 
   /** The helicopters that would fall on the expert itself where it stands. Hard does not think of them. */
@@ -1954,6 +1959,26 @@ export class Tactician {
     return this.isOpen(shell, high) ? high : fired;
   }
 
+  /**
+   * Whether a shot with this shell that is raised so far that it comes back near this vehicle reaches it with its blast, or that of the expert
+   * with its shock; of a Mangonel's, any that it may throw. For 1910 shells see blastsItself().
+   */
+  comesBack(shell: ShellId, aim: Aim): boolean {
+    if (aim.pitch <= STEEP || shell === 'beam' || shell === 'bomb1910') return false;
+    const { computer, player, terrain, obstacles } = this.state;
+    const radius = shell === 'mjolnir' && this.skill.expert ? shockRadius(computer.id) : BLAST_RADIUS[shell];
+    return radius > 0 && this.spreadOf(aim).some((one) => {
+      const end = landingOf(traceShot(...this.launched(one), terrain, player, undefined, obstacles));
+      return !isInJet(terrain, end) && blastReaches(terrain, computer, end, radius);
+    });
+  }
+
+  /** The angles `off` by its error, unless that alone has the shot come back to it: then the nearest to them on the way to those that it `meant` at which it does not. */
+  private clearOfItself(shell: ShellId, off: Aim, meant: Aim): Aim {
+    if (!this.comesBack(shell, off)) return off;
+    return [...wayTo(off, meant), meant].find((aim) => !this.comesBack(shell, aim) && this.mayFire(shell, aim)) ?? off;
+  }
+
   /** Whether the blast of a shot with this shell at just these angles reaches this vehicle, with this player in its way. */
   private goesOffBeside(shell: ShellId, aim: Aim, player: VehicleState): boolean {
     const { computer, terrain, obstacles } = this.state;
@@ -2233,7 +2258,7 @@ export class Tactician {
     // That one was tried, and an error is not worth the whole of it.
     const past = over && !this.dropsOnPlayer(shell, fired, over) ? aim : this.pastFountain(shell, fired, aim);
     // Of a Mangonel's bombs no other angles are followed: instead() has another shell.
-    if (computer.id === 'mangonel' || !this.blastsItself(shell, past)) return past;
+    if (computer.id === 'mangonel' || !this.blastsItself(shell, past)) return this.clearOfItself(shell, past, aim);
     return [...wayTo(past, aim, BOMB_TRIALS), aim].find((one) => this.mayFire(shell, one)) ?? past;
   }
 
@@ -2309,7 +2334,7 @@ export class Tactician {
         if (pitch < PITCH_MIN || pitch > PITCH_MAX || this.crushesItself(shell, { yaw, pitch }, target)) continue;
         let worth = 0;
         for (const [i, [dYaw, dPitch]] of spread.entries()) {
-          if (worth + (spread.length - i) * most < bestWorth) break; // no better, wherever the others go
+          if (worth + (spread.length - i) * most <= bestWorth + 1e-9) break; // no better, wherever the others go
           worth += this.zoneWorth(shell, { yaw: yaw + dYaw, pitch: pitch + dPitch }, target);
         }
         if (worth > bestWorth + 1e-9) {
@@ -2346,7 +2371,7 @@ export class Tactician {
     if (!meant || onTarget || !end) return;
     const { aim, range, gun, shell } = meant;
     const reach = Math.hypot(end.x - gun.x, end.z - gun.z);
-    const yawOff = wrapAngle(Math.atan2(end.x - gun.x, end.z - gun.z) - aim.yaw);
+    const yawOff = reach > NO_WAY ? wrapAngle(Math.atan2(end.x - gun.x, end.z - gun.z) - aim.yaw) : 0;
     let pitchOff = Math.atan2(end.y - gun.y, reach) - aim.pitch; // the beam runs straight
     if (shell !== 'beam') {
       const slope = (2 * MUZZLE_SPEED ** 2 * Math.cos(2 * aim.pitch)) / GRAVITY; // of the range over the pitch

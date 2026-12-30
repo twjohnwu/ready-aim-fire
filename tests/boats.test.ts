@@ -8,7 +8,7 @@ import type { Builder } from '../src/sim/maps/builder';
 import { Tactician } from '../src/sim/tactics';
 import { exactAim, reaches } from '../src/sim/computer';
 import { IDLE, ofType, stepWhile, throwOnto, type Spot } from './helpers';
-import { BOAT_ROWS, cellOf, drawbridge, HOUSE, RANGE, range } from './range';
+import { BOAT_ROWS, cellOf, drawbridge, HOUSE, RANGE, range, ROOF, roof, UNDER } from './range';
 
 const STILL = { player: IDLE, computer: IDLE };
 const OPENS = 9; // see drawbridge.test.ts
@@ -258,12 +258,16 @@ describe('the computer', () => {
     expect([played(21, 22, 21, false)[0], played(27, 28, 21, false)[0]]).toEqual([undefined, undefined]);
   });
 
-  it.each(['hard', 'hell'] as const)('on %s it rather shoots at the part of the player that sticks out from behind a raised half', (level) => {
-    const duel = field();
+  it.each(['hard', 'hell'] as const)('on %s it rather shoots at the part of the player that sticks out from behind a pillar', (level) => {
+    // Under a roof, or else a high arc would come down on the middle of it.
+    const duel = field({}, {}, (b) => {
+      roof({ points: 9 })(b); // which no shot of its own brings down on it
+      b.land(26, 26, 26, 26, ROOF.bottom - 1, Block.Stone);
+    });
     until(duel, OPENS + 1);
     const { state } = duel;
-    put(state.player, { x: 38.5, z: 14 });
-    put(state.computer, { x: 58.5, z: 14.5 });
+    put(state.player, { x: UNDER.x, z: 26 });
+    put(state.computer, { x: 39.5, z: 26.5 });
     const tactician = new Tactician(level, state, () => 0.5);
     const { aimAtBoat } = tactician as unknown as { aimAtBoat(): object | null };
     expect(aimAtBoat.call(tactician)).not.toBe(null);

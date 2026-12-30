@@ -59,6 +59,7 @@ describe('the easy computer', () => {
    * in its reach too.
    * All were recorded again, the hard ones below too, when the maps got their fuel tanks: laying them out takes rolls of the
    * match. Without tanks and those rolls all of them matched; with the rolls alone the first difference was always a tank.
+   * Seeds 1, 8, 14 and 20 were recorded again when guns could be raised to 90 degrees; with 80 all of them matched.
    */
   const SEEDS = Array.from({ length: 31 }, (_, i) => i + 1).filter((seed) => seed !== 17);
 
@@ -79,7 +80,7 @@ describe('the hard computer', () => {
   /**
    * As above, recorded before the hell computer learned to look where a shot comes down and to keep its distance.
    * Seeds 14, 20 and 28 were recorded again when boulders began to damage buildings, and 14 and 21 when they began to
-   * do so where they hit a vehicle.
+   * do so where they hit a vehicle. Seeds 1, 3, 21 and 33 were recorded again when guns could be raised to 90 degrees.
    */
   const SEEDS = Array.from({ length: 36 }, (_, i) => i + 1);
 

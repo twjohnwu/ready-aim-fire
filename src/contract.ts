@@ -12,7 +12,7 @@ export const MAP_D = 40;
 export const GRAVITY = 5; // blocks / s^2
 export const MUZZLE_SPEED = 20; // blocks / s, same for every vehicle and ballistic shell
 export const PITCH_MIN = (-15 * Math.PI) / 180;
-export const PITCH_MAX = (80 * Math.PI) / 180;
+export const PITCH_MAX = Math.PI / 2; // straight up: what is shot there comes down on the vehicle itself
 /** The HP verdict: the match ends after this many turns in a row with no HP lost by either side. */
 export const SUDDEN_DEATH_TURNS = 30;
 

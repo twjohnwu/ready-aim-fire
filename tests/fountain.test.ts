@@ -264,7 +264,7 @@ describe('two devices at the fountain', () => {
   it('have the same match at every tick, for 8 seeds', () => {
     let [came, lost] = [0, 0];
     for (let seed = 1; seed <= 8; seed++) {
-      const { matches: [a, b], seats: [one, two] } = playTwo({ ...randomSetup(seed + 20), map: 'dubai' });
+      const { matches: [a, b], seats: [one, two] } = playTwo({ ...randomSetup(seed + 55), map: 'dubai' });
       expect([a.mismatches, b.mismatches, a.repairs, b.repairs]).toEqual([0, 0, 0, 0]);
       expect([...two.ticks]).toEqual([...one.ticks]);
       came += shows(one.events).filter(({ stage }) => stage === 'begun').length;

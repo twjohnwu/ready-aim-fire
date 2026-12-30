@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { MAP_W, MUZZLE_SPEED, PITCH_MAX, PITCH_MIN, SUDDEN_DEATH_TURNS } from '../src/contract';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Block, MAP_W, MUZZLE_SPEED, PITCH_MAX, PITCH_MIN, SUDDEN_DEATH_TURNS } from '../src/contract';
 import type { MapId, ShellId, Sim, SimEvent, Vec3, VehicleId } from '../src/contract';
 import { createSim, SHELLS, VEHICLES } from '../src/sim';
 import { direction, flightAt, launchPoint, scale, solvePitch, traceShot } from '../src/sim/ballistics';
@@ -8,8 +8,12 @@ import { mulberry32 } from '../src/sim/rng';
 import { MAP_IDS } from '../src/sim/terrain';
 import { bodyCentre } from '../src/sim/hit';
 import { createMatch } from '../src/sim/match';
+import { refreshVehicle } from '../src/sim/vehicle';
 import { aimAt, IDLE, ofType, rig, runUntil, shoot } from './helpers';
 import { oldForest } from './oldfield';
+import { RANGE, range, roof, UNDER } from './range';
+
+afterEach(() => void vi.restoreAllMocks());
 
 beforeEach(() => void oldForest()); // rig() stood on the first Forest, which had no animals to stop a shot
 
@@ -134,9 +138,12 @@ describe('exact aim close up', () => {
   });
 
   it('scans for the lowest pitch that hits when neither arc does', () => {
-    const { player, computer, terrain } = rig('trebuchet', 'trebuchet').sim.state;
-    Object.assign(player, { x: 30 });
-    computer.x = 33.5;
+    range([], undefined, [], [], Block.Wood, roof()); // over both, so that no high arc gets to the player
+    const { player, computer, terrain } = createSim({ seed: 1, map: RANGE, playerVehicle: 'trebuchet', computerVehicle: 'trebuchet', playerShell: 'shell' }).state;
+    for (const [v, x] of [[player, 21], [computer, 24.5]] as const) {
+      Object.assign(v, { x, z: UNDER.z });
+      refreshVehicle(v, terrain);
+    }
     const goal = bodyCentre(player);
     const fires = (pitch: number) => {
       const v = { ...computer, yaw: -Math.PI / 2, pitch };

@@ -227,12 +227,14 @@ describe('Shanghai', () => {
       hit(duel, 6);
       const { pvp: _, ...rest } = duel.state;
       const state = { ...rest, difficulty: level };
-      // From beside its eastern end, along the bank, to where it has a shot at the player.
-      put(state.player, 27.5, 3, duel);
+      // From beside its eastern end, along the bank, to where it is behind all of that from the player that has hit it.
+      put(state.player, 46.5, 6.5, duel);
       put(state.computer, 38.5, 12.5, duel);
       Object.assign(state.computer, { energy: 100, brokenDown: false });
       expect(FALLEN.every(([[, x1, , z1]]) => x1 < 38.5 && z1 < 12.5), 'it stands past the end of both').toBe(true);
-      const way = new Tactician(level, state, mulberry32(1)).planDrive();
+      const tactician = new Tactician(level, state, mulberry32(1));
+      Object.assign(tactician, { wasHit: true });
+      const way = tactician.planDrive();
       expect(way, `seed ${seed}`).not.toBeNull();
       drive(state.computer, state.player, state.terrain, way!.x, way!.z, way!.distance / state.computer.speed, undefined, wallsFor(state, 'computer'));
       expect(state.computer.x, `seed ${seed}`).toBeLessThan(FALLEN[0][0][0]);

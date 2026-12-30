@@ -202,7 +202,7 @@ describe('trial shots and standing swords', () => {
   it('count the swords of a throw that hit, those that go where another one cleared the way too', () => {
     let changed = 0; // throws of which as many would not hit if each flew by itself
     const throwers = SELECTABLE.filter((id) => id !== 'mangonel');
-    for (let seed = 1; seed <= 400; seed++) {
+    for (let seed = 1; seed <= 1200; seed++) {
       const roll = mulberry32(seed);
       const thrower = throwers[seed % throwers.length];
       const { sim } = face('hard', 15 + Math.floor(roll() * 25), thrower, 'howitzer', 'sword');

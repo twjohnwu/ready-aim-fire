@@ -1395,6 +1395,9 @@ const countsOf = (id: VehicleId): readonly [least: number, most: number] => (
   id === 'mangonel' ? [PELLETS_MIN, PELLETS_MAX] : [1, 1]
 );
 
+/** Whether the gun of a Mangonel is raised so far that some of its pellets may fly to behind it. */
+export const mayThrowBack = ({ pitch }: VehicleState): boolean => pitch + PELLET_PITCH_SPREAD > Math.PI / 2;
+
 /**
  * Whether a pellet of the shell or boulder that this Mangonel has thrown can have come down within `radius` of one of
  * these cells. All fly straight on from the gun, spread to the sides, and none has flown for longer than those that are
@@ -1403,7 +1406,9 @@ const countsOf = (id: VehicleId): readonly [least: number, most: number] => (
 export function mayHaveReached(
   shooter: VehicleState, inAir: readonly ProjectileState[], cells: readonly number[], radius: number,
 ): boolean {
-  const flown = Math.min(...inAir.map(({ pos, vel }) => trig.hypot(pos.x - shooter.x, pos.z - shooter.z) / trig.hypot(vel.x, vel.z)));
+  const isBack = mayThrowBack(shooter);
+  // Nearly straight up it is told by how much slower they rise: from the gun to the side they have hardly come.
+  const flown = isBack ? flownBy(inAir) : Math.min(...inAir.map(({ pos, vel }) => trig.hypot(pos.x - shooter.x, pos.z - shooter.z) / trig.hypot(vel.x, vel.z)));
   const fastest = MUZZLE_SPEED * trig.cos(Math.max(0, Math.abs(shooter.pitch) - PELLET_PITCH_SPREAD));
   const farthest = VEHICLES[shooter.id].muzzleLen + fastest * flown + radius + EDGE;
   const [ahead, aside] = [trig.cos(PELLET_YAW_SPREAD), trig.sin(PELLET_YAW_SPREAD)];
@@ -1412,7 +1417,8 @@ export function mayHaveReached(
     const [dx, dz] = [x - shooter.x, z - shooter.z];
     const away = trig.hypot(dx, dz);
     if (away > farthest) return false;
-    const along = dx * trig.sin(shooter.yaw) + dz * trig.cos(shooter.yaw);
+    const onward = dx * trig.sin(shooter.yaw) + dz * trig.cos(shooter.yaw);
+    const along = isBack ? Math.abs(onward) : onward;
     const across = Math.abs(dx * trig.cos(shooter.yaw) - dz * trig.sin(shooter.yaw));
     // From the nearer edge of the spread, or from the gun when that is nearer still.
     const off = along * ahead + across * aside > 0 ? across * ahead - along * aside : away;
@@ -1440,13 +1446,17 @@ export function mayBombHaveReached({ id, x, z }: VehicleState, ago: number, cell
   return cells.some((cell) => trig.hypot(middleOf(cell).x - x, middleOf(cell).z - z) <= farthest);
 }
 
+/** For how many seconds the longest of these has flown that were thrown upwards, by how much slower it rises than it did at first. */
+const flownBy = (thrown: readonly Pick<Moving, 'vel'>[]): number => Math.max(...thrown.map(({ vel }) => (
+  (Math.sqrt(Math.max(0, MUZZLE_SPEED * MUZZLE_SPEED - vel.x * vel.x - vel.z * vel.z)) - vel.y) / GRAVITY
+)));
+
 /**
  * Whether one of the swords that this Mangonel has thrown can have split by now, by those that are still whole: none has flown for longer than these, as told by how
  * much slower they rise than they did at first, and the one that was thrown the flattest is the first at the top of its arc.
  */
 export function mayHaveSplit(shooter: VehicleState, whole: readonly Moving[]): boolean {
-  const flown = Math.max(...whole.map(({ vel }) => (Math.sqrt(Math.max(0, MUZZLE_SPEED * MUZZLE_SPEED - vel.x * vel.x - vel.z * vel.z)) - vel.y) / GRAVITY));
-  return flown >= (MUZZLE_SPEED * trig.sin(shooter.pitch - PELLET_PITCH_SPREAD)) / GRAVITY - EDGE;
+  return flownBy(whole) >= (MUZZLE_SPEED * trig.sin(shooter.pitch - PELLET_PITCH_SPREAD)) / GRAVITY - EDGE;
 }
 
 /** The most helicopters that one throw can bring down: each part of it is spent on one, but the fireballs of a bottle fly past. */

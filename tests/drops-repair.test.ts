@@ -448,7 +448,7 @@ describe('matches with the ship', () => {
   it('are taken at every step, and none that was tampered with; a second device comes to the same', () => {
     const seen = { stage1: 0, stage2: 0, stage3: 0, fell: 0, crushed: 0, transform: 0, fuelDropped: 0, any: 0 };
     const tampered: Record<string, { all: number; undone: number }> = {};
-    for (let seed = 1; seed <= 24; seed++) {
+    for (let seed = 1; seed <= 32; seed++) {
       const match = matchOf(seed);
       const world = mapOf(match);
       const luck = mulberry32(seed + 900);

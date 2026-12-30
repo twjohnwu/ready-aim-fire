@@ -8,7 +8,7 @@ import { PELLET_PITCH_SPREAD, PELLET_YAW_SPREAD, landBomb } from './projectile';
 import { randInt } from './rng';
 import type { Rng } from './rng';
 import { isPastWall, reachOf } from './splash';
-import { hypot } from './trig';
+import * as trig from './trig';
 
 const OTHER_SHELLS: readonly ShellId[] = ['lance', 'boulder', 'rooster', 'beam', 'bomb1910', 'molotov', 'mjolnir', 'sword'];
 const OTHER_VEHICLES: readonly VehicleId[] = [
@@ -92,10 +92,18 @@ export function exactAim(
 function mayScatterInto(terrain: Terrain, from: Vec3, { yaw, pitch }: Aim, target: VehicleState): boolean {
   const { fountain: wall } = terrain;
   if (!wall) return false;
-  const [left, right] = [-1, 1].map((side) => direction(yaw + side * PELLET_YAW_SPREAD, 0));
+  const sidesOf = (middle: number) => [-1, 1].map((side) => direction(middle + side * PELLET_YAW_SPREAD, 0));
+  const steepest = pitch + PELLET_PITCH_SPREAD;
+  // Raised so far, some of them come down behind it, no farther than on the level and as long again as they rise.
+  if (steepest > Math.PI / 2) {
+    const [left, right] = sidesOf(yaw + Math.PI);
+    const behind = reachOf(wall, from, left, right);
+    if (behind && behind[0] <= -MUZZLE_SPEED * trig.cos(steepest) * ((3 * MUZZLE_SPEED) / GRAVITY)) return true;
+  }
+  const [left, right] = sidesOf(yaw);
   const reach = reachOf(wall, from, left, right);
-  if (!reach || hypot(target.x - from.x, target.z - from.z) <= reach[0]) return false;
-  return !isPastWall(wall, from, left, right, [pitch - PELLET_PITCH_SPREAD, pitch + PELLET_PITCH_SPREAD], MUZZLE_SPEED, GRAVITY);
+  if (!reach || trig.hypot(target.x - from.x, target.z - from.z) <= reach[0]) return false;
+  return !isPastWall(wall, from, left, right, [pitch - PELLET_PITCH_SPREAD, Math.min(Math.PI / 2, steepest)], MUZZLE_SPEED, GRAVITY);
 }
 
 /** Whether the water of a fountain takes a shot of this shell at these angles; of a Mangonel's, any that it may throw. `lighters`: what lights a 1910 shell. */
@@ -110,7 +118,7 @@ export function isSwallowed(
   return traceShot(from, vel, terrain, target, undefined, obstacles, shell === 'sword').hit === 'fountain';
 }
 
-/** The high arc to the target, as far as the gun can be raised: it comes down behind one that is too near for that, but goes over a fountain. */
+/** The high arc to the target, which goes over a fountain. */
 export function highArc(v: VehicleState, target: VehicleState): Aim {
   const goal = bodyCentre(target);
   return { yaw: Math.atan2(goal.x - v.x, goal.z - v.z), pitch: Math.min(PITCH_MAX, Math.max(PITCH_MIN, solvePitch(v, goal, true))) };

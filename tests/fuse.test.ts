@@ -123,7 +123,7 @@ describe('what a 1910 shell touches', () => {
       Object.assign(player, { x: 30, z: 20, heading: 0 });
       Object.assign(computer, { x: -1000 });
       for (let way = 0; way < 72; way++) {
-        for (const pitch of [PITCH_MIN, -0.24, -0.23, -0.2, 0, 0.5, 1.2, PITCH_MAX]) {
+        for (const pitch of [PITCH_MIN, -0.24, -0.23, -0.2, 0, 0.5, 1.2, 1.39]) {
           const own = { ...player, yaw: (way * Math.PI) / 36, pitch };
           const shot = [launchPoint(own, computer, terrain), scale(direction(own.yaw, pitch), MUZZLE_SPEED), computer, terrain, [], undefined] as const;
           // By places on its way that are close together: into a part of it from outside of them all.
@@ -140,7 +140,7 @@ describe('what a 1910 shell touches', () => {
         }
       }
     }
-    expect([...over]).toEqual(['runner true true']);
+    expect([...over]).toEqual(['runner true true']); // and one that is shot straight up, as it comes down again: see steep.test.ts
   });
 
   it.each<SceneryKind>(['fence', 'bush', 'sheep', 'umbrella', 'cafeTable'])('is a %s that it flies through, which stops it as little as any shot', (kind) => {

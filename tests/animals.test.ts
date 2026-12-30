@@ -19,7 +19,7 @@ import { mulberry32 } from '../src/sim/rng';
 import { Tactician } from '../src/sim/tactics';
 import { generateMap, pathExists } from '../src/sim/terrain';
 import type { Track } from '../src/sim/train';
-import { drive, refreshVehicle } from '../src/sim/vehicle';
+import { createVehicle, drive, refreshVehicle } from '../src/sim/vehicle';
 import { IDLE, land, ofType, repeatTick, stepWhile, throwAt, throwOnto } from './helpers';
 import { cellOf, guns, HOUSE, line, ON_SPAN, POND, RANGE, range, strip, TREE } from './range';
 import { copyOf } from './tamper';
@@ -836,11 +836,18 @@ describe('the computer and the animals with horns', () => {
   }
 
   it('hard and hell know that one with horns stops a shot: hard aims over it, and hell takes another aim', () => {
-    const aims = (mode: 'hard' | 'hell', x: number) => (['sheep', ...HORNED] as const).map((kind) => new Tactician(mode, standOff(kind, mode, x).state, () => 0.5).aim('shell'));
+    const aims = (mode: 'hard' | 'hell', x: number, id: VehicleId = 'howitzer') => (['sheep', ...HORNED] as const).map((kind) => {
+      const { state } = standOff(kind, mode, x);
+      const { player } = state;
+      Object.assign(player, createVehicle('player', id, state.terrain), { x: player.x, z: player.z });
+      refreshVehicle(player, state.terrain);
+      return new Tactician(mode, state, () => 0.5).aim('shell');
+    });
     const [flat, ...over] = aims('hard', 44.5);
     expect(flat.pitch).toBeLessThan(0.3);
     for (const { pitch } of over) expect(pitch).toBeGreaterThan(1);
-    const [through, ...other] = aims('hell', 22.5); // so near that no high arc comes down there
+    const [through, ...other] = aims('hell', 22.5, 'mortar'); // the one that a flat arc pays as much at
+    expect(through.pitch).toBeLessThan(0.3);
     for (const aim of other) expect(aim).not.toEqual(through);
   });
 

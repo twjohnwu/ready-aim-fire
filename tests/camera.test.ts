@@ -91,7 +91,7 @@ describe('the barrel view', () => {
 
   describe.each(IDS)('of the %s', (id) => {
     it.each(PHONES)('has the vehicle above the controls and the way ahead in the picture, at %f', (aspect) => {
-      for (const pitch of [0, 0.5, 1.2]) {
+      for (const pitch of [0, 0.5, 1.2, Math.PI / 2]) {
         const { state, camera } = barrel(aspect, id, ({ player, computer }) => {
           player.pitch = pitch;
           player.yaw = Math.atan2(computer.x - player.x, computer.z - player.z);
@@ -109,6 +109,25 @@ describe('the barrel view', () => {
         expect(Math.abs(foe.y)).toBeLessThan(0.35); // between the bars and the controls
       }
     });
+  });
+
+  it.each([...PHONES, SIDEWAYS])('looks up no farther than before with the gun straight up, and neither rolls nor turns round, at %f', (aspect) => {
+    const looks = [60, 80, 85, 89, 90].map((degrees) => {
+      const { state, camera } = barrel(aspect, 'tiger2', ({ player }) => Object.assign(player, { yaw: 0.7, pitch: THREE.MathUtils.degToRad(degrees) }));
+      const { position: { x, y, z }, rotation } = camera;
+      expect([x, y, z, rotation.x, rotation.y].every(Number.isFinite)).toBe(true);
+      expect([rotation.order, rotation.z]).toEqual(['YXZ', 0]);
+      expect(rotation.y).toBeCloseTo(0.7 + Math.PI, 9);
+      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+      expect(up.y).toBeGreaterThan(0.9);
+      const gun = at(camera, state.player.x, state.player.y + VEHICLES.tiger2.pivot[1], state.player.z);
+      expect([Math.abs(gun.x) < 1e-6, gun.y < -0.2, gun.y > -1]).toEqual([true, true, true]);
+      return rotation.x;
+    });
+    for (let i = 1; i < looks.length; i++) expect(looks[i]).toBeGreaterThan(looks[i - 1]); // up to the very end
+    const tilt = looks.at(-1)! - THREE.MathUtils.degToRad(10);
+    expect(tilt).toBeLessThan(1e-9);
+    expect(tilt).toBeGreaterThan(THREE.MathUtils.degToRad(-6) - 1e-9); // of an upright screen
   });
 
   it.each(PHONES)('watches the computer with both vehicles in the picture, at %f', (aspect) => {
