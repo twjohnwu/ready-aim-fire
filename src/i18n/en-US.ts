@@ -242,6 +242,9 @@ export const enUS: Messages = {
   'confirm.leave': 'Disconnect? This match will have no result.',
   'confirm.yes': 'Yes',
   'confirm.no': 'Cancel',
+  'resume.question': 'Resume the match you left?',
+  'resume.yes': 'Resume',
+  'resume.no': 'Drop',
   'screen.rotate': 'Turn your phone sideways',
   'screen.playUpright': 'Play upright',
 
@@ -378,6 +381,7 @@ export const enUS: Messages = {
   'toast.noFullscreen': "Can't switch full screen",
   'toast.suddenDeath': 'HP verdict: more HP wins',
   'toast.bothDestroyed': 'Both destroyed: the draw of lots decided the winner',
+  'toast.savedInvalid': 'The saved match was from an older version and could not be resumed.',
   'toast.updateReady': 'New version ready: it updates after this match',
   'toast.updateReadyTwo': 'New version: “Update now” after the match',
   'toast.updated': 'Updated to {version}',

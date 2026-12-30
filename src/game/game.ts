@@ -15,7 +15,7 @@ import { takeInvitation } from '../net/signal';
 import { createRenderer, type FireCue, type SceneCue, type SceneRenderer } from '../render';
 import { createPortraits } from '../render/portraits';
 import { THEMES } from '../render/themes';
-import { createSim, landmarkStage } from '../sim';
+import { createSim, landmarkStage, type SoloSim } from '../sim';
 import { roundOf } from '../sim/barrage';
 import { drivesFree, isHeld } from '../sim/ferry';
 import { isHazard } from '../sim/kinds';
@@ -33,6 +33,7 @@ import { addResult, loadRecord } from '../ui/record';
 import { SceneHold } from './hold';
 import { createMusic } from './music';
 import { readParams } from './params';
+import { createKeeper, dropSaved, loadSaved, type Keeper, type Resumable } from './saved';
 import { createSound, type Place, type SceneSound } from './sound';
 import { installTestRange, TEST_RANGE } from './testrange';
 import { createAnnouncer, type Announcer } from './toasts';
@@ -68,6 +69,8 @@ interface Match {
   tally: Tally;
   /** What it was begun with: the vehicle, the shell before any change of it, or that they were left to chance. */
   loadout: Loadout;
+  /** Keeps it for a later visit, as each turn begins; null between two humans, who have no such way back. */
+  solo: { sim: SoloSim; keeper: Keeper } | null;
   /** Awards reached in this match. */
   earned: Earned[];
   /** Those still to be announced. */
@@ -498,9 +501,26 @@ export function startGame(
   }
 
   function backToTitle(notice?: readonly MessageKey[]): void {
+    if (match?.solo) dropSaved(); // it was left on purpose
     drop();
     ui.showTitle(notice); // takes the award's notice away too
     onScreen('title');
+    offerResume();
+  }
+
+  /** At the title: asks once whether a match that was left by accident goes on. An update that is about to load the page anew goes first. */
+  function offerResume(): void {
+    const saved = loadSaved();
+    if (saved === null) return;
+    if (locked || saved === 'invalid') {
+      dropSaved();
+      if (!locked) ui.toast(t('toast.savedInvalid'), 'page');
+      return;
+    }
+    ui.askResume((yes) => {
+      dropSaved(); // first of all: whatever comes of it, nobody is asked again
+      if (yes) resume(saved);
+    });
   }
 
   /**
@@ -514,23 +534,37 @@ export function startGame(
     const seed = params.seed ?? Date.now() >>> 0;
     const pick = drawPick({ vehicle, shell }, drawsOf(seed));
     const chosen = params.map ?? map;
-    const sim = createSim({
+    const config = {
       playerVehicle: pick.vehicle,
       playerShell: pick.shell,
       seed,
       map: chosen,
       computerVehicle: params.enemy,
       difficulty: getDifficulty(),
-    });
+    };
+    const sim = createSim(config);
     const luck = vehicle === 'random' && shell === 'random' && !chosen && !seeded;
-    open(sim, luck, { vehicle, shell, ...(map && { map }) });
+    const loadout = { vehicle, shell, ...(map && { map }) };
+    const setup = { config, loadout, luck, animals: hasAnimals(sim.state) };
+    open(sim, luck, loadout, ranged ? undefined : { sim, keeper: createKeeper(setup) }); // the range is on no other page
+  }
+
+  /** Goes on with a match that was left, from the start of the turn in which that was. */
+  function resume({ sim, config, loadout, luck, animals, notes, earned, takeBack }: Resumable): void {
+    takeBack();
+    const { playerVehicle: vehicle, computerVehicle = sim.state.computer.id } = config;
+    const tally = createTally({ vehicle, computerVehicle, mode: sim.state.difficulty, animals, luck });
+    tally.load(notes);
+    const opened = open(sim, luck, loadout, { sim, keeper: createKeeper({ config, loadout, luck, animals }) }, tally);
+    opened.earned = earned;
   }
 
   /** Puts a match on the screen, in place of the one before. `luck`: a win of it is one of everything random. */
-  function open(sim: Sim, luck: boolean, loadout?: Loadout): Match {
+  function open(sim: Sim, luck: boolean, loadout?: Loadout, solo: Match['solo'] = null, begun?: Tally): Match {
     const { id: vehicle } = sim.state.player;
     const pvp = sim.state.pvp === true;
-    const tally = createTally({ vehicle, computerVehicle: sim.state.computer.id, mode: pvp ? 'pvp' : sim.state.difficulty, animals: hasAnimals(sim.state), luck });
+    const tally = begun
+      ?? createTally({ vehicle, computerVehicle: sim.state.computer.id, mode: pvp ? 'pvp' : sim.state.difficulty, animals: hasAnimals(sim.state), luck });
     const created: Match = {
       sim,
       pvp: pvp ? createLedger(tally, KEEP) : null,
@@ -545,6 +579,7 @@ export function startGame(
       ),
       tally,
       loadout: loadout ?? { vehicle, shell: sim.state.playerShell },
+      solo,
       earned: [],
       notices: [],
       notice: null,
@@ -632,13 +667,14 @@ export function startGame(
     },
   };
 
-  /** Opens the connection screen when the page was opened with an invitation link. A match goes first. */
-  function openInvitation(): void {
-    if (locked || ranged) return; // it stays in the address
+  /** Opens the connection screen when the page was opened with an invitation link. A match goes first. False without a link. */
+  function openInvitation(): boolean {
+    if (locked || ranged) return false; // it stays in the address
     const code = takeInvitation(window.location, window.history);
-    if (code === null) return;
+    if (code === null) return false;
     if (match || versus) ui.toast(t('pair.busy'), 'page');
     else ui.showPairing('guest', code);
+    return true;
   }
 
   /** Counts a finished match against a human, and shows its result. */
@@ -686,15 +722,28 @@ export function startGame(
     // A shot fired with the button since the last step waits to be told.
     const { turn, phase } = sim.state;
     const fired = turn === 'player' && phase !== current.phase && (phase === 'flight' || phase === 'over');
-    if (fired) events.push(...sim.step(0, { x: 0, z: 0 }));
+    if (fired) events.push(...stepSolo(current, 0, { x: 0, z: 0 }));
     else {
       const input = drive();
       for (let left = dt; left > 1e-9 && !events.some((e) => e.type === 'fired'); left -= FINEST) {
-        events.push(...sim.step(Math.min(FINEST, left), input));
+        events.push(...stepSolo(current, Math.min(FINEST, left), input));
       }
     }
     current.phase = sim.state.phase;
-    count(current, events);
+    return events;
+  }
+
+  /** One step of a match against the computer. It counts for the awards at once, and is saved between the two when a turn begins in it. */
+  function stepSolo(current: Match, dt: number, input: DriveInput): SimEvent[] {
+    const { sim, solo, tally, earned } = current;
+    const events = sim.step(dt, input);
+    const begun = solo?.sim.turnBegun();
+    if (solo && begun) {
+      count(current, events.slice(0, begun.told));
+      solo.keeper.save(begun, { notes: tally.save(), earned: [...earned] });
+    }
+    count(current, events.slice(begun?.told ?? 0));
+    if (solo && sim.state.winner) dropSaved(); // nothing is left to go on with
     return events;
   }
 
@@ -709,7 +758,10 @@ export function startGame(
       current.pvp.count(tick, events.filter((e) => e.type !== 'over'), factsOf(current));
       return;
     }
-    const earned = addCounts(current.tally.count(events, factsOf(current)));
+    const delta = current.tally.count(events, factsOf(current));
+    if (Object.keys(delta.add).length === 0 && Object.keys(delta.min).length === 0) return; // most steps
+    const add = () => addCounts(delta);
+    const earned = current.solo ? current.solo.keeper.adding(add) : add();
     for (const item of earned) {
       // Only the highest level of an award is told.
       for (const list of [current.earned, current.notices]) {
@@ -935,7 +987,8 @@ export function startGame(
     wake();
   } else if (params.vehicle) start(params.vehicle, params.shell ?? 'shell');
   else ui.showTitle();
-  openInvitation();
+  // An invitation goes first: a match that was left is asked about at the next title.
+  if (!openInvitation() && !match && !versus) offerResume();
   window.addEventListener('hashchange', openInvitation); // a link opened in the page that is already there
   requestAnimationFrame(loop);
   return page;

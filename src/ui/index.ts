@@ -74,6 +74,8 @@ export interface OverlayUi extends Ui {
   offerUpdate(offer: UpdateOffer | null): void;
   /** While on, no button starts or joins a match. */
   lock(on: boolean): void;
+  /** Asks whether the match that was left goes on. The answer comes once: no, too, when a match or the two-player screens open, or on lock(). */
+  askResume(answer: (resume: boolean) => void): void;
 }
 
 /**
@@ -225,6 +227,17 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
   const quitDialog = askToQuit('confirm.quit');
   const leaveDialog = askToQuit('confirm.leave');
 
+  let onResume: ((resume: boolean) => void) | null = null;
+  function answerResume(resume: boolean): void {
+    const answer = onResume;
+    onResume = null;
+    answer?.(resume);
+  }
+  const resumeDialog = createConfirm(wrap, 'resume.question', () => answerResume(true), (open) => {
+    confirming = open;
+    syncBlock();
+  }, { yes: 'resume.yes', no: 'resume.no', name: 'raf-resume', onNo: () => answerResume(false) });
+
   let onSwitch: (() => void) | null = null;
   const switchButton = translated(button('raf-tool', '', tools), 'pvp.switchSide');
   switchButton.hidden = true;
@@ -297,11 +310,16 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
       menus.showTitle(notice);
     },
     showTwoPlayers(notice) {
+      resumeDialog.close();
       clearMatch();
       menus.showVersus(notice);
     },
-    showPairing: menus.showPairing,
+    showPairing(role, invitation) {
+      resumeDialog.close();
+      menus.showPairing(role, invitation);
+    },
     showHud(two = false) {
+      resumeDialog.close();
       resultShown = false;
       pvp = two;
       menus.close();
@@ -357,7 +375,14 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     },
     updating: menus.setUpdating,
     offerUpdate: menus.offerUpdate,
-    lock: menus.lock,
+    lock(on) {
+      if (on) resumeDialog.close();
+      menus.lock(on);
+    },
+    askResume(answer) {
+      onResume = answer;
+      resumeDialog.open();
+    },
     stick: () => hud.stick(),
     paused,
     showError(text) {

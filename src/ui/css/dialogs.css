@@ -49,8 +49,15 @@
   min-width: 112px;
 }
 
-.raf-yes {
+.raf-yes,
+.raf-resume .raf-no {
   background: #b8332a;
   box-shadow: inset 4px 4px 0 #e8685c, inset -4px -4px 0 #74201a;
+}
+
+/* There the other one is what loses something. */
+.raf-resume .raf-yes {
+  background: #4c8a34;
+  box-shadow: inset 4px 4px 0 #7fbf5f, inset -4px -4px 0 #2d5a1e;
 }
 

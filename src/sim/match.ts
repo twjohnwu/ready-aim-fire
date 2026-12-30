@@ -26,6 +26,8 @@ import { dry, hydrantsOf, renewJets } from './hydrants';
 import { SCENERY } from './kinds';
 import { touchedBy, trample } from './obstacles';
 import { Projectiles, traceBomb, traceThrow } from './projectile';
+import { fitsMatch } from './resume';
+import type { TurnStart } from './resume';
 import type { Rng, SeededRng } from './rng';
 import { renewRoof } from './roof';
 import { blownAside, isStormy, windIn } from './sandstorm';
@@ -74,11 +76,30 @@ export interface Duel {
   hash(): number;
 }
 
+/** The rules of a match against the computer, which can be taken down as a turn begins and gone on with from there. */
+export interface SoloSim extends Sim {
+  /** The match as the last turn began that did so by the end of the last step; once for each step. Null when none did. */
+  turnBegun(): TurnStart | null;
+}
+
+interface Rules extends Duel {
+  turnBegun(): TurnStart | null;
+  /** Begins that turn anew, just as it went on from there. Keeps `from` for itself. False, and nothing is done, when it is of no such match. */
+  resume(from: TurnStart): boolean;
+}
+
 const NO_DRIVE: DriveInput = { x: 0, z: 0 };
 
 /** The rules engine against the computer. The random source is a parameter so tests can force a sequence. */
-export function createMatch(config: MatchConfig, rng: Rng): Sim {
-  const duel = createRules(config, rng);
+export const createMatch = (config: MatchConfig, rng: Rng): SoloSim => soloOf(createRules(config, rng));
+
+/** The match with this config from the start of that turn on; null when it cannot have come to that. */
+export function resumeMatch(config: MatchConfig, rng: SeededRng, from: TurnStart): SoloSim | null {
+  const rules = createRules(config, rng);
+  return rules.resume(from) ? soloOf(rules) : null;
+}
+
+function soloOf(duel: Rules): SoloSim {
   return {
     state: duel.state,
     step: (dt, input) => duel.step(dt, { player: input, computer: NO_DRIVE }),
@@ -88,6 +109,7 @@ export function createMatch(config: MatchConfig, rng: Rng): Sim {
     fire: () => duel.fire('player'),
     passTurn: () => duel.passTurn('player'),
     preview: () => duel.preview('player'),
+    turnBegun: duel.turnBegun,
   };
 }
 
@@ -99,7 +121,7 @@ export function drawStart(config: MatchConfig, rng: Rng) {
 }
 
 /** The rules engine. With `config.pvp` the 'computer' side is a human and decides nothing itself. */
-export function createRules(config: MatchConfig, rng: SeededRng): Duel {
+export function createRules(config: MatchConfig, rng: SeededRng): Rules {
   const { map, computerVehicle, world } = drawStart(config, rng);
   const starts = startsOf(world, config.firstSeat);
   const placed = settled(world.scenery);
@@ -140,6 +162,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
   };
 
   let events: SimEvent[] = [];
+  let begun: TurnStart | null = null; // not between two humans
   let hpLost = false; // by either side, since the turn began
   let driven = false; // by the side that may drive now, and it has yet to stop
   // A cooldown that began this turn starts to count with the side's next one.
@@ -228,7 +251,12 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     drawTrain();
     drawOpening();
     spells.draw();
+    if (!config.pvp) begun = structuredClone({ snapshot: save(), mind: tactician?.save() ?? null, told: events.length });
+    takeTurn(side);
+  }
 
+  /** From here on the side on turn makes something of it. */
+  function takeTurn(side: Side): void {
     const v = state[side];
     if (v.paralysis === 'paralysed') return skipTurn(v);
     v.brokenDown = v.id === 'tiger2' && rng() < BREAKDOWN_CHANCE;
@@ -589,6 +617,28 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
     };
   }
 
+  const save = (): Snapshot => ({ ...outline(), terrain: packTerrain(state.terrain) });
+
+  function load(snapshot: Snapshot): void {
+    unpackTerrain(snapshot.terrain, state.terrain);
+    Object.assign(state, snapshot.state);
+    ({ hpLost, beamFired, beamReflected, settleLeft, driven, lostBefore, spansBefore, nextSalvos, nextTrains } = snapshot);
+    ({ nextOpening = null, boatBefore = 0, skipped = null, stacksBefore = [] } = snapshot);
+    spells.load(snapshot);
+    rng.state = snapshot.rng;
+    projectiles.load(snapshot.shots);
+    world.buildings.forEach((building, i) => {
+      building.collapsed = snapshot.collapsed.includes(i);
+      building.lost = snapshot.lost[i] ?? 0;
+      setStage(building, building.lost);
+    });
+    world.spans?.forEach((span, i) => (span.lost = snapshot.spans[i] ?? 0));
+    renewRoof(world.terrain, world.buildings);
+    renewJets(state);
+    state.cracked = crackedCells(world, world.buildings);
+    events = [];
+  }
+
   beginTurn('player');
 
   return {
@@ -636,25 +686,20 @@ export function createRules(config: MatchConfig, rng: SeededRng): Duel {
       return true;
     },
     preview,
-    save: () => ({ ...outline(), terrain: packTerrain(state.terrain) }),
-    load(snapshot) {
-      unpackTerrain(snapshot.terrain, state.terrain);
-      Object.assign(state, snapshot.state);
-      ({ hpLost, beamFired, beamReflected, settleLeft, driven, lostBefore, spansBefore, nextSalvos, nextTrains } = snapshot);
-      ({ nextOpening = null, boatBefore = 0, skipped = null, stacksBefore = [] } = snapshot);
-      spells.load(snapshot);
-      rng.state = snapshot.rng;
-      projectiles.load(snapshot.shots);
-      world.buildings.forEach((building, i) => {
-        building.collapsed = snapshot.collapsed.includes(i);
-        building.lost = snapshot.lost[i] ?? 0;
-        setStage(building, building.lost);
-      });
-      world.spans?.forEach((span, i) => (span.lost = snapshot.spans[i] ?? 0));
-      renewRoof(world.terrain, world.buildings);
-      renewJets(state);
-      state.cracked = crackedCells(world, world.buildings);
-      events = [];
+    save,
+    load,
+    turnBegun() {
+      const last = begun;
+      begun = null;
+      return last;
+    },
+    resume({ snapshot, mind }) {
+      if (!fitsMatch({ snapshot, mind }, outline(), world, barrages, tracks)) return false;
+      load(snapshot);
+      if (tactician && mind) tactician.load(mind, world, barrages);
+      begun = null;
+      takeTurn(state.turn);
+      return true;
     },
     hash: () => fingerprint(state.terrain, outline()),
   };

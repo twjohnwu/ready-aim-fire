@@ -119,6 +119,9 @@ export function loadAwards(): Stored {
 
 export const loadCounts = (): Counts => loadAwards().counts;
 
+/** Whether the counts are written, and not only of this visit. */
+export const areCountsStored = (): boolean => unsaved === null;
+
 /** Adds to the counts and stores them; returns the awards that reached a higher level by it. */
 export function addCounts({ add, min }: Delta): Earned[] {
   if (Object.keys(add).length === 0 && Object.keys(min).length === 0) return [];
@@ -133,6 +136,21 @@ export function addCounts({ add, min }: Delta): Earned[] {
   });
   if (earned.length > 0) setMedalWaits(true);
   return earned;
+}
+
+/**
+ * Takes back what a turn that is played again had added: what each count was before it, and after. One that has changed since loses as much
+ * as was added then. The levels that they had earned go with them, and are told anew.
+ */
+export function takeBack(since: Readonly<Record<string, readonly [was: number, is: number]>>): void {
+  const { counts: before, floors } = loadAwards();
+  const counts: Record<string, number> = { ...before };
+  for (const [key, [was, is]] of Object.entries(since)) {
+    if (!Object.hasOwn(counts, key)) continue; // reset meanwhile
+    counts[key] = counts[key] === is ? was : Math.max(0, counts[key] - (is - was));
+    if (counts[key] === 0) delete counts[key];
+  }
+  save({ counts, floors });
 }
 
 /** The same amounts for the counters of the matches between two humans. */

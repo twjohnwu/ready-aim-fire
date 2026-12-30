@@ -30,6 +30,7 @@ const overlay = async () => {
         showTitle: menus.showTitle, showResult: (winner: Side) => menus.showResult(winner),
         showHud: hud.show, updateHud: hud.update, stick: hud.stick,
         toast: nothing, hitBanner: nothing, showError: nothing, setMuted: nothing, awardNotice: nothing, showMap: nothing, paused: () => false,
+        askResume: (answer: (resume: boolean) => void) => answer(false),
       };
     },
   };
@@ -126,6 +127,7 @@ beforeEach(() => {
   store = new Map();
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => void store.set(key, value),
+    removeItem: (key: string) => void store.delete(key),
   });
   vi.stubGlobal('navigator', { language: 'en-US' });
   vi.stubGlobal('document', Object.assign(new EventTarget(), { hidden: false, createElement: () => new Node() }));

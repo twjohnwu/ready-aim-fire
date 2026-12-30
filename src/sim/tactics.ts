@@ -257,6 +257,23 @@ interface Trials {
  */
 interface Intent { target: VehicleState; aim: Aim; shell?: ShellId; drops?: true; over?: Fall }
 
+/** All that it keeps from one turn to the next, as plain data: as the Tactician has it, and only right as a turn begins, before it plans that. */
+export interface Mind {
+  error: Aim;
+  lastOffset: { x: number; z: number } | null;
+  meant: { aim: Aim; range: number; gun: Vec3; shell: ShellId } | null;
+  seen: [id: number, pos: Vec3][];
+  beamEnd: Vec3 | null;
+  onTarget: boolean;
+  wasHit: boolean;
+  playerAtShot: { x: number; z: number } | null;
+  /** The last two, which are all that it goes by. */
+  dodges: { x: number; z: number }[];
+  trials: Trials;
+  /** `barrage`: the id of the one that dropped them. */
+  aimed: { by: number | null; cells: readonly number[]; barrage: string } | null;
+}
+
 export class Tactician {
   private readonly skill: Skill;
   /** How far off its aim still is. */
@@ -278,7 +295,7 @@ export class Tactician {
   /** What overItself() has found, and of what. */
   private above: { up: readonly Helicopter[]; x: number; z: number; list: readonly Helicopter[]; crushes: Map<string, boolean> } | null = null;
   /** The helicopter that had to aim at the player as the last bombs were drawn, by its cell, and where that bomb may come down; `next` is that of the coming round. */
-  private aimed: { by: number | undefined; cells: readonly number[]; next: () => number[] } | null = null;
+  private aimed: { by: number | undefined; cells: readonly number[]; barrage: string; next: () => number[] } | null = null;
   /** What it meant to do while it chose the shell, for the aim that follows: any shell on an arc but the 1910 shell, unless it names one. */
   private onArc: Intent | null = null;
   /** The part of the player that hard, which else aims at its middle, has found to stick out: for any shell on an arc but the 1910 shell. */
@@ -339,10 +356,29 @@ export class Tactician {
   /** Called as helicopters are about to drop their bombs, by where the player is then. It is not told where one will come down. */
   noteBombs(world: World3, barrage: Barrage): void {
     const { state } = this;
-    const cellsIn = (lands: number) => aimedCells(state, world, barrage, lands);
-    this.aimed = {
-      by: state.helicopters?.up[0]?.cell, cells: cellsIn(state.turnNumber + SALVO_TURNS), next: () => cellsIn(state.turnNumber + 1 + SALVO_TURNS),
+    this.noteAimed(world, barrage, state.helicopters?.up[0]?.cell, aimedCells(state, world, barrage, state.turnNumber + SALVO_TURNS));
+  }
+
+  private noteAimed(world: World3, barrage: Barrage, by: number | undefined, cells: readonly number[]): void {
+    const { state } = this;
+    this.aimed = { by, cells, barrage: barrage.id, next: () => aimedCells(state, world, barrage, state.turnNumber + 1 + SALVO_TURNS) };
+  }
+
+  save(): Mind {
+    const { error, lastOffset, meant, seen, beamEnd, onTarget, wasHit, playerAtShot, dodges, trials, aimed } = this;
+    return {
+      error, lastOffset, meant, seen: [...seen], beamEnd, onTarget, wasHit, playerAtShot, dodges: dodges.slice(-2), trials,
+      aimed: aimed && { by: aimed.by ?? null, cells: aimed.cells, barrage: aimed.barrage },
     };
+  }
+
+  /** Goes on from there, before it has planned anything; `barrages` are those of the match. Keeps `mind` for itself. */
+  load({ seen, aimed, ...rest }: Mind, world: World3, barrages: readonly Barrage[]): void {
+    Object.assign(this, rest);
+    this.seen = new Map(seen);
+    this.aimed = null;
+    const barrage = barrages.find(({ id }) => id === aimed?.barrage);
+    if (aimed && barrage) this.noteAimed(world, barrage, aimed.by ?? undefined, aimed.cells);
   }
 
   /** Called while its shot is in the air: the last place of each projectile is where it came down. */

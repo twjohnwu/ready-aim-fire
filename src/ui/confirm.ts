@@ -8,21 +8,32 @@ export interface Confirm {
   close(): void;
 }
 
+/** For a question that is not one of yes and no; without it the buttons say those, and to close it does nothing. */
+export interface Choice {
+  yes: MessageKey;
+  no: MessageKey;
+  /** A class for the dialog. */
+  name: string;
+  /** However it is closed but by `yes`. */
+  onNo(): void;
+}
+
 export function createConfirm(
   parent: HTMLElement,
   question: MessageKey,
   onYes: () => void,
   onToggle: (open: boolean) => void,
+  choice: Choice = { yes: 'confirm.yes', no: 'confirm.no', name: '', onNo: () => {} },
 ): Confirm {
-  const root = el('div', 'raf-confirm', '', parent);
+  const root = el('div', `raf-confirm ${choice.name}`.trim(), '', parent);
   root.hidden = true;
   const panel = el('div', 'raf-confirm-panel', '', root);
   panel.setAttribute('role', 'alertdialog');
   localized(() => panel.setAttribute('aria-label', t(question)));
   translated(el('p', '', '', panel), question);
   const row = el('div', 'raf-confirm-row', '', panel);
-  const yes = translated(button('raf-yes', '', row), 'confirm.yes');
-  const no = translated(button('raf-no', '', row), 'confirm.no');
+  const yes = translated(button('raf-yes', '', row), choice.yes);
+  const no = translated(button('raf-no', '', row), choice.no);
 
   function set(open: boolean): void {
     if (root.hidden !== open) return;
@@ -31,16 +42,22 @@ export function createConfirm(
     onToggle(open);
   }
 
+  function refuse(): void {
+    if (root.hidden) return;
+    set(false);
+    choice.onNo();
+  }
+
   const releases = [
     tap(yes, () => {
       set(false);
       onYes();
     }),
-    tap(no, () => set(false)),
+    tap(no, refuse),
   ];
   window.addEventListener('keydown', (e) => {
-    if (e.code === 'Escape') set(false);
+    if (e.code === 'Escape') refuse();
   });
 
-  return { open: () => set(true), close: () => set(false) };
+  return { open: () => set(true), close: refuse };
 }
