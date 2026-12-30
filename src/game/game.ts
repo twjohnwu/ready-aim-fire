@@ -252,6 +252,10 @@ export function startGame(
   let searching = false;
   /** One of the screens of two players is. */
   let isPairing = false;
+  /** The vehicle screen is open that a result leads to: a menu, though the match that is over is still there. */
+  let isPicking = false;
+  /** Of the last match against the computer. One that is over may have left its record there, for as long as this page does not keep matches. */
+  let keeper: Keeper | null = null;
   /** The page is about to be loaded anew: an invitation waits for it. */
   let locked = false;
   loadCounts(); // the first time, takes over the win records before a new result joins them
@@ -327,7 +331,11 @@ export function startGame(
     },
     onRestart: backToTitle,
     // The vehicle screen reached from a result is a menu: a new version need not wait there.
-    onResultMenu: (open) => onScreen(open ? 'title' : 'result'),
+    onResultMenu(open) {
+      isPicking = open && ui.picking(); // the guidebook is none to choose on
+      onScreen(open ? 'title' : 'result');
+      if (isPicking) offerResume();
+    },
     // No result screen, so nothing is recorded. Ignored once the match is decided, between two humans
     // on both devices, so a quit cannot discard a result that is about to be shown; it only cuts a scene short.
     onQuit: () => {
@@ -397,7 +405,8 @@ export function startGame(
   /** Whether this page keeps matches by now. Any other one plays without, and leaves the record alone. */
   const isKeeping = claimMatches(() => {
     forgetOldJournal();
-    if (!match && !versus && !isPairing && !locked && !ui.asking()) offerResume(); // else at the next title
+    keeper?.claimed();
+    if ((!match || isPicking) && !versus && !isPairing && !locked && !ui.asking()) offerResume(); // else at the next title
   });
   if (isKeeping()) forgetOldJournal();
 
@@ -511,6 +520,7 @@ export function startGame(
   /** Drops the current match, finished or not. */
   function drop(): void {
     match = null;
+    isPicking = false;
     if (versus) ui.offerSwitch(null);
     versus = null;
     renderer.endScene();
@@ -531,7 +541,10 @@ export function startGame(
     offerResume();
   }
 
-  /** At the title: asks once whether a match that was left by accident goes on. An update that is about to load the page anew goes first. */
+  /**
+   * At the title, or as a vehicle is chosen after a match: asks once whether a match that was left by accident goes on. An update that is about to
+   * load the page anew goes first.
+   */
   function offerResume(): void {
     if (!isKeeping()) return;
     const saved = loadSaved();
@@ -542,6 +555,10 @@ export function startGame(
       return;
     }
     ui.askResume((yes) => {
+      if (!isKeeping()) { // the page was left with the question open, and another one keeps matches now
+        if (yes) ui.toast(t('toast.savedInvalid'), 'page');
+        return;
+      }
       const now = loadSaved();
       if (now === null || now === 'invalid' || now.id !== saved.id) { // it is not the one that was asked about
         if (!locked) ui.toast(t('toast.savedInvalid'), 'page');
@@ -579,13 +596,15 @@ export function startGame(
   }
 
   /** Goes on with a match that was left, from the start of the turn in which that was. That is written again: it may be left again. */
-  function resume({ id, sim, turn, config, loadout, luck, animals, notes, earned, takeBack }: Resumable): void {
+  function resume({ id, mark, sim, turn, config, loadout, luck, animals, notes, earned, takeBack }: Resumable): void {
+    renderer.endScene(); // as above
+    renderer.clearFalling();
     const isCounted = !takeBack();
     const { playerVehicle: vehicle, computerVehicle = sim.state.computer.id } = config;
     const tally = createTally({ vehicle, computerVehicle, mode: sim.state.difficulty, animals, luck });
     tally.load(notes);
-    const opened = open(sim, luck, loadout, { sim, keeper: createKeeper({ config, loadout, luck, animals }, id, isKeeping) }, tally);
-    if (!sim.state.winner) opened.solo?.keeper.save(turn, { notes, earned }, isCounted);
+    const opened = open(sim, luck, loadout, { sim, keeper: createKeeper({ config, loadout, luck, animals }, { id, mark }, isKeeping) }, tally);
+    if (!sim.state.winner) opened.solo?.keeper.save(turn, { notes, earned: [...earned] }, isCounted);
     opened.earned = earned;
   }
 
@@ -632,6 +651,8 @@ export function startGame(
       wheels: { player: parked(sim.state.player), computer: parked(sim.state.computer) },
     };
     match = created;
+    isPicking = false;
+    keeper = solo?.keeper ?? null;
     created.announcer.sync(sim.state); // a match switched to may be under way
     sound.effect('hush'); // nothing of the match before is heard in this one
     renderer.setView(viewMode(sim.state));

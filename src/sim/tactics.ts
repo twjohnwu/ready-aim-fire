@@ -1962,12 +1962,12 @@ export class Tactician {
 
   /**
    * What it throws as its gun is laid: that same 1910 shell only if it still goes off away from it, on the ground and by the rolls as they are at this moment, for
-   * the fireballs of a fuel tank may have flown on while it aimed. Else what instead() has; null for nothing.
+   * the fireballs of a fuel tank may have flown on while it aimed, and Mjölnir only if that does not come back to it. Else what instead() has; null for nothing.
    */
   atLaunch(shell: ShellId, aim: Aim): { shell: ShellId; aim: Aim } | null {
-    if (shell !== 'bomb1910') return { shell, aim };
+    if (shell !== 'bomb1910' && shell !== 'mjolnir') return { shell, aim };
     this.forget();
-    return this.blastsItself(shell, aim) ? this.instead(shell, aim) : { shell, aim };
+    return this.blastsItself(shell, aim) || this.comesBack(shell, aim) ? this.instead(shell, aim) : { shell, aim };
   }
 
   private isSwallowed(shell: ShellId, aim: Aim): boolean {
@@ -1998,20 +1998,26 @@ export class Tactician {
 
   /**
    * Whether a shot with this shell that is raised so far that it comes back near this vehicle reaches it with its blast, or that of the expert
-   * with its shock, unless just that shot decides the match; of a Mangonel's, any that it may throw. For 1910 shells see blastsItself().
+   * with its shock, unless just that shot decides the match; of a Mangonel's, any that it may throw. A flat one is looked at only when it is a hammer
+   * that would decide the match by striking the player: mayThrow() has let that be thrown so near, and by its error it may pass the player and go off
+   * right behind. For 1910 shells see blastsItself().
    */
   comesBack(shell: ShellId, aim: Aim): boolean {
-    if (aim.pitch <= STEEP || shell === 'beam' || shell === 'bomb1910') return false;
+    if (shell === 'beam' || shell === 'bomb1910') return false;
     const { computer, player, terrain, obstacles } = this.state;
     const isShock = shell === 'mjolnir' && this.skill.expert;
+    const isFlat = aim.pitch <= STEEP;
+    if (isFlat && !(isShock && this.wouldDecide())) return false;
     const radius = isShock ? shockRadius(computer.id) : BLAST_RADIUS[shell];
     if (radius === 0) return false;
     const key = `${radius} ${aim.yaw} ${aim.pitch} ${isShock}`; // all that is thrown flies alike until it strikes something
     let is = this.returns.get(key);
     if (is === undefined) {
       const [from] = this.launched(aim); // all of a Mangonel's leave it there
-      this.returns.set(key, is = [...this.steepOf(aim, radius), ...this.spreadOf(aim)].some((one) => {
-        const end = landingOf(traceShot(from, scale(direction(one.yaw, one.pitch), MUZZLE_SPEED), terrain, player, undefined, obstacles));
+      // A flat volley is taken by the one in its middle, as mayThrow() has taken it.
+      this.returns.set(key, is = !(isFlat && this.meetsPlayer(aim)) && [...this.steepOf(aim, radius), ...this.spreadOf(aim)].some((one) => {
+        const vel = scale(direction(one.yaw, one.pitch), MUZZLE_SPEED);
+        const end = landingOf(isFlat ? this.inTicks(from, vel) : traceShot(from, vel, terrain, player, undefined, obstacles));
         return !isInJet(terrain, end) && blastReaches(terrain, computer, end, radius) && !(isShock && this.decides(one));
       }));
     }
@@ -2023,10 +2029,25 @@ export class Tactician {
    * the match has it fly, and the player can neither stop it nor get out of its way. Of a Mangonel's hammers another one may come down first.
    */
   private decides(aim: Aim): boolean {
-    const { computer, player, terrain, obstacles, helicopters } = this.state;
+    return this.state.computer.id !== 'mangonel' && this.wouldDecide() && this.meetsPlayer(aim);
+  }
+
+  /** Whether Mjölnir ends the match if it strikes the player, who can neither stop it nor get out of its way. */
+  private wouldDecide(): boolean {
+    const { player } = this.state;
     const isStuck = player.brokenDown || player.paralysis === 'paralysed' || isHeld(this.state, player); // its energy is a secret
-    if (computer.id === 'mangonel' || !isStuck || this.mayStop() || !this.mjolnirWins(player)) return false;
-    return traceTicks(...this.launched(aim), player, MAX_TIME, { terrain, obstacles, helicopters }, false).hit === 'vehicle';
+    return isStuck && !this.mayStop() && this.mjolnirWins(player);
+  }
+
+  /** Whether what is thrown at just these angles strikes the player where it is. */
+  private meetsPlayer(aim: Aim): boolean {
+    return this.inTicks(...this.launched(aim)).hit === 'vehicle';
+  }
+
+  /** The way of what is thrown, as the match has it fly. */
+  private inTicks(from: Vec3, vel: Vec3) {
+    const { player, terrain, obstacles, helicopters } = this.state;
+    return traceTicks(from, vel, player, MAX_TIME, { terrain, obstacles, helicopters }, false);
   }
 
   /**

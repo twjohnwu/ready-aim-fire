@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { VehicleId } from '../src/contract';
 import { setLang, t, TABLES, type Lang } from '../src/i18n';
 import { DODGE_COST } from '../src/sim/damage';
-import { START_ENERGY } from '../src/sim/vehicle';
 import { createUi, type OverlayHandlers } from '../src/ui';
 import { install, type FakeElement } from './fakedom';
 
@@ -56,11 +55,13 @@ describe('move energy', () => {
     expect(howitzer.textContent).toMatch(lang === 'en-US' ? /10% dodge of direct hits/ : /10% 閃避直擊/);
   });
 
-  it.each(LANGS)('is on the vehicle page of the guidebook, with what a dodge takes, in %s', (lang) => {
+  it.each(LANGS)('is no figure on the vehicle page of the guidebook, which says what a dodge takes, in %s', (lang) => {
     setLang(lang);
     const entries = open('raf-to-guide').all('raf-guide-entry');
+    expect(entries.length).toBeGreaterThanOrEqual(NINE.length);
     for (const node of entries) {
-      expect(node.textContent).toContain(`${t('guide.energy')}${START_ENERGY}`);
+      expect(node.querySelectorAll('dd').map((n) => n.attributes['data-figure'])).toEqual(['hp', 'speed', 'wheels']);
+      for (const name of node.querySelectorAll('dt')) expect(name.textContent).not.toMatch(ENERGY);
     }
     const howitzer = entries.find((n) => n.attributes['data-id'] === 'howitzer')!;
     expect(howitzer.querySelectorAll('li').map((n) => n.textContent)).toContain(

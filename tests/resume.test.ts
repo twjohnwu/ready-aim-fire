@@ -2,8 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Block, SUDDEN_DEATH_TURNS, type Difficulty, type DriveInput, type MapId, type MatchConfig, type Sim } from '../src/contract';
 import { addCounts, resetAwards } from '../src/awards/store';
-import { startGame, type GamePage } from '../src/game/game';
+import * as gameModule from '../src/game/game';
+import type { GamePage } from '../src/game/game';
 import { createKeeper, loadSaved, type Resumable } from '../src/game/saved';
+import * as i18nModule from '../src/i18n';
 import { setLang, t } from '../src/i18n';
 import { createUpdatePolicy } from '../src/pwa/update';
 import { createSim, type SoloSim, type TurnStart } from '../src/sim';
@@ -59,34 +61,71 @@ const storage = () => ({
 });
 
 type Run = (lock: { name: string } | null) => unknown;
+interface Life { page: string; isGone: boolean }
 
-/** The locks of the browser, as far as the game asks for them: the answer comes later, those that wait get theirs in turn, and one is held until its page is gone. */
+/**
+ * The locks of the browser, as far as the game asks for them: the answer comes later, those that wait get theirs in turn, and one is held until
+ * what it was given for is done, or its page is gone.
+ */
 class FakeLocks {
-  private holder: string | null = null;
-  private queue: { page: string; grant: () => void }[] = [];
+  private held = new Map<string, Life>();
+  private queue: { name: string; life: Life; grant: () => void; fail: (error: Error) => void }[] = [];
+  private lives: Life[] = [];
   asked: string[] = [];
   /** `page`: a name for it. */
-  of = (page: string) => ({
-    request: async (name: string, ...rest: [Run] | [{ ifAvailable?: boolean }, Run]) => {
-      const [{ ifAvailable = false }, run] = rest.length === 1 ? [{}, rest[0]] : rest;
-      this.asked.push(`${page}: ${name}${ifAvailable ? '' : ', waits'}`);
-      await Promise.resolve();
-      if (this.holder === null) this.holder = page;
-      else if (ifAvailable) return run(null);
-      else await new Promise<void>((grant) => this.queue.push({ page, grant }));
-      await run({ name });
-      this.gone(page);
-    },
-  });
+  of = (page: string) => {
+    const life: Life = { page, isGone: false };
+    this.lives.push(life);
+    return {
+      request: async (name: string, ...rest: [Run] | [{ signal?: AbortSignal }, Run]) => {
+        const [{ signal }, run]: [{ signal?: AbortSignal }, Run] = rest.length === 1 ? [{}, rest[0]] : rest;
+        this.asked.push(`${page}: ${name}`);
+        await Promise.resolve();
+        if (life.isGone) return new Promise(() => {});
+        if (signal?.aborted) throw aborted();
+        if (this.held.has(name)) {
+          await new Promise<void>((grant, fail) => {
+            const item = { name, life, grant, fail };
+            this.queue.push(item);
+            signal?.addEventListener('abort', () => {
+              if (this.queue.includes(item)) this.cutOff([item]);
+            });
+          });
+        } else this.held.set(name, life);
+        if (life.isGone || this.held.get(name) !== life) return new Promise(() => {});
+        await run({ name });
+        this.free(name, life);
+      },
+    };
+  };
+  private cutOff(items: typeof this.queue): void {
+    this.queue = this.queue.filter((item) => !items.includes(item));
+    for (const { fail } of items) fail(aborted());
+  }
+  private free(name: string, life: Life): void {
+    if (this.held.get(name) !== life) return;
+    this.held.delete(name);
+    const next = this.queue.find((item) => item.name === name);
+    if (!next) return;
+    this.queue.splice(this.queue.indexOf(next), 1);
+    this.held.set(name, next.life);
+    next.grant();
+  }
   /** That page is gone, and what it held or waited for with it. */
   gone(page: string): void {
-    this.queue = this.queue.filter((waiting) => waiting.page !== page);
-    if (this.holder !== page) return;
-    const next = this.queue.shift();
-    this.holder = next?.page ?? null;
-    next?.grant();
+    for (const life of this.lives.filter((one) => one.page === page)) {
+      life.isGone = true;
+      this.queue = this.queue.filter((item) => item.life !== life);
+      for (const [name, by] of [...this.held]) if (by === life) this.free(name, life);
+    }
+  }
+  /** What WebKit does to a page that it keeps to go back to: what it waits for is cut off, and what it holds is let go of without a word. */
+  suspend(page: string): void {
+    this.cutOff(this.queue.filter(({ life }) => life.page === page));
+    for (const [name, by] of [...this.held]) if (by.page === page) this.free(name, by);
   }
 }
+const aborted = () => Object.assign(new Error('aborted'), { name: 'AbortError' });
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -270,7 +309,9 @@ let game: GamePage;
 let nextFrame: (time: number) => void;
 let now = 0;
 let screens: string[];
-let onScreen: Parameters<typeof startGame>[2];
+let onScreen: Parameters<typeof gameModule.startGame>[2];
+/** The scripts of the page that is opened next. */
+let scripts = { startGame: gameModule.startGame, setLang: i18nModule.setLang };
 
 const match = (): Sim => (page.window as unknown as { __raf: { sim: Sim } }).__raf.sim;
 const isMatch = () => (page.window as unknown as { __raf?: unknown }).__raf !== undefined;
@@ -293,8 +334,8 @@ function visit(query = '', options: Parameters<typeof install>[0] = {}, locks?: 
   vi.stubGlobal('requestAnimationFrame', (run: (time: number) => void) => void (nextFrame = run));
   now = 0;
   screens = [];
-  setLang('en-US');
-  game = startGame({ clientWidth: 800, clientHeight: 400 } as HTMLCanvasElement, page.root as unknown as HTMLElement, (screen, mode) => {
+  scripts.setLang('en-US');
+  game = scripts.startGame({ clientWidth: 800, clientHeight: 400 } as HTMLCanvasElement, page.root as unknown as HTMLElement, (screen, mode) => {
     screens.push(screen);
     onScreen?.(screen, mode);
   });
@@ -770,7 +811,9 @@ describe('the awards', () => {
     turn.since['pvp.wins'] = [0, 50];
     store.set('raf-awards', JSON.stringify({ ...awards, turn }));
     visit();
-    if (popup()) answer('raf-yes');
+    expect(popup()).toBeDefined();
+    answer('raf-yes');
+    expect([popup(), screens.at(-1), match().state.turnNumber]).toEqual([undefined, 'match', 5]);
     expect(counts()['pvp.wins']).toBe(60);
   });
 
@@ -837,6 +880,44 @@ describe('the awards', () => {
     expect(counts()['matches.easy']).toBe(1);
   }, 120_000);
 
+  /** The page is gone right after its win was counted, with the record still there. `best`: the fewest turns before, if any. */
+  function goneAtTheWin(best?: number): number {
+    const own: Record<string, number> = best === undefined ? {} : { 'fastest.easy': best };
+    store.set('raf-awards', JSON.stringify({ v: 1, counts: own }));
+    store.set('raf-award-floors', '{"v":1,"floors":{}}');
+    visit(SOLO);
+    let moment: [string, string][] | null = null;
+    changed = () => {
+      if (!moment && store.has(KEY) && counts()['fastest.easy'] !== best) moment = [...store];
+    };
+    play(isResult);
+    changed = () => {};
+    store = new Map(moment!);
+    return counts()['fastest.easy'];
+  }
+  /** Another page has won in so many turns since. */
+  const wonIn = (turns: number) => {
+    const data = JSON.parse(store.get('raf-awards')!) as { counts: Record<string, number> };
+    data.counts['fastest.easy'] = turns;
+    store.set('raf-awards', JSON.stringify(data));
+  };
+
+  it.each([
+    ['none before, and is gone again', undefined, null, undefined],
+    ['one before, which is back', 90, null, 90],
+    ['none before, and stays when another match has made it since', undefined, 1, 1],
+    ['one before, and stays when another match has made it since', 90, 1, 1],
+  ])('have a best time of the interrupted turn that is no sum: %s', (_, best, since, expected) => {
+    const mine = goneAtTheWin(best);
+    expect(mine).toBeGreaterThan(1);
+    if (since !== null) wonIn(since);
+    visit();
+    answer('raf-yes');
+    expect(counts()['fastest.easy']).toBe(expected);
+    play(isResult);
+    expect([counts()['fastest.easy'], counts()['wins.easy']]).toEqual([since ?? mine, 1]);
+  });
+
   it('do not keep the journal of the builds before the release', () => {
     store.set('raf-award-turn', '{"v":1,"mark":"x","since":{"damage":[0,5]}}');
     visit();
@@ -846,23 +927,50 @@ describe('the awards', () => {
 
 describe('pages that are open at the same time', () => {
   let locks: FakeLocks;
+  const shared = scripts;
   beforeEach(() => {
     onScreen = undefined;
     locks = new FakeLocks();
   });
-  /** The answer about the lock has come. */
+  afterEach(() => void (scripts = shared));
+  /** The answers about the locks have come, and what waited for them is written. */
   const settle = () => vi.advanceTimersByTimeAsync(0);
+  /** Loads a page with scripts of its own, as two pages share nothing but the storage. */
+  async function begin(query: string, api: unknown): Promise<void> {
+    vi.resetModules();
+    const { startGame } = await import('../src/game/game');
+    scripts = { startGame, setLang: (await import('../src/i18n')).setLang };
+    visit(query, {}, api);
+  }
   /** Opens a page beside those that are open, in place of the one of this name. */
   async function open(name: string, query = ''): Promise<void> {
     locks.gone(name);
-    visit(query, {}, locks.of(name));
+    await begin(query, locks.of(name));
     await settle();
+  }
+  const settled = (run: () => void) => {
+    run();
+    return settle();
+  };
+  /** The player goes to another page, and this one is kept to go back to. */
+  async function goAway(name: string): Promise<void> {
+    page.send(page.window, 'pagehide', { persisted: true });
+    locks.suspend(name);
+    await settle();
+  }
+  /** Back again: a match waits behind Settings, which is closed. */
+  async function comeBack(): Promise<void> {
+    page.send(page.window, 'pageshow', { persisted: true });
+    await settle();
+    if (screens.at(-1) === 'match') page.release(page.root.all('raf-settings')[0]);
   }
   /** Takes note of the page of now; the function returned brings it to the front again. */
   function tab(): () => void {
     const [itsPage, itsGame, itsScreens] = [page, game, screens];
     const state = { frame: nextFrame, now };
+    const { navigator: itsNavigator } = globalThis;
     return () => {
+      vi.stubGlobal('navigator', itsNavigator);
       page = itsPage;
       game = itsGame;
       screens = itsScreens;
@@ -884,35 +992,38 @@ describe('pages that are open at the same time', () => {
   const addedSince = (before: Record<string, number>) => Object.keys(counts()).filter((key) => counts()[key] !== (before[key] ?? 0));
   const journal = () => (JSON.parse(store.get('raf-awards')!) as { turn?: unknown }).turn;
 
-  it('ask once for one lock, and wait for it', async () => {
+  it('ask once for the lock of the matches, and wait for it', async () => {
     await open('a', SOLO);
+    page.send(page.window, 'pageshow', { persisted: false }); // as the page is new
     await open('b');
-    expect(locks.asked).toEqual(['a: raf-match, waits', 'b: raf-match, waits']);
+    await settled(() => page.send(page.window, 'pageshow', { persisted: false }));
+    expect(locks.asked.filter((name) => name.endsWith('raf-match'))).toEqual(['a: raf-match', 'b: raf-match']);
   });
 
-  it('keep matches in the one that has the lock: from the next turn on, and asking at the menu', async () => {
-    visit(SOLO, {}, locks.of('a'));
+  it('keep matches in the one that has the lock: the first turn of one that began before the answer too, and asking at the menu', async () => {
+    await begin(SOLO, locks.of('a'));
     expect(written).toEqual([]); // not before the answer
     await settle();
-    expect(written).toEqual([]); // nor by it: the turn is under way
-    toTurn(3);
-    expect(written.map(turnOf)).toEqual([2, 3]);
-    expect(saved().turn.snapshot.state.turnNumber).toBe(3);
+    expect(written.map(turnOf)).toEqual([1]);
+    expect(JSON.parse(written[0])).toMatchObject({ isCounted: false });
+    await settled(() => toTurn(3));
+    expect(written.map(turnOf)).toEqual([1, 2, 3]);
     locks.gone('a');
-    visit('', {}, locks.of('b'));
+    await begin('', locks.of('b'));
     expect(popup()).toBeUndefined();
     await settle();
     answer('raf-yes');
     expect(match().state.turnNumber).toBe(3);
-    leave();
+    await settled(leave);
     expect([store.has(KEY), popup()]).toEqual([false, undefined]);
   });
 
   /** A page `a` is left with a match in its third turn, and `b` is there before the lock of `a` is free. Returns the record. */
   async function overtaken(query = ''): Promise<string> {
     await open('a', SOLO);
-    toTurn(3);
+    await settled(() => toTurn(3));
     const text = store.get(KEY)!;
+    expect(turnOf(text)).toBe(3);
     touches = [];
     await open('b', query);
     expect([popup(), store.get(KEY), touches]).toEqual([undefined, text, []]);
@@ -935,29 +1046,48 @@ describe('pages that are open at the same time', () => {
     expect(touches).toEqual(['read']);
     answer('raf-yes');
     expect([match().state.turnNumber, popup()]).toEqual([3, undefined]);
-    toTurn(4);
+    await settled(() => toTurn(4));
     expect(turnOf(store.get(KEY)!)).toBe(4);
   });
 
-  it('ask nothing when the lock comes during a match, which takes the place of the older one as its next turn begins', async () => {
-    const text = await overtaken(SOLO.replace('seed=1', 'seed=2'));
-    toTurn(2);
+  const OTHER = SOLO.replace('seed=1', 'seed=2');
+
+  it('ask nothing when the lock comes during a match, whose turn takes the place of the older one at once', async () => {
+    await overtaken(OTHER);
+    await settled(() => toTurn(2));
     expect(touches).toEqual([]);
     await release();
-    playFor(1);
-    expect([popup(), store.get(KEY), touches]).toEqual([undefined, text, []]);
-    toTurn(3);
     expect(popup()).toBeUndefined();
-    expect(JSON.parse(store.get(KEY)!)).toMatchObject({ config: { seed: 2 }, turn: { snapshot: { state: { turnNumber: 3 } } } });
-    leave();
+    expect(JSON.parse(store.get(KEY)!)).toMatchObject({ config: { seed: 2 }, turn: { snapshot: { state: { turnNumber: 2, phase: 'move' } } } });
+    await settled(() => toTurn(3));
+    expect(turnOf(store.get(KEY)!)).toBe(3);
+    await settled(leave);
     expect([store.has(KEY), popup()]).toEqual([false, undefined]);
   });
 
-  it('keep the older match when the one under way is left before that, and ask about it at the menu', async () => {
-    const text = await overtaken(SOLO.replace('seed=1', 'seed=2'));
+  it('keep the older match when the one under way is left before the lock comes, and ask about it then', async () => {
+    const text = await overtaken(OTHER);
+    await settled(leave);
+    expect([popup(), store.get(KEY), touches]).toEqual([undefined, text, []]);
     await release();
-    leave();
     expect([popup() !== undefined, store.get(KEY)]).toEqual([true, text]);
+  });
+
+  it('give nothing twice for a turn that had added something before the lock came', async () => {
+    await overtaken(SOLO);
+    await settled(() => toTurn(5));
+    const before = counts();
+    await settled(() => playFor(400));
+    const given = counts();
+    expect([match().state.turnNumber, addedSince(before).length > 0]).toEqual([5, true]);
+    await release();
+    expect(JSON.parse(store.get(KEY)!)).toMatchObject({ isCounted: true, turn: { snapshot: { state: { turnNumber: 5 } } } });
+    await open('b');
+    answer('raf-yes');
+    await settled(() => playFor(400));
+    expect([match().state.turnNumber, counts()]).toEqual([5, given]);
+    await settled(() => play(isResult));
+    expect(counts()['matches.easy']).toBe(1);
   });
 
   it('ask nothing over the screens of two players, but at the menu after them', async () => {
@@ -994,11 +1124,11 @@ describe('pages that are open at the same time', () => {
     ['is missing', undefined],
     ['refuses to answer', { request: () => Promise.reject(new Error('SecurityError')) }],
   ])('keep matches when the API %s', async (_, api) => {
-    visit(SOLO, {}, api);
+    await begin(SOLO, api);
     await settle();
-    toTurn(3);
+    await settled(() => toTurn(3));
     expect(saved().turn.snapshot.state.turnNumber).toBe(3);
-    visit('', {}, api);
+    await begin('', api);
     await settle();
     answer('raf-yes');
     expect(match().state.turnNumber).toBe(3);
@@ -1015,11 +1145,11 @@ describe('pages that are open at the same time', () => {
     expect([popup(), toasts()]).toEqual([undefined, []]);
     await open('b', SOLO);
     toTurn(2);
-    leave();
+    await settled(leave);
     expect([screens.at(-1), popup(), store.get(KEY)]).toEqual(['title', undefined, text]);
     await open('b', SOLO);
     const before = counts();
-    play(isResult);
+    await settled(() => play(isResult));
     expect(addedSince(before)).toEqual(expect.arrayContaining(['damage', 'matches.easy']));
     expect([counts()['matches.easy'], store.get('raf-record')]).toEqual([expected[0]['matches.easy'], expected[1]]);
     expect([store.get(KEY), touches, journal()]).toEqual([text, [], noted]);
@@ -1027,7 +1157,7 @@ describe('pages that are open at the same time', () => {
     expect([popup(), store.get(KEY), touches]).toEqual([undefined, text, []]);
 
     toA(); // an honest match of its own, which counts too
-    play(isResult);
+    await settled(() => play(isResult));
     expect([counts()['matches.easy'], store.has(KEY)]).toEqual([2, false]);
     expect((Object.values(JSON.parse(store.get('raf-record')!) as object) as number[]).reduce((a, b) => a + b)).toBe(2);
   }, 120_000);
@@ -1035,16 +1165,16 @@ describe('pages that are open at the same time', () => {
   it('take back only what the interrupted turn has added, not what another page has meanwhile', async () => {
     const [whole] = alone();
     await open('a', SOLO);
-    toTurn(5);
+    await settled(() => toTurn(5));
     const before = counts();
-    playFor(400);
+    await settled(() => playFor(400));
     expect(addedSince(before).length).toBeGreaterThan(0);
     await open('b', SOLO);
-    play(isResult);
+    await settled(() => play(isResult));
     locks.gone('b');
     locks.gone('a');
     await open('c');
-    answer('raf-yes');
+    await settled(() => answer('raf-yes'));
     for (const key of Object.keys(whole).filter((name) => !name.startsWith('fastest'))) {
       expect(counts()[key] ?? 0, key).toBeCloseTo((before[key] ?? 0) + whole[key], 6);
     }
@@ -1052,18 +1182,210 @@ describe('pages that are open at the same time', () => {
 
   it('forget what the turn has added once another page has reset the awards, and count it anew', async () => {
     await open('a', SOLO);
-    toTurn(5);
+    await settled(() => toTurn(5));
     const before = counts();
-    playFor(400);
+    await settled(() => playFor(400));
     const [key] = addedSince(before);
     const added = counts()[key] - (before[key] ?? 0);
     resetAwards();
     addCounts({ add: { [key]: 7 }, min: {} }); // by that other page
+    await settle();
     locks.gone('a');
     await open('b');
-    answer('raf-yes');
+    await settled(() => answer('raf-yes'));
     expect(counts()).toEqual({ [key]: 7 });
-    playFor(400);
+    await settled(() => playFor(400));
     expect(counts()[key]).toBeCloseTo(7 + added, 6);
+  });
+
+  it('keep the counts and the record in step wherever the page is gone, though both wait for their lock', async () => {
+    visit(SOLO);
+    const begun = new Map([[1, counts()]]); // as each turn began
+    let last = 1;
+    changed = () => {
+      const turn = store.has(KEY) ? turnOf(store.get(KEY)!) : 0;
+      if (turn !== last) begun.set((last = turn), counts());
+    };
+    toTurn(5);
+    playFor(400);
+    changed = () => {};
+    store.clear();
+    await open('a', SOLO);
+    const moments: [string, string][][] = [];
+    changed = () => void moments.push([...store]);
+    toTurn(5);
+    playFor(400);
+    expect(moments).toEqual([]);
+    await settle();
+    changed = () => {};
+    scripts = shared;
+    expect(new Set(moments.map((moment) => turnOf(new Map(moment).get(KEY)!)))).toEqual(new Set([1, 2, 3, 4, 5]));
+    for (const [i, moment] of moments.entries()) {
+      store = new Map(moment);
+      visit();
+      answer('raf-yes');
+      expect(JSON.parse(store.get(KEY)!), `after write ${i}`).toMatchObject({ isCounted: false });
+      expect(counts(), `after write ${i}`).toEqual(begun.get(match().state.turnNumber));
+    }
+  }, 120_000);
+
+  // ---------- pages that the browser keeps to go back to ----------
+
+  const recordOf = () => JSON.parse(store.get(KEY)!) as { id: string; mark: string; config: { seed: number } };
+
+  it('go on to keep their match when they are come back to and nothing has happened', async () => {
+    await open('a', SOLO);
+    await settled(() => toTurn(3));
+    const { id } = recordOf();
+    await goAway('a');
+    await comeBack();
+    await settled(() => toTurn(4));
+    expect([recordOf().id, turnOf(store.get(KEY)!)]).toEqual([id, 4]);
+    await settled(leave);
+    expect(store.has(KEY)).toBe(false);
+  });
+
+  it('write and take away nothing, once left, while another page keeps matches', async () => {
+    await open('a', SOLO);
+    await settled(() => toTurn(3));
+    await goAway('a');
+    const toA = tab();
+    await open('b');
+    await settled(() => answer('raf-yes'));
+    await settled(() => toTurn(5));
+    const text = store.get(KEY);
+    toA();
+    await comeBack();
+    touches = [];
+    await settled(() => toTurn(4));
+    expect([store.get(KEY), touches]).toEqual([text, []]);
+    await settled(leave);
+    expect([popup(), store.get(KEY), touches]).toEqual([undefined, text, []]);
+  });
+
+  it.each([
+    ['the same match', async () => {
+      await settled(() => answer('raf-yes'));
+      await settled(() => toTurn(5));
+    }],
+    ['another match', async () => {
+      await settled(() => answer('raf-no'));
+      await open('b', OTHER);
+    }],
+  ])('leave the record alone for the rest of their match when another page has gone on with %s and is gone', async (_, goOn) => {
+    await open('a', SOLO);
+    await settled(() => toTurn(3));
+    await goAway('a');
+    const toA = tab();
+    await open('b');
+    await goOn();
+    const text = store.get(KEY);
+    locks.gone('b');
+    toA();
+    await comeBack();
+    expect(popup()).toBeUndefined();
+    for (const turn of [4, 5, 6]) {
+      await settled(() => toTurn(turn));
+      expect(store.get(KEY), `turn ${turn}`).toBe(text);
+    }
+    await settled(leave);
+    expect([popup() !== undefined, store.get(KEY)]).toEqual([true, text]); // a menu of the page that keeps matches
+  });
+
+  it('do not become the one by a request that the browser cuts off, and ask again', async () => {
+    const text = await overtaken(OTHER);
+    locks.suspend('b');
+    await settle();
+    await settled(() => toTurn(3));
+    expect([store.get(KEY), touches]).toEqual([text, []]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect([store.get(KEY), touches]).toEqual([text, []]);
+    await release();
+    expect(recordOf().config.seed).toBe(2);
+  });
+
+  it('do not become the one by going away while they wait, but by the lock after coming back', async () => {
+    const text = await overtaken();
+    await goAway('b');
+    await vi.advanceTimersByTimeAsync(5000);
+    await comeBack();
+    expect([popup(), store.get(KEY), touches]).toEqual([undefined, text, []]);
+    await release();
+    expect(popup()).toBeDefined();
+  });
+
+  it.each([['Resume', 'raf-yes'], ['Drop', 'raf-no']] as const)('do nothing for %s while another page keeps matches by then', async (_, name) => {
+    await overtaken();
+    await release();
+    expect(popup()).toBeDefined();
+    await goAway('b');
+    const toB = tab();
+    await open('c');
+    toB();
+    await comeBack();
+    const text = store.get(KEY);
+    await settled(() => answer(name));
+    expect([popup(), isMatch(), store.get(KEY)]).toEqual([undefined, false, text]);
+    expect(toasts()).toEqual(name === 'raf-yes' ? ['The saved match could not be resumed.'] : []);
+  });
+
+  it('take away their own record of a match that was left without the lock, once they have it', async () => {
+    await open('a', SOLO);
+    await settled(() => toTurn(3));
+    await goAway('a');
+    const toA = tab();
+    await open('b'); // where the question is not answered
+    toA();
+    await comeBack();
+    await settled(leave);
+    expect(store.has(KEY)).toBe(true);
+    locks.gone('b');
+    await settle();
+    expect([store.has(KEY), popup()]).toEqual([false, undefined]);
+  });
+
+  // ---------- the vehicle screen after a result ----------
+
+  const change = () => page.click(page.root.all('raf-change')[0]);
+  const isChoosing = () => page.root.all('raf-select').some((node) => !node.hidden);
+
+  it.each([
+    ['as the lock comes there', async () => {
+      change();
+      expect(popup()).toBeUndefined();
+      await release();
+    }],
+    ['on entry', async () => {
+      await release();
+      expect(popup()).toBeUndefined(); // not over the result
+      change();
+    }],
+  ])('ask on the vehicle screen after a result, %s', async (_, arrive) => {
+    const text = await overtaken(OTHER);
+    await settled(() => play(isResult));
+    await arrive();
+    expect([popup() !== undefined, isChoosing(), store.get(KEY)]).toEqual([true, true, text]);
+    await settled(() => answer('raf-yes'));
+    expect([match().state.turnNumber, recordOf().config.seed, screens.at(-1), isChoosing()]).toEqual([3, 1, 'match', false]);
+    await settled(() => toTurn(4));
+    expect(turnOf(store.get(KEY)!)).toBe(4);
+  });
+
+  it('go on with the choice of a vehicle after Drop there, and do not ask over the result or its guidebook', async () => {
+    await overtaken(OTHER);
+    await settled(() => play(isResult));
+    page.release(page.root.all('raf-settings')[0]);
+    page.release(page.root.all('raf-settings-guide')[0]);
+    expect(page.root.all('raf-guide')).toHaveLength(1);
+    await release();
+    expect(popup()).toBeUndefined();
+    page.key('Escape');
+    expect(popup()).toBeUndefined();
+    change();
+    await settled(() => answer('raf-no'));
+    expect([store.has(KEY), isChoosing(), popup()]).toEqual([false, true, undefined]);
+    for (const name of ['Howitzer', 'Shell']) page.click(page.root.all('raf-screen')[0].all('raf-card').find((node) => node.textContent.startsWith(name))!);
+    await settle();
+    expect([turnOf(store.get(KEY)!), popup()]).toEqual([1, undefined]);
   });
 });

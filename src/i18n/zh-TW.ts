@@ -409,7 +409,6 @@ export const zhTW = {
   'guide.hp': '生命',
   'guide.speed': '速度',
   'guide.wheels': '輪子',
-  'guide.energy': '移動能量',
   'guide.abilities': '能力',
   'guide.none': '無',
   'guide.ability.dodge': '{chance}% 閃避直接攻擊，需有能量，每次最多耗 {cost} 能量',

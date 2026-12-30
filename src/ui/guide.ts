@@ -27,7 +27,7 @@ import { mulberry32 } from '../sim/rng';
 import { SHELLING, SUDDEN_DEATH_ROUND } from '../sim/shelling';
 import { SPELL_TURNS } from '../sim/spells';
 import { LARGE_CRATER_RADIUS, MEDIUM_CRATER_RADIUS, SMALL_CRATER_RADIUS } from '../sim/terrain';
-import { HAS_SHIELD, START_ENERGY } from '../sim/vehicle';
+import { HAS_SHIELD } from '../sim/vehicle';
 import { button, el } from './dom';
 import { killChances, percent, shellDamage, woodenLine } from './facts';
 import { levelColumns } from './levels';
@@ -98,7 +98,7 @@ function renderVehicles(body: HTMLElement, addPicture: AddPicture): void {
   for (const v of Object.values(VEHICLES)) {
     const node = entry(body, 'vehicle', v.id, v.nameEn, addPicture);
     paragraphs(node, t(`vehicle.${v.id}.desc`), 'raf-guide-desc');
-    table(node, [['guide.hp', v.maxHp], ['guide.speed', v.speed], ['guide.wheels', v.wheels], ['guide.energy', START_ENERGY]]);
+    table(node, [['guide.hp', v.maxHp], ['guide.speed', v.speed], ['guide.wheels', v.wheels]]);
     const own = abilities(v.id);
     if (own.length === 0) continue;
     el('h4', '', t('guide.abilities'), node);

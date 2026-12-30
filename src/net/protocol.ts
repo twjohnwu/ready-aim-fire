@@ -16,8 +16,9 @@ import { BURN_TURNS, killChance, MAX_BURN_STACKS, otherSide, SHIELD_COOLDOWN } f
 import { BOATS_MAX, columnsOf, isAfloat, isOnMiddle, landingsOf, openIn } from '../sim/drawbridge';
 import { OPEN_TURNS, type ScheduledBridge } from '../sim/bridgeplan';
 import { downBy, hangingOf, isFinal, isHarmedBy, isNeverHeld, isUp, isWreckUp, stagedSince, stageOf, stagesAt, stagesBy, stagesOf, tanksSince, withLosses } from '../sim/drops';
-import { FUEL_ENERGY, fuelReach, fuelUnderTree, mayFallOn } from '../sim/fuel';
+import { FUEL_ENERGY, FUEL_SHAPE, fuelReach, fuelUnderTree, mayFallOn } from '../sim/fuel';
 import { cellsOfWreck, HELICOPTERS_MAX, WRECK_POINTS } from '../sim/helicopters';
+import { footReach } from '../sim/hit';
 import { hydrantsOf, isSprayed, isWetted, JET_TURNS } from '../sim/hydrants';
 import { BEAM_COOLDOWN, SETTLE_TIME, SHELL_CHANGES } from '../sim/match';
 import { BOMB_FUSE, downAtMost, FIREBALL_TIME, FIREBALLS, holdsSword, isBombRight, isOneThrow, mayBombHaveReached, mayHaveReached, mayHaveSplit, partsDown, type Piece, PELLETS_MAX, SHOTS_MAX, shownFuse, thrownAgo, thrownWith } from '../sim/projectile';
@@ -1315,17 +1316,22 @@ function isFerriedRight(world: GeneratedMap, ferry: Ferry, snapshot: Snapshot, t
   };
   /**
    * Those that who is aboard can have touched since it boarded, without ever leaving the deck: in a later turn in which the ferry was at a pier and it
-   * could drive, by an end of its hull, wheels or tracks while the hull was still over the deck.
+   * could drive, by an end of its hull, wheels or tracks while the hull was still over the deck. What the tank itself takes up is reckoned with on
+   * each side as it lies.
    */
   const tanksAboard = (of: Side): number[] => {
     if (!on || on.side !== of || gone.length === 0) return [];
     const ids = [startOf(of).id, state[of].id];
-    const reach = Math.max(...ids.map((id) => VEHICLES[id].radius)) + Math.max(...ids.map(fuelReach));
+    const reach = Math.max(...ids.map((id) => VEHICLES[id].radius)) + Math.max(...ids.map(footReach));
     const piers = new Set<number>();
     for (let t = Math.max(first, on.since + 1); t <= turn && piers.size < 2; t++) if (isDocked(t) && drives(of, t)) piers.add(placeAt(t)); // both within a course
     return gone.filter((cell) => {
       const { x, z } = middleOf(cell);
-      return [...piers].some((place) => ferry.places[place].some((one) => distanceToCell(x, z, one % MAP_W, Math.floor(one / MAP_W)) < reach + ROUNDING));
+      const [[x0, x1], [z0, z1]] = [FUEL_SHAPE.x, FUEL_SHAPE.z];
+      return [...piers].some((place) => ferry.places[place].some((one) => {
+        const [cx, cz] = [one % MAP_W, Math.floor(one / MAP_W)];
+        return trig.hypot(Math.max(cx - x - x1, 0, x + x0 - cx - 1), Math.max(cz - z - z1, 0, z + z0 - cz - 1)) < reach + ROUNDING;
+      }));
     });
   };
   const [wayTo, tanksTo] = [{ player: wayOf('player'), computer: wayOf('computer') }, { player: tanksBefore('player'), computer: tanksBefore('computer') }];

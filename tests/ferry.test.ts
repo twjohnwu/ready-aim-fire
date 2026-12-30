@@ -11,10 +11,11 @@ import { otherSide } from '../src/sim/damage';
 import { drivesFree, mayBoard, wallsFor } from '../src/sim/ferry';
 import { deckAt, isDocked, placeAt, spotAt } from '../src/sim/ferryplan';
 import type { Builder } from '../src/sim/maps/builder';
+import { takeFuel } from '../src/sim/fuel';
 import { mulberry32 } from '../src/sim/rng';
 import { generateMap, startsConnected } from '../src/sim/terrain';
 import { Tactician } from '../src/sim/tactics';
-import { drive as driveOn, refreshVehicle } from '../src/sim/vehicle';
+import { drive as driveOn, isHullOver, refreshVehicle } from '../src/sim/vehicle';
 import { bestOf, IDLE, listen, msLimit, ofType, stepWhile, throwOnto, worked } from './helpers';
 import { cellOf, RANGE, range } from './range';
 import { SELECTABLE } from './script';
@@ -601,8 +602,8 @@ describe('a copy of a match with a ferry', () => {
       b.ferry(40, 44, 8, 12, 'x', 3, { kind: Block.Wood });
     });
     /** An Abrams that has boarded in the first turn; `then`: from before that. */
-    function aboard() {
-      lay([NEAR, OVER, AWAY]);
+    function aboard(tanks: readonly number[] = [NEAR, OVER, AWAY]) {
+      lay(tanks);
       try {
         const world = mapOf(setup);
         const duel = createDuel(duelOf(setup));
@@ -611,7 +612,7 @@ describe('a copy of a match with a ferry', () => {
         place(duel, 'computer', { x: 60.5, z: 30.5 });
         const then = copyOf(duel);
         stepWhile(() => state.player.x < 41 && !state.aboard, () => void duel.step(1 / 60, { ...STILL, player: { x: 1, z: 1 } }));
-        expect([state.aboard, state.fuel]).toEqual([{ side: 'player', since: 1 }, [NEAR, OVER, AWAY]]);
+        expect([state.aboard, state.fuel]).toEqual([{ side: 'player', since: 1 }, tanks]);
         const taken = (s: Snapshot, from?: Snapshot) => isRead(s) && isCopyOf(s, setup, RANGE, world, from);
         return { duel, state, then, taken };
       } finally {
@@ -735,6 +736,82 @@ describe('a copy of a match with a ferry', () => {
       expect(taken(without(OVER, { energy: 10.1 }), docked), 'too much').toBe(false);
       expect(taken(without(AWAY, { energy: 0 }), docked), 'by the other one').toBe(true);
     });
+
+    it('is refused with that of one just out of the reach of its hull straight ahead, and taken with that of the farthest within it', () => {
+      const [FARTHEST, BEYOND] = [cellOf(51, 10), cellOf(52, 10)]; // of the second the near end is 3.95 from the deck; a corner of an Abrams gets 3.92 off it
+      const { duel, state, taken } = aboard([FARTHEST, BEYOND]);
+      state.player.energy = 0;
+      until(duel, 5);
+      const docked = copyOf(duel);
+      duel.endMove('player');
+      const without = (cell: number) => forged(duel, (s) => {
+        s.state.fuel = s.state.fuel.filter((one) => one !== cell);
+        s.state.player.energy = 10;
+      });
+      expect([taken(copyOf(duel), docked), taken(without(FARTHEST), docked), taken(without(BEYOND), docked)]).toEqual([true, true, false]);
+    });
+
+    it.each(['x', 'z'] as const)('along %s it is taken with every one that any vehicle can touch, however it is headed and wherever it is half off the deck', (along) => {
+      const [lane, across] = [[15, 22], [18, 22]]; // the deck is at 15 to 19, or at 18 to 22, and 5 wide
+      const at = (a: number, b: number) => (along === 'x' ? { x: a, z: b } : { x: b, z: a });
+      const cellAlong = (a: number, b: number) => cellOf(at(a, b).x, at(a, b).z);
+      const piers = [...Array.from({ length: 6 }, (_, i) => lane[0] - 1 - i), ...Array.from({ length: 6 }, (_, i) => lane[1] + 1 + i)];
+      const tanks = piers.flatMap((a) => Array.from({ length: 13 }, (_, i) => cellAlong(a, across[0] - 4 + i))).sort((a, b) => a - b);
+      let found = 0;
+      range([], along === 'z' ? { first: { x: 20.5, z: 5.5 }, second: { x: 20.5, z: 33.5 } } : undefined, tanks, [], Block.Wood, (b) => {
+        if (along === 'x') b.deepWater(lane[0], lane[1], 0, MAP_D - 1);
+        else b.deepWater(0, MAP_W - 1, lane[0], lane[1]);
+        const [from, to] = [at(lane[0], across[0]), at(lane[0] + 4, across[1])];
+        b.ferry(from.x, to.x, from.z, to.z, along, 3, { kind: Block.Wood });
+      });
+      try {
+        for (const id of SELECTABLE) {
+          const of: MatchSetup = { ...setup, player: { vehicle: id, shell: 'shell' } };
+          const world = mapOf(of);
+          const duel = createDuel(duelOf(of));
+          const { state } = duel;
+          place(duel, 'player', at(lane[0] - 2.5, across[0] + 2.5));
+          place(duel, 'computer', at(lane[1] + 9.5, across[0] + 2.5));
+          state.player.brokenDown = false;
+          stepWhile(() => !state.aboard, () => void duel.step(1 / 60, { ...STILL, player: at(1, 0) }));
+          state.player.energy = 0;
+          state.fuel = [...tanks];
+          for (const turn of [5, 9]) {
+            until(duel, turn);
+            state.player.brokenDown = false;
+            const docked = copyOf(duel);
+            duel.endMove('player');
+            const deck = deckAt(state.ferry!, turn);
+            const { x, z } = spotAt(state.ferry!, turn);
+            const r = VEHICLES[id].radius;
+            const touched = new Set<number>();
+            for (let degrees = 0; degrees < 360; degrees += 5) {
+              for (let a = -1; a <= 1; a += 0.1) {
+                for (let b = -1; b <= 1; b += 0.1) {
+                  const v = { ...state.player, x: x + a * (2.5 + r - 1e-6), z: z + b * (2.5 + r - 1e-6), heading: (degrees * Math.PI) / 180 };
+                  if (!isHullOver(v, deck)) continue;
+                  const pier = { terrain: state.terrain, fuel: [...tanks] } as typeof state;
+                  takeFuel({ state: pier, emit: () => {} }, v, []);
+                  if (pier.fuel.length < tanks.length) for (const cell of tanks) if (!pier.fuel.includes(cell)) touched.add(cell);
+                }
+              }
+            }
+            for (const cell of touched) {
+              const s = forged(duel, (one) => {
+                one.state.fuel = tanks.filter((other) => other !== cell);
+                one.state.player.energy = 10;
+              });
+              expect(isRead(s) && isCopyOf(s, of, RANGE, world, docked), `${id} ${turn} ${cell % MAP_W} ${Math.floor(cell / MAP_W)}`).toBe(true);
+            }
+            expect(touched.size, id).toBeGreaterThan(5);
+            found += touched.size;
+          }
+        }
+      } finally {
+        vi.restoreAllMocks();
+      }
+      expect(found).toBeGreaterThan(200);
+    }, 120_000);
   });
 
   it('is refused with who was aboard gone from it on the water', () => {

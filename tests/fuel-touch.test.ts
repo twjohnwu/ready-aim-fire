@@ -168,6 +168,36 @@ describe('driving past one', () => {
       expect(over(32, 2, 1, (_, atEdge, end) => atEdge && end)).toEqual(new Set([true]));
       expect(over(29, 1, 2, (start, atEdge, end) => !start && !atEdge && end)).toEqual(new Set([false]));
     });
+
+    /** Moves it aslant so that its middle comes to the edge, and its side first to the tank, at those shares of its way; tells whether it takes that. */
+    function sideways(edge: number, touch: number, before: number, after: number) {
+      const { state } = duelWith([TANK]);
+      const { terrain } = state;
+      for (let z = 20; z < MAP_D - 1; z++) for (let x = 12; x < 30; x++) terrain.height[cellOf(x, z)] = z < 31 ? before : after;
+      terrain.height[TANK] = 3;
+      // At most headings the two are not at one share down to the last digit.
+      for (let i = 0; i < 5000; i++) {
+        const v = { ...state.player, heading: i / 50_000, y: after };
+        const to = { x: X - 1.8, z: 31 + (1 - edge) / 4 };
+        const from = { x: to.x - 0.25, z: 31 - edge / 4 };
+        for (let n = 0; n < 12; n++) { // the same way, but begun a block before and gone on with for one more
+          const late = ((footEntry(v, { x: from.x - 1, z: from.z - 1 }, { x: to.x + 1, z: to.z + 1 }, PATCH) ?? NaN) * 9 - 4 - touch) / 4;
+          [from.x, to.x] = [from.x + late, to.x + late];
+        }
+        const met = footEntry(v, from, to, PATCH);
+        if (met === null || (touch === edge ? met !== edge : Math.abs(met - touch) > 1e-9)) continue;
+        takeFuel({ state, emit: () => {} }, v, [from, to], { y: before });
+        return state.fuel.length === 0;
+      }
+      throw new Error('it never touches it just then');
+    }
+
+    it('takes none a block below that it first touches at the very moment at which it goes up to two', () => {
+      expect([0.375, 0.5, 0.625].map((touch) => sideways(0.5, touch, 4, 5))).toEqual([true, false, false]);
+      expect([0.875, 1].map((touch) => sideways(1, touch, 4, 5)), 'at the end of the way').toEqual([true, false]);
+      expect([0.375, 0.5, 0.625].map((touch) => sideways(0.5, touch, 5, 4)), 'going down to one').toEqual([true, true, true]);
+      expect(sideways(1, 1, 5, 4), 'at the end of the way down').toBe(true);
+    });
   });
 
   it('a tank that a blast has broken gives nothing to who drives over the place', () => {

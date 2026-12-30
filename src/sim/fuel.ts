@@ -118,7 +118,8 @@ type Stand = Spot & Pick<Level, 'y'>;
 /**
  * The tanks that a vehicle, headed as it is, touches on a straight way with any of its hull, a wheel or a track, in the order in which it
  * comes to them, or of their cells: each on its own level, from under a deck none that is on it, nor the other way round. It stands as high
- * as where it comes from until its middle is on the cell on which it ends, and only what it touches while it stands so counts for that.
+ * as where it comes from until its middle is on the cell on which it ends, from that very moment on as high as there, and only what it
+ * touches while it stands so counts for that.
  */
 function touched(state: Pick<MatchState, 'fuel' | 'terrain'>, v: VehicleState, from: Stand, to: Stand): number[] {
   const { fuel, terrain } = state;
@@ -130,18 +131,19 @@ function touched(state: Pick<MatchState, 'fuel' | 'terrain'>, v: VehicleState, f
   if (near.length === 0) return [];
   const under = new Map(passed({ fuel: near }, from, to).map(({ cell, enters }) => [cell, enters]));
   const steps = from.y === to.y ? 1 : Math.min(1, Math.max(0, across(from.x, to.x - from.x, Math.floor(to.x))[0], across(from.z, to.z - from.z, Math.floor(to.z))[0]));
-  const parts = from.y === to.y ? [{ y: to.y, within: [0, 1] as const }] : [{ y: from.y, within: [0, steps] as const }, { y: to.y, within: [steps, 1] as const }];
+  const last = { y: to.y, within: [from.y === to.y ? 0 : steps, 1] as const };
+  const parts = from.y === to.y ? [last] : [{ y: from.y, within: [0, steps] as const }, last];
   return near.flatMap((cell) => {
     const { x, z } = middleOf(cell);
     const top = isHeldUp(terrain, cell) ? deckTop(terrain, cell) : terrain.height[cell];
     const [[x0, x1], [z0, z1]] = [FUEL_SHAPE.x, FUEL_SHAPE.z];
     const over = under.get(cell) ?? Infinity;
     let enters = Infinity;
-    for (const { y, within } of parts) {
+    for (const part of parts) {
+      const { y, within } = part;
       if (!isLevelWith(terrain, cell, y)) continue;
       const met = Math.abs(top - y) <= TOUCH_RISE ? footEntry(v, from, to, { x: [x + x0, x + x1], z: [z + z0, z + z1] }, within) : null;
-      const isOver = over >= within[0] && (over < within[1] || within[1] === 1);
-      enters = Math.min(enters, met ?? Infinity, isOver ? over : Infinity);
+      for (const at of [met ?? Infinity, over]) if (at >= within[0] && (at < within[1] || part === last)) enters = Math.min(enters, at);
     }
     return enters < Infinity ? [{ cell, enters }] : [];
   }).sort((a, b) => a.enters - b.enters || a.cell - b.cell).map(({ cell }) => cell);

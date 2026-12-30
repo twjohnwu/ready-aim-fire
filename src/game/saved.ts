@@ -1,6 +1,6 @@
 // The match against the computer that is under way, kept in local storage as each turn begins, so that one that was left by accident can go on.
 import { MAP_D, MAP_W, type MatchConfig, type VehicleId } from '../contract';
-import { addCounts, areCountsStored, openJournal, takeBack, type Earned } from '../awards/store';
+import { addCounts, openJournal, takeBack, type Earned, type Names } from '../awards/store';
 import { AWARDS } from '../awards/table';
 import type { Delta, Notes } from '../awards/tally';
 import { buildVersion, PROTOCOL, readMessage } from '../net/protocol';
@@ -51,6 +51,7 @@ interface Saved extends Setup {
 /** A match that can go on. */
 export interface Resumable extends Setup, Progress {
   id: string;
+  mark: string;
   sim: SoloSim;
   /** What it goes on from, to be written again. */
   turn: Begun;
@@ -63,47 +64,105 @@ export interface Resumable extends Setup, Progress {
 /** Keeps one match. When it cannot be written, or this is not the page that keeps matches, the match is played on without. */
 export interface Keeper {
   /**
-   * As a turn begins. The first time on the page that keeps matches it takes the place of whatever is there. `isCounted`: the turn is played
-   * again, and what it had added to the awards could not be taken back: until the next one nothing is added.
+   * As a turn begins. On a page that does not keep matches it is written once that does, if the turn is still under way. The first time it takes
+   * the place of whatever is there. `isCounted`: the turn is played again, and what it had added to the awards could not be taken back: until the
+   * next one nothing is added.
    */
   save(turn: Begun, progress: Progress, isCounted?: boolean): void;
   /** Adds to the awards, and keeps in mind with them what the turn has added. */
   add(delta: Delta): Earned[];
-  /** Nothing is left to go on with, for good. An older match whose place this one has not taken yet stays. */
+  /** The page keeps matches now, or does so again: writes the turn that is under way, or takes away what drop() had to leave there. */
+  claimed(): void;
+  /** Nothing is left to go on with, for good. A record that this one has not written stays. */
   drop(): void;
 }
 
 /** A name that nothing else has, on no page. */
 export const newName = (): string => [...crypto.getRandomValues(new Uint32Array(3))].map((n) => n.toString(36)).join('-');
 
-/** `id`: of a match that goes on. `isHeld`: whether this is the page that keeps matches (claim.ts); any other one does not touch the record. */
-export function createKeeper(setup: Setup, id = newName(), isHeld = (): boolean => true): Keeper {
-  let mark: string | null = null; // null while none is written
-  let isCounted = false;
-  let isOver = false;
-  /** The record is of this match, or gone. One that has begun before the page kept matches takes that place as its next turn begins. */
-  let hasPlace = isHeld();
+/** The turn that is under way. */
+interface Current {
+  turn: Begun;
+  progress: Progress;
+  /** What is written of it: also when it has added something that the journal does not have. */
+  isCounted: boolean;
+  /** It is written, or is about to be. */
+  isAsked: boolean;
+}
 
-  return {
-    save(turn, progress, again = false) {
-      isCounted = again;
-      if (isOver || !isHeld()) return;
-      hasPlace = true;
-      const { snapshot, mind } = turn;
-      const { notes: { shooter, enemyShell, myFire }, earned } = progress;
-      const before = openJournal(newName());
-      const name = newName();
-      const isKept = write({
-        build: buildVersion(), id, mark: name, before, isCounted, ...setup, notes: { shooter, enemyShell, myFire }, earned, turn: { snapshot, mind },
+/** `from`: the record of a match that goes on. `isHeld`: whether this is the page that keeps matches (claim.ts); any other one does not touch the record. */
+export function createKeeper(setup: Setup, from?: { id: string; mark: string }, isHeld = (): boolean => true): Keeper {
+  const id = from?.id ?? newName();
+  /** The record of this match that was last there; null when there was none. */
+  let mark = from?.mark ?? null;
+  let names: Names = { mark: null, before: null };
+  let current: Current | null = null;
+  /** The turn is played again, and has been counted before. */
+  let isRepeated = false;
+  let isOver = false;
+  /** Another page has gone on while this one was away, with this match or with another one: from then on the record is not of this page. */
+  let isLost = false;
+
+  /** Whether what is there is anything but the last record of this match. The same match by another mark is one that another page has gone on with. */
+  function isForeign(): boolean {
+    const text = mark === null ? null : stored();
+    if (text === null) return false;
+    const there = namesIn(text);
+    return there?.id !== id || there?.mark !== mark;
+  }
+
+  /** Behind all that the awards have yet to write, and right before what this turn adds: so the two are never at odds, wherever the page is gone. */
+  function put(): void {
+    if (!current || current.isAsked || isOver || isLost || !isHeld()) return;
+    const begun = current;
+    const { turn: { snapshot, mind }, progress: { notes: { shooter, enemyShell, myFire }, earned } } = begun;
+    const last = names;
+    const name = newName();
+    const next: Names = { mark: name, before: null };
+    names = next;
+    begun.isAsked = true;
+    next.before = openJournal(newName(), (before, isStored) => {
+      next.before = before;
+      if (isOver) return;
+      if (!isHeld()) { // the page was left in between: the turn before is still the one that is there
+        Object.assign(next, last);
+        Object.assign(begun, { isAsked: false, isCounted: true });
+        return;
+      }
+      isLost = isForeign();
+      if (isLost) return void Object.assign(next, { mark: null, before: null });
+      const isKept = isStored && write({
+        build: buildVersion(), id, mark: name, before, isCounted: begun.isCounted, ...setup, notes: { shooter, enemyShell, myFire }, earned, turn: { snapshot, mind },
       });
       mark = isKept ? name : null;
+      if (isKept) return;
+      dropSaved(); // nor is an earlier turn left there, as that would no longer be right
+      next.mark = null;
+    });
+  }
+
+  function takeAway(): void {
+    if (mark !== null && !isLost && isHeld() && !isForeign()) dropSaved();
+  }
+
+  return {
+    save(turn, progress, isCounted = false) {
+      isRepeated = isCounted;
+      current = { turn, progress, isCounted, isAsked: false };
+      put();
     },
     add(delta) {
-      return isCounted ? [] : addCounts(delta, mark ?? undefined);
+      if (isRepeated) return [];
+      if (current && !current.isAsked) current.isCounted = true;
+      return addCounts(delta, names);
+    },
+    claimed() {
+      if (isOver) takeAway();
+      else put();
     },
     drop() {
       isOver = true;
-      if (hasPlace) dropSaved();
+      takeAway();
     },
   };
 }
@@ -117,17 +176,21 @@ function stored(): string | null {
   }
 }
 
-/**
- * False when storage is full or blocked, or the counts are not in it, which this one goes by: then nothing is left of an earlier turn either, as
- * that would no longer be right.
- */
+/** The names of the match and of the record in this text; null when it is damaged. */
+function namesIn(text: string): { id?: unknown; mark?: unknown } | null {
+  try {
+    return JSON.parse(text) as { id?: unknown; mark?: unknown } | null;
+  } catch {
+    return null;
+  }
+}
+
+/** False when storage is full or blocked. */
 function write(saved: Saved): boolean {
   try {
-    if (!areCountsStored()) throw new Error('the counts are not stored');
     localStorage.setItem(KEY, JSON.stringify(saved));
     return true;
   } catch {
-    dropSaved();
     return false;
   }
 }
@@ -158,7 +221,7 @@ function read(data: unknown): Resumable | null {
   const { id, config, loadout, luck, animals, turn, earned, mark, before, isCounted } = data;
   const sim = resumeSim(config, { ...structuredClone(turn), told: 0 }); // which goes on in what it is given
   return sim && {
-    id, sim, turn, config, loadout, luck, animals, notes: notesOf(data), earned, takeBack: () => !isCounted && takeBack(mark, before),
+    id, mark, sim, turn, config, loadout, luck, animals, notes: notesOf(data), earned, takeBack: () => !isCounted && takeBack(mark, before),
   };
 }
 

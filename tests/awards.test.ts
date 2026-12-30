@@ -102,6 +102,7 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => void store.set(key, value),
   });
+  vi.stubGlobal('navigator', {}); // without locks, so that all is written at once
   portraits.picture = undefined;
   resetAwards(); // forgets counts an earlier test could not write
   store.clear();

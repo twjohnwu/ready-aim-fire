@@ -446,7 +446,6 @@ export const enUS: Messages = {
   'guide.hp': 'HP',
   'guide.speed': 'Speed',
   'guide.wheels': 'Wheels',
-  'guide.energy': 'Move energy',
   'guide.abilities': 'Abilities',
   'guide.none': 'None',
   'guide.ability.dodge': '{chance}% to dodge a direct hit with energy left, using up to {cost} each time',

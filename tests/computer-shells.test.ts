@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Block, MAP_D, MAP_W, MUZZLE_SPEED } from '../src/contract';
+import { Block, MAP_D, MAP_W, MUZZLE_SPEED, PITCH_MIN } from '../src/contract';
 import type { MatchState, Obstacle, ShellId, Sim, SimEvent, Vec3, VehicleId, VehicleState } from '../src/contract';
 import { installTestRange, TEST_RANGE } from '../src/game/testrange';
 import { createDuel } from '../src/sim';
-import { comesNear, direction, flightAt, launchPoint, scale, solvePitch, traceShot, traceSword } from '../src/sim/ballistics';
+import { comesNear, direction, flightAt, landingOf, launchPoint, MAX_TIME, scale, solvePitch, traceShot, traceSword, traceTicks } from '../src/sim/ballistics';
 import { drawShell, exactAim, reaches } from '../src/sim/computer';
-import { SHOCK_RADIUS } from '../src/sim/damage';
+import { SHOCK_RADIUS, shockRadius } from '../src/sim/damage';
 import { distanceToHull, hitPart } from '../src/sim/hit';
 import type { PartHit } from '../src/sim/hit';
 import { HOVER } from '../src/sim/hover';
@@ -16,6 +16,7 @@ import { hitBefore, trample } from '../src/sim/obstacles';
 import { armsOf, Projectiles } from '../src/sim/projectile';
 import type { Forecast } from '../src/sim/projectile';
 import { mulberry32 } from '../src/sim/rng';
+import { blastReaches } from '../src/sim/roof';
 import { Tactician } from '../src/sim/tactics';
 import type { Drive } from '../src/sim/tactics';
 import { generateMap, MAP_IDS } from '../src/sim/terrain';
@@ -123,6 +124,96 @@ describe('the worth of the hammer', () => {
     expect(throws(({ terrain }) => { // up to the edge of the field
       for (let z = 0; z < MAP_D; z++) for (const x of [13, 14]) terrain.height[cellOf(x, z)] = 60;
     }), 'a wall').toBe(false);
+  });
+
+  describe('before a bank so near that it is shocked by what goes off there', () => {
+    const STUCK = [{ brokenDown: true }, { paralysis: 'paralysed' }] as const;
+
+    /** The player has little left, and a bank right behind it and to both sides. */
+    function before(more: Partial<VehicleState>, computer: VehicleId = 'abrams') {
+      const { sim } = face('hell', 3.5, 'tiger2', computer);
+      const { state } = sim;
+      Object.assign(state.player, { hp: 500, heading: EAST, burnStacks: 3, burnTurnsLeft: 4 }, more);
+      state.computer.paralysis = 'immune'; // so that the worth alone would speak for it
+      state.beamCooldown.computer = 1;
+      for (let z = 0; z < MAP_D; z++) for (let x = 6; x < 13; x++) if (x < 8 || z < 18 || z > 22) state.terrain.height[cellOf(x, z)] = 30;
+      return sim;
+    }
+    /** Where the match would have a hammer go at these angles. */
+    const flies = ({ state: { computer, player, terrain } }: Sim, aim: { yaw: number; pitch: number }) => {
+      const end = traceTicks(launchPoint({ ...computer, ...aim }, player, terrain), scale(direction(aim.yaw, aim.pitch), MUZZLE_SPEED), player, MAX_TIME, { terrain, obstacles: [] }, false);
+      return { strikes: end.hit === 'vehicle', shocks: blastReaches(terrain, computer, landingOf(end), shockRadius(computer.id)) };
+    };
+    /** All that it may be off by, with a wild gun: some of it has the hammer pass the player. */
+    const ERRORS = [-48, -36, -24, -12, 0, 12, 24, 36, 48].flatMap((yaw) => [-30, -20, -10, 0, 10, 20, 30].map((pitch) => ({ yaw: (yaw * Math.PI) / 180, pitch: (pitch * Math.PI) / 180 })));
+    /** Angles at which one passes the player, and shocks its own side. */
+    const passingOf = (sim: Sim) => ERRORS.map(({ yaw, pitch }) => ({ yaw: yaw - EAST, pitch: pitch + 0.2 })).find((aim) => {
+      const { strikes, shocks } = flies(sim, aim);
+      return !strikes && shocks;
+    })!;
+
+    it.each<VehicleId>(['abrams', 'howitzer'])('of a %s: none is thrown that wins as it is meant, but passes a player who cannot get away as it is aimed', (id) => {
+      const seen = { chosen: 0, passing: 0, thrown: 0 };
+      for (const more of STUCK) {
+        for (const error of ERRORS) {
+          const sim = before(more, id);
+          const { computer, player } = sim.state;
+          const brain = brainOf('hell', sim);
+          brain.load({ ...brain.save(), error, lastOffset: { x: player.x - computer.x, z: player.z - computer.z } }, { terrain: sim.state.terrain, ground: sim.state.terrain.height } as Parameters<Tactician['load']>[1], []);
+          const chosen = brain.chooseShell();
+          seen.chosen += Number(chosen === 'mjolnir');
+          const { aim: meant } = (brain as unknown as { intended(s: ShellId): { aim: { yaw: number; pitch: number } } }).intended('mjolnir');
+          const off = { yaw: meant.yaw + error.yaw, pitch: Math.max(PITCH_MIN, meant.pitch + error.pitch) };
+          const [as, is] = [flies(sim, meant), flies(sim, off)];
+          expect([as, meant.pitch < 1]).toEqual([{ strikes: true, shocks: true }, true]);
+          const isPassing = !is.strikes && is.shocks;
+          seen.passing += Number(isPassing);
+          const label = `${JSON.stringify(more)} ${JSON.stringify(error)}`;
+          expect(brain.mayFire('mjolnir', off), label).toBe(!isPassing);
+
+          const aim = brain.aim('mjolnir');
+          if (!isPassing) expect(aim, label).toEqual(off);
+          const shot = brain.atLaunch('mjolnir', aim)!;
+          expect(brain.mayFire(shot.shell, shot.aim), label).toBe(true);
+          if (shot.shell === 'mjolnir') {
+            const { strikes, shocks } = flies(sim, shot.aim);
+            expect(strikes || !shocks, label).toBe(true);
+            seen.thrown += Number(isPassing);
+          }
+        }
+      }
+      expect(Math.min(seen.chosen, seen.passing, seen.thrown), JSON.stringify(seen)).toBeGreaterThan(5);
+    });
+
+    it('has another shot for one that the wind or an error leaves passing the player, in a match, and always comes to the end of its turn', () => {
+      for (const more of STUCK) {
+        const sim = before(more);
+        const { state } = sim;
+        const passing = passingOf(sim);
+        const other = brainOf('hell', sim).atLaunch('mjolnir', passing)!; // as what it stood before has changed since
+        expect(other).not.toEqual({ shell: 'mjolnir', aim: passing });
+        vi.spyOn(Tactician.prototype, 'chooseShell').mockReturnValue('mjolnir');
+        vi.spyOn(Tactician.prototype, 'aim').mockReturnValue(passing);
+        vi.spyOn(Tactician.prototype, 'planDrive').mockReturnValue(null);
+        state.computer.energy = 0;
+        sim.endMove();
+        sim.setAim(EAST, 1.2);
+        sim.fire();
+        const events = runUntil(sim, () => state.phase === 'over' || (state.turn === 'player' && state.phase === 'move'));
+        const own = ofType(events, 'fired').filter(({ side }) => side === 'computer');
+        expect([own.length, ofType(events, 'passed'), own[0]?.shell === 'mjolnir', state.computer.paralysis === 'paralysed']).toEqual([1, [], false, false]);
+        vi.restoreAllMocks();
+        oldForest();
+      }
+    });
+
+    it('a Mangonel keeps to the one in the middle, by which it has chosen', () => {
+      const sim = before({ brokenDown: true, hp: 80 }, 'mangonel');
+      const brain = brainOf('hell', sim);
+      const aim = { yaw: -EAST, pitch: 0.1 };
+      expect([flies(sim, aim), brain.mayFire('mjolnir', aim)]).toEqual([{ strikes: true, shocks: true }, true]);
+      expect(brain.mayFire('mjolnir', passingOf(sim))).toBe(false);
+    });
   });
 
   it('hell counts on one piece alone of a Mangonel\'s hammer to win', () => {

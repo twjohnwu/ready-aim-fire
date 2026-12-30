@@ -111,6 +111,8 @@ export interface Menus extends VersusMenus {
   openGuide(): void;
   /** No menu is open: openMatchGuide() may draw the guidebook over the match. */
   canReadInMatch(): boolean;
+  /** The screen on which a vehicle or a shell is chosen is open. */
+  picking(): boolean;
   /** Opens the guidebook over the running match, which its own book, or Escape, goes back to. */
   openMatchGuide(): void;
   /** The guidebook is up over a match. */
@@ -855,6 +857,7 @@ export function createMenus(
 
   return {
     showTitle, showResult, showVersus, showPairing, close, redraw, busy, hasGuide, openGuide, setTurned,
+    picking: () => isOpen('raf-select'),
     canReadInMatch, openMatchGuide, coversMatch: () => overMatch,
     onScreen(listener) {
       watcher = listener;
