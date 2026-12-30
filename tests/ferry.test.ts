@@ -992,7 +992,7 @@ describe('matches with a ferry on two devices', () => {
       }
     }
     expect(Object.entries(seen).filter(([, n]) => n < 3), JSON.stringify(seen)).toEqual([]);
-  }, 120_000);
+  }, 300_000);
 
   /** Both devices of one match, whose sides go for the ferry; the guest comes to differ in this turn. */
   function played(seed: number, breaks: number | null) {

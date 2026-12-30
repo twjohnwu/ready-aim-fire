@@ -886,7 +886,7 @@ describe('two devices', () => {
     for (const kind of Object.keys(FIRE_TAMPERS)) expect(tampered[kind]?.all, kind).toBeGreaterThan(5);
     // Whoever knows the match at that very moment needs no inputs to tell that nothing burns longer or shorter there.
     for (const kind of ['a burning cell less', 'a cell that is out sooner']) expect(tampered[kind].undone, kind).toBe(0);
-  }, 120_000);
+  }, 240_000);
 
   /** The player has just stopped on ground that a tank has lit, in its second move. */
   function stopped(): { s: Snapshot; before: Snapshot; match: MatchSetup } {

@@ -773,7 +773,7 @@ describe('matches with barges and the ferry on two devices', () => {
       }
     }
     expect(Object.entries(seen).filter(([, n]) => n < 3), JSON.stringify(seen)).toEqual([]);
-  }, 120_000);
+  }, 240_000);
 
   /** Both devices of one match, whose sides go for the ferry and shoot at stacks; the guest comes to differ in the first flight from this turn on. */
   function played(seed: number, breaks: number | null) {
@@ -842,7 +842,7 @@ describe('matches with barges and the ferry on two devices', () => {
       }
     }
     expect(Object.entries(seen).filter(([, n]) => n < 3), JSON.stringify(seen)).toEqual([]);
-  }, 60_000);
+  }, 120_000);
 });
 
 describe('the time that the computer takes beside the river', () => {

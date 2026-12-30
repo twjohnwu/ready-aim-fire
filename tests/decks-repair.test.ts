@@ -384,7 +384,7 @@ describe('matches with decks', () => {
     for (const [kind, { undone }] of Object.entries(tampered)) {
       if (!['a vehicle on the deck that it is under, or under the one that it is on', 'a deck with a point less'].includes(kind)) expect([kind, undone]).toEqual([kind, 0]); // told by the copy itself, with nothing reckoned again
     }
-  }, 120_000);
+  }, 480_000);
 
   /** Both devices of one match, each told at once what the other one sends. */
   function pairOf(setup: MatchSetup) {

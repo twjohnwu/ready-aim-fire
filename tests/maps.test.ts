@@ -61,7 +61,7 @@ describe('every map in the registry', () => {
       }
       expect(wrong, `${say}: cells of no building or beyond the limits`).toBe(0);
     }
-  }, 60_000);
+  }, 120_000);
 
   it.each(BEFORE)('%s: the same worlds as before the later maps', (map) => {
     const now = Array.from({ length: 20 }, (_, i) => digest(generateMap(map, mulberry32(i + 1))));

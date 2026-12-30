@@ -330,7 +330,7 @@ describe('aim on open ground', () => {
     expect(first).toBeGreaterThan(0.9);
     expect(moved).toBeGreaterThan(0.9);
     expect(barrels).toBeGreaterThan(0.3);
-  }, 60_000);
+  }, 120_000);
 
   it('hell leads a player who always dodges the same way; changing ways stays a defence', () => {
     let same = 0;

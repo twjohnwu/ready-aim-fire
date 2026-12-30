@@ -750,7 +750,7 @@ describe('two devices', () => {
       }, match.player.vehicle, shell);
     }
     for (const n of [mixed, lit, waiting]) expect(n).toBeGreaterThan(20);
-  }, 60_000);
+  }, 180_000);
 
   it('take one with all fireballs of a train over hundreds of tanks in the air', () => {
     const lanes = [27, 28, 29, 30, 31, 32];

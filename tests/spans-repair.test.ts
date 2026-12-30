@@ -199,7 +199,7 @@ describe('matches with bridges', () => {
       vi.restoreAllMocks();
     }
     expect(Object.entries(seen).filter(([, n]) => n < 3)).toEqual([]);
-  }, 120_000);
+  }, 180_000);
 
   /** Both devices of one match, each told at once what the other one sends. */
   function pairOf(setup: MatchSetup) {

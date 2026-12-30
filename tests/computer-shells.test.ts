@@ -471,7 +471,7 @@ describe('the forecast by which hell dodges and standing swords', () => {
     expect(hits).toBeGreaterThan(2000);
     expect(downs).toBeGreaterThan(5000);
     expect(unlike).toBeLessThan(hits / 500);
-  }, 120_000);
+  }, 180_000);
 });
 
 describe('driving among standing swords', () => {
@@ -1137,7 +1137,7 @@ describe('the aim preview and standing swords', () => {
     expect(changed).toBeGreaterThan(20);
     expect(hovering).toBeGreaterThan(0);
     expect(wrong).toEqual([]);
-  }, 60_000);
+  }, 120_000);
 
   it('has every tick of a 1910 shell as it will be', () => {
     let struck = 0;

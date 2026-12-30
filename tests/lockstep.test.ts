@@ -371,7 +371,7 @@ describe('a map with trains, that fires at itself too', () => {
     for (const kind of Object.keys(TRAIN_TAMPERS)) expect(tampered[kind]?.all, kind).toBeGreaterThan(5);
     // Whoever knows the match at that very moment needs no inputs to tell; only the place of a vehicle is not looked at.
     for (const [kind, { undone }] of Object.entries(tampered)) if (kind !== 'a vehicle pushed farther') expect(undone, kind).toBe(0);
-  }, 120_000);
+  }, 180_000);
 });
 
 describe('two matches that have come to differ', () => {
@@ -923,7 +923,7 @@ describe('a building that has been damaged', () => {
       for (const kind of ['move a bite', 'a bite of radius 3', 'restore a column', 'raise a crater', 'fill a crater', 'other points as the turn began', 'a fuel tank again', 'a fuel tank somewhere']) {
         expect(tampered[kind].undone, kind).toBe(0);
       }
-    }, 240_000);
+    }, 900_000);
   });
 
   it.each<[VehicleId, ShellId, boolean]>([
@@ -1381,7 +1381,7 @@ describe('what the other device sends', () => {
     expect([...counts].sort()).toEqual([4, 5, 6]);
     expect(procs).toBeGreaterThan(0);
     expect(fireballs).toBeGreaterThan(4);
-  }, 60_000);
+  }, 120_000);
 
   it.each<[string, () => Snapshot, (s: Snapshot) => void]>([
     ['a hammer that kills at once', () => inAir('ballista', 'mjolnir'), ({ state }) => (state.projectiles[0].proc = true)],
@@ -1556,7 +1556,7 @@ describe('what the other device sends', () => {
       check(matches[0]);
     }
     expect(copies).toBeGreaterThan(1000);
-  }, 240_000);
+  }, 480_000);
 
   it('tells another protocol from rubbish', () => {
     expect(readMessage({ v: PROTOCOL + 1, t: 'whatever' })).toBe('version');

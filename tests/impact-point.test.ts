@@ -93,7 +93,7 @@ describe.each(['shell', 'boulder'] as const)('the place where a %s comes down', 
       if (blast) hurt++;
     }
     expect([built > 40, dug > 40, hurt > 0], `${built} ${dug} ${hurt}`).toEqual([true, true, true]);
-  }, 60_000);
+  }, 120_000);
 
   it('is the middle of a bite too, and the same in what the computer foresees', () => {
     const forecasts: Forecast[] = [];

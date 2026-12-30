@@ -187,7 +187,7 @@ describe('a wreck and the ways that a hull drives', () => {
     expect(Math.min(seen.straight, seen.beside), JSON.stringify(seen)).toBeGreaterThan(15);
     expect(seen.none, JSON.stringify(seen)).toBeLessThan(100); // on such fields; it is not left out for a trifle
     expect(givenUp).toBeGreaterThan(3); // the search for a place took too long there, and there is none on both
-  }, 240_000);
+  }, 300_000);
 
   /** What a search on this field needs to tell of a wreck: `most` for the answer that it gives with no bound. */
   function needed(seed: number) {

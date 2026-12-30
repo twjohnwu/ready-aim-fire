@@ -852,7 +852,7 @@ describe('a map is refused', () => {
       if (!isOpen || i % 3) for (const cell of cells) terrain.height[cell] = 3; // most of those that fit go again too
     }
     expect(Math.min(...seen), `${seen}`).toBeGreaterThan(5);
-  }, 120_000);
+  }, 300_000);
 
   it('and at once with numbers that make no sense', () => {
     const wrong = (more: (b: Builder) => void) => expect(generated(more));

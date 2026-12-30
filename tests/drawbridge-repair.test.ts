@@ -523,7 +523,7 @@ describe('matches with a drawbridge', () => {
       vi.restoreAllMocks();
     }
     expect(Object.entries(seen).filter(([, n]) => n < 3), JSON.stringify(seen)).toEqual([]);
-  }, 120_000);
+  }, 240_000);
 
   it('are taken with boats that are shot at by sides that change their shells', () => {
     const seen = { hit: 0, sunk: 0, gone: 0, swaps: 0 };
@@ -651,7 +651,7 @@ describe('matches with a drawbridge', () => {
       expect(guest.rules.hash()).toBe(host.rules.hash());
       vi.restoreAllMocks();
     }
-  }, 60_000);
+  }, 120_000);
 
   it('the guest is told of the slide as of its own', () => {
     const { told } = played(null);

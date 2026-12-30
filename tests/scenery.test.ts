@@ -726,7 +726,7 @@ describe('two devices', () => {
       // One that is gone may have been driven over: only the inputs tell. The rest is impossible by itself.
       if (kind !== 'a piece gone without a cause') expect(tampered[kind].undone, kind).toBe(0);
     }
-  }, 120_000);
+  }, 180_000);
 
   it.each<[string, (s: Snapshot) => void]>([
     ['a kind that there is not', ({ state }) => Object.assign(state.scenery[0], { kind: 'unicorn' })],

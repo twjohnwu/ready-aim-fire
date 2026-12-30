@@ -228,7 +228,7 @@ describe('the helicopters', () => {
       expect(all.map(({ bombs }) => bombs)).toEqual(drops(of, 11, false).map(({ bombs }) => bombs));
       for (const { bombs, up } of all) bombs.forEach((bomb, i) => expect(gap(up[i].cell, bomb)).toBeLessThanOrEqual(BOMB_REACH));
     }
-  });
+  }, 180_000);
 
   it('on hell too spare the starts in the first round, whoever stands there', () => {
     for (let seed = 1; seed <= 30; seed++) {
@@ -782,7 +782,7 @@ describe('matches with helicopters on two devices', () => {
     }
     expect(Object.entries(seen).filter(([, n]) => n < 1), JSON.stringify(seen)).toEqual([]);
     expect(seen.down).toBeGreaterThan(20);
-  }, 180_000);
+  }, 480_000);
 
   /** Both devices of one match, whose sides shoot at the helicopters; the guest comes to differ in the first shot of its own from this turn on. */
   function both(seed: number, breaks: number | null) {

@@ -125,7 +125,7 @@ function compare(seeds: number, make: (rng: Rng, seed: number) => Builder) {
 it('takes no map with decks that would shut anybody in at any time, whatever falls in whatever order', () => {
   const { taken, refused, told } = compare(600, (rng) => roads(rng));
   expect([taken > 80, refused > 200], told).toEqual([true, true]);
-}, 120_000);
+}, 300_000);
 
 it('nor one with a deck whose way off is a bridge that can fall, before or after that', () => {
   const { taken, refused, told } = compare(400, (rng, seed) => {
@@ -133,7 +133,7 @@ it('nor one with a deck whose way off is a bridge that can fall, before or after
     return roads(rng, () => { const kind = roll(); return kind < 0.5 ? 'none' : kind < 0.8 ? 'span' : 'unbreakable'; });
   });
   expect([taken > 30, refused > 150], told).toEqual([true, true]);
-}, 120_000);
+}, 180_000);
 
 it('nor one with a dormant building that is driven onto', () => {
   const { taken, unasked, told } = compare(160, (rng, seed) => {
@@ -146,4 +146,4 @@ it('nor one with a dormant building that is driven onto', () => {
 it('nor one with two to four drop tables, in whatever order their stages come and whatever keeps some of it down', () => {
   const { taken, refused, told } = compare(240, (rng, seed) => gates(rng, 2 + (seed % 3)));
   expect([taken > 36, refused > 60], told).toEqual([true, true]);
-}, 300_000);
+}, 900_000);

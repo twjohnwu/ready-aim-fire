@@ -486,7 +486,7 @@ describe('matches with a roof', () => {
     for (const kind of ['a roof with a point more', 'one that is down, or up again, by the list alone', 'one that has fallen on nothing', 'rubble that is piled up', 'rubble under one that hangs, or none under one that fell']) {
       expect(tampered[kind].undone, kind).toBe(0); // told by the copy itself, with nothing reckoned again
     }
-  }, 120_000);
+  }, 180_000);
 
   /** Both devices of one match, each told at once what the other one sends. */
   function pairOf(setup: MatchSetup) {

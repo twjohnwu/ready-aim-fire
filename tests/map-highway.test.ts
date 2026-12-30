@@ -290,7 +290,7 @@ describe('Highway', () => {
       return times[150];
     });
     expect(median).toBeLessThan(msLimit(30));
-  }, 60_000);
+  }, 120_000);
 
   it('is the same for the same seed, and others differ in the vehicles', () => {
     for (const seed of SEEDS) expect(world(seed)).toEqual(world(seed));

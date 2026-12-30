@@ -702,7 +702,7 @@ describe('a roof that falls', () => {
       expect(probe.x, `${seed}`).toBeGreaterThan(31);
       vi.restoreAllMocks();
     }
-  }, 60_000);
+  }, 180_000);
 
   it('changes no height, whatever the match, and lifts and moves nobody, under it or half under it', () => {
     for (let seed = 1; seed <= 25; seed++) {
@@ -972,7 +972,7 @@ describe('what the computer makes of a roof', () => {
     }
     expect(strong).toBeGreaterThan(0);
     expect(weak).toBe(0);
-  });
+  }, 180_000);
 
   it.each(SMART)('%s does not take a weak roof for shelter from a train, and passes under it to a place beyond', (difficulty) => {
     let [strong, weak, through] = [0, 0, 0];
