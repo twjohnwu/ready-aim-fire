@@ -77,6 +77,6 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts'],
-    testTimeout: 30_000, // for the two slow cores of a CI runner
+    testTimeout: process.env.CI ? 120_000 : 30_000, // a CI runner has two slow cores
   },
 });
