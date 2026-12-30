@@ -87,12 +87,12 @@ afterEach(() => {
 });
 
 describe('the Settings button', () => {
-  it('is on the title screen, alone in the bar, and beside New match in a match', async () => {
+  it('is on the title screen and in a match alone in the bar', async () => {
     await load();
     const shown = () => one('raf-tools').children.filter((n) => !n.hidden).map((n) => n.attributes['aria-label'] ?? n.textContent);
     expect(shown()).toEqual(['Settings']);
     ui.showHud();
-    expect(shown()).toEqual(['Settings', 'New match']);
+    expect(shown()).toEqual(['Settings']);
     expect(dialog().hidden).toBe(true);
     touch(settings());
     expect(dialog().hidden).toBe(false);
@@ -163,6 +163,103 @@ describe('the Settings button', () => {
     expect([start(), settings().attributes['aria-label'], chosen()]).toEqual(['開始遊戲', '設定', ['僅橫向']]);
     expect(store.get('raf-lang')).toBe('zh-TW');
     expect(dialog().hidden).toBe(false);
+  });
+});
+
+describe('the panel of Settings in a match', () => {
+  const book = () => one('raf-settings-book');
+  const newMatch = () => one('raf-settings-quit');
+  const question = (text: string) => root.all('raf-confirm').find((n) => n.textContent.includes(text))!;
+  const screen = () => one('raf-screen');
+  const reading = () => !screen().hidden && screen().className.split(' ').includes('raf-guide');
+  const foot = () => dialog().all('raf-confirm-row')[0].children.filter((n) => !n.hidden)
+    .map((n) => n.attributes['aria-label'] ?? n.textContent);
+
+  it.each([['en-US', 'Guidebook', 'New match', 'Disconnect', 'Close'], ['zh-TW', '指南書', '新對戰', '中斷連線', '關閉']])(
+    'holds the book and the way out of the match, named in %s', async (lang, guide, quit, leave, shut) => {
+      store.set('raf-lang', lang);
+      await load();
+      ui.showHud();
+      touch(settings());
+      expect(foot()).toEqual([guide, quit, shut]);
+      expect(book().all('raf-art-book')).toHaveLength(1);
+      ui.showHud(true);
+      expect(foot()).toEqual([guide, leave, shut]);
+    },
+  );
+
+  it('has neither on a menu, nor once a match has been decided', async () => {
+    await load();
+    touch(settings());
+    expect(foot()).toEqual(['Guidebook', 'Close']); // the guide of the menus, as before
+    ui.showHud();
+    expect(foot()).toEqual(['Guidebook', 'New match', 'Close']);
+    expect(book().hidden).toBe(false);
+    ui.showResult('player');
+    expect([book().hidden, newMatch().hidden]).toEqual([true, true]);
+  });
+
+  it.each([[false, 'Abandon this match?'], [true, 'Disconnect? This match will have no result.']])(
+    'asks before it gives the match up (two devices: %s)', async (two, text) => {
+      await load();
+      onQuit.mockClear();
+      ui.showHud(two);
+      touch(settings());
+      touch(newMatch());
+      expect(dialog().hidden).toBe(true);
+      expect([question(text).hidden, ui.paused()]).toEqual([false, true]);
+      touch(question(text).all('raf-no')[0]);
+      expect([question(text).hidden, ui.paused(), onQuit.mock.calls.length]).toEqual([true, false, 0]);
+      touch(settings());
+      touch(newMatch());
+      touch(question(text).all('raf-yes')[0]);
+      expect(onQuit).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(['its book', 'Escape'])('opens the guidebook over the match, which %s goes back to', async (way) => {
+    await load();
+    ui.showHud();
+    touch(settings());
+    touch(book());
+    expect(dialog().hidden).toBe(true);
+    expect(reading()).toBe(true);
+    expect(screen().all('raf-back')).toHaveLength(0);
+    expect(page.focused).toBe(one('raf-to-guide'));
+    // The keys do not drive the match behind the book.
+    page.key('KeyD');
+    expect(ui.stick()).toEqual({ x: 0, y: 0 });
+    touch(settings()); // the panel over the book offers no second one
+    expect(book().hidden).toBe(true);
+    touch(settings());
+    if (way === 'Escape') page.key('Escape');
+    else click(one('raf-to-guide'));
+    expect(screen().hidden).toBe(true);
+    expect(dialog().hidden).toBe(true);
+    expect(page.focused).toBe(settings());
+    page.key('KeyD');
+    expect(ui.stick()).not.toEqual({ x: 0, y: 0 });
+  });
+
+  it('gives the guidebook way to a result that comes meanwhile', async () => {
+    await load();
+    ui.showHud();
+    touch(settings());
+    touch(book());
+    ui.showResult('computer');
+    expect(reading()).toBe(false);
+    expect(screen().className.split(' ')).toContain('raf-result');
+  });
+
+  it('fits a narrow phone: its foot wraps, and the book is no smaller than a finger', async () => {
+    const { sheet } = await import('./sheet');
+    const code = sheet().replace(/\/\*[\s\S]*?\*\//g, '');
+    const rule = (selector: string) => [...code.matchAll(/([^{};]+)\{([^{}]*)\}/g)]
+      .filter(([, names]) => names.split(',').some((name) => name.trim() === selector))
+      .map(([, , body]) => body).join('');
+    expect(rule('.raf-settings-panel .raf-confirm-row')).toMatch(/flex-wrap: wrap;/);
+    expect(rule('.raf-confirm-row .raf-btn.raf-settings-book')).toMatch(/min-width: 48px;/);
+    expect(rule('.raf-btn')).toMatch(/min-height: 48px;/);
   });
 });
 

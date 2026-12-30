@@ -61,6 +61,20 @@
   font-size: 14px;
 }
 
+/* In a match the guidebook and New match stand before Close, on a second line where there is no room for all. */
+.raf-settings-panel .raf-confirm-row {
+  flex-wrap: wrap;
+  gap: 12px 16px;
+}
+
+.raf-confirm-row .raf-btn.raf-settings-book {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px; /* a picture, with no word to make room for */
+  padding: 0 4px;
+}
+
 .raf-audio-row {
   display: flex;
   align-items: center;

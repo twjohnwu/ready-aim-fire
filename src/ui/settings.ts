@@ -4,6 +4,7 @@ import { draw, SHOW_MS } from './art';
 import { createAudioRows, type AudioHandlers } from './audio';
 import { DIRECTIONS, getDirection, setDirection, type Direction } from './direction';
 import { button, el, localized, tap, translated } from './dom';
+import { createBookIcon } from './menu-icons';
 import { getMotion, MOTIONS, setMotion } from './motion';
 
 export interface SettingsHandlers {
@@ -16,9 +17,14 @@ export interface SettingsHandlers {
   onToggle(open: boolean): void;
   /** While true the Settings button does not open the panel: the screen under it is about to go. */
   busy?(): boolean;
-  /** The guidebook, offered while `available`: never over a match. */
+  /** The guidebook of the menus, offered while `available`: a match has its own button, below. */
   guide?: { available(): boolean; open(): void };
+  /** What the panel offers in a match only. `canRead`: the guidebook can be opened over it. */
+  match?: { canRead(): boolean; read(): void; quit(): void };
 }
+
+/** The match on screen that can still be given up: against the computer, or between two devices; null for none. */
+export type Playing = 'solo' | 'pvp' | null;
 
 /** What is set from outside the panel, which then shows it. */
 export interface Settings {
@@ -26,13 +32,14 @@ export interface Settings {
   chooseDirection(id: Direction): void;
   /** The screen under the panel has changed: what the panel offers only over some screens follows. */
   refresh(): void;
+  setMatch(playing: Playing): void;
 }
 
 /** Pressing `opener` opens the panel, over a match that goes on, or closes it. Its tools are out while the panel is open. */
 export function createSettings(
   parent: HTMLElement,
   opener: HTMLButtonElement,
-  { audio, onMute, onFullscreen, onDirection, onToggle, busy, guide }: SettingsHandlers,
+  { audio, onMute, onFullscreen, onDirection, onToggle, busy, guide, match }: SettingsHandlers,
 ): Settings {
   opener.classList.toggle('raf-bare', true);
   draw('gear', opener);
@@ -104,17 +111,46 @@ export function createSettings(
 
   const foot = el('div', 'raf-confirm-row', '', panel);
   const toGuide = guide ? translated(button('raf-settings-guide', '', foot), 'menu.guide') : null;
-  if (toGuide) {
-    releases.push(tap(toGuide, () => {
+  /** A button of the foot that leaves the panel for something else. */
+  function leaveFor(node: HTMLButtonElement, action: () => void): HTMLButtonElement {
+    releases.push(tap(node, () => {
       set(false);
-      guide!.open();
+      action();
     }));
+    return node;
+  }
+  if (toGuide) leaveFor(toGuide, () => guide!.open());
+  let playing: Playing = null;
+  let two = false; // the last match was between two devices: what the hidden button still says
+  let toBook: HTMLButtonElement | null = null;
+  let toQuit: HTMLButtonElement | null = null;
+  let labelQuit = () => {};
+  if (match) {
+    const node = leaveFor(button('raf-settings-book', '', foot), match.read);
+    localized(() => node.setAttribute('aria-label', t('menu.guide')));
+    createBookIcon().show(node); // closed: it opens on the guidebook, on the button that closes that
+    const quit = leaveFor(button('raf-settings-quit', '', foot), match.quit);
+    labelQuit = () => (quit.textContent = t(two ? 'pvp.disconnect' : 'tool.quit'));
+    localized(labelQuit);
+    toBook = node;
+    toQuit = quit;
   }
   const close = translated(button('', '', foot), 'settings.close');
   releases.push(tap(close, () => set(false)));
 
   function refresh(): void {
     if (toGuide) toGuide.hidden = !guide!.available();
+    if (toBook) toBook.hidden = playing === null || !match!.canRead();
+    if (toQuit) toQuit.hidden = playing === null;
+  }
+  refresh();
+
+  function setMatch(next: Playing): void {
+    if (next === playing) return; // told with every frame of a match
+    playing = next;
+    if (next) two = next === 'pvp';
+    labelQuit();
+    refresh();
   }
 
   function set(open: boolean): void {
@@ -160,5 +196,5 @@ export function createSettings(
     if (e.code === 'Escape') set(false);
   });
 
-  return { setMuted: sound.setMuted, chooseDirection, refresh };
+  return { setMuted: sound.setMuted, chooseDirection, refresh, setMatch };
 }

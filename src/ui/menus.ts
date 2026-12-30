@@ -105,10 +105,16 @@ export interface VersusMenus {
 }
 
 export interface Menus extends VersusMenus {
-  /** A menu is open, other than the guidebook: there the guidebook can be opened from. Never over a match. */
+  /** A menu is open, other than the guidebook: there openGuide() opens it from. */
   hasGuide(): boolean;
   /** Opens the guidebook over the open menu, which its own book, or Escape, brings back. */
   openGuide(): void;
+  /** No menu is open: openMatchGuide() may draw the guidebook over the match. */
+  canReadInMatch(): boolean;
+  /** Opens the guidebook over the running match, which its own book, or Escape, goes back to. */
+  openMatchGuide(): void;
+  /** The guidebook is up over a match. */
+  coversMatch(): boolean;
   /** Whether the prompt to turn the phone is shown. */
   setTurned(on: boolean): void;
   /** No press that leads on counts: a drawn button is about to take the screen away, or lock() is on. */
@@ -152,7 +158,7 @@ export function createMenus(
   el('i', '', '', el('div', 'raf-updating-track', '', bar));
   translated(el('span', '', '', bar), 'update.busy');
   let updating = false;
-  /** Shown with a menu only, never over a match. */
+  /** Shown with a menu only, or with the guidebook over a match. */
   const syncBar = () => (bar.hidden = !updating || screen.hidden);
   syncBar();
 
@@ -199,7 +205,7 @@ export function createMenus(
     fillOffer();
   }
 
-  /** Shown with a menu only, never over a match. */
+  /** Shown with a menu only, or with the guidebook over a match. */
   function syncDock(): void {
     dock.hidden = !offered?.failed || screen.hidden || screen.className.split(' ').includes('raf-result');
     if (!dock.hidden) fillDock();
@@ -226,6 +232,32 @@ export function createMenus(
   const isOpen = (name: string) => screen.className.split(' ').includes(name);
   const hasGuide = () => current !== null && !isOpen('raf-guide');
 
+  /** The guidebook is up over a match, with no menu under it. */
+  let overMatch = false;
+
+  /** Draws the guidebook on the screen; `leave` is what its book, or Escape, does once that has begun to close. */
+  function readGuide(leave: () => void): void {
+    let tab: GuideTab = 'vehicles';
+    book.set('opening');
+    const render = () => {
+      const root = open('raf-guide');
+      iconHeader(root, 'guide.title', 'raf-to-guide', 'menu.closeGuide', book, () => {
+        book.set('closing'); // on the title, where that leads there
+        leave();
+      });
+      renderGuide(root, tab, (next) => {
+        tab = next;
+        render();
+        screen.scrollTop = 0;
+        screen.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus();
+      }, addPicture);
+    };
+    current = render;
+    render();
+    screen.scrollTop = 0;
+    focusOn('raf-to-guide');
+  }
+
   /**
    * Drawn in place of the open screen without leaving it, so that a connection being made and the session of two
    * players go on; a screen that they bring up takes the guidebook's place. The focus goes back to the `opener`.
@@ -236,35 +268,31 @@ export function createMenus(
       const back = current!;
       const restoreScroll = keepScroll();
       const fromResult = soloResult;
-      let tab: GuideTab = 'vehicles';
       resetDialog.close();
       levelsDialog.close();
       search?.suspend('guide');
-      book.set('opening');
-      const render = () => {
-        const root = open('raf-guide');
-        iconHeader(root, 'guide.title', 'raf-to-guide', 'menu.closeGuide', book, () => {
-          book.set('closing'); // on the title, where that leads there
-          current = back;
-          search?.resume('guide'); // before the screen is drawn, which then has the camera's picture
-          back();
-          restoreScroll();
-          if (fromResult) onResultMenu(false);
-          focusOn(opener);
-        });
-        renderGuide(root, tab, (next) => {
-          tab = next;
-          render();
-          screen.scrollTop = 0;
-          screen.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus();
-        }, addPicture);
-      };
-      current = render;
-      render();
-      screen.scrollTop = 0;
-      focusOn('raf-to-guide');
+      readGuide(() => {
+        current = back;
+        search?.resume('guide'); // before the screen is drawn, which then has the camera's picture
+        back();
+        restoreScroll();
+        if (fromResult) onResultMenu(false);
+        focusOn(opener);
+      });
       if (fromResult) onResultMenu(true); // a menu, as the vehicle screen is: an update need not wait there
     })();
+  }
+
+  const canReadInMatch = () => current === null;
+
+  /** As openGuide(), with no screen to go back to: the match, which goes on. A screen that it brings up does too. */
+  function openMatchGuide(): void {
+    if (!canReadInMatch() || busy()) return;
+    overMatch = true; // before it is drawn, which tells the watcher
+    readGuide(() => {
+      close();
+      focusOn('raf-settings');
+    });
   }
 
   /** The pictures of the guide and awards buttons, which go on on the screens that they open, where a press closes those. */
@@ -367,6 +395,7 @@ export function createMenus(
   }
 
   function show(render: () => void): void {
+    overMatch = false;
     resetDialog.close();
     levelsDialog.close();
     stopPairing();
@@ -377,6 +406,7 @@ export function createMenus(
   }
 
   function close(): void {
+    overMatch = false;
     dismiss = null;
     dropShows();
     resetDialog.close();
@@ -825,6 +855,7 @@ export function createMenus(
 
   return {
     showTitle, showResult, showVersus, showPairing, close, redraw, busy, hasGuide, openGuide, setTurned,
+    canReadInMatch, openMatchGuide, coversMatch: () => overMatch,
     onScreen(listener) {
       watcher = listener;
     },

@@ -45,6 +45,8 @@ vi.mock('three', async (original) => ({
 class Node extends EventTarget {
   children: Node[] = [];
   private parent: Node | null = null;
+  /** The panel of Settings gives the focus on; nothing here asks where it is. */
+  focus(): void {}
   className = '';
   scrollTop = 0;
   private text = '';
@@ -255,7 +257,13 @@ class Phone {
   }
 
   get quit(): Node {
-    return this.root.all('raf-tool').find((n) => n.textContent === 'Disconnect')!;
+    return this.root.all('raf-settings-quit').find((n) => n.textContent === 'Disconnect')!;
+  }
+
+  /** Presses New match, or Disconnect, in the panel of Settings. */
+  pressQuit(): void {
+    this.touch(this.one('raf-settings')!);
+    this.touch(this.one('raf-settings-quit')!);
   }
 
   /** Answers the open dialog. */
@@ -478,8 +486,8 @@ describe('the end of a session', () => {
     start();
     wait(3);
     const [host, guest] = phones;
-    const quit = host.root.all('raf-tool').find((n) => n.textContent === 'Disconnect')!;
-    host.touch(quit);
+    expect(host.quit.hidden).toBe(false);
+    host.pressQuit();
     const dialog = host.root.all('raf-confirm').find((n) => !n.hidden)!;
     expect(dialog.textContent).toContain('This match will have no result');
     host.touch(dialog.all('raf-yes')[0]);
@@ -705,7 +713,7 @@ describe('the end of a session', () => {
     const phone = phones[at];
     wait(5);
     expect([sims[at].settled, phone.screen, phone.quit.hidden]).toEqual([false, '', false]);
-    phone.touch(phone.quit);
+    phone.pressQuit();
     phone.answer('raf-yes');
     expect(phone.screen).toContain('Start game');
     wait(5);
@@ -719,7 +727,7 @@ describe('the end of a session', () => {
     run(() => sims.some((s) => s.state.winner !== null));
     const at = sims.findIndex((s) => s.state.winner !== null);
     const phone = phones[at];
-    phone.touch(phone.quit);
+    phone.pressQuit();
     run(() => sims.every((s) => s.settled), 5);
     phone.answer('raf-yes');
     wait(0.1);
@@ -791,7 +799,7 @@ describe('a pause of a page that is shown', () => {
     const sims = start(2500);
     wait(2);
     const [host, guest] = phones;
-    guest.touch(guest.quit); // the question whether to disconnect pauses its device
+    guest.pressQuit(); // the question whether to disconnect pauses its device
     wait(5);
     expect(host.peer).toBe('Opponent away');
     wait(25);
@@ -2001,7 +2009,8 @@ describe('the screen stays awake', () => {
     phones = [phone, phone];
     await phone.load();
     expect(await held()).toEqual([1, 1]);
-    phone.touch(phone.root.all('raf-tool').find((n) => n.textContent === 'New match')!);
+    expect(phone.one('raf-settings-quit')!.textContent).toBe('New match');
+    phone.pressQuit();
     phone.touch(phone.root.all('raf-confirm').find((n) => !n.hidden)!.all('raf-yes')[0]);
     expect(phone.screen).toContain('Start game');
     expect(await held()).toEqual([0, 0]);

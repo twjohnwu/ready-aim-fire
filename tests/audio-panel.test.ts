@@ -36,7 +36,8 @@ function setup(state = { sound: 100, music: 60, on: true, muted: false }) {
   const close = buttons.at(-1)!;
   const heading = panel.all().find((n) => n.tag === 'h3')!;
   const [soundSlider, musicSlider] = panel.all().filter((n) => n.tag === 'input');
-  return { ui, did, other, tools, opener, panel, heading, backdrop: panel.parent!, soundSwitch, musicSwitch, close, soundSlider, musicSlider };
+  const newMatch = root.all('raf-settings-quit')[0];
+  return { ui, did, other, tools, opener, newMatch, panel, heading, backdrop: panel.parent!, soundSwitch, musicSwitch, close, soundSlider, musicSlider };
 }
 function drag(slider: FakeElement, value: number): void {
   slider.value = String(value);
@@ -57,7 +58,7 @@ afterEach(() => {
 describe('the sound group of the settings', () => {
   it('is behind the Settings button, which has taken the place of three', () => {
     const { tools } = setup();
-    expect(tools.children.map((n) => n.attributes['aria-label'] ?? n.textContent)).toEqual([t('tool.settings'), t('tool.quit'), t('pvp.switchSide')]);
+    expect(tools.children.map((n) => n.attributes['aria-label'] ?? n.textContent)).toEqual([t('tool.settings'), t('pvp.switchSide')]);
   });
 
   it('opens and closes, and gives the focus back', () => {
@@ -141,9 +142,10 @@ describe('the sound group of the settings', () => {
         const panel = dialog(t('levels.title'));
         return { backdrop: panel.parent!, buttons: buttonsOf(panel) };
       }],
-      ['the question before a new match', 2, ({ ui, tools }) => {
+      ['the question before a new match', 2, ({ ui, opener, newMatch, backdrop: settings }) => {
         ui.showHud();
-        touch(tools.children[1], () => dialog(t('confirm.quit')));
+        touch(opener, () => settings);
+        touch(newMatch, () => dialog(t('confirm.quit')));
         const panel = dialog(t('confirm.quit'));
         return { backdrop: panel.parent!, buttons: buttonsOf(panel) };
       }],
@@ -187,7 +189,7 @@ describe('the sound group of the settings', () => {
     });
 
     it('leaves each dialog button acting once', () => {
-      const { ui, tools, other } = setup();
+      const { ui, opener, newMatch, other } = setup();
       ui.showHud();
       // press() sends no click to a button whose dialog the release has hidden; one that comes all the same
       // must not act again.
@@ -196,7 +198,8 @@ describe('the sound group of the settings', () => {
       };
       for (const leave of [press, clickAnyway, (node: FakeElement) => void send(node, 'click', { detail: 0 })]) {
         other.mockClear();
-        press(tools.children[1]);
+        press(opener);
+        press(newMatch);
         leave(buttonsOf(dialog(t('confirm.quit')))[0]);
         expect(other).toHaveBeenCalledTimes(1);
       }

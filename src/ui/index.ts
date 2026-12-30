@@ -132,7 +132,8 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
   let confirming = false;
   let hinting = false;
   let adjusting = false; // unlike the other dialogs, this one does not pause the match
-  const syncBlock = () => hud.block(mustTurn() || confirming || hinting || adjusting);
+  // Nor does the guidebook over a match, which is read with the controls off.
+  const syncBlock = () => hud.block(mustTurn() || confirming || hinting || adjusting || menus.coversMatch());
   const syncRotate = () => {
     rotate.hidden = !mustTurn();
     menus.setTurned(mustTurn()); // no code is read on a screen that the prompt hides
@@ -152,7 +153,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     hint: () => homeHint.open(),
     none: null,
   }[fullMode];
-  // On every screen: in the match beside New match, elsewhere in the top right corner.
+  // On every screen: in the match at the top centre, elsewhere in the top right corner.
   const tools = el('div', 'raf-tools', '', wrap);
   const settings = createSettings(wrap, button('raf-tool raf-settings', '', tools), {
     audio: handlers.audio,
@@ -168,27 +169,31 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     },
     busy: () => menus.busy(),
     guide: { available: menus.hasGuide, open: menus.openGuide },
+    match: {
+      canRead: menus.canReadInMatch,
+      read: menus.openMatchGuide,
+      quit: () => (pvp ? leaveDialog : quitDialog).open(), // only after a yes
+    },
   });
-  menus.onScreen(settings.refresh); // a match may begin or end under the open panel
+  // A match may begin or end under the open panel, and the guidebook come over it or go.
+  menus.onScreen(() => {
+    settings.refresh();
+    syncBlock();
+  });
 
   const homeHint = createHomeHint(wrap, isIOSSafari(device.userAgent), (open) => {
     hinting = open;
     syncBlock();
   });
 
-  // New match: only while a match is running, and only after a yes.
-  const quitButton = button('raf-tool', '', tools);
-  quitButton.hidden = true;
+  // New match, in the panel of Settings: only while a match is running, and only after a yes.
   let pvp = false;
-  const labelQuit = () => (quitButton.textContent = t(pvp ? 'pvp.disconnect' : 'tool.quit'));
-  localized(labelQuit);
   const askToQuit = (question: MessageKey) => createConfirm(wrap, question, () => handlers.onQuit(), (open) => {
     confirming = open;
     syncBlock();
   });
   const quitDialog = askToQuit('confirm.quit');
   const leaveDialog = askToQuit('confirm.leave');
-  tap(quitButton, () => (pvp ? leaveDialog : quitDialog).open());
 
   let onSwitch: (() => void) | null = null;
   const switchButton = translated(button('raf-tool', '', tools), 'pvp.switchSide');
@@ -201,7 +206,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
   });
 
   function setInMatch(on: boolean): void {
-    quitButton.hidden = !on;
+    settings.setMatch(on ? (pvp ? 'pvp' : 'solo') : null);
     if (on) return;
     quitDialog.close();
     leaveDialog.close();
@@ -261,7 +266,6 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     showHud(two = false) {
       resultShown = false;
       pvp = two;
-      labelQuit();
       menus.close();
       hud.show();
       setInMatch(true);
