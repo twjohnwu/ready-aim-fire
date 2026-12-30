@@ -33,12 +33,12 @@ export const enUS: Messages = {
     "The next Abrams, announced by the US Army in 2023: planned to be lighter than today's Abrams and easier to upgrade.",
   'vehicle.runner.name': VEHICLES.runner.nameEn,
   'vehicle.runner.desc':
-    'A black prototype built for speed, not for the line. When the hull is finished, its rider leaves on the bike inside.',
+    'A tank strong in both attack and defence. By night its driver dresses up as a huge black flying animal and deals out vigilante justice.',
   'vehicle.runnerBike.name': VEHICLES.runnerBike.nameEn,
   'vehicle.runnerBike.desc': 'The bike that splits off the Kamikaze Tank. Only 3000 HP.',
   'vehicle.quarryback.name': VEHICLES.quarryback.nameEn,
   'vehicle.quarryback.desc':
-    'A siege tank from no known army. It was built to hold one street and let nothing through.',
+    'A heavy tank that has conquered every kind of species across the stars. Wherever it goes, all bow down.',
 
   'shell.lance.name': SHELLS.lance.nameEn,
   'shell.lance.desc': '1000 damage. 1% instant kill (Ballista 20%).',

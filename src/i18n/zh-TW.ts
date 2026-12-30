@@ -33,8 +33,8 @@ export const zhTW = {
   'vehicle.mortar.desc': '1915 年的英國戰壕迫擊砲：一根簡單的砲管，砲彈由砲口放入。現代迫擊砲大多源於此。',
   'vehicle.tiger2.desc': '1944 年服役的德國最重型戰車。重近 70 噸，配備 88 公釐主砲，產量不到 500 輛。',
   'vehicle.abrams.desc': '美國陸軍於 2023 年公布的新一代艾布拉姆斯：預計比現役型號更輕，也更容易升級。',
-  'vehicle.runner.desc': '為速度而非陣線打造的黑色原型車。車體報銷時，駕駛會騎著藏在車內的機車離開。',
-  'vehicle.quarryback.desc': '來歷不明的攻城重坦。它只為守住一條街而生，不讓任何東西通過。',
+  'vehicle.runner.desc': '攻守兼備的坦克，駕駛員會在晚上 cosplay 成巨大黑色飛行動物的私刑正義。',
+  'vehicle.quarryback.desc': '征服星際各類物種的重型坦克，所到之處皆伏首稱臣。',
   ...shells,
   ...maps,
 
