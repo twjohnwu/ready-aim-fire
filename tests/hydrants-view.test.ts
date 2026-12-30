@@ -115,7 +115,7 @@ describe('the picture of the hydrants', () => {
     view.update(duel.state.terrain, 1, 7);
     expect([...drops.instanceMatrix.array]).toEqual(before);
     expect([seen('jet')[0].scale.y, fx.haze.mock.calls.length]).toEqual([1, 0]);
-    view.load(createDuel({ seed: 1, map: 'city', playerVehicle: 'abrams', computerVehicle: 'abrams', playerShell: 'shell', pvp: { computerShell: 'shell' } }).state);
+    view.load(createDuel({ seed: 1, map: 'tokyo', playerVehicle: 'abrams', computerVehicle: 'abrams', playerShell: 'shell', pvp: { computerShell: 'shell' } }).state);
     expect(view.root.children).toEqual([]);
   });
 

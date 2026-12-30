@@ -42,7 +42,7 @@ import { areDrawn } from './openings';
 import { areSpellsOf, type KnownSpells, spellsKnown } from './spells';
 
 /** Goes up whenever a message changes. Every message carries it as `v`. */
-export const PROTOCOL = 4;
+export const PROTOCOL = 5;
 
 /** The build of the game; both devices need the same one, as both reckon the match. */
 export const buildVersion = (): string => (typeof __BUILD_VERSION__ === 'undefined' ? 'dev' : __BUILD_VERSION__);

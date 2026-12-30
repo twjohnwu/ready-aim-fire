@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest';
-import { fullscreenMode, type Device } from '../src/ui/fullscreen';
+import { describe, expect, it, vi } from 'vitest';
+import { createUi } from '../src/ui';
+import { fullscreenMode, readDevice, type Device } from '../src/ui/fullscreen';
+import { install } from './fakedom';
 
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1';
 const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15';
@@ -24,5 +26,26 @@ describe('full screen button', () => {
     expect(fullscreenMode(device({ standalone: true, userAgent: IPHONE }))).toBe('none');
     expect(fullscreenMode(device({ standalone: true, api: true }))).toBe('none');
     expect(fullscreenMode(device({ userAgent: MAC, touchPoints: 0 }))).toBe('none');
+  });
+});
+
+describe('a browser without matchMedia', () => {
+  it('reads the device and builds the overlay', () => {
+    const page = install();
+    delete (page.window as Record<string, unknown>).matchMedia;
+    const nothing = vi.fn();
+    const on = () => true;
+    const volume = () => 100;
+    const audio = { sound: { volume, setVolume: nothing, sample: nothing }, music: { on, setOn: nothing, volume, setVolume: nothing } };
+    const handlers = new Proxy({ audio, pairing: undefined, picture: undefined } as object, {
+      get: (own, name) => (name in own ? (own as Record<string | symbol, unknown>)[name] : nothing),
+    });
+    try {
+      expect(readDevice().standalone).toBe(false);
+      expect(() => createUi(page.root as unknown as HTMLElement, handlers as Parameters<typeof createUi>[1])).not.toThrow();
+    } finally {
+      page.reset();
+      vi.unstubAllGlobals();
+    }
   });
 });

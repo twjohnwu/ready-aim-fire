@@ -24,7 +24,6 @@ import { Waiting } from '../src/render/waiting';
 import { createSim } from '../src/sim';
 import { VEHICLES } from '../src/sim/data';
 import { MAPS } from '../src/sim/maps';
-import { Builder } from '../src/sim/maps/builder';
 import { mulberry32 } from '../src/sim/rng';
 import { generateMap, generatorOf, MAP_IDS, SPAWN_Z } from '../src/sim/terrain';
 import { rig as match } from './helpers';
@@ -847,18 +846,6 @@ it('every map lays its tracks at the same places whatever it draws by chance', (
     const tracks = JSON.stringify(tracksOf(map));
     for (let seed = 1; seed <= 20; seed++) expect(JSON.stringify(generatorOf(map)(mulberry32(seed)).tracks), map).toBe(tracks);
   }
-});
-
-it('the picture has the tracks of a map whose generator is in terrain.ts too', () => {
-  const { land } = Builder.prototype;
-  const laid = line();
-  vi.spyOn(Builder.prototype, 'land').mockImplementation(function (this: Builder, ...args) {
-    if (this.tracks.length === 0) this.tracks.push(laid);
-    return land.apply(this, args);
-  });
-  expect(MAPS.city.make).toBeUndefined();
-  expect(generateMap('city', mulberry32(1)).tracks).toEqual([laid]);
-  expect(tracksOf('city')).toEqual([laid]);
 });
 
 it('the test range is asked for by the URL, and has a battery, tracks and fuel tanks', () => {

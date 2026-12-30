@@ -613,7 +613,7 @@ describe('the map', () => {
   it('has them whole as a match begins; every other map has no such record', () => {
     const { state } = createSim({ playerVehicle: 'abrams', playerShell: 'shell', map: 'downtown', seed: 1 });
     expect(state.hydrants).toEqual({ whole: HYDRANTS.map(([x, z]) => cellOf(x, z)).sort((a, b) => a - b), jets: [] });
-    expect('hydrants' in createSim({ playerVehicle: 'abrams', playerShell: 'shell', map: 'city', seed: 1 }).state).toBe(false);
+    expect('hydrants' in createSim({ playerVehicle: 'abrams', playerShell: 'shell', map: 'tokyo', seed: 1 }).state).toBe(false);
   });
 
   it('has them on open ground, or it is a mistake in the map', () => {

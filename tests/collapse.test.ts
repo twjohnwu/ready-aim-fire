@@ -11,7 +11,7 @@ import { mulberry32 } from '../src/sim/rng';
 import { cellAt, digCrater, generateMap, MAP_IDS, pathExists, startsConnected } from '../src/sim/terrain';
 import type { Building, GeneratedMap, World3 } from '../src/sim/terrain';
 import { createVehicle, distanceToCell, drive, refreshVehicle } from '../src/sim/vehicle';
-import { IDLE, msLimit, ofType, runUntil, stepWhile } from './helpers';
+import { IDLE, msLimit, ofType, runUntil, stepWhile, worked } from './helpers';
 import { range, RANGE } from './range';
 import { blastBuildings } from './town';
 
@@ -260,8 +260,8 @@ describe('a collapse in a match', () => {
   it('Shell and Boulder leave every structure as it is', () => {
     for (const shell of ['shell', 'boulder'] as ShellId[]) {
       for (let seed = 0; seed < 12; seed++) {
-        const config = { playerVehicle: 'howitzer', playerShell: shell, seed, map: 'city', computerVehicle: 'abrams' } as const;
-        const world = generateMap('city', mulberry32(seed));
+        const config = { playerVehicle: 'howitzer', playerShell: shell, seed, map: 'downtown', computerVehicle: 'abrams' } as const;
+        const world = generateMap('downtown', mulberry32(seed));
         const sim = createSim(config);
         sim.endMove();
         sim.setAim(Math.PI / 2 + (seed - 6) * 0.05, 0.05 + seed * 0.04);
@@ -348,20 +348,20 @@ describe('matches full of 1910 shells', () => {
       closed += result.closed;
     }
     console.log(`${map}: ${falls} collapses, ${closed} with the starts cut off by craters`);
-    if (map === 'city' || map === 'downtown' || map === 'warehouse') expect(falls).toBeGreaterThan(20);
+    if (map === 'downtown' || map === 'warehouse') expect(falls).toBeGreaterThan(20);
   }, 120_000);
 
   it('a collapse on the densest map is quick to work out', () => {
     const times: number[] = [];
     for (let k = 0; k < 60; k++) {
-      const world = generateMap('city', mulberry32(k));
+      const world = generateMap('downtown', mulberry32(k));
       const v = [createVehicle('player', 'quarryback', world.terrain), createVehicle('computer', 'quarryback', world.terrain)];
-      const start = performance.now();
+      const start = worked();
       const { fallen } = blast(world, 20 + (k % 25), 16 + (k % 9), v);
-      if (fallen.length > 0) times.push(performance.now() - start);
+      if (fallen.length > 0) times.push(worked() - start);
     }
     times.sort((a, b) => a - b);
-    console.log(`collapse on city: median ${times[times.length >> 1].toFixed(2)} ms, longest ${times.at(-1)!.toFixed(2)} ms`);
+    console.log(`collapse on downtown: median ${times[times.length >> 1].toFixed(2)} ms, longest ${times.at(-1)!.toFixed(2)} ms`);
     expect(times.length).toBeGreaterThan(20);
     expect(times[times.length >> 1]).toBeLessThan(msLimit(15)); // far above what it takes, for a busy machine
   });

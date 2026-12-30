@@ -12,8 +12,86 @@ export const IDLE = { x: 0, z: 0 };
 /** High enough to miss every percentage roll. */
 export const NEVER = 0.999;
 
-/** Limit for a measured time: ten times as much on a CI runner, which is slow and shares its processor. */
-export const msLimit = (ms: number): number => (import.meta.env.CI ? 10 * ms : ms);
+/**
+ * What a CI runner gets on top of its pace, for a processor that is slower at the rules than at the yardstick: the slow cores of the
+ * Mac, which are as unlike its quick ones, are so by up to half. No more than that, for it hides as much of a slow rule.
+ */
+const CI_ALLOWANCE = 1.5;
+/** Limit for a time measured with worked(). */
+export const msLimit = (ms: number): number => (import.meta.env.CI ? CI_ALLOWANCE * ms : ms);
+
+/** After so many milliseconds of work the pace is measured again: the thread may have come to a slower core since. */
+const PACE_LASTS = 2;
+/** No machine is taken for slower than this: a limit has to stay one. */
+const SLOWEST_PACE = 6;
+
+/** Milliseconds that the processor has spent on this thread alone, so that waiting for a core does not count. */
+const spent = (): number => {
+  const { user, system } = (globalThis as unknown as { process: { threadCpuUsage(): { user: number; system: number } } }).process.threadCpuUsage();
+  return (user + system) / 1000;
+};
+
+const KEYS = Float64Array.from({ length: 4096 }, (_, i) => (Math.imul(i, 0x9e3779b1) >>> 0) / 2 ** 32);
+let [order, merged] = [new Uint32Array(KEYS.length), new Uint32Array(KEYS.length)];
+
+/** Sorts numbers in memory of its own, which tells how quick the core is. */
+function sortNumbers(): void {
+  const n = KEYS.length;
+  for (let i = 0; i < n; i++) order[i] = i;
+  for (let run = 1; run < n; run *= 2) {
+    for (let low = 0; low < n; low += 2 * run) {
+      const [middle, high] = [low + run, low + 2 * run];
+      for (let a = low, b = middle, to = low; to < high; to++) {
+        merged[to] = b === high || (a < middle && KEYS[order[a]] <= KEYS[order[b]]) ? order[a++] : order[b++];
+      }
+    }
+    [order, merged] = [merged, order];
+  }
+  if (order[0] !== 0) throw new Error('nothing was sorted');
+}
+
+/** Makes objects and sorts them, which tells also how much of the memory the other tests leave. */
+function sortObjects(): void {
+  const all = Array.from({ length: 5000 }, (_, i) => ({ at: (Math.imul(i, 0x9e3779b1) >>> 0) / 2 ** 32, i }));
+  all.sort((a, b) => a.at - b.at);
+  if (all[0].i !== 0) throw new Error('nothing was sorted');
+}
+
+/** Work with nothing of the game in it, and the milliseconds that it takes on the Mac that the limits are for, while that does nothing else. */
+const YARDSTICKS = [[sortNumbers, 0.094], [sortObjects, 0.43]] as const;
+
+/** How many times as long as that the work takes now, by the slower yardstick; the quickest of three goes, for the first finds the caches full of what was done before it. */
+const measurePace = (): number => Math.min(SLOWEST_PACE, Math.max(1, ...YARDSTICKS.map(([work, usual]) => {
+  const goes = [0, 0, 0].map(() => {
+    const start = spent();
+    work();
+    return spent() - start;
+  });
+  return Math.min(...goes) / usual;
+})));
+
+let clock: { pace: number; paced: number; last: number; told: number } | null = null;
+
+/**
+ * The clock of all tests with a time limit, in milliseconds: it counts the work of this thread by the pace of the machine, as if the
+ * Mac that the limits are for did nothing else. What was done since the last call is counted by the pace from before it: one that is
+ * measured after a slow rule may be slow for that very reason, and is only for what comes next.
+ */
+export function worked(): number {
+  if (!clock) {
+    for (let i = 0; i < 30; i++) measurePace(); // until it is compiled
+    clock = { pace: measurePace(), paced: spent(), last: 0, told: 0 };
+  } else {
+    const now = spent();
+    clock.told += (now - clock.last) / clock.pace;
+    if (now - clock.paced > PACE_LASTS) {
+      clock.pace = measurePace();
+      clock.paced = spent();
+    }
+  }
+  clock.last = spent(); // what the yardstick took is not counted
+  return clock.told;
+}
 
 const PASSES = 3;
 

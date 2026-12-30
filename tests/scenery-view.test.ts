@@ -446,7 +446,7 @@ it('nothing of a match is left once another is loaded', () => {
   for (let i = 0; i < 3; i++) renderer.loadMatch(sim.state);
   frames(2);
   expect(size()).toBe(full);
-  const bare: MatchState = { ...sim.state, map: 'city' as MapId, scenery: [], landmarks: undefined };
+  const bare: MatchState = { ...sim.state, map: 'forest' as MapId,scenery: [], landmarks: undefined };
   renderer.loadMatch(bare); // no frame: that would take over the state of the game again
   expect([pieces('umbrella'), pieces('bush'), find('landmarks')!.children]).toEqual([[], [], []]);
 });

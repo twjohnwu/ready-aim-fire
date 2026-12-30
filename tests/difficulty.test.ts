@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Block, MAP_W } from '../src/contract';
-import type { Difficulty, ShellId, Sim, SimEvent, VehicleId, VehicleState } from '../src/contract';
+import type { Difficulty, MapId, ShellId,Sim, SimEvent, VehicleId, VehicleState } from '../src/contract';
 import { createSim, wheelZone } from '../src/sim';
 import { exactAim } from '../src/sim/computer';
 import type { Aim } from '../src/sim/computer';
@@ -9,7 +9,7 @@ import { mulberry32 } from '../src/sim/rng';
 import { Tactician } from '../src/sim/tactics';
 import { MAP_IDS } from '../src/sim/terrain';
 import { drive, refreshVehicle, steerFor } from '../src/sim/vehicle';
-import { bestOf, IDLE, msLimit, ofType, rig, runUntil } from './helpers';
+import { bestOf, IDLE, msLimit, ofType, rig, runUntil, worked } from './helpers';
 import { recordedIn } from './digests';
 import { digest, playScript, portably, SELECTABLE } from './script';
 
@@ -29,6 +29,15 @@ vi.mock('../src/sim/vehicle', async (original) => {
 });
 
 const SMART = ['hard', 'hell'] as const;
+
+/**
+ * The maps in the order in which the recorded matches drew them, from when there were 18: each keeps its place and so its seeds.
+ * The matches of the two that are gone since, City and River, are left out.
+ */
+const RECORDED: readonly (MapId | null)[] = [
+  null, 'downtown', 'battlefield', 'railway', 'highway', 'forest', 'warehouse', null, 'beach',
+  'farm', 'airport', 'taipei', 'tokyo', 'london', 'paris', 'dubai', 'shanghai', 'hongkong',
+];
 
 describe('the easy computer', () => {
   /**
@@ -55,8 +64,10 @@ describe('the easy computer', () => {
 
   it('plays the same matches as before there were modes', () => {
     for (const seed of SEEDS) {
+      const map = RECORDED[(seed * 2 + 1) % 9];
+      if (!map) continue;
       const { sim, events } = portably(() => playScript(
-        { playerVehicle: SELECTABLE[seed % 9], map: MAP_IDS[(seed * 2 + 1) % 9], seed }, { x: Math.sin(seed), z: Math.cos(seed) },
+        { playerVehicle: SELECTABLE[seed % 9], map, seed }, { x: Math.sin(seed), z: Math.cos(seed) },
       ));
       expect(sim.state.difficulty).toBe('easy');
       expectRecorded(`easy ${seed}`, [events.length, digest(events)], `seed ${seed}`);
@@ -74,8 +85,10 @@ describe('the hard computer', () => {
 
   it('plays the same matches as before that', () => {
     for (const seed of SEEDS) {
+      const map = RECORDED[(seed * 5 + 1) % 18];
+      if (!map) continue;
       const { events } = portably(() => playScript(
-        { playerVehicle: SELECTABLE[seed % 9], map: MAP_IDS[(seed * 5 + 1) % 18], seed, difficulty: 'hard' },
+        { playerVehicle: SELECTABLE[seed % 9], map, seed, difficulty: 'hard' },
         { x: Math.sin(seed), z: Math.cos(seed) },
       ));
       expectRecorded(`hard ${seed}`, [events.length, digest(events)], `seed ${seed}`);
@@ -98,9 +111,9 @@ function record() {
   const times: number[] = [];
   const stateOf = (t: Tactician) => (t as unknown as { state: Sim['state'] }).state;
   function timed<T>(run: () => T): T {
-    const start = performance.now();
+    const start = worked();
     const result = run();
-    times[times.length - 1] += performance.now() - start;
+    times[times.length - 1] += worked() - start;
     return result;
   }
   const freeze = ({ terrain, ...rest }: Sim['state']) => JSON.stringify({

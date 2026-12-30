@@ -1,6 +1,7 @@
 // The openings that a copy of a match tells of, against every sequence of draws that there can have been.
 import { describe, expect, it } from 'vitest';
 import { areDrawn, type Openings } from '../src/net/openings';
+import { worked } from './helpers';
 
 type Told = Pick<Openings, 'skipped' | 'began' | 'comes' | 'next'>;
 interface Known { then: number; known: number[]; due: number | undefined; now: number; rounds: [number, number] }
@@ -83,8 +84,8 @@ describe('the openings of a copy', () => {
   it('are refused in no time with turns as far off as a copy can name', () => {
     const far = 1e9 - 1;
     const takes = (next: number) => areDrawn({ id: '', modes: {}, rounds: [4, 6] }, { now: far - 5, known: [], due: 7, next }, 0, () => true);
-    const start = performance.now();
+    const start = worked();
     expect([takes(far), takes(far - 1), takes(far + 20)]).toEqual([true, false, false]);
-    expect(performance.now() - start).toBeLessThan(50);
+    expect(worked() - start).toBeLessThan(50);
   });
 });

@@ -3,7 +3,6 @@
 // Nothing taller than a fence stands within CLEAR blocks of the border: the camera behind a gun at the
 // edge of the map is there.
 import { Block, MAP_D, MAP_W } from '../contract';
-import type { FirstMaps } from '../sim/maps';
 import { OPEN_GROUND } from '../sim/terrain';
 import { outBy } from './beyond';
 import { type Skin, skin, SNOW_CAP, waves } from './skins';
@@ -205,19 +204,6 @@ export function shed(kit: Kit, x0: number, x1: number, z0: number, z1: number, w
   kit.stops(x0, x1, z0, z1, y + walls + 0.5, Block.Metal);
 }
 
-const BOXES = [0x9c4a3a, 0x3f6f8a, 0x5b7a4a, 0xb08a3c];
-
-/** Shipping containers, up to three high. */
-function containers(kit: Kit, x: number, z: number, high: number, alongX: boolean, r: number): void {
-  const y = kit.ground(x, z);
-  const [w, d] = alongX ? [3, 1.25] : [1.25, 3];
-  for (let n = 0; n < high; n++) {
-    const wall = skin(BOXES[Math.floor(r * 4 + n) % 4], 1, kit.fine ? Tile.Plain : Tile.Metal);
-    kit.box(x - w, x + w, y + n * 2.5, y + n * 2.5 + 2.4375, z - d, z + d, wall);
-  }
-  kit.stops(x - w, x + w, z - d, z + d, y + high * 2.5, Block.Metal);
-}
-
 // ---------- the towns ----------
 
 /** Side of a block of houses with the street beside it, and of the block alone. */
@@ -386,55 +372,6 @@ const battlefield: Outskirts = {
 
 export const SHRUBS = [LEAVES[0][0], LEAVES[1][1], LEAVES[3][1], skin(0x8b8f94, 2)];
 export const SHEET = skin(0x8fa0b2, 1);
-const SHEET_TILE = skin(0xffffff, 0, Tile.Metal);
-const RUST = skin(0x8a5a40, 1);
-const SLEEPER = skin(0x5f442d, 2);
-const RAIL = skin(0xb9bec6, 0);
-/** First cell of the two tracks; each embankment is 6 wide around it. */
-const TRACKS = [23, 39];
-const fromTracks = (x: number) => Math.min(...TRACKS.map((t) => Math.abs(x - t - 1)));
-
-const railway: Outskirts = {
-  land(x, z, d, edge, noise) {
-    if (edge.kind !== Block.Grass) return edge; // the embankments run on to the horizon
-    return { kind: Block.Grass, h: G + hills(x, z, d, noise, 2.5) * ramp(fromTracks(x), 4, 14) };
-  },
-  dress(kit) {
-    const bed = G + 2;
-    for (const x of TRACKS) {
-      for (const [from, to] of [[-300, 0], [MAP_D, MAP_D + 300]]) {
-        if (!kit.fine) continue; // painted on the ground there
-        kit.box(x + 0.25, x + 0.5, bed - 0.25, bed + 0.25, from, to, RAIL);
-        kit.box(x + 1.5, x + 1.75, bed - 0.25, bed + 0.25, from, to, RAIL);
-        const near = from < 0 ? -48 : MAP_D;
-        for (let z = near; z < near + 48; z++) kit.box(x, x + 2, bed - 0.25, bed, z, z + 0.5, SLEEPER);
-      }
-    }
-    // A goods train waits on each line, on opposite sides of the map.
-    TRACKS.forEach((x, n) => {
-      const wagons = kit.fine ? 5 : 3;
-      for (let k = 0; k < wagons; k++) {
-        const z0 = n === 0 ? -34 - k * 9 : MAP_D + 26 + k * 9;
-        const wall = [RUST, SHEET, skin(0x5b6b4a, 1)][(k + kit.seed) % 3];
-        kit.box(x - 0.25, x + 2.25, bed + 0.25, bed + 0.75, z0 + 0.5, z0 + 7.5, TYRE, TYRE, true);
-        kit.box(x - 0.5, x + 2.5, bed + 0.75, bed + 3.25, z0, z0 + 8, wall, ROOF, true);
-        kit.stops(x - 0.5, x + 2.5, z0, z0 + 8, bed + 3.25, Block.Metal);
-      }
-    });
-    // Telegraph poles between the lines.
-    for (let z = -96; z < MAP_D + 96; z += 12) {
-      if (outBy(32, z) < 6 || (!kit.fine && outBy(32, z) > 40)) continue;
-      const y = kit.ground(32, z);
-      kit.box(31.875, 32.125, y, y + 6, z - 0.125, z + 0.125, POLE);
-      kit.box(31, 33, y + 5.25, y + 5.5, z - 0.125, z + 0.125, POLE, POLE, true);
-    }
-    for (const [x0, z0] of [[-34, 6], [MAP_W + 22, 14], [6, -44]]) {
-      shed(kit, x0, x0 + 12, z0, z0 + 8, 4, kit.fine ? SHEET : SHEET_TILE, RUST);
-    }
-    undergrowth(kit, 4, SHRUBS, 20);
-    trees(kit, 8, 0.45, 21, (x) => fromTracks(x) > 6);
-  },
-};
 
 export const RAILING = skin(0xc9ccd0, 0);
 const SIGN = skin(0x2f6f52, 0);
@@ -502,93 +439,6 @@ const highway: Outskirts = {
   },
 };
 
-const FERNS = [LEAVES[0][0], LEAVES[1][0], LEAVES[1][1], LEAVES[3][1], BARK];
-
-const forest: Outskirts = {
-  land(x, z, d, edge, noise) {
-    return d < 1 ? edge : { kind: Block.Grass, h: G + hills(x, z, d, noise, 3.5) };
-  },
-  dress(kit) {
-    undergrowth(kit, 3, FERNS, 40);
-    trees(kit, 5.5, 0.55, 41);
-  },
-};
-
-const warehouse: Outskirts = {
-  land(_x, _z, d, edge) {
-    if (d < 1) return edge;
-    return { kind: d >= CLEAR - 4 && d < CLEAR ? Block.Road : Block.Concrete, h: G };
-  },
-  dress(kit) {
-    ringRoad(kit);
-    // Halls and stacks of containers, one or the other to a yard.
-    const [wide, deep] = [24, 20];
-    const reach = kit.fine ? 92 : 48;
-    for (let z0 = -CLEAR - deep * 4; z0 < MAP_D + reach; z0 += deep) {
-      for (let x0 = -CLEAR - wide * 4; x0 < MAP_W + reach; x0 += wide) {
-        const [cx, cz] = [x0 + wide / 2, z0 + deep / 2];
-        const d = outBy(cx, cz);
-        const inside = x0 < MAP_W + CLEAR && x0 + wide > -CLEAR && z0 < MAP_D + CLEAR && z0 + deep > -CLEAR;
-        if (inside || d > reach) continue;
-        const r = kit.chance(x0, z0, 50);
-        if (r < 0.55) {
-          const walls = 4 + Math.floor(r * 100) % 4;
-          shed(kit, x0 + 2, x0 + 20, z0 + 3, z0 + 15, walls, kit.fine ? SHEET : SHEET_TILE, r < 0.25 ? RUST : skin(0x74859a, 1));
-          const y = kit.ground(cx, cz);
-          for (let n = 0; kit.fine && d < 60 && n < 3; n++) {
-            // Loading doors on both long sides.
-            for (const z of [z0 + 2.9375, z0 + 15]) kit.box(x0 + 4 + n * 5, x0 + 7 + n * 5, y, y + 3, z, z + 0.0625, skin(0x4b5866, 2));
-          }
-          continue;
-        }
-        if (r > 0.94) {
-          kit.box(cx - 1, cx + 1, G, G + 16, cz - 1, cz + 1, skin(0xe8c8b8, 0, Tile.Brick));
-          kit.stops(cx - 1, cx + 1, cz - 1, cz + 1, G + 16, Block.Brick);
-        }
-        for (let n = 0; n < (kit.fine ? 6 : 2); n++) {
-          const q = kit.chance(x0 + n, z0, 51);
-          if (q < 0.8) containers(kit, x0 + 5 + (n % 2) * 9, z0 + 4 + (n >> 1) * 5, 1 + Math.floor(q * 3.7), true, q);
-        }
-      }
-    }
-  },
-};
-
-export const PLANKS = skin(0xa57443, 2);
-const PILE = skin(0x5f4329, 3);
-const PLASTER = skin(0xe4dcc8, 1);
-const THATCH = skin(0x9a4a36, 2);
-
-const river: Outskirts = {
-  land(x, z, d, edge, noise) {
-    if (d < 1 || edge.kind !== Block.Grass) return edge; // water and banks run on
-    return { kind: Block.Grass, h: G + hills(x, z, d, noise, 3) * ramp(Math.abs(x - 32), 7, 18) };
-  },
-  dress(kit) {
-    // A wooden bridge upstream and one downstream, off the map.
-    for (const z of [-30, MAP_D + 26]) {
-      kit.box(27, 37, G, G + 0.25, z, z + 4, PLANKS, PLANKS, true);
-      for (const zr of [z, z + 3.875]) kit.box(27, 37, G + 0.75, G + 0.875, zr, zr + 0.125, PILE, PILE, true);
-      for (let x = 27; x <= 36; x += 3) {
-        for (const zp of [z, z + 3.75]) kit.box(x, x + 0.25, 1, G + 1, zp, zp + 0.25, PILE);
-      }
-      kit.stops(27, 37, z, z + 4, G + 0.25, Block.Wood);
-    }
-    // Reeds along the banks.
-    for (let n = 0; kit.fine && n < 80; n++) {
-      const r = kit.chance(n, 0, 60);
-      const z = quarter(n % 2 === 0 ? -2 - r * 60 : MAP_D + 2 + r * 60);
-      const x = kit.chance(n, 1, 60) < 0.5 ? 28.75 : 35.25;
-      kit.box(x - 0.125, x + 0.125, G - 0.25, G + 0.5 + quarter(r), z, z + 0.25, LEAVES[1][n % 2]);
-    }
-    for (const [x, z] of [[8, -34], [48, -46], [46, MAP_D + 30], [-34, 12], [MAP_W + 26, 24]]) {
-      shed(kit, x, x + 7, z, z + 5, 2.5, PLASTER, THATCH);
-    }
-    undergrowth(kit, 4, SHRUBS, 61);
-    trees(kit, 7, 0.5, 62, (x) => Math.abs(x - 32) > 8);
-  },
-};
-
 export const SAIL = skin(0xf4f1e4, 0);
 const PALM = skin(0x4f9440, 2);
 
@@ -601,7 +451,5 @@ export function palm(kit: Kit, x: number, z: number, r: number): void {
   kit.box(x - 0.5, x + 0.5, y + tall + 0.25, y + tall + 0.5, z - 0.5, z + 0.5, LEAVES[0][0]);
 }
 
-/** Of the battlefield and of the first maps but New York's two; the others have theirs in themes/. */
-export const OUTSKIRTS: Record<Exclude<FirstMaps, 'city' | 'downtown'> | 'battlefield', Outskirts> = {
-  battlefield, railway, highway, forest, warehouse, river,
-};
+/** Of the battlefield and the highway; the others have theirs in themes/. */
+export const OUTSKIRTS: Record<'battlefield' | 'highway', Outskirts> = { battlefield, highway };

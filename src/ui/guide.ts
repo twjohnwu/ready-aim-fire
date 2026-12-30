@@ -177,7 +177,7 @@ let trainsFrom: number | null = null;
 
 /** The first turn with which a train can come on any map, by the tracks that those lay; no tram and no scooters. */
 function firstTrain(): number {
-  trainsFrom ??= Math.min(...Object.values(MAPS).flatMap(({ make }) => make?.(mulberry32(1)).tracks ?? [])
+  trainsFrom ??= Math.min(...Object.values(MAPS).flatMap(({ make }) => make(mulberry32(1)).tracks)
     .filter(({ kind }) => kind === undefined).map(earliestRun));
   return trainsFrom;
 }

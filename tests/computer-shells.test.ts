@@ -20,7 +20,7 @@ import { Tactician } from '../src/sim/tactics';
 import type { Drive } from '../src/sim/tactics';
 import { generateMap, MAP_IDS } from '../src/sim/terrain';
 import { createVehicle, drive, refreshVehicle } from '../src/sim/vehicle';
-import { bestOf, flyFirst, IDLE, msLimit, NEVER, ofType, rig, runUntil } from './helpers';
+import { bestOf, flyFirst, IDLE, msLimit, NEVER, ofType, rig, runUntil, worked } from './helpers';
 import { oldForest } from './oldfield';
 import { SELECTABLE } from './script';
 
@@ -616,10 +616,10 @@ describe('driving among standing swords', () => {
         const roll = mulberry32(seed);
         plant(sim, ...Array.from({ length: 100 }, () => cellOf(roll() * MAP_W, roll() * 40)));
         const brain = brainOf(mode, sim);
-        const start = performance.now();
+        const start = worked();
         brain.planDrive();
         brain.aim(brain.chooseShell());
-        times.push(performance.now() - start);
+        times.push(worked() - start);
       }
       return times.sort((a, b) => a - b)[Math.floor(times.length / 2)];
     };
@@ -654,9 +654,9 @@ describe('driving among standing swords', () => {
         sim.setAim(Math.atan2(goal.x - player.x, goal.z - player.z), solvePitch(player, goal, false));
         let most = 0;
         const timed = <T>(act: () => T): T => {
-          const start = performance.now();
+          const start = worked();
           const done = act();
-          most = Math.max(most, performance.now() - start);
+          most = Math.max(most, worked() - start);
           return done;
         };
         timed(() => sim.fire());
@@ -714,9 +714,9 @@ describe('driving among standing swords', () => {
         sim.setAim(Math.atan2(goal.x - state.player.x, goal.z - state.player.z), solvePitch(state.player, goal, seed % 3 === 0));
         let most = 0;
         const timed = <T>(act: () => T): T => {
-          const start = performance.now();
+          const start = worked();
           const done = act();
-          most = Math.max(most, performance.now() - start);
+          most = Math.max(most, worked() - start);
           return done;
         };
         timed(() => sim.fire());
@@ -761,9 +761,9 @@ describe('driving among standing swords', () => {
       expect([computer.deck !== undefined, player.y]).toEqual([true, 7]);
       let most = 0;
       const timed = <T>(act: () => T): T => {
-        const start = performance.now();
+        const start = worked();
         const done = act();
-        most = Math.max(most, performance.now() - start);
+        most = Math.max(most, worked() - start);
         return done;
       };
       const goal = { x: 5.5, y: OPEN_GROUND + 5, z: 30.5 };
@@ -809,9 +809,9 @@ describe('driving among standing swords', () => {
         else sim.setAim(Math.atan2(goal.x - player.x, goal.z - player.z), solvePitch(player, goal, false));
         let most = 0;
         const timed = <T>(act: () => T): T => {
-          const start = performance.now();
+          const start = worked();
           const done = act();
-          most = Math.max(most, performance.now() - start);
+          most = Math.max(most, worked() - start);
           return done;
         };
         timed(() => sim.fire());
@@ -869,9 +869,9 @@ describe('driving among standing swords', () => {
         rolled = false;
         let [most, isOnIt] = [0, false];
         for (let i = 0; i < 2400 && !(state.phase === 'over' || (isOnIt && state.turn === 'player')); i++) {
-          const start = performance.now();
+          const start = worked();
           const events = sim.step(1 / 60, IDLE);
-          if (state.turn === 'computer') most = Math.max(most, performance.now() - start);
+          if (state.turn === 'computer') most = Math.max(most, worked() - start);
           isOnIt ||= state.turn === 'computer';
           if (rolled && state.computerShell === 'bomb1910' && ofType(events, 'dropStage').length > 0) {
             expect(ofType(events, 'impact')[0].pos.y, `${seed}`).toBeLessThan(bottom); // it did go off lower than what then still hung

@@ -127,12 +127,15 @@ describe('the tram, seen', () => {
 });
 
 describe('the tram, read and heard', () => {
-  it.each(LANGS)('is told of a round ahead, which a train is not, and has a banner of its own, in %s', (lang) => {
+  it.each(LANGS)('is told of a round ahead, in other words than a train is, and has a banner of its own, in %s', (lang) => {
     setLang(lang);
     const [told, banners]: string[][] = [[], []];
     const announcer = createAnnouncer((text) => told.push(text), undefined, ({ label, symbol }) => banners.push(label, symbol));
     announcer.announce([announced()]);
-    expect(told).toEqual([]);
+    expect(told).toEqual([t('toast.trainAnnounced', { turns: 2 })]);
+    expect(told[0]).toMatch(/2/);
+    expect(told[0]).not.toMatch(/\{|toast\./);
+    told.length = 0;
     announcer.announce([announced('tram'), { type: 'damage', side: 'player', amount: 500, cause: 'tram', part: null, crit: false, halved: false, hpAfter: 1 }]);
     expect(told).toEqual([t('toast.tramAnnounced', { turns: 2 })]);
     expect(told[0]).toMatch(/2/);

@@ -15,7 +15,6 @@ import { THEMES } from '../src/render/themes';
 import type { Landmark } from '../src/render/themes/parts';
 import { VoxelTerrain } from '../src/render/voxels';
 import { VEHICLES } from '../src/sim/data';
-import { MAPS } from '../src/sim/maps';
 import { OPEN_GROUND } from '../src/sim/maps/builder';
 import { AVENUE, CROSS_STREETS, TOWER_HIGH } from '../src/sim/maps/downtown';
 import { createMatch } from '../src/sim/match';
@@ -40,6 +39,10 @@ const FRAME = 1 / 60;
 const QUALITIES: Quality[] = ['high', 'low'];
 const MAX_TRIANGLES: Record<Quality, number> = { high: 60000, low: 15000 };
 const MAX_DRAWS = 12;
+/** The most that the terrain of the first maps, City and River, took before they were removed: the measure for all others. */
+const FIRST_MAPS: Record<Quality, { terrain: number; draws: number }> = {
+  high: { terrain: 102924, draws: 10 }, low: { terrain: 49116, draws: 5 },
+};
 const VOXEL = 0.25;
 const SEEDS = [1, 7, 42];
 
@@ -176,9 +179,8 @@ describe.each(QUALITIES)('surroundings on %s quality', (quality) => {
     expect(left).toBeGreaterThan(40);
   });
 
-  it('have a landmark on New York and on every later map', () => {
-    const marked = MAP_IDS.filter((map) => THEMES[map].landmarks);
-    expect(marked).toEqual(MAP_IDS.filter((map) => MAPS[map].make || map === 'city' || map === 'downtown'));
+  it('have a landmark on every map', () => {
+    expect(MAP_IDS.filter((map) => !THEMES[map].landmarks)).toEqual([]);
   });
 
   it.each(MAP_IDS.filter((map) => THEMES[map].landmarks))('%s: the landmarks show in the aim camera', (map) => {
@@ -273,11 +275,10 @@ describe.each(QUALITIES)('surroundings on %s quality', (quality) => {
     });
     console.log([`${quality}: map, terrain triangles / draw calls, surroundings triangles / draw calls`,
       ...rows.map((r) => `${r.map}: ${r.terrain} / ${r.draws}, ${r.around} / ${r.aroundDraws}`)].join('\n'));
-    const first = rows.filter(({ map }) => !MAPS[map].make);
-    const most = (key: 'terrain' | 'draws') => Math.max(...first.map((r) => r[key]));
+    const most = FIRST_MAPS[quality];
     for (const r of rows) {
-      expect(r.terrain, r.map).toBeLessThanOrEqual(most('terrain') * 1.1);
-      expect(r.draws, r.map).toBeLessThanOrEqual(most('draws') + 1);
+      expect(r.terrain, r.map).toBeLessThanOrEqual(most.terrain * 1.1);
+      expect(r.draws, r.map).toBeLessThanOrEqual(most.draws + 1);
     }
   });
 
@@ -364,7 +365,7 @@ describe.each(QUALITIES)('shots past the border on %s quality', (quality) => {
     });
 
   it('the fuse of a 1910 shell sparks from its first touch on, not in the flight before it', () => {
-    const { sim } = edgeShot('river', 'bomb1910', Math.PI / 2, 0.2);
+    const { sim } = edgeShot('farm', 'bomb1910',Math.PI / 2, 0.2);
     const { shots, draw } = drawing(sim);
     const [p] = sim.state.projectiles;
     const { live, frames } = shots as unknown as { live: Map<number, { spark?: THREE.Object3D; body?: THREE.Mesh }>; frames: Map<string, THREE.BufferGeometry[]> };
@@ -381,7 +382,7 @@ describe.each(QUALITIES)('shots past the border on %s quality', (quality) => {
   });
 
   it('a shot that comes down on the map has no such landing', () => {
-    const { sim } = edgeShot('river', 'shell', Math.PI / 2, 0.2);
+    const { sim } = edgeShot('farm', 'shell',Math.PI / 2, 0.2);
     const { fx, draw } = drawing(sim);
     const events: SimEvent[] = [];
     while (sim.state.projectiles.length > 0) {
@@ -436,7 +437,7 @@ describe.each(QUALITIES)('shots past the border on %s quality', (quality) => {
   });
 
   it('the aim line ends where the shot will be seen to land', () => {
-    const { surround } = surroundings('river', quality);
+    const { surround } = surroundings('farm', quality);
     const points = [0, 1, 2, 3, 4].map((n) => ({ x: -n * 2, y: 4 - n * 1.1, z: 20 }));
     const seen = seenPreview(surround, { points, landing: points[4] });
     expect(seen.landing).toEqual(seen.points[seen.points.length - 1]);

@@ -1,8 +1,7 @@
-// The two New York maps: streets around them, and the harbour with the Statue of Liberty behind.
+// New York: streets around the field, and the harbour with the Statue of Liberty behind.
 import { Block, MAP_D, MAP_W } from '../../contract';
 import { BEAM, BEAM_BOTTOM, CART_SPOTS, CROSS_STREETS } from '../../sim/maps/downtown';
 import { Parts } from '../kit/model';
-import { CHRISTMAS } from '../looks';
 import { CLEAR, G, type Kit, type Outskirts, ringRoad, town, townhouses } from '../outskirts';
 import { skin } from '../skins';
 import { clearOf, lattice, type Shell, slab, solid, steps, type Theme } from './parts';
@@ -89,22 +88,7 @@ function harbour(land: Outskirts['land']): Outskirts['land'] {
   };
 }
 
-const free = clearOf([-400, 500, FAR_SHORE - 1, QUAY + 1]);
 const landmarks = [{ ...STATUE, top: G + 30.5 }];
-
-const CITY_STREETS = new Set([16, 17, 22, 23, 28, 29, 34, 35, 40, 41, 46, 47]);
-export const city: Theme = {
-  mood: [0x9cc4ec, 0xfff2da, 2.0, 0x6a6a70],
-  weather: 'clear',
-  landmarks,
-  look: { lights: CHRISTMAS },
-  land: harbour(town((x) => CITY_STREETS.has(Math.floor(x)))),
-  dress(kit) {
-    liberty(kit);
-    townhouses(kit, 4, 9, [0, 0, 1], { free });
-    ringRoad(kit);
-  },
-};
 
 /** Behind the field on the left. */
 export const EMPIRE = { x: 12, z: -34 };

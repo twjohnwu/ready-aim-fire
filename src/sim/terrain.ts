@@ -12,9 +12,9 @@ import { footingOf, hullOf, WIDEST_RADIUS, WIDTHS } from './footing';
 import type { Footing } from './footing';
 import type { ScheduledFountain } from './fountain';
 import { HAZARD_HEIGHT, isHazard } from './kinds';
-import { Builder, christmasTree, isFree, OPEN_GROUND, reachesTrack } from './maps/builder';
-import type { Strewn } from './maps/builder';
-import { type FirstMaps, MAPS } from './maps';
+import { OPEN_GROUND, reachesTrack } from './maps/builder';
+import type { Builder, Strewn } from './maps/builder';
+import { MAPS } from './maps';
 import { randInt } from './rng';
 import type { Rng } from './rng';
 import { isCovered, renewRoof } from './roof';
@@ -112,144 +112,10 @@ export function isSolid(terrain: Terrain, x: number, y: number, z: number): bool
   return y < terrain.height[cell] || (roof !== undefined && y < roof.top[cell] && y >= roof.bottom[cell]);
 }
 
-// New York: both city maps keep open ground at the two ends, where the vehicles start.
-const CITY_X0 = 16;
-const CITY_X1 = 47;
-/** First row of each 3-wide avenue; avenues run along x, narrow cross streets along z. */
-const AVENUES = [9, 28];
-const BLOCK_WIDTH = 4;
-const BLOCK_XS = [18, 24, 30, 36, 42];
-const BLOCK_ROWS: readonly [number, number][] = [[0, 7], [13, 26], [32, 39]];
-
-function city(rng: Rng): Builder {
-  const b = new Builder(Block.Road);
-  b.land(0, CITY_X0 - 1, 0, MAP_D - 1, OPEN_GROUND, Block.Grass);
-  b.land(CITY_X1 + 1, MAP_W - 1, 0, MAP_D - 1, OPEN_GROUND, Block.Grass);
-  const park = randInt(rng, 0, BLOCK_XS.length * BLOCK_ROWS.length - 1);
-  const lots: { x0: number; z0: number; z1: number }[] = [];
-  BLOCK_XS.forEach((x0, column) => {
-    const x1 = x0 + BLOCK_WIDTH - 1;
-    // A sidewalk on both sides of each avenue: 5 open cells, enough for the widest vehicle.
-    for (const z of AVENUES) {
-      for (const side of [z - 1, z + 3]) b.land(x0, x1, side, side, OPEN_GROUND, Block.Concrete);
-    }
-    BLOCK_ROWS.forEach(([z0, z1], row) => {
-      if (column * BLOCK_ROWS.length + row === park) {
-        b.land(x0, x1, z0, z1, OPEN_GROUND, Block.Grass);
-        for (let z = z0 + 1; z < z1; z += 3) {
-          const x = x0 + randInt(rng, 1, 2);
-          b.fill(x, x, z, z, randInt(rng, 6, 7), Block.Leaf);
-        }
-        return;
-      }
-      b.land(x0, x1, z0, z1, OPEN_GROUND, Block.Concrete);
-      // A row of narrow buildings along the block, with a lane through here and there.
-      for (let z = z0; z <= z1;) {
-        let end = z + randInt(rng, 2, 4) - 1;
-        if (end >= z1 - 1) end = z1;
-        b.fill(x0, x1, z, end, OPEN_GROUND + randInt(rng, 4, 6), Block.Brick);
-        lots.push({ x0, z0: z, z1: end });
-        z = end + (rng() < 0.35 ? 3 : 1);
-      }
-    });
-  });
-  for (let i = randInt(rng, 3, 5); i > 0; i--) {
-    const [lot] = lots.splice(randInt(rng, 0, lots.length - 1), 1);
-    b.fill(lot.x0, lot.x0 + BLOCK_WIDTH - 1, lot.z0, lot.z1, OPEN_GROUND + randInt(rng, 7, 9), Block.Concrete);
-  }
-  return b;
-}
-
-const TOWER_WIDTH = 8;
-const TOWER_XS = [17, 28, 39];
-const TOWER_ROWS: readonly [number, number][] = [[1, 10], [14, 25], [29, 38]];
-
-function downtown(rng: Rng): Builder {
-  const b = new Builder(Block.Road);
-  b.land(0, CITY_X0 - 1, 0, MAP_D - 1, OPEN_GROUND, Block.Grass);
-  b.land(CITY_X1 + 1, MAP_W - 1, 0, MAP_D - 1, OPEN_GROUND, Block.Grass);
-  // The diagonal avenue runs corner to corner through the grid, one way or the other.
-  const mirrored = rng() < 0.5;
-  const slope = 34 / (CITY_X1 + 1 - CITY_X0);
-  const fromAvenue = (x: number, z: number) => {
-    const across = mirrored ? MAP_D - z - 0.5 : z + 0.5;
-    return Math.abs(across - 3 - slope * (x + 0.5 - CITY_X0)) / trig.hypot(1, slope);
-  };
-  // The plaza takes one of the blocks the avenue does not cross.
-  const free: number[] = [];
-  TOWER_XS.forEach((_, column) => TOWER_ROWS.forEach((__, row) => {
-    if (row !== (mirrored ? TOWER_ROWS.length - 1 - column : column)) free.push(column * TOWER_ROWS.length + row);
-  }));
-  const plaza = free[randInt(rng, 0, free.length - 1)];
-  const glass = randInt(rng, 0, 1);
-
-  TOWER_XS.forEach((x0, column) => {
-    TOWER_ROWS.forEach(([z0, z1], row) => {
-      const inside = (x: number, z: number) =>
-        x >= x0 && x < x0 + TOWER_WIDTH && z >= z0 && z <= z1 && fromAvenue(x, z) > 3;
-      const open = column * TOWER_ROWS.length + row === plaza;
-      const metal = (column + row) % 2 === glass;
-      const core = OPEN_GROUND + randInt(rng, 10, 14);
-      // Concrete towers step back near the top: the outer ring of the footprint is lower.
-      const ring = metal ? core : core - randInt(rng, 2, 3);
-      const tower = b.newFootprint();
-      for (let z = z0; z <= z1; z++) {
-        for (let x = x0; x < x0 + TOWER_WIDTH; x++) {
-          if (!inside(x, z)) continue;
-          if (open) {
-            b.land(x, x, z, z, OPEN_GROUND, Block.Stone);
-            continue;
-          }
-          const edge = !inside(x - 1, z) || !inside(x + 1, z) || !inside(x, z - 1) || !inside(x, z + 1);
-          b.fill(x, x, z, z, edge ? ring : core, metal ? Block.Metal : Block.Concrete, tower);
-        }
-      }
-    });
-  });
-  // One great Christmas tree on the plaza, not in the line between the starts.
-  christmasTree(b, TOWER_XS[Math.floor(plaza / TOWER_ROWS.length)] + TOWER_WIDTH / 2, TOWER_ROWS[plaza % TOWER_ROWS.length][0] + 3);
-  // Sidewalks along the diagonal, so it reads apart from the streets it cuts.
-  for (let z = 0; z < MAP_D; z++) {
-    for (let x = CITY_X0; x <= CITY_X1; x++) {
-      const distance = fromAvenue(x, z);
-      if (distance > 2 && distance <= 3) b.land(x, x, z, z, OPEN_GROUND, Block.Concrete);
-    }
-  }
-  return b;
-}
-
-function railway(): Builder {
-  const b = new Builder(Block.Grass);
-  for (const x of [21, 37]) {
-    b.land(x, x + 5, 0, MAP_D - 1, OPEN_GROUND + 1, Block.Stone);
-    b.land(x + 1, x + 4, 0, MAP_D - 1, OPEN_GROUND + 2, Block.Stone);
-    b.land(x + 2, x + 3, 0, MAP_D - 1, OPEN_GROUND + 2, Block.Rail);
-  }
-  return b;
-}
-
-/** Length and height of what is stuck on the highway: mostly cars, now and then a van or a truck. */
-const TRAFFIC: readonly [number, number][] = [[3, 2], [3, 2], [3, 2], [4, 3], [6, 3]];
-const CAR_WIDTH = 2;
-/** The level parts of the road, and the lane along each of its sides. */
+/** The level parts of the highway, and its rows. */
 const DECKS: readonly [number, number][] = [[18, 29], [34, 45]];
-const LANES = [16, 22];
-const CARS_ON_DECK = 4;
 const ROAD_Z0 = 15;
 const ROAD_Z1 = 24;
-
-/** Leaves a vehicle at a random place of an area, if that is free. The return value takes it away again. */
-function park(b: Builder, rng: Rng, [x0, x1, z0, z1]: readonly number[], alongX: boolean): (() => void) | null {
-  const [long, high] = TRAFFIC[randInt(rng, 0, TRAFFIC.length - 1)];
-  const [w, d] = alongX ? [long, CAR_WIDTH] : [CAR_WIDTH, long];
-  const x = randInt(rng, x0, x1 - w + 1);
-  const z = randInt(rng, z0, z1 - d + 1);
-  if (!isFree(b, x, z, w, d)) return null;
-  const { terrain, ground } = b.world;
-  const [level, under] = [ground[z * MAP_W + x], terrain.kind[z * MAP_W + x]];
-  b.fill(x, x + w - 1, z, z + d - 1, level + high, Block.Metal);
-  return () => b.land(x, x + w - 1, z, z + d - 1, level, under);
-}
 
 /** Whether the widest vehicle could drive the highway from end to end without leaving it, were the gap bridged. */
 export function roadOpen({ terrain }: World3): boolean {
@@ -262,83 +128,6 @@ export function roadOpen({ terrain }: World3): boolean {
   const row = SPAWN_Z * MAP_W;
   return pathExists({ ...terrain, height }, row + PLAYER_SPAWN_X + 4, row + COMPUTER_SPAWN_X - 5, WIDEST_RADIUS);
 }
-
-function highway(rng: Rng): Builder {
-  const b = new Builder(Block.Grass);
-  for (const [x0, x1] of [[17, 29], [34, 46]]) {
-    b.land(x0, x1, 15, 24, OPEN_GROUND + 1, Block.Concrete);
-    b.land(x0, x1, 16, 23, OPEN_GROUND + 2, Block.Road);
-  }
-  // Ramps at the two outer ends; the gap in the middle stays a sheer drop.
-  b.land(16, 17, 16, 23, OPEN_GROUND + 1, Block.Road);
-  b.land(46, 47, 16, 23, OPEN_GROUND + 1, Block.Road);
-  b.land(30, 33, 15, 24, OPEN_GROUND, Block.Stone);
-
-  // A traffic jam: cars on both sides of the road, never so many that nothing gets through.
-  for (const [x0, x1] of DECKS) {
-    for (let tries = 0, done = 0; done < CARS_ON_DECK && tries < 60; tries++) {
-      const z = LANES[randInt(rng, 0, 1)];
-      const remove = park(b, rng, [x0, x1, z, z + 1], true);
-      if (!remove) continue;
-      if (roadOpen(b.world)) done++;
-      else remove();
-    }
-  }
-  // One went over the edge, and others were left on the grass beside the road.
-  park(b, rng, [31, 32, 16, 23], false);
-  for (const z0 of [9, 26]) {
-    for (let tries = 0, done = 0; done < 2 && tries < 40; tries++) if (park(b, rng, [18, 45, z0, z0 + 4], true)) done++;
-  }
-  return b;
-}
-
-function forest(rng: Rng): Builder {
-  const b = new Builder(Block.Grass);
-  const trees: [number, number][] = [];
-  for (let tries = 0; trees.length < 40 && tries < 4000; tries++) {
-    const x = randInt(rng, 2, MAP_W - 3);
-    const z = randInt(rng, 2, MAP_D - 3);
-    // Wide enough between trunks for the widest vehicle.
-    if (trees.some(([tx, tz]) => trig.hypot(tx - x, tz - z) < 5)) continue;
-    if (nearStart({}, x + 0.5, z + 0.5, SPAWN_CLEAR_RADIUS + 1)) continue;
-    trees.push([x, z]);
-    b.fill(x, x, z, z, randInt(rng, 7, 10), Block.Leaf);
-  }
-  return b;
-}
-
-function warehouse(rng: Rng): Builder {
-  const b = new Builder(Block.Concrete);
-  for (const z0 of [2, 15, 28]) {
-    const z1 = z0 + 9;
-    b.fill(19, 44, z0, z1, 7, Block.Metal);
-    b.fill(20, 43, z0 + 1, z1 - 1, OPEN_GROUND, Block.Concrete);
-    // Doors at both ends, 6 wide.
-    b.fill(19, 19, z0 + 2, z1 - 2, OPEN_GROUND, Block.Concrete);
-    b.fill(44, 44, z0 + 2, z1 - 2, OPEN_GROUND, Block.Concrete);
-    // Crates stand against the side walls so the middle lane stays open.
-    for (let x = 22; x <= 40; x += 6) {
-      const z = rng() < 0.5 ? z0 + 1 : z1 - 2;
-      const cx = x + randInt(rng, 0, 2);
-      b.fill(cx, cx + 1, z, z + 1, randInt(rng, 5, 6), Block.Wood);
-    }
-  }
-  return b;
-}
-
-function river(rng: Rng): Builder {
-  const b = new Builder(Block.Grass);
-  b.land(27, 36, 0, MAP_D - 1, OPEN_GROUND, Block.Sand);
-  b.land(29, 34, 0, MAP_D - 1, OPEN_GROUND - 1, Block.Water);
-  for (const z of [randInt(rng, 5, 9), randInt(rng, 26, 30)]) {
-    b.land(29, 34, z, z + 4, OPEN_GROUND, Block.Wood);
-  }
-  return b;
-}
-
-const GENERATORS: Record<FirstMaps, (rng: Rng) => Builder> = {
-  city, downtown, railway, highway, forest, warehouse, river,
-};
 
 export function nearStart({ starts = USUAL_STARTS }: Pick<World3, 'starts'>, x: number, z: number, radius: number): boolean {
   return [starts.first, starts.second].some((start) => trig.hypot(x - start.x, z - start.z) <= radius);
@@ -711,8 +500,8 @@ function listBuildings({ terrain, ground }: World3, footprint: Uint16Array, poin
   return buildings;
 }
 
-/** What lays this map out, wherever its generator is. */
-export const generatorOf = (map: MapId): (rng: Rng) => Builder => MAPS[map].make ?? GENERATORS[map as FirstMaps];
+/** What lays this map out. */
+export const generatorOf = (map: MapId): (rng: Rng) => Builder => MAPS[map].make;
 
 /** Salvos and trains are told apart by these ids, in the match as in a copy of it: one twice is a mistake in the map. */
 function requireOwnIds(what: string, all: readonly { id: string }[]): void {

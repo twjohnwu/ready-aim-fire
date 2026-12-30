@@ -35,6 +35,12 @@ const SHAKE_SECONDS = 0.25;
 
 /** Damage number height as a share of the screen height: 28 px on a 400 px screen. */
 const NUMBER_HEIGHT = 28 / 400;
+/** How far above its middle the outline of a number reaches, in font pixels. */
+const NUMBER_REACH = 2.65;
+/** How high the upper edge of a number may reach on screen (-1 the lower edge, 1 the upper): above are the HUD's words. */
+const NUMBER_TOP = 0.44;
+/** As much on an upright screen, where those take a smaller share of the height. */
+const NUMBER_TOP_UPRIGHT = 0.61;
 
 /** 3x5 digit font, one row per three bits, top row first. */
 const DIGITS = [
@@ -585,6 +591,9 @@ export class Effects {
     this.right.set(1, 0, 0).applyQuaternion(camera.quaternion);
     this.forward.set(0, 0, -1).applyQuaternion(camera.quaternion);
     const ortho = (camera as THREE.OrthographicCamera).isOrthographicCamera === true;
+    camera.updateMatrixWorld();
+    const lens = camera.projectionMatrix.elements;
+    const top = lens[5] < lens[0] ? NUMBER_TOP_UPRIGHT : NUMBER_TOP; // taller than wide
     for (const n of this.numbers) {
       if (!this.advance(n, dt)) continue;
       // World height of the whole screen at the number, so it keeps one size on screen.
@@ -604,7 +613,13 @@ export class Effects {
       n.obj.position.copy(n.base)
         .addScaledVector(this.right, px * n.dx)
         .addScaledVector(this.up, px * (4 + n.dy + n.age * 7));
-      n.obj.scale.setScalar(px * n.big * pop * shrink);
+      this.tmp.copy(n.obj.position).project(camera);
+      // Half of `screen` is one unit of the picture's height; past 1 in depth it is behind the camera.
+      const size = n.big * pop * shrink;
+      // The middle of it is lower by what is drawn above that, in units of the picture.
+      const over = this.tmp.y - (top - NUMBER_REACH * ((2 * NUMBER_HEIGHT) / 5) * size);
+      if (this.tmp.z < 1 && over > 0) n.obj.position.addScaledVector(this.up, (-over * screen) / 2);
+      n.obj.scale.setScalar(px * size);
     }
 
     for (const b of this.beams) {

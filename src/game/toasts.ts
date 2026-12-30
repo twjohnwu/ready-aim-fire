@@ -124,8 +124,8 @@ export function createAnnouncer(
         return t('toast.paralysed', { who });
       case 'turnSkipped':
         return t('toast.turnSkipped', { who });
-      case 'trainAnnounced': // a train is told by its horn and its lights
-        return e.kind ? t(`toast.${e.kind}Announced`, { turns: e.turns }) : null;
+      case 'trainAnnounced':
+        return t(`toast.${e.kind ?? 'train'}Announced`, { turns: e.turns });
       case 'salvoAnnounced': // shells are told by their marks
         return e.fires ? t('toast.fireworksAnnounced', { turns: e.turns }) : null;
       case 'shotLost':

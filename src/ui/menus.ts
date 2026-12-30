@@ -423,6 +423,10 @@ export function createMenus(
     if (isAgain(e, closed)) e.stopImmediatePropagation();
     closed = null;
   }, true);
+  // The press is heard as the finger lifts, before its click: one that may be ignored is marked, and its sound waits for the click.
+  window.addEventListener('pointerup', (e) => {
+    if (isAgain(e, closed)) e.preventDefault();
+  }, true);
 
   /** The button of the title that opens a screen, and on that screen closes it: told by what a press does. */
   function iconButton(root: HTMLElement, name: string, label: MessageKey, icon: typeof book | typeof cup, isOpened: boolean): HTMLButtonElement {
@@ -433,6 +437,9 @@ export function createMenus(
     // One that has the focus from the press that drew it: Enter held down would open and close it by turns.
     node.addEventListener('keydown', (e) => {
       if (e.repeat && e.key === 'Enter') e.preventDefault(); // also that of the keypad
+    });
+    node.addEventListener('pointerup', (e) => {
+      if (isOpened && isAgain(e, opened)) e.preventDefault(); // as above
     });
     // The second click of a double tap comes to the button that the first one drew in the same place. This is before what a press does.
     node.addEventListener('click', (e) => {

@@ -15,7 +15,7 @@ import { cellAt, digCrater, generateMap, middleOf } from '../src/sim/terrain';
 import { drive, refreshVehicle } from '../src/sim/vehicle';
 import { LOOKS_MAX } from '../src/sim/wreckplace';
 import { drivenFrom, isFree, shutOff } from './driven';
-import { bestOf, IDLE, msLimit, ofType, slowestStep, stepWhile, throwAt, throwOnto } from './helpers';
+import { bestOf, IDLE, msLimit, ofType, slowestStep, stepWhile, throwAt, throwOnto, worked } from './helpers';
 import { cellOf } from './range';
 import { SELECTABLE } from './script';
 import { copyOf, put } from './tamper';
@@ -542,9 +542,9 @@ describe('hell and a shot that brings one down over it', () => {
     const scenes = [40, 47, 96, 158, 262, 270].map((seed) => scene(seed));
     for (const [i, { plan }] of scenes.entries()) {
       const dodge = () => {
-        const start = performance.now();
+        const start = worked();
         plan();
-        return performance.now() - start;
+        return worked() - start;
       };
       expect(bestOf(msLimit(20), dodge, 20), `scene ${i}`).toBeLessThan(msLimit(20));
     }
@@ -563,9 +563,9 @@ describe('hell and a shot that brings one down over it', () => {
         alone(state, ...up);
         throwAt(duel, 'player', up.map(above));
         for (let i = 0; i < 4; i++) {
-          const start = performance.now();
+          const start = worked();
           duel.step(TICK, STILL);
-          times.push(performance.now() - start);
+          times.push(worked() - start);
         }
         expect(state.helicopters!.wrecks).toHaveLength(3);
       }

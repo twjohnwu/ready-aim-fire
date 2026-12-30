@@ -15,7 +15,7 @@ import { type Drive, Tactician } from '../src/sim/tactics';
 import { isOnTrack, RUNS, SHOVE_MOST } from '../src/sim/train';
 import { canStand, distanceToCell, drive, refreshVehicle } from '../src/sim/vehicle';
 import { Clock, createDuelist, randomSetup, recordTicks } from './duelists';
-import { bestOf, msLimit, ofType, throwOnto } from './helpers';
+import { bestOf, msLimit, ofType, throwOnto, worked } from './helpers';
 import { beforeRun, cellOf, nextTurn, playUntil } from './range';
 import { digest, playScript, portably, SELECTABLE } from './script';
 import { copyOf, TRAIN_TAMPERS } from './tamper';
@@ -475,15 +475,15 @@ describe.each(CROSSINGS)('the computer on %s', (map, track, kind) => {
       state.trains = [{ track: track.id, direction: track.direction ?? 1, arrives: 5, hidden: level === 'hell' }];
       const brain = new Tactician(level, state, mulberry32(n), ground, tracks);
       const closer = vi.spyOn(brain as unknown as { narrowWays(reserve: number): unknown }, 'narrowWays');
-      const begun = performance.now();
+      const begun = worked();
       const way = brain.planDrive();
-      const planned = performance.now();
+      const planned = worked();
       const { x, z } = state.computer;
       if (way) follow(state.computer, way, state);
       [driven, looks] = [Math.hypot(state.computer.x - x, state.computer.z - z), closer.mock.calls.length];
-      const stopped = performance.now();
+      const stopped = worked();
       brain.aim(brain.chooseShell());
-      return planned - begun + performance.now() - stopped;
+      return planned - begun + worked() - stopped;
     });
     return { ms, driven, looks };
   }

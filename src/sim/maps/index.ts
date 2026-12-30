@@ -24,25 +24,20 @@ import { warehouse } from './warehouse';
 export interface MapInfo {
   nameZh: string;
   nameEn: string;
-  /** Lays the map out; the maps without one have it in terrain.ts. */
-  make?: (rng: Rng) => Builder;
-  /** Shipping containers are among the cover objects. */
+  /** Lays the map out. */
+  make: (rng: Rng) => Builder;
+  /** Shipping containers are among the cover objects. Highway strews none, but its matches go by the rolls that this makes. */
   containers?: boolean;
 }
 
-export type FirstMaps = 'city' | 'downtown' | 'railway' | 'highway' | 'forest' | 'warehouse' | 'river';
-type LaterMaps = Exclude<MapId, FirstMaps>;
-
 /** New rows go at the end: the draw of a map goes by the order. */
-export const MAPS: Record<FirstMaps, MapInfo> & Record<LaterMaps, MapInfo & Required<Pick<MapInfo, 'make'>>> = {
-  city: { nameZh: '城市', nameEn: 'City' },
-  downtown: { nameZh: '市中心', nameEn: 'Downtown', make: downtown },
+export const MAPS: Record<MapId, MapInfo> = {
+  downtown: { nameZh: '紐約', nameEn: 'New York', make: downtown },
   battlefield: { nameZh: '戰場', nameEn: 'Battlefield', make: battlefield },
   railway: { nameZh: '鐵路', nameEn: 'Railway', make: railway },
   highway: { nameZh: '高速公路', nameEn: 'Highway', make: highway, containers: true },
   forest: { nameZh: '森林', nameEn: 'Forest', make: forest },
-  warehouse: { nameZh: '倉庫', nameEn: 'Warehouse', make: warehouse, containers: true },
-  river: { nameZh: '河流', nameEn: 'River' },
+  warehouse: { nameZh: '港口', nameEn: 'Port', make: warehouse, containers: true },
   beach: { nameZh: '海灘', nameEn: 'Beach', make: beach },
   farm: { nameZh: '農場', nameEn: 'Farm', make: farm },
   airport: { nameZh: '機場', nameEn: 'Airport', make: airport, containers: true },

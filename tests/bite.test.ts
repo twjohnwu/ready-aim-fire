@@ -123,7 +123,7 @@ describe('what one explosion takes of a building', () => {
   });
 
   it('is of four cells that are equally far the two that the rules take, never two across', () => {
-    const cells = [1934, 1935, 1998, 1999]; // two by two: city, seed 1
+    const cells = [1934, 1935, 1998, 1999]; // two by two
     expect(allowed(cells, [1935, 1998])).toBe(false);
     expect(allowed(cells, [1934, 1999])).toBe(false);
     expect(bitten(cells, 15, 31, 2)).toEqual([1934, 1935]);

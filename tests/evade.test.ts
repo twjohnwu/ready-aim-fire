@@ -10,7 +10,7 @@ import { mulberry32 } from '../src/sim/rng';
 import { Tactician } from '../src/sim/tactics';
 import { MAP_IDS } from '../src/sim/terrain';
 import { drive, refreshVehicle } from '../src/sim/vehicle';
-import { IDLE, msLimit, ofType, rig, runUntil } from './helpers';
+import { IDLE, msLimit, ofType, rig, runUntil, worked } from './helpers';
 import { digest, SELECTABLE } from './script';
 
 afterEach(() => vi.restoreAllMocks());
@@ -144,7 +144,7 @@ describe('hell dodges only what would hurt it', () => {
       const seeded = mulberry32(5);
       let rolls = 0;
       const sim = createMatch({
-        playerVehicle: 'mangonel', computerVehicle: 'abrams', playerShell: shell, seed: 5, map: 'city', difficulty: 'hell',
+        playerVehicle: 'mangonel', computerVehicle: 'abrams', playerShell: shell, seed: 5, map: 'tokyo', difficulty: 'hell',
       }, () => (rolls++, seeded()));
       const { evasion } = Tactician.prototype;
       const seen: unknown[] = [];
@@ -332,9 +332,9 @@ describe('hell matches against a player who drives up to it', () => {
     let turns: number[] = [];
     let retreats = 0;
     const timed = <T>(run: () => T): T => {
-      const start = performance.now();
+      const start = worked();
       const result = run();
-      times.push(performance.now() - start);
+      times.push(worked() - start);
       return result;
     };
     vi.spyOn(Tactician.prototype, 'evasion').mockImplementation(function (this: Tactician, ...args) {

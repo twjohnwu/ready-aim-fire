@@ -7,7 +7,7 @@ import { mulberry32 } from '../src/sim/rng';
 import { cellAt, digCrater, generateMap, MAP_IDS, startsOf } from '../src/sim/terrain';
 import type { Start, World3 } from '../src/sim/terrain';
 import { createVehicle, drive } from '../src/sim/vehicle';
-import { bestOf, msLimit } from './helpers';
+import { bestOf, msLimit, worked } from './helpers';
 
 const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8];
 
@@ -107,9 +107,9 @@ describe('maps', () => {
       let [slowest, slow] = [0, 0];
       for (let seed = 1; seed <= 50; seed++) {
         const taken = bestOf(limit, () => {
-          const from = performance.now();
+          const from = worked();
           generateMap(map, mulberry32(seed));
-          return performance.now() - from;
+          return worked() - from;
         });
         if (taken > slowest) [slowest, slow] = [taken, seed];
       }
@@ -119,36 +119,12 @@ describe('maps', () => {
   }, 120_000);
 
   it('puts shipping containers on the maps that have them', () => {
-    // Highway is left out: its row still says so, but it strews no cover.
+    // Highway is left out: it strews no cover, and its row says so only for the rolls that its matches go by.
     const maps = MAP_IDS.filter((map) => MAPS[map].containers && map !== 'highway');
     expect(maps).toEqual(['warehouse', 'airport']);
     for (const map of maps) {
       const shapes = SEEDS.flatMap((seed) => generateMap(map, mulberry32(seed)).cover.map((c) => c.shape));
       expect(shapes).toContain('container');
-    }
-  });
-
-  it('city: two 3-wide Road avenues with room for the widest vehicle, low blocks and mid-rises', () => {
-    for (const seed of SEEDS) {
-      const { terrain, cover } = generateMap('city', mulberry32(seed));
-      const covered = new Set(cover.flatMap((c) => c.cells));
-      for (const z0 of [9, 28]) {
-        for (let z = z0; z < z0 + 3; z++) {
-          for (let x = 16; x < 48; x++) {
-            const cell = z * MAP_W + x;
-            if (covered.has(cell)) continue;
-            expect([terrain.kind[cell], terrain.height[cell]]).toEqual([Block.Road, 3]);
-          }
-        }
-      }
-      const tops = (kind: Block) => [...terrain.height.keys()]
-        .filter((i) => terrain.kind[i] === kind && terrain.height[i] > 4 && !covered.has(i))
-        .map((i) => terrain.height[i] - 3);
-      expect(Math.min(...tops(Block.Brick))).toBeGreaterThanOrEqual(4);
-      expect(Math.max(...tops(Block.Brick))).toBeLessThanOrEqual(6);
-      expect(Math.min(...tops(Block.Concrete))).toBeGreaterThanOrEqual(7);
-      expect(Math.max(...tops(Block.Concrete))).toBeLessThanOrEqual(9);
-      expect(tops(Block.Leaf).length).toBeGreaterThan(0);
     }
   });
 
@@ -171,9 +147,9 @@ describe('maps', () => {
     }
   });
 
-  // Where the vehicles stand, as each map lays it out; the first maps and those that declare no starts have the usual ones.
+  // Where the vehicles stand, as each map lays it out; those that declare no starts have the usual ones.
   it.each<[MapId, number, number, number, number]>([
-    ['city', 10, 20, 54, 20], ['airport', 6.5, 19.5, 57.5, 20.5], ['downtown', 6.5, 20.5, 57.5, 20.5], ['dubai', 10.5, 20.5, 53.5, 20.5],
+    ['airport', 6.5, 19.5, 57.5, 20.5], ['downtown', 6.5, 20.5, 57.5, 20.5], ['dubai', 10.5, 20.5, 53.5, 20.5],
     ['hongkong', 4.5, 20.5, 59.5, 19.5], ['paris', 10, 20, 54, 20], ['shanghai', 22.5, 33.5, 41.5, 6.5], ['taipei', 7.5, 19.5, 56.5, 20.5],
     ['warehouse', 10.5, 20.5, 54.5, 29.5],
   ])('%s: starts the vehicles at %d, %d and %d, %d', (map, x0, z0, x1, z1) => {
@@ -189,17 +165,14 @@ describe('maps', () => {
     expect([...seen].sort()).toEqual([...MAP_IDS].sort());
   });
 
-  it('grows a forest thick with trees, a river with bridges, and a beach with a forest and its sea off the field', () => {
-    // Crates are Wood too, so cover is left out of the count.
-    const count = (map: 'forest' | 'river' | 'beach', kind: Block) => {
+  it('grows a forest thick with trees, and a beach with a forest and its sea off the field', () => {
+    const count = (map: 'forest' | 'beach', kind: Block) => {
       const { terrain, cover } = generateMap(map, mulberry32(3));
       const covered = new Set(cover.flatMap((c) => c.cells));
       return terrain.kind.filter((k, i) => k === kind && !covered.has(i)).length;
     };
     expect(count('forest', Block.Leaf)).toBeGreaterThanOrEqual(90);
     expect(count('forest', Block.Leaf)).toBeLessThanOrEqual(130);
-    expect(count('river', Block.Wood)).toBe(2 * 5 * 6);
-    expect(count('river', Block.Water)).toBeGreaterThan(100);
     expect(count('beach', Block.Water)).toBe(0); // the sea is drawn outside the field
     expect(count('beach', Block.Sand)).toBeGreaterThan(1000);
     expect(count('beach', Block.Leaf)).toBeGreaterThanOrEqual(40);

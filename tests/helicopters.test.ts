@@ -20,7 +20,7 @@ import { mulberry32 } from '../src/sim/rng';
 import { cellAt, generateMap, middleOf, nearStart, startsConnected } from '../src/sim/terrain';
 import { Tactician } from '../src/sim/tactics';
 import { refreshVehicle } from '../src/sim/vehicle';
-import { bestOf, IDLE, listen, msLimit, ofType, stepWhile, throwAt, throwOnto } from './helpers';
+import { bestOf, IDLE, listen, msLimit, ofType, stepWhile, throwAt, throwOnto, worked } from './helpers';
 import { cellOf } from './range';
 import { SELECTABLE } from './script';
 import { copyOf, put } from './tamper';
@@ -497,10 +497,10 @@ describe('the computers and the helicopters', () => {
           const at = cellAt(state.computer.x + dx, state.computer.z + dz);
           state.helicopters = { ...noHelicopters(), up: [at, at - 8 * 64, at + 8 * 64].map((cell) => ({ cell, bomb: cell })), next: null };
           const tactician = new Tactician('hell', state, mulberry32(i), generateMap('airport', mulberry32(i + 1)).ground, []);
-          const start = performance.now();
+          const start = worked();
           tactician.planDrive();
           tactician.aim(tactician.chooseShell());
-          most = Math.max(most, performance.now() - start);
+          most = Math.max(most, worked() - start);
         }
       }
       return most;

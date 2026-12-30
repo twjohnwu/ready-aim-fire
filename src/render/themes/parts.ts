@@ -1,4 +1,4 @@
-// What the landmarks are put together from: stacks of boxes, lattices, balls and wheels.
+// What the landmarks are put together from: stacks of boxes, lattices and wheels.
 import { Block, MAP_D, MAP_W } from '../../contract';
 import { outBy } from '../beyond';
 import type { Part } from '../kit/model';
@@ -119,19 +119,6 @@ export function lattice(
     }
     kit.stops(x - half - leg, x + half + leg, z - half - leg, z + half + leg, to, Block.Metal);
   }
-}
-
-export function ball(kit: Kit, x: number, z: number, y: number, r: number, look: Skin): void {
-  const n = kit.fine ? 8 : 4;
-  for (let i = 0; i < n; i++) {
-    const [low, high] = [-r + (2 * r * i) / n, -r + (2 * r * (i + 1)) / n];
-    const middle = (low + high) / 2;
-    const half = Math.sqrt(r * r - middle * middle);
-    // Two crossed boxes to a layer make it round from above too.
-    slab(kit, x, z, y + low, y + high, half, half * 0.6, look, look, i < n / 2);
-    slab(kit, x, z, y + low, y + high, half * 0.6, half, look, look, i < n / 2);
-  }
-  kit.stops(x - r * 0.8, x + r * 0.8, z - r * 0.8, z + r * 0.8, y + r, Block.Concrete);
 }
 
 /** An upright wheel facing along z, on two legs, with cabins around it. */

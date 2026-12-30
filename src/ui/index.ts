@@ -127,8 +127,8 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
   const playUpright = translated(button('raf-play-upright', '', rotate), 'screen.playUpright');
   tap(playUpright, () => settings.chooseDirection('follow'));
   playUpright.addEventListener('keyup', (e) => e.stopPropagation()); // the game takes the space bar's from a button
-  const portrait = window.matchMedia(UPRIGHT_QUERY);
-  const mustTurn = () => portrait.matches && getDirection() === 'landscape';
+  const portrait = window.matchMedia?.(UPRIGHT_QUERY);
+  const mustTurn = () => !!portrait?.matches && getDirection() === 'landscape';
   let confirming = false;
   let hinting = false;
   let adjusting = false; // unlike the other dialogs, this one does not pause the match
@@ -136,13 +136,13 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
   const syncRotate = () => {
     rotate.hidden = !mustTurn();
     menus.setTurned(mustTurn()); // no code is read on a screen that the prompt hides
-    const upright = portrait.matches && !mustTurn();
+    const upright = !!portrait?.matches && !mustTurn();
     wrap.classList.toggle('raf-upright', upright);
     hud.setUpright(upright);
     hud.block(true); // the controls move under the fingers that hold them
     syncBlock();
   };
-  portrait.addEventListener('change', syncRotate);
+  portrait?.addEventListener?.('change', syncRotate);
   syncRotate();
   keepScreenTurned();
 

@@ -12,7 +12,7 @@ import { mulberry32 } from '../src/sim/rng';
 import { blastReaches } from '../src/sim/roof';
 import { generateMap, type GeneratedMap, MAP_IDS, pathExists } from '../src/sim/terrain';
 import { drive, refreshVehicle } from '../src/sim/vehicle';
-import { bestOf, IDLE, msLimit, ofType, throwOnto } from './helpers';
+import { bestOf, IDLE, msLimit, ofType, throwOnto, worked } from './helpers';
 import { playScript, SELECTABLE } from './script';
 
 const SEEDS = Array.from({ length: 20 }, (_, i) => i + 1);
@@ -282,9 +282,9 @@ describe('Highway', () => {
   it('builds for seeds 1 to 300, the median well within 30 ms', () => {
     const median = bestOf(msLimit(30), () => {
       const times = Array.from({ length: 300 }, (_, i) => {
-        const begun = performance.now();
+        const begun = worked();
         world(i + 1);
-        return performance.now() - begun;
+        return worked() - begun;
       }).sort((a, b) => a - b);
       console.log(`highway: built in ${times[150].toFixed(2)} ms median, ${times[299].toFixed(2)} ms at most`);
       return times[150];
@@ -322,9 +322,9 @@ describe('Highway', () => {
     for (const seed of [1, 2, 3, 4, 5]) {
       const run = () => {
         let worst = 0;
-        let last = performance.now();
+        let last = worked();
         const result = playScript({ playerVehicle: SELECTABLE[seed % SELECTABLE.length], map: 'highway', seed, difficulty }, IDLE, (sim) => {
-          const now = performance.now();
+          const now = worked();
           if (sim.state.turn === 'computer') worst = Math.max(worst, now - last);
           last = now;
         });

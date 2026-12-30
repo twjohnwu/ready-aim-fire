@@ -19,7 +19,6 @@
 }
 
 .raf-upright .raf-centre {
-  position: relative;
   inset: auto;
   grid-area: 2 / 1;
   justify-self: center;
@@ -30,6 +29,38 @@
 .raf-upright .raf-banner {
   text-align: center;
   white-space: normal;
+}
+
+/* The computer's vehicle starts where the turn line would be: the banner and the round go to the two top corners,
+   beside the tools. The centre is left unpositioned, so that they are placed by the screen. */
+.raf-upright .raf-centre {
+  position: static;
+}
+
+.raf-upright .raf-banner,
+.raf-upright .raf-round-count {
+  position: absolute;
+  top: calc(var(--safe-t) + 6px);
+  max-width: calc(50% - 68px); /* clear of the tools */
+  margin: 0;
+  white-space: normal;
+  text-align: center;
+}
+
+.raf-upright .raf-banner {
+  left: calc(var(--safe-l) + 4px);
+  padding: 3px 6px;
+  font-size: 14px;
+}
+
+.raf-upright .raf-banner.raf-urgent {
+  padding: 3px 4px;
+  font-size: 20px;
+}
+
+.raf-upright .raf-round-count {
+  right: calc(var(--safe-r) + 4px);
+  padding: 3px 8px;
 }
 
 .raf-upright .raf-hit-slot,

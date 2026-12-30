@@ -24,6 +24,19 @@
   box-shadow: inset 3px 3px 0 #7fbf5f, inset -3px -3px 0 #2d5a1e;
 }
 
+/* an upright phone: the four stay on one row, in English too */
+@media (max-width: 419px) {
+  .raf .raf-guide-tabs {
+    gap: 4px;
+  }
+
+  .raf .raf-guide-tab {
+    padding: 6px 3px;
+    font-size: min(13px, 3.3vw);
+    white-space: nowrap;
+  }
+}
+
 .raf-guide-vehicles-tab,
 .raf-guide-shells-tab,
 .raf-guide-cases-tab {

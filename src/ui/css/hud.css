@@ -66,6 +66,29 @@
   text-overflow: ellipsis;
 }
 
+.raf-fighter.raf-computer > small,
+.raf-computer .raf-fighter-title,
+.raf-computer > .raf-broken,
+.raf-computer > .raf-paralysed,
+.raf-computer > .raf-shield {
+  margin-left: auto;
+}
+
+/* each line of words on a dark plate of its own: white and yellow are lost on a light sky or on snow */
+.raf-fighter-title,
+.raf-fighter > small,
+.raf-fighter .raf-movement-head,
+.raf-fighter .raf-shield,
+.raf-fighter .raf-burn,
+.raf-fighter .raf-broken,
+.raf-fighter .raf-paralysed,
+.raf-own-energy > span {
+  width: fit-content;
+  max-width: 100%;
+  padding: 0 4px;
+  background: rgba(0, 0, 0, 0.6);
+}
+
 .raf-bar {
   position: relative;
   height: 20px;

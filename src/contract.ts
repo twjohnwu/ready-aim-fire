@@ -22,8 +22,8 @@ export type VehicleId =
   | 'tiger2' | 'abrams' | 'runner' | 'runnerBike' | 'quarryback';
 export type ShellId = 'lance' | 'boulder' | 'rooster' | 'shell' | 'beam' | 'bomb1910' | 'molotov' | 'mjolnir' | 'sword';
 export type MapId =
-  | 'city' | 'downtown' | 'battlefield' | 'railway' | 'highway'
-  | 'forest' | 'warehouse' | 'river' | 'beach'
+  | 'downtown' | 'battlefield' | 'railway' | 'highway'
+  | 'forest' | 'warehouse' | 'beach'
   | 'farm' | 'airport' | 'taipei' | 'tokyo' | 'london' | 'paris' | 'dubai' | 'shanghai' | 'hongkong';
 /** move: turn owner drives. aim: turn owner aims. flight: shot in the air, the DEFENDER may drive. */
 export type Phase = 'move' | 'aim' | 'flight' | 'over';

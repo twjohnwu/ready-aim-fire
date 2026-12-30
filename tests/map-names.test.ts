@@ -4,6 +4,8 @@ import { AWARDS } from '../src/awards/table';
 import { readParams } from '../src/game/params';
 import { setLang, t } from '../src/i18n';
 import { MAPS } from '../src/sim/maps';
+import { MAP_IDS } from '../src/sim/terrain';
+import { SHOWN_MAPS } from '../src/ui/menus';
 
 afterEach(() => setLang('zh-TW'));
 
@@ -15,6 +17,18 @@ describe('the shown names of the maps', () => {
     // The picker, its line for a guest and the label in a match all read these two keys.
     expect(t('map.downtown.name')).toBe(NAMES[lang].downtown);
     expect(t('map.warehouse.name')).toBe(NAMES[lang].warehouse);
+  });
+
+  it('are those of the registry, which has 16 maps, City and River no more', () => {
+    expect(MAP_IDS).toHaveLength(16);
+    expect(SHOWN_MAPS).toHaveLength(16);
+    for (const gone of ['city', 'river']) {
+      expect(MAPS).not.toHaveProperty(gone);
+      expect(readParams(`?map=${gone}`).map).toBeUndefined();
+    }
+    for (const id of ['downtown', 'warehouse'] as const) {
+      expect([MAPS[id].nameEn, MAPS[id].nameZh]).toEqual([NAMES['en-US'][id], NAMES['zh-TW'][id]]);
+    }
   });
 
   it('leave the ids as they were, in a link and in the registry', () => {

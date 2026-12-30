@@ -175,7 +175,7 @@ describe('what a map declares', () => {
     expect(world.spans?.map(({ points, lost, unbreakable }) => [points, lost, unbreakable])).toEqual([[3, 0, undefined], [3, 0, true]]);
     expect(world.deep).toEqual(cells([0, MAP_D - 1]));
     vi.restoreAllMocks();
-    const plain = createDuel({ seed: 1, map: 'river', playerVehicle: 'abrams', computerVehicle: 'abrams', playerShell: 'shell', pvp: { computerShell: 'shell' } });
+    const plain = createDuel({ seed: 1, map: 'farm', playerVehicle: 'abrams', computerVehicle: 'abrams', playerShell: 'shell', pvp: { computerShell: 'shell' } });
     expect(Object.keys(plain.state).filter((key) => ['spans', 'deep'].includes(key))).toEqual([]);
   });
 

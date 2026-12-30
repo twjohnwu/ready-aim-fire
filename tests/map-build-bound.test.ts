@@ -4,7 +4,7 @@ import { Block, MAP_D } from '../src/contract';
 import type { MapId } from '../src/contract';
 import { mulberry32 } from '../src/sim/rng';
 import { COVER_CHECKS_MAX, generateMap, MAP_IDS } from '../src/sim/terrain';
-import { bestOf, msLimit } from './helpers';
+import { bestOf, msLimit, worked } from './helpers';
 import { RANGE, range } from './range';
 
 /** How often the ways of a map have been looked at in full: for each piece of cover, and once for what the map lays out itself where that hangs. */
@@ -30,9 +30,9 @@ const SEEDS: Partial<Record<MapId, number>> = { highway: 100, forest: 100, wareh
 
 function build(map: MapId, seed: number): { looks: number; ms: number } {
   looks.made = 0;
-  const begun = performance.now();
+  const begun = worked();
   generateMap(map, mulberry32(seed));
-  return { looks: looks.made, ms: performance.now() - begun };
+  return { looks: looks.made, ms: worked() - begun };
 }
 
 describe('the time that it takes to build a map', () => {

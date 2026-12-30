@@ -15,7 +15,7 @@ import { mulberry32 } from '../src/sim/rng';
 import { generateMap, startsConnected } from '../src/sim/terrain';
 import { Tactician } from '../src/sim/tactics';
 import { drive as driveOn, refreshVehicle } from '../src/sim/vehicle';
-import { bestOf, IDLE, listen, msLimit, ofType, stepWhile, throwOnto } from './helpers';
+import { bestOf, IDLE, listen, msLimit, ofType, stepWhile, throwOnto, worked } from './helpers';
 import { cellOf, RANGE, range } from './range';
 import { SELECTABLE } from './script';
 import { copyOf, put as putCells } from './tamper';
@@ -711,9 +711,9 @@ describe('a copy of a match with a ferry', () => {
     });
     expect(placeAt(s.state.turnNumber)).toBe(placeAt(3));
     expect(bestOf(msLimit(100), () => {
-      const from = performance.now();
+      const from = worked();
       takes(s, then);
-      return performance.now() - from;
+      return worked() - from;
     })).toBeLessThan(msLimit(100));
   });
 

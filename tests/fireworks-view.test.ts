@@ -92,7 +92,7 @@ describe('a gold mark on ground that is dug away', () => {
 
 describe('the rockets', () => {
   /** The largest number of pieces in the air at once, and how near the bursts come to the cells. */
-  function show(map: 'paris' | 'taipei' | 'city', cells: number[]) {
+  function show(map: 'paris' | 'taipei' | 'tokyo',cells: number[]) {
     const sky = new SkyShow(new Res(), 'low');
     sky.load(map);
     sky.launch(cells);
@@ -117,7 +117,7 @@ describe('the rockets', () => {
     const paris = show('paris', CELLS);
     expect([paris.seen, paris.near < 1.5, paris.over]).toEqual([true, true, true]);
     expect(show('taipei', CELLS).seen).toBe(false); // those are the winner's
-    expect(show('city', CELLS).seen).toBe(false);
+    expect(show('tokyo', CELLS).seen).toBe(false);
   });
 
   it('are not sent up for the winner in Paris', () => {

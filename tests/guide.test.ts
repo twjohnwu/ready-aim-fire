@@ -372,11 +372,11 @@ describe('what the guidebook shows', () => {
     ['zh-TW', /每輪在自己附近投一顆炸彈/, /地獄難度會有一架改成瞄準你，就算離你很遠也一樣.*那一輪開始時你所在位置的附近/],
   ] as const)('says in %s that helicopters bomb near themselves and that one can aim at the player on hell, without the figures', (lang, usual, aimed) => {
     const parts = TABLES[lang]['guide.case.salvo.helicopters'].split('\n\n');
-    expect(parts).toHaveLength(5);
+    expect(parts).toHaveLength(6); // one is of the 1910 that strikes one
     expect(parts[0]).toMatch(usual);
-    expect(parts[4]).toMatch(aimed);
+    expect(parts[5]).toMatch(aimed);
     expect(parts[0]).not.toMatch(/\{reach\}|blocks|格/);
-    expect(parts[4]).not.toMatch(/\{\w+\}|\d|blocks|格/);
+    expect(parts[5]).not.toMatch(/\{\w+\}|\d|blocks|格/);
   });
 
   it('reads its figures from the rules', () => {

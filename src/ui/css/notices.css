@@ -18,6 +18,31 @@
   pointer-events: none;
 }
 
+/* A phone on its side, in a match: along the lower edge, between the stick and the buttons, under the vehicles. */
+@media (max-height: 519px) {
+  .raf:not(.raf-upright) > .raf-hud:not([hidden]) ~ .raf-toasts {
+    top: calc(100% - var(--safe-b) - 134px);
+    left: calc(var(--safe-l) + 160px);
+    right: calc(var(--safe-r) + 124px);
+    max-width: none;
+    width: auto;
+    transform: none;
+  }
+
+  /* While aiming: between the gauge of the elevation and the pad. */
+  .raf:not(.raf-upright) > .raf-hud:not([hidden]):has(> .raf-pad:not([hidden])) ~ .raf-toasts {
+    left: calc(var(--safe-l) + 62px);
+    right: calc(var(--safe-r) + 284px);
+  }
+}
+
+/* the pad's keys are smaller there */
+@media (max-height: 419px) {
+  .raf:not(.raf-upright) > .raf-hud:not([hidden]):has(> .raf-pad:not([hidden])) ~ .raf-toasts {
+    right: calc(var(--safe-r) + 266px);
+  }
+}
+
 .raf-toast:last-child {
   margin-bottom: auto; /* where all have room, they begin at the top */
 }
@@ -31,6 +56,14 @@
   font-weight: bold;
   text-align: center;
   animation: raf-fade 1.2s ease-in forwards;
+}
+
+/* where little is left between the controls, smaller words */
+@media (max-height: 519px) and (max-width: 699px) {
+  .raf:not(.raf-upright) > .raf-hud:not([hidden]) ~ .raf-toasts > .raf-toast {
+    padding: 4px 8px;
+    font-size: 14px;
+  }
 }
 
 @keyframes raf-fade {

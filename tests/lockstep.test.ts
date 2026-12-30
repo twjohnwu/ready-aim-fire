@@ -834,7 +834,7 @@ describe('a building that has been damaged', () => {
     it('is taken after every step of matches full of shells, boulders and 1910s', () => {
       const vehicles = ['mangonel', 'trebuchet', 'mangonel', 'abrams', 'runner'] as const;
       const shells = ['shell', 'boulder', 'bomb1910'] as const;
-      const maps = ['downtown', 'city', 'warehouse', 'highway', 'tokyo', 'battlefield', 'river'] as const;
+      const maps = ['downtown', 'railway', 'warehouse', 'highway', 'tokyo', 'battlefield', 'farm'] as const;
       const stages = [0, 0, 0, 0];
       let dugAfterBite = 0;
       let flying = 0;
@@ -1514,15 +1514,15 @@ describe('what the other device sends', () => {
 
   it('is a copy of this match only with what its rules can make of the picks', () => {
     const setup: MatchSetup = {
-      seed: 3, map: 'river', host: 'player', delay: 6, player: { vehicle: 'runner', shell: 'shell' }, computer: { vehicle: 'abrams', shell: 'lance' },
+      seed: 3, map: 'forest', host: 'player', delay: 6, player: { vehicle: 'runner', shell: 'shell' }, computer: { vehicle: 'abrams', shell: 'lance' },
     };
     const duel = createDuel({
-      seed: 3, map: 'river', playerVehicle: 'runner', playerShell: 'shell', computerVehicle: 'abrams', pvp: { computerShell: 'lance' },
+      seed: 3, map: 'forest', playerVehicle: 'runner', playerShell: 'shell', computerVehicle: 'abrams', pvp: { computerShell: 'lance' },
     });
     const fits = (change: (state: Snapshot['state']) => void) => {
       const s = JSON.parse(JSON.stringify(duel.save())) as Snapshot;
       change(s.state);
-      return isCopyOf(s, setup, 'river');
+      return isCopyOf(s, setup, 'forest');
     };
     const shot = { id: 1, owner: 'player', shell: 'shell' } as MatchState['projectiles'][number];
     expect(fits(() => {})).toBe(true);

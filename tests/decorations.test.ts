@@ -154,9 +154,9 @@ describe.each(QUALITIES)('strings of lights on %s quality', (quality) => {
     return { world, view, lights };
   }
 
-  it('hang in Tokyo, Paris, Shanghai and on the city map, within the budget, and nowhere else', () => {
+  it('hang in Tokyo, Paris and Shanghai, within the budget, and nowhere else', () => {
     for (const map of MAP_IDS) {
-      const lit = ['tokyo', 'paris', 'city', 'shanghai'].includes(map);
+      const lit = ['tokyo', 'paris', 'shanghai'].includes(map);
       for (const seed of [1, 7, 42]) {
         const { lights, world } = hang(map, seed);
         expect(lights.live, map).toBeLessThanOrEqual(MAX_BULBS[quality]);

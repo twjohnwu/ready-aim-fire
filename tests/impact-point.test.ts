@@ -20,7 +20,7 @@ afterEach(() => vi.restoreAllMocks());
 
 const middle = (cell: number) => ({ x: (cell % MAP_W) + 0.5, z: Math.floor(cell / MAP_W) + 0.5 });
 const away = (cell: number, { x, z }: Vec3) => Math.hypot(middle(cell).x - x, middle(cell).z - z);
-const MAPS: MapId[] = ['highway', 'downtown', 'city', 'farm', 'warehouse'];
+const MAPS: MapId[] = ['highway', 'downtown', 'paris', 'farm', 'warehouse'];
 
 /** The first shot of a match from the start, and the marker that the Trebuchet had for it. */
 function shoot(shell: ShellId, map: MapId, seed: number, yaw: number, pitch: number) {

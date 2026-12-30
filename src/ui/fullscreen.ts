@@ -36,7 +36,7 @@ export function readDevice(): Device {
   return {
     standalone:
       (navigator as Navigator & { standalone?: boolean }).standalone === true ||
-      window.matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches,
+      !!window.matchMedia?.('(display-mode: standalone), (display-mode: fullscreen)')?.matches,
     api: !!(doc.fullscreenEnabled || doc.webkitFullscreenEnabled),
     userAgent: navigator.userAgent,
     touchPoints: navigator.maxTouchPoints,

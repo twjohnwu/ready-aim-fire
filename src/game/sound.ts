@@ -1337,13 +1337,22 @@ export function createSound(
     else tone(audio, 'square', 1900, 1700, 0.07, 0.018);
   }
 
+  /** A lift of the finger that the menus may yet ignore: it waits for its click, which they stop if they do. */
+  let held: { button: HTMLButtonElement; kind: NonNullable<ReturnType<typeof toneOf>> } | null = null;
   // Not captured: the button has acted by now, so turning the sound on is heard and turning it off not.
   function pressed(event: Event): void {
     const button = (event.target as Element | null)?.closest?.('button') as HTMLButtonElement | null | undefined;
+    // A touch is heard as the finger lifts, which a second finger gets no click for; a key only clicks.
+    if (event.type === 'click' && (event as MouseEvent).detail !== 0) {
+      const waited = held?.button === button ? held : null;
+      held = null;
+      const audio = waited && audible();
+      if (audio) press(audio, waited.kind);
+      return;
+    }
+    if (event.type === 'pointerup') held = null;
     const audio = audible();
     if (!audio || !button || button.disabled || ignored(button)) return;
-    // A touch is heard as the finger lifts, which a second finger gets no click for; a key only clicks.
-    if (event.type === 'click' && (event as MouseEvent).detail !== 0) return;
     if (event.type === 'pointerup') {
       const { button: which, clientX: x, clientY: y } = event as PointerEvent;
       const r = button.getBoundingClientRect();
@@ -1352,7 +1361,10 @@ export function createSound(
       if (which !== 0 || (!gone && (x < r.left || x > r.right || y < r.top || y > r.bottom))) return;
     }
     const kind = toneOf(button);
-    if (kind) press(audio, kind);
+    if (!kind) return;
+    // Prevented: maybe the second one of a double tap, which only the time of its click settles.
+    if (!event.defaultPrevented) press(audio, kind);
+    else if (event.type === 'pointerup') held = { button, kind };
   }
   for (const type of ['pointerup', 'click']) root?.addEventListener(type, pressed);
 

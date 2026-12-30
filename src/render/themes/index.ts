@@ -1,7 +1,6 @@
 // The picture of every map: what lies around it, light and weather, and the look of its buildings.
 // A further map is a file here with a row below, next to its row in src/sim/maps.
 import type { MapId } from '../../contract';
-import { OUTSKIRTS } from '../outskirts';
 import type { SkyKind } from '../sky';
 import type { Weather } from '../weather';
 import { airport } from './airport';
@@ -13,7 +12,7 @@ import { forest } from './forest';
 import { highway } from './highway';
 import { hongkong } from './hongkong';
 import { london } from './london';
-import { city, downtown } from './newyork';
+import { downtown } from './newyork';
 import { paris } from './paris';
 import { railway } from './railway';
 import type { Theme } from './parts';
@@ -23,13 +22,12 @@ import { tokyo } from './tokyo';
 import { warehouse } from './warehouse';
 
 export const THEMES: Record<MapId, Theme> = {
-  city, downtown,
+  downtown,
   battlefield,
   railway,
   highway,
   forest,
   warehouse,
-  river: { ...OUTSKIRTS.river, mood: [0x92cdf2, 0xfff6e0, 2.1, 0x4f6a60], weather: 'clear' },
   beach,
   farm, airport, taipei, tokyo, london, paris, dubai, shanghai, hongkong,
 };

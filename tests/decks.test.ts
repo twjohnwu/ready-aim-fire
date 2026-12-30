@@ -16,7 +16,7 @@ import { passingOf } from '../src/sim/slabplan';
 import { Tactician } from '../src/sim/tactics';
 import { generateMap, LARGE_CRATER_RADIUS, MAP_IDS, type Starts } from '../src/sim/terrain';
 import { drive, refreshVehicle, setDown } from '../src/sim/vehicle';
-import { flyFirst, IDLE, msLimit, ofType, throwAt, throwOnto, type Spot } from './helpers';
+import { flyFirst, IDLE, msLimit, ofType, throwAt, throwOnto, worked, type Spot } from './helpers';
 import {
   CAR, cellOf, cellsOfDeck, DECK, DECKS, decks, HILL_STARTS, ON_DECK, ON_HILL, ON_PIECE, overWater, PIECES, pieces, RANGE, range, SHORT, shortDeck, STRIP, traffic, TRUCK, WATER_STARTS,
 } from './range';
@@ -167,10 +167,10 @@ describe('the decks of a map', () => {
       }
     };
     range([], undefined, [], [], Block.Wood, more);
-    const start = performance.now();
+    const start = worked();
     const { buildings } = generateMap(RANGE, mulberry32(1));
     expect([buildings.filter(({ leads }) => leads).length, buildings.filter(({ drop }) => drop).length]).toEqual([10, 12]);
-    expect(performance.now() - start).toBeLessThan(msLimit(1000)); // every way in which they can come down would be some millions
+    expect(worked() - start).toBeLessThan(msLimit(1000)); // every way in which they can come down would be some millions
   });
 
   it('are a level of their own for the ways of every width, also with one or both of them down', () => {

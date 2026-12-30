@@ -109,8 +109,8 @@ describe('the pictures of the map picker', () => {
   it('show water, trees, decks and, darker, what is built', () => {
     const has = (map: MapId, colour: number) => mapCells(map).includes(colour);
     expect(has('forest', COLORS[Block.Leaf])).toBe(true);
-    expect(has('river', COLORS[Block.Water])).toBe(true);
-    expect(has('river', COLORS[Block.Wood])).toBe(true); // its bridges
+    expect(has('shanghai', COLORS[Block.Water])).toBe(true);
+    expect(has('shanghai', COLORS[Block.Wood])).toBe(true); // its piers
     // The walls of the warehouses are of metal, and stand: 0x7f91a6 at 0.65.
     expect(has('warehouse', 0x535e6c)).toBe(true);
     expect(has('warehouse', COLORS[Block.Metal])).toBe(false);

@@ -326,7 +326,7 @@ describe('a shot at a tank', () => {
 });
 
 describe('whole matches', () => {
-  it.each(['city', 'beach', 'railway', 'airport'] as const)('on %s end with a winner, on every level', (map) => {
+  it.each(['downtown', 'beach', 'railway', 'airport'] as const)('on %s end with a winner, on every level', (map) => {
     let taken = 0;
     for (const difficulty of ['easy', 'hard', 'hell'] as const) {
       for (let seed = 1; seed <= 20; seed++) {

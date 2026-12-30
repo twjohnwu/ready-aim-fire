@@ -3,7 +3,6 @@ import { Block, MAP_D, MAP_W } from '../src/contract';
 import type { Difficulty } from '../src/contract';
 import { readParams } from '../src/game/params';
 import { createSim, VEHICLES } from '../src/sim';
-import { MAPS } from '../src/sim/maps';
 import { mulberry32 } from '../src/sim/rng';
 import {
   cellAt, generateMap, MAP_IDS, startsConnected, startsOf,
@@ -14,7 +13,6 @@ import { playScript, SELECTABLE } from './script';
 
 const expectRecorded = recordedIn('maps');
 
-const LATER = MAP_IDS.filter((map) => MAPS[map].make);
 const TALLEST = 24; // as in terrain.test.ts
 /** A hull of this radius needs a street three cells wide; a wider hull goes nowhere this one cannot. */
 const THREE_WIDE = 1.5;
@@ -32,7 +30,7 @@ function digest({ terrain, ground, cover, buildings, fuel }: GeneratedMap): stri
  * before there were more than nine maps; those of downtown since its Christmas tree, and of the highway since its traffic.
  * All were recorded again when the maps got their fuel tanks, which are drawn last: the rest of each world stayed as it was.
  */
-const BEFORE = ['city', 'downtown', 'battlefield', 'railway', 'highway', 'forest', 'warehouse', 'river', 'beach'] as const;
+const BEFORE = ['downtown', 'battlefield', 'railway', 'highway', 'forest', 'warehouse', 'beach'] as const;
 
 describe('every map in the registry', () => {
   it('needs a way at least three wide for the widest vehicle', () => {
@@ -80,7 +78,7 @@ describe('every map in the registry', () => {
   });
 });
 
-describe.each(LATER)('matches on %s', (map) => {
+describe.each(MAP_IDS)('matches on %s', (map) => {
   it.each(['easy', 'hard', 'hell'] as Difficulty[])('30 against %s end with a winner', (difficulty) => {
     for (let seed = 1; seed <= 30; seed++) {
       let shots = 0;

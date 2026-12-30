@@ -261,7 +261,7 @@ it('gives the same map the same battle, and each battle a fair share of the maps
     expect(battleOf(map)).toBe(battleOf(map));
     share.set(battleOf(map), share.get(battleOf(map))! + 1);
   }
-  for (const maps of share.values()) expect(maps).toBeGreaterThanOrEqual(4);
+  for (const maps of share.values()) expect(maps).toBeGreaterThanOrEqual(3);
 });
 
 // ---------- playing ----------
@@ -290,13 +290,13 @@ describe('the music on its own', () => {
 
   it('keeps to its grid when a slow frame blocks the timer', () => {
     const { music } = setup();
-    music.battle('city');
+    music.battle('highway');
     gesture();
     pass(1);
     const origin = leads()[0].from;
     audio().currentTime += 1.5;
     pass(2);
-    const { step } = compile(battleOf('city'));
+    const { step } = compile(battleOf('highway'));
     for (const note of audio().notes()) {
       const steps = (note.from - origin) / step;
       // One that is a little late starts at once; none piles up.
@@ -313,7 +313,7 @@ describe('the music on its own', () => {
     pass(5);
     const before = audio().currentTime;
     const old = leads().at(-1)!.to!.to!;
-    music.battle('city');
+    music.battle('highway');
     pass(CROSS_FADE / 2);
     const now = audio().currentTime;
     const fresh = leads().at(-1)!.to!.to!;
@@ -324,7 +324,7 @@ describe('the music on its own', () => {
     expect(audio().connected.has(old)).toBe(false);
     expect(fresh.gain.read(audio().currentTime)).toBe(1);
     const battle = leads().filter((n) => n.from >= before && n.to!.to === fresh);
-    expect(battle.slice(0, 6).map(frequency)).toEqual(opening(battleOf('city')).slice(0, battle.length));
+    expect(battle.slice(0, 6).map(frequency)).toEqual(opening(battleOf('highway')).slice(0, battle.length));
   });
 
   it('does not start again when the same screen is shown again', () => {
@@ -340,9 +340,9 @@ describe('the music on its own', () => {
 
   it('is tense from bar line to bar line only', () => {
     const { music } = setup();
-    music.battle('city');
+    music.battle('highway');
     gesture();
-    const bar = compile(battleOf('city')).step * BAR;
+    const bar = compile(battleOf('highway')).step * BAR;
     pass(bar * 1.4);
     const origin = leads()[0].from;
     expect(arps()).toHaveLength(0);
@@ -358,7 +358,7 @@ describe('the music on its own', () => {
 
   it('ducks and comes back in straight lines', () => {
     const { music } = setup();
-    music.battle('city');
+    music.battle('highway');
     gesture();
     pass(2);
     const duck = audio().gains.find((g) => g.to === audio().master)!;
@@ -377,7 +377,7 @@ describe('the music on its own', () => {
 
   it.each([[true, VICTORY], [false, DEFEAT]])('plays the phrase of the result once (won: %s)', (won, phrase) => {
     const { music } = setup();
-    music.battle('city');
+    music.battle('highway');
     gesture();
     pass(5);
     const before = leads().length;
@@ -400,7 +400,7 @@ describe('the music on its own', () => {
 
   it('goes on to the menu by itself where two humans choose again', () => {
     const { music } = setup();
-    music.battle('city');
+    music.battle('highway');
     gesture();
     pass(2);
     music.result(true, true);
@@ -417,9 +417,9 @@ describe('the music on its own', () => {
     ['with the context suspended', (_m: unknown, off: boolean) => audio().set(off ? 'interrupted' : 'running')],
   ] as const)('has no timer and no nodes %s, and goes on from a bar line', (_name, turn) => {
     const { music } = setup();
-    music.battle('city');
+    music.battle('highway');
     gesture();
-    const bar = compile(battleOf('city')).step * BAR;
+    const bar = compile(battleOf('highway')).step * BAR;
     pass(bar * 2.5);
     turn(music, true);
     pass(0.2);
@@ -431,7 +431,7 @@ describe('the music on its own', () => {
     turn(music, false);
     pass(bar);
     const first = leads(audio().notes().filter((n) => audio().sources.indexOf(n) >= count)).slice(0, 4);
-    const third = leadOf(battleOf('city')).filter((n) => n.at >= bar * 2 - 1e-9).slice(0, 4);
+    const third = leadOf(battleOf('highway')).filter((n) => n.at >= bar * 2 - 1e-9).slice(0, 4);
     expect(first.map(frequency)).toEqual(third.map((n) => n.hz));
   });
 

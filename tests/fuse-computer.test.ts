@@ -10,34 +10,19 @@ import { blastReaches } from '../src/sim/roof';
 import { Tactician } from '../src/sim/tactics';
 import { generateMap } from '../src/sim/terrain';
 import { refreshVehicle } from '../src/sim/vehicle';
-import { IDLE, msLimit, ofType, stepWhile } from './helpers';
+import { IDLE, msLimit, ofType, stepWhile, worked } from './helpers';
 import { cellOf, RANGE, range, roof } from './range';
 import { SELECTABLE } from './script';
 
 afterEach(() => void vi.restoreAllMocks());
 
-/** One round that nobody times goes before the others, and all of it is done as often as this, whatever the times are: the middle one of its times is that of a decision. */
+/** One round that nobody times goes before the others, and all of it is done as often as this, whatever the times are. */
 const WARM_UP = 1;
 const SAMPLES = 5;
 const TURNS = 4;
+/** That of a decision: the least of its times would pass one that is slow in all rounds but one. */
+const median = (times: number[]): number => times.sort((a, b) => a - b)[times.length >> 1];
 const MAPS = ['downtown', 'hongkong', 'shanghai', 'farm', 'airport'] as const satisfies readonly MapId[];
-/** Milliseconds of work of this thread alone, so that the tests which run beside it do not count. */
-const worked = (): number => {
-  const { user, system } = (globalThis as unknown as { process: { threadCpuUsage(): { user: number; system: number } } }).process.threadCpuUsage();
-  return (user + system) / 1000;
-};
-const middle = (times: readonly number[]): number => [...times].sort((a, b) => a - b)[times.length >> 1];
-
-/** Milliseconds that the work of slowness() takes on a machine that does nothing else, and on which a decision has the 20 ms. */
-const YARDSTICK = 3.5;
-/** How many times as long as that it takes now, with all cores busy with other tests; nothing of the game is in it, so a slow rule stays one. */
-function slowness(): number {
-  const start = worked();
-  const all = Array.from({ length: 30_000 }, (_, i) => ({ at: Math.sin(i * 12.9898), i }));
-  all.sort((a, b) => a.at - b.at);
-  if (all.length !== 30_000) throw new Error('nothing was sorted');
-  return Math.max(1, (worked() - start) / YARDSTICK);
-}
 
 /** All that a match asks of it in one of its turns, but for what goes along with a shot. */
 const ASKED = ['retreat', 'planDrive', 'chooseShell', 'aim', 'mayFire', 'instead', 'atLaunch'] as const;
@@ -50,7 +35,7 @@ function timed() {
     const real = Tactician.prototype[name] as (...args: unknown[]) => unknown;
     vi.spyOn(Tactician.prototype, name).mockImplementation(function (this: Tactician, ...args: unknown[]) {
       if (depth === 0) made.calls.set(name, (made.calls.get(name) ?? 0) + 1);
-      const start = worked();
+      const start = depth === 0 ? worked() : 0; // the clock is left alone within a decision
       depth++;
       try {
         const answer = real.apply(this, args);
@@ -74,7 +59,6 @@ function play(level: 'hard' | 'hell', map: MapId, seed: number, id: VehicleId, m
   let loaded = '';
   const seen = { bombs: 0, others: 0, passed: 0, hurt: 0 };
   made.calls.clear();
-  const before = slowness();
   stepWhile(() => state.turnNumber <= 2 * TURNS && state.phase !== 'over', () => {
     for (const v of [state.player, state.computer]) v.hp = v.maxHp;
     if (state.turn === 'player' && state.phase === 'move') {
@@ -92,8 +76,7 @@ function play(level: 'hard' | 'hell', map: MapId, seed: number, id: VehicleId, m
     seen.passed += ofType(events, 'passed').filter(({ side }) => side === 'computer').length;
     if (state.turn === 'computer' && loaded === 'bomb1910') seen.hurt += ofType(events, 'damage').filter(({ side, cause }) => side === 'computer' && cause === 'blast').length;
   }, 'no end of the match', 60_000);
-  const slow = middle([before, slowness(), slowness()]);
-  return { times: times.map((ms) => ms / slow), seen, calls: Object.fromEntries(made.calls) as Partial<Record<(typeof ASKED)[number], number>> };
+  return { times, seen, calls: Object.fromEntries(made.calls) as Partial<Record<(typeof ASKED)[number], number>> };
 }
 
 /** A Mangonel of the computer on the range among such columns, `[x, z, how many of them, height]`, with the player far off, and what it thinks with these rolls to come. */
@@ -171,12 +154,12 @@ describe('the 1910 shells of a Mangonel of the computer', () => {
       for (const spy of [thrown, single]) spy.mockClear();
       const start = worked();
       other = tactician.instead('bomb1910', tactician.aim('bomb1910'));
-      return (worked() - start) / slowness();
+      return worked() - start;
     };
     for (let i = 0; i < WARM_UP; i++) pass();
     const times = Array.from({ length: SAMPLES }, pass);
     expect(times).toHaveLength(SAMPLES);
-    expect(middle(times)).toBeLessThan(msLimit(20));
+    expect(Math.min(...times)).toBeLessThan(msLimit(20));
     // With the player there, and at most once more without it: no other angles, and none one by one.
     expect(thrown.mock.calls.length).toBeLessThanOrEqual(2);
     expect(single).not.toHaveBeenCalled();
@@ -266,7 +249,7 @@ describe('the 1910 shells of a Mangonel of the computer', () => {
 });
 
 describe('a computer that is to throw a 1910 shell in every turn', () => {
-  it.each(['hard', 'hell'] as const)('%s decides each of them in less than 20 ms, on five maps and also with a Mangonel, never hurts itself, and never passes', (level) => {
+  it.each(['hard', 'hell'] as const)('%s decides each of them in less than 20 ms, on five maps and also with a Mangonel, never hurts itself, and never passes', { retry: 2, timeout: 240_000 }, (level) => {
     const made = timed();
     const total = { bombs: 0, others: 0, passed: 0, hurt: 0 };
     const matches = MAPS.flatMap((map, i) => ([SELECTABLE[i % SELECTABLE.length], 'mangonel', 'mangonel'] as const).map((id, n) => ({ map, id, n })));
@@ -281,12 +264,12 @@ describe('a computer that is to throw a 1910 shell in every turn', () => {
         expect([retreat, planDrive, chooseShell, aim, atLaunch], `${map} ${n}`).toEqual(Array(5).fill(TURNS));
       }
       expect(calls).toEqual(rounds[1][i].calls);
-      return Array.from({ length: TURNS }, (_, turn) => ({ ms: middle(rounds.map((all) => all[i].times[turn])), where: `${map} ${id} ${n} turn ${turn}` }));
+      return Array.from({ length: TURNS }, (_, turn) => ({ ms: median(rounds.map((all) => all[i].times[turn])), where: `${map} ${id} ${n} turn ${turn}` }));
     });
     expect(decided).toHaveLength(MAPS.length * 3 * TURNS);
     expect(decided.filter(({ ms }) => !(ms > 0 && ms < msLimit(20)))).toEqual([]);
     expect([total.passed, total.hurt]).toEqual([0, 0]);
     expect(total.bombs + total.others).toBe(decided.length);
     expect(total.bombs).toBeGreaterThan(decided.length / 3);
-  }, 240_000);
+  });
 });

@@ -20,7 +20,7 @@ import { blastReaches } from '../src/sim/roof';
 import { Tactician } from '../src/sim/tactics';
 import { generateMap } from '../src/sim/terrain';
 import { isHullOver, refreshVehicle } from '../src/sim/vehicle';
-import { bestOf, IDLE, listen, msLimit, ofType, stepWhile, throwAt, throwOnto } from './helpers';
+import { bestOf, IDLE, listen, msLimit, ofType, stepWhile, throwAt, throwOnto, worked } from './helpers';
 import { cellOf, RANGE, range } from './range';
 import { playScript, SELECTABLE } from './script';
 import { at, copyOf, put as putCells } from './tamper';
@@ -863,9 +863,9 @@ describe('the time that the computer takes beside the river', () => {
           of = times[now ? 'there' : next ? 'arriving' : last ? 'left' : 'away'];
           of.push(0);
         }
-        const start = performance.now();
+        const start = worked();
         const result = plain.apply(this, args);
-        of[of.length - 1] += performance.now() - start;
+        of[of.length - 1] += worked() - start;
         return result;
       });
     });
@@ -910,9 +910,9 @@ describe('the time that the computer takes beside the river', () => {
       let [time, isDodged] = [0, false];
       let shot: Forecast | undefined;
       const spy = vi.spyOn(Projectiles.prototype, 'step').mockImplementationOnce(function (this: Projectiles, dt) {
-        const start = performance.now();
+        const start = worked();
         isDodged = hell.evasion(null, (held, wrecks, at) => this.forecast(1 / 60, held, wrecks, at)) !== null;
-        time = performance.now() - start;
+        time = worked() - start;
         shot = this.forecast(1 / 60);
         step.call(this, dt);
       });

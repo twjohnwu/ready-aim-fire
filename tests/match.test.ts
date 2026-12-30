@@ -367,7 +367,7 @@ describe('preview', () => {
       let draws = 0;
       const seeded = mulberry32(5);
       const sim = createMatch(
-        { playerVehicle: 'trebuchet', computerVehicle: 'tiger2', playerShell: shell, seed: 5, map: 'city' },
+        { playerVehicle: 'trebuchet', computerVehicle: 'tiger2', playerShell: shell, seed: 5, map: 'downtown' },
         () => { draws += 1; return seeded(); },
       );
       sim.endMove();
@@ -432,7 +432,7 @@ describe('full match', () => {
   });
 
   it('replays exactly from the same seed', () => {
-    expect(play(9, 'city', 'mangonel').events).toEqual(play(9, 'city', 'mangonel').events);
+    expect(play(9, 'downtown', 'mangonel').events).toEqual(play(9, 'downtown', 'mangonel').events);
   });
 });
 

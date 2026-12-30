@@ -524,6 +524,46 @@ describe('the sounds of the two buttons', () => {
     expect(heard()).toEqual(sound);
   });
 
+  it('is silent for the second tap of a double tap, which does nothing', () => {
+    still = true;
+    load({ sound: true });
+    const tapAt = (name: string, timeStamp: number) => {
+      page.release(one(name), { timeStamp });
+      page.send(one(name), 'click', { timeStamp });
+    };
+    tapAt('raf-to-guide', 1000); // opens
+    tones = [];
+    bursts = 0;
+    tapAt('raf-to-guide', 1200); // ignored on the button that the first one drew
+    expect(heard()).toEqual({ tones: [], bursts: 0 });
+    tapAt('raf-to-guide', 2000); // closes
+    tones = [];
+    bursts = 0;
+    tapAt('raf-to-awards', 2200); // ignored where the screen was closed
+    expect(heard()).toEqual({ tones: [], bursts: 0 });
+    tapAt('raf-to-awards', 3000); // too late to be a double tap
+    expect(heard()).toEqual(CHIME);
+  });
+
+  // The finger lifts inside the time of a double tap, and its click comes after it: the click is not ignored.
+  it('is heard for a tap released inside that time whose click comes after it', () => {
+    still = true;
+    load({ sound: true });
+    const tap = (name: string, released: number, clicked = released) => {
+      page.release(one(name), { timeStamp: released });
+      tones = [];
+      bursts = 0;
+      page.send(one(name), 'click', { timeStamp: clicked });
+    };
+    tap('raf-to-guide', 1000); // opens
+    tap('raf-to-guide', 1499, 1501); // on the button that the first one drew: closes
+    expect(shows('raf-title')).toBe(true);
+    expect(heard()).not.toEqual({ tones: [], bursts: 0 });
+    tap('raf-to-awards', 2000, 2001); // where the screen was closed: accepted
+    expect(shows('raf-awards')).toBe(true);
+    expect(heard()).toEqual(CHIME);
+  });
+
   it('turns a page for the guide in Settings too', () => {
     load({ sound: true });
     click(one('raf-settings'));

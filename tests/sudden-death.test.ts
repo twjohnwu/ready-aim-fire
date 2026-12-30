@@ -478,11 +478,16 @@ describe('the round on the HUD', () => {
     setLang('en-US');
   });
 
-  it('stands in the column under the turn banner, over nothing else', () => {
+  it('stands in the column under the turn banner, and in the top right corner on an upright screen', () => {
     const css = sheet().replace(/\/\*[\s\S]*?\*\//g, '');
     const rules = [...css.matchAll(/([^{}]*\.raf-round-count[^{}]*)\{([^{}]*)\}/g)];
     expect(rules.length).toBeGreaterThan(1);
-    for (const [, , body] of rules) expect(body).not.toMatch(/position|display|z-index|visibility/);
+    const upright = rules.filter(([, selector]) => selector.includes('.raf-upright'));
+    expect(upright.map(([, , body]) => body).join('')).toMatch(/position: absolute;[\s\S]*right:/);
+    for (const [, selector, body] of rules) {
+      if (selector.includes('.raf-upright')) expect(body).not.toMatch(/display|z-index|visibility/);
+      else expect(body).not.toMatch(/position|display|z-index|visibility/);
+    }
     expect(css).toMatch(/\.raf-round-count\.raf-sudden \{[^}]*color: #ffb02e/);
   });
 });
