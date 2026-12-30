@@ -509,16 +509,6 @@ export const zhTW = {
   'guide.case.salvo.helicopters':
     '機場的炸彈由直升機投下，場上最多 {most} 架。每架停在一個位置上空，每輪在自己附近投一顆炸彈。\n\n任何砲彈打中一次就會墜落，還沒投下的炸彈也跟著取消。墜落時壓到底下的車輛，造成 {damage} 傷害；如果留下殘骸，可以當掩體，有 {points} 點耐久，但附近沒有空位時不會留下。\n\n一九一零的砲彈打到直升機不會爆炸：直升機墜落，砲彈也跟著消失。\n\n所有直升機共用一個計時：不到 {most} 架時每 {rounds} 輪補一架，所以擊落後不一定要等滿 {rounds} 輪，下一架可能更早到。\n\n地獄難度不會預告落點，直升機每 {move} 輪換一次位置，電腦也可能擊落停在自己附近的直升機。\n\n地獄難度會有一架改成瞄準你，就算離你很遠也一樣：炸彈會落在那一輪開始時你所在位置的附近。',
 
-  'vehicle.ballista.short': '盾兵反彈光束，槍必殺 {kill}%',
-  'vehicle.mangonel.short': '散彈 {min}～{max} 顆，盾兵反彈光束',
-  'vehicle.trebuchet.short': '看得到完整彈道，盾兵反彈光束',
-  'vehicle.howitzer.short': '{dodge}% 閃避直擊',
-  'vehicle.mortar.short': '{dodge}% 閃避，被直擊傷害 ×{crit}',
-  'vehicle.tiger2.short': '直擊減半，{broken}% 故障不能動',
-  'vehicle.abrams.short': '機槍擋直擊 {block}%，公雞 {rooster}%',
-  'vehicle.runner.short': '擋公雞 {rooster}%，敗後換機車',
-  'vehicle.runnerBike.short': '坦克分離出的機車，生命 {hp}',
-  'vehicle.quarryback.short': '直擊減半，擋公雞 {rooster}%',
   'shell.lance.short': '傷害 {damage}，必殺 {kill}%（弩砲 {best}%）',
   'shell.boulder.short': '傷害 {damage}，爆炸半徑 {radius}，必殺 {kill}%',
   'shell.rooster.short': '傷害 {damage}，必殺 {kill}%（投石車 {best}%）',

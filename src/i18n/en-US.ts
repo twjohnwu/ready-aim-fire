@@ -549,16 +549,6 @@ export const enUS: Messages = {
   'guide.case.salvo.helicopters':
     'On the Airport the bombs come from helicopters, {most} at most. Each hovers in one place and drops one bomb a round, near itself.\n\nAny shot that hits one brings it down, and its next bomb with it. It does {damage} damage to whoever is under it, and may leave a wreck that is cover with {points} points; where there is no room for one, nothing is left.\n\nA 1910 bomb that strikes a helicopter does not go off: the helicopter comes down and the bomb is lost with it.\n\nAll of them share one timer: while there are fewer than {most}, another comes every {rounds} rounds, so the next one can come sooner than {rounds} rounds after a hit.\n\nOn Hell their bombs are not announced and they change places every {move} rounds; that computer may shoot down one that hovers near itself.\n\nOn Hell one of them can aim at you instead, even from far away: its bomb then lands near where you stood at the start of the round.',
 
-  'vehicle.ballista.short': 'Reflects beams. Lance kills {kill}%',
-  'vehicle.mangonel.short': '{min}-{max} pellets. Reflects beams.',
-  'vehicle.trebuchet.short': 'Full arc shown. Reflects beams.',
-  'vehicle.howitzer.short': '{dodge}% dodge of direct hits',
-  'vehicle.mortar.short': '{dodge}% dodge. Direct hits do {crit}x.',
-  'vehicle.tiger2.short': 'Half direct damage. {broken}% breakdown.',
-  'vehicle.abrams.short': 'Gun stops {block}%, Rooster {rooster}%',
-  'vehicle.runner.short': 'Gun vs Rooster {rooster}%. Leaves a bike.',
-  'vehicle.runnerBike.short': 'Splits off the tank. {hp} HP.',
-  'vehicle.quarryback.short': 'Half direct damage. Rooster stop {rooster}%',
   'shell.lance.short': '{damage} damage, {kill}% kill (Ballista {best}%)',
   'shell.boulder.short': '{damage} damage, blast {radius}, {kill}% kill',
   'shell.rooster.short': '{damage} damage, {kill}% kill (Mangonel {best}%)',

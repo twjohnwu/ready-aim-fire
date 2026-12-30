@@ -48,13 +48,6 @@ describe('move energy', () => {
     for (const card of cards) expect(card.textContent).not.toMatch(ENERGY);
   });
 
-  it.each(LANGS)('says on the card of the howitzer that it dodges direct hits, in %s', (lang) => {
-    setLang(lang);
-    const cards = open('raf-start').all('raf-select')[0].all('raf-card');
-    const howitzer = cards.find((card) => card.textContent.includes(t('vehicle.howitzer.name')))!;
-    expect(howitzer.textContent).toMatch(lang === 'en-US' ? /10% dodge of direct hits/ : /10% 閃避直擊/);
-  });
-
   it.each(LANGS)('is no figure on the vehicle page of the guidebook, which says what a dodge takes, in %s', (lang) => {
     setLang(lang);
     const entries = open('raf-to-guide').all('raf-guide-entry');

@@ -3,12 +3,11 @@
 import type { ShellId, VehicleId } from '../contract';
 import { t, type MessageKey } from '../i18n';
 import {
-  BASE_DAMAGE, BLAST_RADIUS, BLAST_SHARE, blockChance, CRIT, DODGE_CHANCE, killChance, SHOCK_CHANCE,
-  shockRadius, WOOD_BURN,
+  BASE_DAMAGE, BLAST_RADIUS, BLAST_SHARE, killChance, SHOCK_CHANCE, shockRadius, WOOD_BURN,
 } from '../sim/damage';
 import { VEHICLES } from '../sim/data';
-import { BREAKDOWN_CHANCE, BEAM_COOLDOWN } from '../sim/match';
-import { FIREBALLS, PELLETS_MAX, PELLETS_MIN, swordsFrom } from '../sim/projectile';
+import { BEAM_COOLDOWN } from '../sim/match';
+import { FIREBALLS, swordsFrom } from '../sim/projectile';
 import { LARGE_CRATER_RADIUS, MEDIUM_CRATER_RADIUS } from '../sim/terrain';
 
 export const percent = (chance: number) => Math.round(chance * 100);
@@ -24,38 +23,23 @@ export function killChances(shell: ShellId): { usual: number; better: { id: Vehi
 }
 
 /**
- * What the one line of a card says in numbers; a line takes what it names. `thrower`: the vehicle that is to
+ * What the one line of a shell card says in numbers; a line takes what it names. `thrower`: the vehicle that is to
  * throw the shell, when it is known; without it the figures are those of any vehicle, and the better kill.
  */
-function figures(kind: 'vehicle' | 'shell', id: VehicleId | ShellId, thrower?: VehicleId): Record<string, number> {
-  if (kind === 'shell') {
-    const shell = id as ShellId;
-    const { usual, better } = killChances(shell);
-    const any = thrower ?? 'ballista'; // any but the Mangonel
-    return {
-      damage: shellDamage(shell),
-      radius: shell === 'mjolnir' ? shockRadius(any) : BLAST_RADIUS[shell],
-      crater: any === 'mangonel' ? MEDIUM_CRATER_RADIUS : LARGE_CRATER_RADIUS, // of the 1910
-      kill: percent(thrower ? killChance(thrower, shell) : usual),
-      best: percent(Math.max(usual, ...better.map((v) => v.chance))),
-      chance: percent(SHOCK_CHANCE),
-      cool: BEAM_COOLDOWN,
-      balls: FIREBALLS,
-      blades: swordsFrom(any),
-      each: BASE_DAMAGE[shell] / swordsFrom(any),
-    };
-  }
-  const vehicle = id as VehicleId;
+function figures(shell: ShellId, thrower?: VehicleId): Record<string, number> {
+  const { usual, better } = killChances(shell);
+  const any = thrower ?? 'ballista'; // any but the Mangonel
   return {
-    kill: percent(killChance(vehicle, 'lance')),
-    min: PELLETS_MIN,
-    max: PELLETS_MAX,
-    dodge: percent(DODGE_CHANCE[vehicle] ?? 0),
-    crit: CRIT,
-    broken: percent(BREAKDOWN_CHANCE),
-    block: percent(blockChance(vehicle, 'shell')),
-    rooster: percent(blockChance(vehicle, 'rooster')),
-    hp: VEHICLES[vehicle].maxHp,
+    damage: shellDamage(shell),
+    radius: shell === 'mjolnir' ? shockRadius(any) : BLAST_RADIUS[shell],
+    crater: any === 'mangonel' ? MEDIUM_CRATER_RADIUS : LARGE_CRATER_RADIUS, // of the 1910
+    kill: percent(thrower ? killChance(thrower, shell) : usual),
+    best: percent(Math.max(usual, ...better.map((v) => v.chance))),
+    chance: percent(SHOCK_CHANCE),
+    cool: BEAM_COOLDOWN,
+    balls: FIREBALLS,
+    blades: swordsFrom(any),
+    each: BASE_DAMAGE[shell] / swordsFrom(any),
   };
 }
 
@@ -69,12 +53,9 @@ function shellKey(id: ShellId, thrower?: VehicleId): MessageKey {
   return `shell.${id}.short`;
 }
 
-/** The one line of a vehicle or shell card; a shell's with the figures of `thrower`, where one is chosen. */
-export function shortLine(kind: 'vehicle', id: VehicleId): string;
-export function shortLine(kind: 'shell', id: ShellId, thrower?: VehicleId): string;
-export function shortLine(kind: 'vehicle' | 'shell', id: VehicleId | ShellId, thrower?: VehicleId): string {
-  const key = kind === 'vehicle' ? `vehicle.${id as VehicleId}.short` as const : shellKey(id as ShellId, thrower);
-  return t(key, figures(kind, id, thrower));
+/** The one line of a shell card, with the figures of `thrower`, where one is chosen. */
+export function shortLine(id: ShellId, thrower?: VehicleId): string {
+  return t(shellKey(id, thrower), figures(id, thrower));
 }
 
 /** The line of a wooden vehicle, on its card and in the guidebook; null for any other. */

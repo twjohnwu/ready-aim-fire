@@ -14,7 +14,7 @@ import { FIREBALLS, swordsFrom } from '../src/sim/projectile';
 import { SPAN_POINTS } from '../src/sim/maps/builder';
 import { LARGE_CRATER_RADIUS, MEDIUM_CRATER_RADIUS, SMALL_CRATER_RADIUS } from '../src/sim/terrain';
 import { createUi, type OverlayHandlers } from '../src/ui';
-import { shortLine } from '../src/ui/facts';
+import { shortLine, woodenLine } from '../src/ui/facts';
 import type { Picture } from '../src/ui/pictures';
 import { SHELL_ORDER } from '../src/ui/shell-order';
 import { install, type FakeElement } from './fakedom';
@@ -630,9 +630,8 @@ describe('the pictures of the guidebook', () => {
 
 describe('the line on a card', () => {
   const lines = () => [
-    ...vehicleIds.map((id) => [`vehicle.${id}.short` as MessageKey, shortLine('vehicle', id)] as const),
-    ...shellIds.map((id) => [`shell.${id}.short` as MessageKey, shortLine('shell', id)] as const),
-    ...vehicleIds.flatMap((vehicle) => shellIds.map((id) => [`shell.${id}.short` as MessageKey, shortLine('shell', id, vehicle)] as const)),
+    ...shellIds.map((id) => [`shell.${id}.short` as MessageKey, shortLine(id)] as const),
+    ...vehicleIds.flatMap((vehicle) => shellIds.map((id) => [`shell.${id}.short` as MessageKey, shortLine(id, vehicle)] as const)),
   ];
 
   /** What the rules say of a shell thrown by this vehicle, the figures that its line has to name. */
@@ -657,7 +656,7 @@ describe('the line on a card', () => {
     const sorted = (list: number[]) => [...list].sort((a, b) => a - b);
     for (const vehicle of vehicleIds) {
       for (const shell of shellIds) {
-        const line = shortLine('shell', shell, vehicle);
+        const line = shortLine(shell, vehicle);
         // 1910 is the name of a shell, which no line repeats.
         expect(sorted((line.match(/\d+/g) ?? []).map(Number)), `${vehicle} ${shell}: ${line}`).toEqual(sorted(figuresOf(vehicle, shell)));
         // The pellets of a Mangonel share the damage; the beam does not break up.
@@ -668,7 +667,7 @@ describe('the line on a card', () => {
 
   it('is that of the chosen vehicle in both pickers', () => {
     const { ui, press, screen, page, one } = load();
-    const expected = (vehicle: VehicleId) => SHELL_ORDER.map((id) => shortLine('shell', id, vehicle));
+    const expected = (vehicle: VehicleId) => SHELL_ORDER.map((id) => shortLine(id, vehicle));
     const texts = (node: FakeElement) => node.all('raf-short').map((n) => n.textContent);
     ui.showTitle();
     press('raf-start');
@@ -700,15 +699,44 @@ describe('the line on a card', () => {
     }
   });
 
-  it('is all the text of a card: no quote and no description', () => {
+  it.each(LANGS)('of a vehicle is its history, from the text that the guidebook reads, in %s', (lang) => {
+    const { ui, press, screen, one } = load();
+    setLang(lang);
+    const selectable = Object.values(VEHICLES).filter((v) => v.selectable).map((v) => v.id);
+    expect(selectable).toHaveLength(9);
+    const table = TABLES[lang] as Record<MessageKey, string>;
+    const kept = selectable.map((id) => [`vehicle.${id}.desc`, table[`vehicle.${id}.desc`]] as const);
+    try {
+      for (const [key, text] of kept) table[key] = `${text} (${key})`; // a second copy of a text would miss this
+      const expected = selectable.map((id) => [t(`vehicle.${id}.desc`)]);
+      ui.showTitle();
+      press('raf-start');
+      const [random, ...cards] = screen().all('raf-card');
+      expect(cards.map((card) => card.all('raf-short').map((n) => n.textContent))).toEqual(expected);
+      expect(cards.map((card) => card.all('raf-wooden').map((n) => n.textContent)))
+        .toEqual(selectable.map((id) => (VEHICLES[id].wooden ? [woodenLine(id)] : [])));
+      expect(random.all('raf-short').map((n) => n.textContent)).toEqual([t('random.note')]);
+      ui.showTitle();
+      press('raf-to-guide');
+      const entries = one('raf-screen').all('raf-guide-entry');
+      expect(selectable.map((id) => entries.find((n) => n.attributes['data-id'] === id)!
+        .all('raf-guide-desc').map((n) => n.textContent))).toEqual(expected);
+    } finally {
+      for (const [key, text] of kept) table[key] = text;
+    }
+  });
+
+  it('is all the text of a card: of a vehicle its history alone, of a shell no quote and no description', () => {
     const { ui, press, screen, page, one } = load();
     const bare = (cards: FakeElement[], kind: 'vehicle' | 'shell') => {
       expect(cards.length).toBeGreaterThan(0);
       for (const card of cards) {
-        for (const id of kind === 'vehicle' ? vehicleIds : shellIds) {
-          expect(card.textContent).not.toContain(t(`${kind}.${id}.desc` as MessageKey));
-          if (kind === 'shell') expect(card.textContent).not.toContain(t(`shell.${id as keyof typeof SHELLS}.quote`));
+        for (const id of shellIds) {
+          if (kind !== 'shell') break;
+          expect(card.textContent).not.toContain(t(`shell.${id}.desc`));
+          expect(card.textContent).not.toContain(t(`shell.${id}.quote`));
         }
+        if (kind === 'vehicle') expect(vehicleIds.filter((id) => card.textContent.includes(t(`vehicle.${id}.desc`)))).toHaveLength(1);
         expect(card.all('raf-short')).toHaveLength(1);
       }
     };

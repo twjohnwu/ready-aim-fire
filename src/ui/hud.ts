@@ -443,7 +443,7 @@ export function createHud(
     const label = [t('picker.title'), t(`shell.${next.playerShell}.name`), swaps, ...(wait > 0 ? [cools] : [])];
     setShellLabel(label.join(', '));
     for (const o of options) {
-      o.setDesc(shortLine('shell', o.id, me.id)); // the figures of the vehicle that would throw it
+      o.setDesc(shortLine(o.id, me.id)); // the figures of the vehicle that would throw it
       const turns = coolingFor(o.id);
       o.showWait(turns > 0);
       o.setWait(t('hud.cooling', { turns }));

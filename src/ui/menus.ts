@@ -668,7 +668,7 @@ export function createMenus(
       el('strong', '', name, card);
       el('small', '', secondName(name, v.nameEn), card);
       el('span', 'raf-stats', t('menu.stats', { speed: v.speed, wheels: v.wheels }), card);
-      el('span', 'raf-short', shortLine('vehicle', v.id), card);
+      el('span', 'raf-short', t(`vehicle.${v.id}.desc`), card);
       const wooden = woodenLine(v.id);
       if (wooden) el('span', 'raf-wooden', wooden, card);
       onClick(card, () => showShells(v.id, on));
@@ -696,7 +696,7 @@ export function createMenus(
       addPicture(card, 'shell', s.id, name);
       el('strong', 'raf-shell-name', name, card);
       el('small', '', secondName(name, s.nameEn), card);
-      el('span', 'raf-short', shortLine('shell', s.id, vehicle), card);
+      el('span', 'raf-short', shortLine(s.id, vehicle), card);
       onClick(card, pick(s.id));
     }
   }
