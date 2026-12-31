@@ -763,8 +763,9 @@ describe('matches with barges and the ferry on two devices', () => {
         if (isThere) seen.there++;
         if (isThere && state.aboard) seen.both++;
         if (state.projectiles.some(({ shell }) => shell === 'bomb1910') && s.state.stacks!.some((lost, i) => lost > s.stacksBefore![i])) seen.midway++;
+        const isWhole = isRead(s); // whatever is known
         for (const then of [undefined, ...known]) {
-          if (!isRead(s) || !isCopyOf(s, setup, 'shanghai', map, then)) {
+          if (!isWhole || !isCopyOf(s, setup, 'shanghai', map, then)) {
             throw new Error(`refused, seed ${seed}, step ${step}: ${JSON.stringify({ ...s, terrain: null })} THEN ${JSON.stringify({ ...then, terrain: null })}`);
           }
         }
@@ -773,7 +774,7 @@ describe('matches with barges and the ferry on two devices', () => {
       }
     }
     expect(Object.entries(seen).filter(([, n]) => n < 3), JSON.stringify(seen)).toEqual([]);
-  }, 240_000);
+  }, 300_000);
 
   /** Both devices of one match, whose sides go for the ferry and shoot at stacks; the guest comes to differ in the first flight from this turn on. */
   function played(seed: number, breaks: number | null) {

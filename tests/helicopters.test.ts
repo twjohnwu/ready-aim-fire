@@ -767,8 +767,9 @@ describe('matches with helicopters on two devices', () => {
         if (upIn(state).length > HELICOPTERS_MAX) throw new Error('too many');
         if (step % 23 && downs.length === 0) continue;
         const s = copyOf(duel);
+        const isWhole = readMessage({ v: PROTOCOL, t: 'snap', m: 1, n: 1, e: 1, s: structuredClone(s) }) !== null; // whatever is known
         for (const then of [undefined, ...known]) {
-          if (readMessage({ v: PROTOCOL, t: 'snap', m: 1, n: 1, e: 1, s: structuredClone(s) }) === null || !isCopyOf(s, setup, 'airport', world, then)) {
+          if (!isWhole || !isCopyOf(s, setup, 'airport', world, then)) {
             throw new Error(`refused, seed ${seed}, step ${step}: ${JSON.stringify({ ...s, terrain: null })} THEN ${JSON.stringify({ ...then, terrain: null })}`);
           }
         }

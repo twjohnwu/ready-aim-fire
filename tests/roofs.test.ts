@@ -685,6 +685,7 @@ describe('a roof that falls', () => {
 
   it('leaves every room behind it open, to both vehicles', () => {
     const ALL_CELLS = Array.from({ length: MAP_W * MAP_D }, (_, cell) => cell);
+    let before: number[][] | undefined; // the range is the same for every seed, and so are the two places
     for (let seed = 1; seed <= 25; seed++) {
       const duel = field(rooms, { seed, playerVehicle: 'mangonel', computerVehicle: 'mangonel' });
       const { state } = duel;
@@ -692,11 +693,11 @@ describe('a roof that falls', () => {
       put(player, { x: 20.23, z: 28.45 }, terrain);
       put(computer, { x: 19.62, z: 32.47 }, terrain);
       const open = () => [player, computer].map((v) => ALL_CELLS.filter((cell) => pathExists(terrain, under(v), cell, VEHICLES.mangonel.radius)));
-      const before = open();
-      expect([cellOf(31, 26), cellOf(37, 36)].map((cell) => before.every((cells) => cells.includes(cell)))).toEqual([true, true]);
+      const were = before ??= open();
+      expect([cellOf(31, 26), cellOf(37, 36)].map((cell) => were.every((cells) => cells.includes(cell)))).toEqual([true, true]);
       throwOnto(duel, 'player', [{ x: 25.5, y: 8.6, z: 26.5 }]);
       expect(isUp(state), `${seed}`).toBe(false);
-      expect(open(), `${seed}`).toEqual(before);
+      expect(open(), `${seed}`).toEqual(were);
       const probe = { ...player, x: 21.5, z: 27, energy: 1000 };
       for (let i = 0; i < 600; i++) drive(probe, computer, terrain, 1, 0, 1 / 60);
       expect(probe.x, `${seed}`).toBeGreaterThan(31);

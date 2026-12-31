@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Block, MAP_D, MAP_W } from '../src/contract';
-import type { Difficulty } from '../src/contract';
+import type { Difficulty, MapId } from '../src/contract';
 import { readParams } from '../src/game/params';
 import { createSim, VEHICLES } from '../src/sim';
 import { mulberry32 } from '../src/sim/rng';
@@ -31,6 +31,17 @@ function digest({ terrain, ground, cover, buildings, fuel }: GeneratedMap): stri
  * All were recorded again when the maps got their fuel tanks, which are drawn last: the rest of each world stayed as it was.
  */
 const BEFORE = ['downtown', 'battlefield', 'railway', 'highway', 'forest', 'warehouse', 'beach'] as const;
+const RECORDED = 20;
+
+/** The worlds that both checks below look at, each built once; nothing may change them. */
+const both = new Map<string, GeneratedMap>();
+function worldOf(map: MapId, seed: number): GeneratedMap {
+  if (seed > RECORDED || !BEFORE.some((one) => one === map)) return generateMap(map, mulberry32(seed));
+  const key = `${map} ${seed}`;
+  const world = both.get(key) ?? generateMap(map, mulberry32(seed));
+  both.set(key, world);
+  return world;
+}
 
 describe('every map in the registry', () => {
   it('needs a way at least three wide for the widest vehicle', () => {
@@ -39,7 +50,7 @@ describe('every map in the registry', () => {
 
   it.each(MAP_IDS)('%s: 300 worlds follow the rules', (map) => {
     for (let seed = 1; seed <= 300; seed++) {
-      const world = generateMap(map, mulberry32(seed));
+      const world = worldOf(map, seed);
       const { terrain, ground, cover, buildings } = world;
       const say = `${map} ${seed}`;
       for (const { x, z, height = 3 } of Object.values(startsOf(world)) as Start[]) {
@@ -64,7 +75,7 @@ describe('every map in the registry', () => {
   }, 120_000);
 
   it.each(BEFORE)('%s: the same worlds as before the later maps', (map) => {
-    const now = Array.from({ length: 20 }, (_, i) => digest(generateMap(map, mulberry32(i + 1))));
+    const now = Array.from({ length: RECORDED }, (_, i) => digest(worldOf(map, i + 1)));
     expectRecorded(map, now.join(' '));
   });
 

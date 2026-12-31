@@ -37,9 +37,11 @@ export function playTwo(setup: MatchSetup, during: (matches: Lockstep[]) => bool
 
 export interface Honest { duel: Duel; copy: Snapshot; setup: MatchSetup; world: GeneratedMap; known: readonly Snapshot[]; dice: () => number }
 
+const isRead = (copy: Snapshot): boolean => readMessage({ v: PROTOCOL, t: 'snap', m: 1, n: 1, e: 1, s: structuredClone(copy) }) !== null;
+
 /** Whether a device takes this copy: as a message, and as one of this match, given what it knew before. */
 export const isTaken = (copy: Snapshot, { setup, world }: Pick<Honest, 'setup' | 'world'>, then?: Snapshot): boolean => (
-  readMessage({ v: PROTOCOL, t: 'snap', m: 1, n: 1, e: 1, s: structuredClone(copy) }) !== null && isCopyOf(copy, setup, setup.map!, world, then)
+  isRead(copy) && isCopyOf(copy, setup, setup.map!, world, then)
 );
 
 /** Plays matches of `turns` turns: every honest copy is taken, whatever is known, and `each` is told of it. Returns how many there were. */
@@ -60,8 +62,9 @@ export function honest(map: MapId, seeds: number, turns: number, each: (of: Hone
       if (isNew) [turn, left, ways] = [state.turnNumber, 40 * dice(), { player: way(), computer: way() }];
       if (isNew || step % 20 === 0) {
         const copy = copyOf(duel);
+        const isWhole = isRead(copy); // whatever is known
         for (const then of [undefined, known[Math.floor(dice() * known.length)], known.at(-1)]) {
-          if (!isTaken(copy, { setup, world }, then)) throw new Error(`refused, seed ${seed}, turn ${turn} ${state.phase}, by one of turn ${then?.state.turnNumber}`);
+          if (!isWhole || !isCopyOf(copy, setup, map, world, then)) throw new Error(`refused, seed ${seed}, turn ${turn} ${state.phase}, by one of turn ${then?.state.turnNumber}`);
           copies++;
         }
         each({ duel, copy, setup, world, known, dice });

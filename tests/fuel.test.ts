@@ -4,7 +4,7 @@ import { Block, MAP_D, MAP_W, MUZZLE_SPEED } from '../src/contract';
 import type { DriveInput, MapId, MatchState, Obstacle, ShellId, Side, SimEvent, VehicleId } from '../src/contract';
 import { createTally } from '../src/awards/tally';
 import { Perspective } from '../src/net/perspective';
-import { duelOf, isCopyOf, PROTOCOL, readMessage, type MatchSetup } from '../src/net/protocol';
+import { duelOf, isCopyOf, mapOf, PROTOCOL, readMessage, type MatchSetup } from '../src/net/protocol';
 import { createDuel, VEHICLES, type Duel, type Snapshot } from '../src/sim';
 import { direction, launchPoint, scale } from '../src/sim/ballistics';
 import type { Barrage } from '../src/sim/barrage';
@@ -16,7 +16,7 @@ import { createMatch } from '../src/sim/match';
 import { Projectiles, traceThrow } from '../src/sim/projectile';
 import { mulberry32 } from '../src/sim/rng';
 import { Tactician } from '../src/sim/tactics';
-import { generateMap, generatorOf, MAP_IDS, pathExists, standing, startsOf } from '../src/sim/terrain';
+import { type GeneratedMap, generateMap, generatorOf, MAP_IDS, pathExists, standing, startsOf } from '../src/sim/terrain';
 import { START_ENERGY } from '../src/sim/vehicle';
 import { aimAt, IDLE, land, ofType, rig, runUntil, stepWhile, throwAt, throwOnto, type Spot } from './helpers';
 import { cellOf, guns, line, RANGE, range, TREE } from './range';
@@ -736,6 +736,7 @@ describe('two devices', () => {
     for (let seed = 1; seed <= 10; seed++) {
       const known: Snapshot[] = [];
       let tick = 0;
+      let world: GeneratedMap | undefined; // once for all copies, after fight() has laid it out
       const shell = (['molotov', 'shell', 'beam', 'sword', 'bomb1910'] as const)[seed % 5];
       const match: MatchSetup = { ...setup, seed, player: { vehicle: seed % 2 ? 'mangonel' : 'abrams', shell } };
       fight(seed, (duel) => {
@@ -746,7 +747,8 @@ describe('two devices', () => {
         if (s.shots.fuelLit.length > 0) lit++;
         if (s.state.phase === 'move' && s.shots.fuel.length > 0) waiting++;
         expect(isTaken(s), say).toBe(true);
-        for (const then of [undefined, known.at(-1), known.at(-8), known.at(-60)]) expect(isCopyOf(s, match, RANGE, undefined, then), say).toBe(true);
+        world ??= mapOf(match);
+        for (const then of [undefined, known.at(-1), known.at(-8), known.at(-60)]) expect(isCopyOf(s, match, RANGE, world, then), say).toBe(true);
         known.push(s);
       }, match.player.vehicle, shell);
     }

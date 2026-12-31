@@ -11,7 +11,7 @@ import type { Forecast } from '../src/sim/projectile';
 import { mulberry32 } from '../src/sim/rng';
 import { isCovered } from '../src/sim/roof';
 import { Tactician } from '../src/sim/tactics';
-import { generateMap, SMALL_CRATER_RADIUS } from '../src/sim/terrain';
+import { type GeneratedMap, generateMap, SMALL_CRATER_RADIUS } from '../src/sim/terrain';
 import { flyFirst, IDLE, land, ofType, runUntil } from './helpers';
 import { oldFarm } from './oldfield';
 import { RANGE, range } from './range';
@@ -22,12 +22,11 @@ const middle = (cell: number) => ({ x: (cell % MAP_W) + 0.5, z: Math.floor(cell 
 const away = (cell: number, { x, z }: Vec3) => Math.hypot(middle(cell).x - x, middle(cell).z - z);
 const MAPS: MapId[] = ['highway', 'downtown', 'paris', 'farm', 'warehouse'];
 
-/** The first shot of a match from the start, and the marker that the Trebuchet had for it. */
-function shoot(shell: ShellId, map: MapId, seed: number, yaw: number, pitch: number) {
+/** The first shot of a match from the start, and the marker that the Trebuchet had for it; `world` is the map as it was before. */
+function shoot(shell: ShellId, map: MapId, seed: number, yaw: number, pitch: number, world = generateMap(map, mulberry32(seed))) {
   const duel = createDuel({
     playerVehicle: 'trebuchet', computerVehicle: 'ballista', playerShell: shell, seed, map, pvp: { computerShell: 'shell' },
   });
-  const world = generateMap(map, mulberry32(seed));
   duel.endMove('player');
   duel.setAim('player', yaw, pitch);
   const { landing, points } = duel.preview('player');
@@ -55,11 +54,15 @@ describe.each(['shell', 'boulder'] as const)('the place where a %s comes down', 
 
   it('is the middle of what it damages, digs and hurts, and where the marker was', () => {
     oldFarm(); // the farm of these 400 shots
+    const worlds = new Map<string, GeneratedMap>(); // the shots come from few maps and seeds, and only read them
     let [built, dug, hurt] = [0, 0, 0];
     for (let n = 0; n < 400; n++) {
       const dice = mulberry32(n);
       const map = MAPS[n % MAPS.length];
-      const shot = shoot(shell, map, 1 + (n % 11), Math.PI / 2 + (dice() - 0.5) * 0.7, dice() * 0.45 - 0.05);
+      const seed = 1 + (n % 11);
+      const before = worlds.get(`${map} ${seed}`) ?? generateMap(map, mulberry32(seed));
+      worlds.set(`${map} ${seed}`, before);
+      const shot = shoot(shell, map, seed, Math.PI / 2 + (dice() - 0.5) * 0.7, dice() * 0.45 - 0.05, before);
       const { duel, world, landing, points, target, events, impact } = shot;
       const say = `${map} ${n}`;
       if (!impact) continue; // off the map

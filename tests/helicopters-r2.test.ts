@@ -346,7 +346,9 @@ describe('a helicopter that comes to ground that has been fought over', () => {
         if (state.turnNumber !== turnNumber && was!.next === state.turnNumber && ofType(events, 'helicopterArrived').length === 0) seen.waited += 1;
         if (step % 41 && downs.length === 0 && known.length > 0) continue;
         const s = copyOf(duel);
-        for (const then of known) if (!isRead(s) || !isCopyOf(s, setup, 'airport', world, then)) throw new Error(`refused, seed ${seed}, step ${step}: ${JSON.stringify({ ...s, terrain: null })}`);
+        const isWhole = isRead(s); // whatever is known, the first of a match too
+        if (!isWhole) throw new Error(`not read, seed ${seed}, step ${step}`);
+        for (const then of known) if (!isCopyOf(s, setup, 'airport', world, then)) throw new Error(`refused, seed ${seed}, step ${step}: ${JSON.stringify({ ...s, terrain: null })}`);
         known.unshift(s);
         known.splice(5);
       }

@@ -538,8 +538,9 @@ describe('matches with a drawbridge', () => {
       const known: Snapshot[] = [copyOf(duel)];
       const check = () => {
         const s = copyOf(duel);
+        const isWhole = isRead(s); // whatever is known
         for (const then of [undefined, ...known]) {
-          if (!isRead(s) || !isCopyOf(s, setup, RANGE, world, then)) throw new Error(`refused, seed ${seed}: ${JSON.stringify({ ...s, terrain: null })} THEN ${JSON.stringify({ ...then, terrain: null })}`);
+          if (!isWhole || !isCopyOf(s, setup, RANGE, world, then)) throw new Error(`refused, seed ${seed}: ${JSON.stringify({ ...s, terrain: null })} THEN ${JSON.stringify({ ...then, terrain: null })}`);
         }
         known.unshift(s);
         known.splice(24);
