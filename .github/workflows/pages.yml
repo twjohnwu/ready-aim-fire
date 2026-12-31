@@ -1,5 +1,5 @@
 # Tests and builds the game on Node 24 and 26 on every pull request and push to main, and publishes
-# dist/ to GitHub Pages from main only.
+# dist/ to GitHub Pages from main only, once every test shard and both builds have passed.
 name: Deploy to GitHub Pages
 
 on:
@@ -34,8 +34,7 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
-      - run: npm run typecheck # the cheap check first
-      - run: npm test
+      - run: npm run typecheck
       - run: npx vite build # the type check of `npm run build` already ran above
       # one upload only: the site is built with the version in .nvmrc
       - uses: actions/upload-pages-artifact@v5
@@ -43,8 +42,28 @@ jobs:
         with:
           path: dist
 
+  # The suite is CPU-bound, so it runs in four shards (split by test file) for each Node version.
+  test:
+    name: test (${{ matrix.node }}, ${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false # a failure in one shard still shows the others' results
+      matrix:
+        node: [24, 26]
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # full history; the version line itself needs only the commit id
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm test -- --shard=${{ matrix.shard }}/4
+
   deploy:
-    needs: build
+    needs: [build, test]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
