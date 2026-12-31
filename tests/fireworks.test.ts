@@ -177,6 +177,7 @@ describe('the computer and the fireworks', () => {
     for (let seed = 1; seed <= 20; seed++) {
       const { sim: { state }, events } = playScript({ playerVehicle: SELECTABLE[seed % SELECTABLE.length], map: 'paris', seed, difficulty });
       expect([state.phase, state.winner !== null], `seed ${seed}`).toEqual(['over', true]);
+      if (state.turnNumber > 1) expect(ofType(events, 'fired').filter(({ side }) => side === 'computer').length, `seed ${seed}`).toBeGreaterThan(0);
       came += ofType(events, 'salvoLanded').length;
     }
     expect(came).toBeGreaterThan(10);

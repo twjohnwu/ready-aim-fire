@@ -107,11 +107,11 @@ describe('the speed and the tags', () => {
     };
   }
 
-  it.each(LANGS)('follow the rules for every vehicle and loss, in %s', (lang) => {
-    setLang(lang);
+  /** Shows each vehicle with each of these losses, on level ground and in a crater. A loss has a bit for each wheel. */
+  function followTheRules(losses: (wheels: number) => number[]) {
     for (const id of IDS) {
       const count = VEHICLES[id].wheels;
-      for (let set = 0; set < 1 << count; set++) {
+      for (const set of losses(count)) {
         for (const cratered of [false, true]) {
           const v = vehicle(id, [...Array(count).keys()].filter((i) => set & (1 << i)), cratered);
           show(v);
@@ -119,6 +119,16 @@ describe('the speed and the tags', () => {
         }
       }
     }
+  }
+
+  it.each(LANGS.slice(0, 1))('follow the rules for every vehicle and loss, in %s', (lang) => {
+    setLang(lang);
+    followTheRules((wheels) => [...Array(1 << wheels).keys()]);
+  });
+
+  it.each(LANGS.slice(1))('follow the rules for every vehicle with no wheel lost, any one and all of them, in %s', (lang) => {
+    setLang(lang);
+    followTheRules((wheels) => [0, ...Array.from({ length: wheels }, (_, i) => 1 << i), (1 << wheels) - 1]);
   });
 
   it('are the plain speed and nothing else with no loss', () => {

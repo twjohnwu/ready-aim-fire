@@ -78,9 +78,18 @@ describe('every map in the registry', () => {
   });
 });
 
-describe.each(MAP_IDS)('matches on %s', (map) => {
-  it.each(['easy', 'hard', 'hell'] as Difficulty[])('30 against %s end with a winner', (difficulty) => {
-    for (let seed = 1; seed <= 30; seed++) {
+/**
+ * difficulty.test.ts plays 30 matches on each of these against hard and hell and 22 or 23 against easy, with seeds and
+ * vehicle pairs of its own, and asks for a winner and, of a match that reaches turn 2, that the computer fired; here seeds 28 to 30 stay as a direct check.
+ */
+const IN_DIFFICULTY = ['downtown', 'battlefield', 'railway', 'highway', 'forest', 'warehouse', 'beach', 'farm', 'airport'];
+/** fireworks, sandstorm and tram.test.ts play the matches of seeds 1 to 20 on these. */
+const TO_TWENTY = ['paris', 'dubai', 'hongkong', 'taipei'];
+const firstSeed = (map: string) => (IN_DIFFICULTY.includes(map) ? 28 : TO_TWENTY.includes(map) ? 21 : 1);
+
+describe.each(MAP_IDS.map((map) => [map, firstSeed(map)] as const))('matches on %s', (map, first) => {
+  it.each(['easy', 'hard', 'hell'] as Difficulty[])(`seeds ${first} to 30 against %s end with a winner`, (difficulty) => {
+    for (let seed = first; seed <= 30; seed++) {
       let shots = 0;
       const { sim } = playScript({ playerVehicle: SELECTABLE[seed % SELECTABLE.length], map, seed, difficulty }, undefined, (_, events) => {
         shots += events.filter((e) => e.type === 'fired' && e.side === 'computer').length;

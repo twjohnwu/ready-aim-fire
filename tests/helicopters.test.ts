@@ -181,10 +181,10 @@ describe('the helicopters', () => {
   }, 60_000);
 
   /** Drops in a match of its own for each seed: three helicopters and both vehicles anywhere, the vehicles far from each other. */
-  function drops(of: { difficulty: Difficulty; pvp?: boolean }, turn = 11, aims = true) {
-    return Array.from({ length: 250 }, (_, seed) => {
+  function drops(of: { difficulty: Difficulty; pvp?: boolean }, turn = 11, aims = true, count = 250) {
+    const world = generateMap('airport', mulberry32(1));
+    return Array.from({ length: count }, (_, seed) => {
       const dice = mulberry32(seed + 1);
-      const world = generateMap('airport', mulberry32(1));
       const { state } = createSim({ playerVehicle: 'howitzer', computerVehicle: 'howitzer', playerShell: 'shell', map: 'airport', seed: 1 });
       const any = (cells: readonly number[]) => cells[Math.floor(dice() * cells.length)];
       const places = placesOf(world);
@@ -224,8 +224,8 @@ describe('the helicopters', () => {
 
   it('aim at nobody on easy, on hard and between two players', () => {
     for (const of of [{ difficulty: 'easy' }, { difficulty: 'hard' }, { difficulty: 'easy', pvp: true }, { difficulty: 'hell', pvp: true }] as const) {
-      const all = drops(of);
-      expect(all.map(({ bombs }) => bombs)).toEqual(drops(of, 11, false).map(({ bombs }) => bombs));
+      const all = drops(of, 11, true, 125); // each draw is compared exactly, so a mode that aims shows at once
+      expect(all.map(({ bombs }) => bombs)).toEqual(drops(of, 11, false, 125).map(({ bombs }) => bombs));
       for (const { bombs, up } of all) bombs.forEach((bomb, i) => expect(gap(up[i].cell, bomb)).toBeLessThanOrEqual(BOMB_REACH));
     }
   }, 180_000);

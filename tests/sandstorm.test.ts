@@ -166,6 +166,7 @@ describe('the computer in the sandstorm', () => {
     for (let seed = 1; seed <= 20; seed++) {
       const { sim: { state }, events } = playScript({ playerVehicle: SELECTABLE[seed % SELECTABLE.length], map: 'dubai', seed, difficulty });
       expect([state.phase, state.winner !== null], `seed ${seed}`).toEqual(['over', true]);
+      if (state.turnNumber > 1) expect(ofType(events, 'fired').filter(({ side }) => side === 'computer').length, `seed ${seed}`).toBeGreaterThan(0);
       came += spells(events).filter(({ stage }) => stage === 'begun').length;
     }
     expect(came).toBeGreaterThan(5);

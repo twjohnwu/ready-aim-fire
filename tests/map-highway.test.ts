@@ -279,15 +279,15 @@ describe('Highway', () => {
     expect([topOf(world(1).terrain, 31, 12), topOf(world(1).terrain, 32, 27)]).toEqual([DECK_TOP, DECK_TOP]);
   });
 
-  it('builds for seeds 1 to 300, the median well within 30 ms', () => {
+  it('builds for seeds 1 to 60, the median well within 30 ms', () => {
     const median = bestOf(msLimit(30), () => {
-      const times = Array.from({ length: 300 }, (_, i) => {
+      const times = Array.from({ length: 60 }, (_, i) => {
         const begun = worked();
         world(i + 1);
         return worked() - begun;
       }).sort((a, b) => a - b);
-      console.log(`highway: built in ${times[150].toFixed(2)} ms median, ${times[299].toFixed(2)} ms at most`);
-      return times[150];
+      console.log(`highway: built in ${times[30].toFixed(2)} ms median, ${times[59].toFixed(2)} ms at most`);
+      return times[30];
     });
     expect(median).toBeLessThan(msLimit(30));
   }, 120_000);

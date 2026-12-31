@@ -21,7 +21,6 @@ import { VEHICLES } from '../src/sim/data';
 import { createVehicle, refreshVehicle } from '../src/sim/vehicle';
 import { IDLE, land, ofType, repeatTick, stepWhile, throwAt, throwOnto } from './helpers';
 import { cellOf, guns, line, RANGE, range } from './range';
-import { playScript, SELECTABLE } from './script';
 import { copyOf, HYDRANT_TAMPERS, put as putCells } from './tamper';
 
 afterEach(() => void vi.restoreAllMocks());
@@ -770,13 +769,6 @@ describe('the computer', () => {
     };
     expect([drives(true), !!drives(false)]).toEqual([true, false]);
   });
-
-  it.each(['easy', 'hard', 'hell'] as const)('20 matches on New York against %s end with a winner', (difficulty) => {
-    for (let seed = 1; seed <= 20; seed++) {
-      const { sim } = playScript({ playerVehicle: SELECTABLE[seed % SELECTABLE.length], map: 'downtown', seed, difficulty }, { x: Math.sin(seed), z: Math.cos(seed) });
-      expect([sim.state.phase, sim.state.winner !== null], `seed ${seed}`).toEqual(['over', true]);
-    }
-  }, 240_000);
 });
 
 describe('two devices', () => {

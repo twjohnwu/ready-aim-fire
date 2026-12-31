@@ -156,7 +156,7 @@ function record() {
 
 interface Tally { wins: number; turns: number }
 
-/** Matches against the scripted player: 30 on each map, the first 200 of which measure the strength. */
+/** Matches against the scripted player: 30 on each map against hard and hell, and against easy the 200 that measure the strength (22 or 23 a map). */
 const MATCHES = 270;
 const STRENGTH = 200;
 const LONGEST_TURN = 25; // s
@@ -198,6 +198,7 @@ describe('matches against the scripted player', () => {
           }
         });
         if (sim.state.phase !== 'over' || !sim.state.winner) throw new Error(`${mode} ${seed}: no winner`);
+        if (sim.state.turnNumber > 1 && turns === 0) throw new Error(`${mode} ${seed}: the computer never fired`);
         if (seed >= STRENGTH) continue;
         tally[mode].turns += sim.state.turnNumber / STRENGTH;
         if (sim.state.winner === 'computer') tally[mode].wins += 1 / STRENGTH;
@@ -207,7 +208,7 @@ describe('matches against the scripted player', () => {
   }, 480_000);
   afterAll(() => vi.restoreAllMocks());
 
-  // That every match ends, without a stuck turn, a pass or a forbidden beam, is checked while they are played.
+  // That every match ends, with the computer firing in it if it reaches turn 2, without a stuck turn, a pass or a forbidden beam, is checked while they are played.
   it('each mode wins clearly more often than the one below, and hard can be beaten', () => {
     expect(tally.hard.wins - tally.easy.wins).toBeGreaterThan(0.2);
     expect(tally.hell.wins - tally.hard.wins).toBeGreaterThan(0.2);

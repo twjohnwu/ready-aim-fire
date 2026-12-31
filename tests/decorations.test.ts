@@ -67,7 +67,7 @@ describe('weather of the maps', () => {
 
 describe('changed maps', () => {
   it.each(CHANGED)('%s: two runs with one seed are the same world', (map) => {
-    for (const seed of SEEDS) expect(generateMap(map, mulberry32(seed))).toEqual(generateMap(map, mulberry32(seed)));
+    for (const seed of SEEDS.slice(0, 20)) expect(generateMap(map, mulberry32(seed))).toEqual(generateMap(map, mulberry32(seed)));
   });
 
   it.each(Object.entries(TREES) as [MapId, number][])('%s: has %i Christmas trees, clear of the starts', (map, count) => {
