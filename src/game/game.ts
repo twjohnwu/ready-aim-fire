@@ -223,7 +223,10 @@ export function startGame(
   const music = createMusic();
   // Before the sound hears of it, which would end what is to go on later; the overlay sees to it that the match still waits as the page is back.
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && canWait()) freeze();
+    if (document.hidden && match) {
+      if (canWait()) freeze();
+      unduck(match); // no frame comes to do it while the page is hidden
+    }
   });
   // While a scene holds the match the controls that act on it are heard no more than obeyed.
   const sound = createSound(root, (pressed) => (
@@ -888,10 +891,19 @@ export function startGame(
     }
   }
 
+  /** Whether the music is to make room for a hazard sound; the phrase of a result makes none. */
+  const hazardHeard = (current: Match): boolean => !current.resultShown && sound.hazardSounding?.() === true;
+
+  /** For a frame without a tick, in which no scene goes on: the music is not left low. */
+  function unduck(current: Match, hazard = false): void {
+    music.follow(false, isTense(current.shown), hazard);
+  }
+
   /** `dt` is the frame's share of the match; `real` is how long the frame really took. */
   function tick(current: Match, dt: number, real: number): void {
     const { sim } = current;
-    music.follow(renderer.inScene() || renderer.windingUp(), isTense(current.shown));
+    const staged = !current.resultShown && (renderer.inScene() || renderer.windingUp());
+    music.follow(staged, isTense(current.shown), hazardHeard(current));
     if (current.resultShown) {
       // The match is over and covered: no rules, no HUD, only an occasional redraw.
       current.sinceFrame += dt;
@@ -993,11 +1005,15 @@ export function startGame(
       stopDriving();
       sound.burning?.(false);
       sound.rotor?.(false);
-      if (match) ui.peerNotice('error.graphicsLost');
+      if (match) {
+        unduck(match, hazardHeard(match)); // the sounds go on
+        ui.peerNotice('error.graphicsLost');
+      }
       return;
     }
     if (ui.paused() && match && canWait()) {
       freeze();
+      unduck(match);
       // Without time, and not after a press that the rules have yet to tell of: the picture would be ahead of it.
       if (stale && match.sim.state.phase === match.phase) renderer.frame(match.sim.state, 0);
       stale = false;
@@ -1009,6 +1025,8 @@ export function startGame(
       stopDriving();
       sound.burning?.(false);
       sound.rotor?.(false);
+      // The sounds are not held here: one that still sounds is made room for until it ends.
+      if (match) unduck(match, hazardHeard(match));
       // Without this device's ticks the match stands still on both; the other one has been told why.
       versus?.frame(real, true);
       return;

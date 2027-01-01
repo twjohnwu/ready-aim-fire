@@ -3,7 +3,7 @@ import { createSound } from '../src/game/sound';
 
 const param = () => ({ value: 0, setValueAtTime() {}, setTargetAtTime() {}, exponentialRampToValueAtTime() {} });
 const node = () => ({
-  gain: param(), frequency: param(), buffer: null, type: '',
+  gain: param(), frequency: param(), buffer: null, type: '', loop: false,
   connect() {}, start() {}, stop() {},
 });
 

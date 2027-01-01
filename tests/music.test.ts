@@ -3,10 +3,10 @@ import { MAP_IDS } from '../src/sim/terrain';
 import type { Sim, UiHandlers } from '../src/contract';
 import { startGame } from '../src/game/game';
 import {
-  BAR, BATTLES, battleOf, compile, createMusic, CROSS_FADE, DEFEAT, DUCK, gainOf, LOOK_AHEAD, MENU, VICTORY,
+  BAR, BATTLES, battleOf, compile, createMusic, CROSS_FADE, DEFEAT, DUCK, gainOf, HAZARD_DUCK, LOOK_AHEAD, MENU, VICTORY,
   type Piece,
 } from '../src/game/music';
-import { createSound } from '../src/game/sound';
+import { createSound, type Sound } from '../src/game/sound';
 import type { SceneRenderer } from '../src/render';
 import type { AudioHandlers } from '../src/ui/audio';
 import { oldField } from './oldfield';
@@ -45,6 +45,7 @@ class Node {
   gain = new Param();
   frequency = new Param();
   type = '';
+  loop = false;
   to: Node | null = null;
   from = -1;
   until = Infinity;
@@ -94,6 +95,10 @@ class FakeContext {
     const node = new Node(this, 'gain');
     this.gains.push(node);
     return node;
+  }
+  suspend() {
+    this.set('suspended');
+    return Promise.resolve();
   }
   createOscillator = () => new Node(this, 'osc');
   createBufferSource = () => new Node(this, 'noise');
@@ -377,6 +382,81 @@ describe('the music on its own', () => {
     expect(duck.gain.read(audio().currentTime)).toBe(1);
   });
 
+  it('goes lower under a hazard sound than under a scene, and to the lower of the two under both', () => {
+    const { music } = setup();
+    music.battle('highway');
+    gesture();
+    pass(2);
+    const duck = audio().gains.find((g) => g.to === audio().master)!;
+    const at = (scene: boolean, hazard: boolean) => {
+      music.follow(scene, false, hazard);
+      pass(0.6);
+      return duck.gain.read(audio().currentTime);
+    };
+    expect(HAZARD_DUCK).toBe(0.25);
+    expect([at(false, true), at(true, true), at(true, false), at(false, false)]).toEqual([HAZARD_DUCK, HAZARD_DUCK, DUCK, 1]);
+    // Down as fast as for a scene, and back up as slowly.
+    music.follow(false, false, true);
+    pass(0.2);
+    expect(duck.gain.read(audio().currentTime)).toBe(HAZARD_DUCK);
+    music.follow(true, false, false);
+    pass(0.2);
+    expect(duck.gain.read(audio().currentTime)).toBeLessThan(DUCK);
+  });
+
+  it('is at full gain again by the first note of the phrase of the result', () => {
+    const { music } = setup();
+    music.battle('highway');
+    gesture();
+    pass(2);
+    const duck = audio().gains.find((g) => g.to === audio().master)!;
+    music.follow(false, false, true);
+    pass(0.6);
+    const now = audio().currentTime;
+    music.result(true, false);
+    expect(duck.gain.read(now)).toBeCloseTo(HAZARD_DUCK, 6); // no jump
+    pass(0.2); // within the look-ahead of its first note
+    // The phrase is scheduled after what is left of the battle, into a bus of its own.
+    const phrase = leads().at(-1)!.to!.to;
+    const first = leads().find((n) => n.to!.to === phrase)!.from;
+    expect(first).toBeGreaterThan(now);
+    expect(duck.gain.read(first)).toBe(1);
+  });
+
+  it('is at full gain by the first note also where the music is switched on again right after the result', () => {
+    const { music } = setup();
+    music.battle('highway');
+    gesture();
+    pass(2);
+    const duck = audio().gains.find((g) => g.to === audio().master)!;
+    music.setOn(false);
+    music.follow(false, false, true);
+    pass(0.6);
+    music.result(true, false);
+    const count = leads().length;
+    music.setOn(true);
+    pass(0.2);
+    const first = leads()[count];
+    expect(frequency(first)).toBeCloseTo(leadOf(VICTORY)[0].hz, 6);
+    expect(duck.gain.read(first.from)).toBe(1);
+  });
+
+  it('falls as fast for a scene that takes over while it is still on its way down', () => {
+    const { music } = setup();
+    music.battle('highway');
+    gesture();
+    pass(2);
+    const duck = audio().gains.find((g) => g.to === audio().master)!;
+    music.follow(false, false, true);
+    pass(0.05);
+    const between = duck.gain.read(audio().currentTime);
+    expect(between).toBeGreaterThan(DUCK);
+    music.follow(true, false, false);
+    expect(duck.gain.read(audio().currentTime)).toBeCloseTo(between, 6); // no jump
+    pass(0.2);
+    expect(duck.gain.read(audio().currentTime)).toBe(DUCK);
+  });
+
   it.each([[true, VICTORY], [false, DEFEAT]])('plays the phrase of the result once (won: %s)', (won, phrase) => {
     const { music } = setup();
     music.battle('highway');
@@ -546,14 +626,19 @@ describe('the settings', () => {
 
 // ---------- in the game ----------
 
-const ui = vi.hoisted(() => ({ handlers: null as unknown }));
+const ui = vi.hoisted(() => ({ handlers: null as unknown, paused: false, picks: null as unknown }));
 vi.mock('../src/ui', () => ({
   createUi: (_root: unknown, handlers: unknown) => {
     ui.handlers = handlers;
     const nothing = () => {};
+    /** The screens of two players, of which a test picks a vehicle. */
+    const versus = new Proxy({}, {
+      get: (_target, name) => (name === 'showPicks' ? (picks: unknown) => (ui.picks = picks) : nothing),
+    });
     return new Proxy({}, {
       get: (_target, name) => (
-        name === 'stick' ? () => ({ x: 0, y: 0 }) : name === 'paused' ? () => false : nothing
+        name === 'stick' ? () => ({ x: 0, y: 0 }) : name === 'paused' ? () => ui.paused
+          : name === 'versus' ? versus : nothing
       ),
     });
   },
@@ -582,6 +667,7 @@ describe('the music of the game', () => {
 
   function begin(query: string) {
     now = 0;
+    ui.paused = false;
     page.location = { search: `?${query}&q=low`, hash: '' };
     vi.stubGlobal('location', page.location);
     vi.stubGlobal('requestAnimationFrame', (run: (time: number) => void) => void (nextFrame = run));
@@ -624,6 +710,117 @@ describe('the music of the game', () => {
     const count = arps().length;
     frames(240);
     expect(arps()).toHaveLength(count);
+  });
+
+  it('ducks for a hazard sound as long as it lasts', () => {
+    const handlers = begin('vehicle=howitzer&map=battlefield&seed=1');
+    frames(60);
+    (handlers.audio.sound as Sound).effect('scootersRun');
+    frames(30);
+    expect(duckNow()).toBe(HAZARD_DUCK);
+    frames(150);
+    expect(duckNow()).toBe(1);
+  });
+
+  it('is not ducked while the match is paused, and is again afterwards', () => {
+    const handlers = begin('vehicle=howitzer&map=battlefield&seed=1');
+    frames(60);
+    (handlers.audio.sound as Sound).effect('scootersRun');
+    frames(30);
+    expect(duckNow()).toBe(HAZARD_DUCK);
+    ui.paused = true;
+    frames(40); // less than what is left of the sound, where its context goes on
+    expect(duckNow()).toBe(1);
+    ui.paused = false;
+    frames(20);
+    expect(duckNow()).toBe(HAZARD_DUCK);
+  });
+
+  // The sounds go on there.
+  it('is ducked for a hazard that still sounds without graphics, until it ends', () => {
+    const handlers = begin('vehicle=howitzer&map=battlefield&seed=1');
+    frames(60);
+    vi.spyOn(running().renderer, 'contextLost').mockReturnValue(true);
+    frames(3);
+    expect(duckNow()).toBe(1);
+    (handlers.audio.sound as Sound).effect('scootersRun');
+    frames(30);
+    expect(duckNow()).toBe(HAZARD_DUCK);
+    frames(150);
+    expect(duckNow()).toBe(1);
+  });
+
+  it('is not ducked for a hazard that still sounds when the result is shown', () => {
+    const handlers = begin('vehicle=howitzer&map=battlefield&seed=1');
+    frames(60);
+    running().sim.state.winner = 'player';
+    running().sim.state.phase = 'over';
+    for (let i = 0; i < 12; i++) {
+      (handlers.audio.sound as Sound).effect('scootersRun');
+      frames(40);
+    }
+    expect(duckNow()).toBe(1);
+    // The phrase is over by now; its notes are the last ones, all into one bus.
+    const phrase = leads().at(-1)!.to!.to;
+    const first = leads().find((n) => n.to!.to === phrase)!;
+    expect(frequency(first)).toBeCloseTo(leadOf(VICTORY)[0].hz, 6);
+    expect(audio().gains.find((g) => g.to === audio().master)!.gain.read(first.from)).toBe(1);
+  });
+
+  it('is not ducked for a hazard that was cut off as the page was hidden', () => {
+    const handlers = begin('vehicle=howitzer&map=battlefield&seed=1');
+    frames(60);
+    (handlers.audio.sound as Sound).effect('scootersRun');
+    frames(30);
+    expect(duckNow()).toBe(HAZARD_DUCK);
+    hide(true);
+    pass(0.6); // no frame comes while the page is hidden
+    expect(duckNow()).toBe(1);
+  });
+
+  it('is not ducked for a hazard between two phones once the page is hidden', () => {
+    const handlers = begin('map=battlefield&seed=5&pvp=loopback');
+    frames(10);
+    (ui.picks as { onPick(vehicle: string, shell: string): void }).onPick('howitzer', 'shell');
+    frames(60);
+    (handlers.audio.sound as Sound).effect('scootersRun');
+    frames(30);
+    expect(duckNow()).toBe(HAZARD_DUCK);
+    hide(true);
+    pass(0.6); // no frame comes while the page is hidden
+    expect(duckNow()).toBe(1);
+  });
+
+  it('is not ducked for a scene or a wind-up while the result is shown', () => {
+    begin('vehicle=howitzer&map=battlefield&seed=1');
+    frames(60);
+    running().sim.state.winner = 'player';
+    running().sim.state.phase = 'over';
+    frames(60 * 8);
+    vi.spyOn(running().renderer, 'inScene').mockReturnValue(true);
+    frames(60);
+    expect(duckNow()).toBe(1);
+    vi.spyOn(running().renderer, 'inScene').mockReturnValue(false);
+    vi.spyOn(running().renderer, 'windingUp').mockReturnValue(true);
+    frames(60);
+    expect(duckNow()).toBe(1);
+  });
+
+  it('is ducked for a hazard between two phones also while paused, until the sound ends', () => {
+    const handlers = begin('map=battlefield&seed=5&pvp=loopback');
+    frames(10);
+    (ui.picks as { onPick(vehicle: string, shell: string): void }).onPick('howitzer', 'shell');
+    frames(60);
+    expect(duckNow()).toBe(1);
+    ui.paused = true;
+    frames(3);
+    const ticks = vi.spyOn(running().renderer, 'frame'); // which every tick of the match calls
+    (handlers.audio.sound as Sound).effect('scootersRun');
+    frames(30);
+    expect(duckNow()).toBe(HAZARD_DUCK);
+    frames(150);
+    expect(duckNow()).toBe(1);
+    expect(ticks).not.toHaveBeenCalled();
   });
 
   it('ducks for a wind-up and for a scene', () => {

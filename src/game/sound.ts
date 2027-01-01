@@ -58,6 +58,7 @@ const FADE = 0.08; // s, so that stopping does not click
 const TUNE_FADE = 0.2; // s for the truck's tune to go as the result sounds
 const FIRE_LEVEL = 0.12;
 const ROTOR_LEVEL = 0.07;
+const NOISE_SECONDS = 1; // s of noise there is; what asks for longer loops it
 /** Seconds an airliner takes to pass, which is as long as it is seen (`FLIGHT` in render/themes/hongkong.ts). */
 export const JET_SECONDS = 10;
 
@@ -165,6 +166,13 @@ export interface Sound {
     name: 'deflect' | 'shotDown' | 'fuse' | 'crackle' | 'splitStart' | 'splitBurst' | 'shellsFall' | 'trainRun' | 'tramRun' | 'scootersRun'
       | 'tollHigh' | 'tollLow' | 'strikeHigh' | 'strikeLow' | 'clang' | 'truckTune' | 'jet' | 'hush' | 'fireworksRun',
   ): void;
+  /**
+   * Whether one of the long sounds of what the map lets come can be heard now, which the music makes room for:
+   * those of the salvos and of what runs over a track, the truck's tune and the jet, and the map's other
+   * sounds that last 0.8 s or longer (horns, bells, bridges, water, sand); not those of engines or of blows,
+   * nor the toll and the strike with which every turn on a map with a tower begins.
+   */
+  hazardSounding(): boolean;
   /** Once a frame: whether any ground burns, which crackles in a loop for as long. */
   burning(on: boolean): void;
   /** Likewise whether any helicopter hovers, whose rotor beats in one loop however many there are. */
@@ -253,6 +261,10 @@ export function createSound(
   let jetUntil = 0;
   let jetBus: GainNode | null = null;
   let jetSources: AudioScheduledSourceNode[] = [];
+  /** The buses through which a long hazard sound goes, each with when the last such sound on it ends. */
+  const hazards = new Map<GainNode, number>();
+  /** The latest stop that `tone` and `rumble` have scheduled since it was last set to 0. */
+  let lastStop = 0;
   const brokenUntil = new Map<Breaking, number>();
 
   /** A refusal leaves the game silent; the next gesture tries again. */
@@ -282,7 +294,7 @@ export function createSound(
       front = new AudioContext();
       const { out: into, limiter } = wire(front);
       frontOut = into;
-      noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+      noise = ctx.createBuffer(1, ctx.sampleRate * NOISE_SECONDS, ctx.sampleRate);
       const data = noise.getChannelData(0);
       for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
       setAudible('effects', !silent());
@@ -520,15 +532,17 @@ export function createSound(
     count(osc, shape.into);
     osc.start(start);
     osc.stop(start + seconds);
+    lastStop = Math.max(lastStop, start + seconds);
     return osc;
   }
 
-  /** Filtered noise; no longer than the second of it there is. */
+  /** Filtered noise; the second of it there is loops for what asks for longer. */
   function rumble(audio: AudioContext, cutoff: number, level: number, seconds: number,
     shape: Shape = {}, type: BiquadFilterType = 'lowpass'): void {
     const start = audio.currentTime + (shape.at ?? 0);
     const source = audio.createBufferSource();
     source.buffer = noise;
+    source.loop = seconds > NOISE_SECONDS;
     const filter = audio.createBiquadFilter();
     filter.type = type;
     filter.frequency.value = cutoff;
@@ -537,6 +551,7 @@ export function createSound(
     count(source, shape.into);
     source.start(start);
     source.stop(start + seconds);
+    lastStop = Math.max(lastStop, start + seconds);
   }
 
   function bus(audio: AudioContext): GainNode {
@@ -551,6 +566,7 @@ export function createSound(
   function retire(gain: GainNode | null): void {
     if (!gain || !buses.delete(gain)) return;
     gain.disconnect();
+    hazards.delete(gain);
     if (sceneBus === gain) sceneBus = null;
     if (wreckBus === gain) wreckBus = null;
     if (shotBus === gain) shotBus = null;
@@ -990,8 +1006,7 @@ export function createSound(
   }
 
   /** A train's horn, two long blasts of a chord. */
-  function horn(audio: AudioContext): void {
-    const into = bus(audio);
+  function horn(audio: AudioContext, into: AudioNode): void {
     for (const at of [0, 0.5]) {
       for (const hz of [311, 370]) {
         tone(audio, 'sawtooth', hz, hz * 0.99, 0.14, at ? 0.7 : 0.4, { into, at, attack: 0.04, release: 0.1 });
@@ -1000,14 +1015,12 @@ export function createSound(
   }
 
   /** The horn of a ferry that casts off: one long, low note. */
-  function shipHorn(audio: AudioContext): void {
-    const into = bus(audio);
+  function shipHorn(audio: AudioContext, into: AudioNode): void {
     for (const hz of [147, 220]) tone(audio, 'sawtooth', hz, hz * 0.98, 0.16, 1.3, { into, attack: 0.08, release: 0.3 });
   }
 
   /** The horn of barges that are on their way: two shorter notes, lower than that of the ferry. */
-  function bargeHorn(audio: AudioContext): void {
-    const into = bus(audio);
+  function bargeHorn(audio: AudioContext, into: AudioNode): void {
     for (const at of [0, 0.75]) {
       for (const hz of [98, 131]) tone(audio, 'sawtooth', hz, hz * 0.98, 0.18, 0.55, { into, at, attack: 0.06, release: 0.15 });
     }
@@ -1032,8 +1045,7 @@ export function createSound(
   }
 
   /** Water under pressure: a hydrant bursts with a knock and hisses, its jet drops off. */
-  function hiss(audio: AudioContext): void {
-    const into = bus(audio);
+  function hiss(audio: AudioContext, into: AudioNode): void {
     tone(audio, 'square', 340, 150, 0.12, 0.08, { into });
     rumble(audio, 2400, 0.3, 1.1, { into, at: 0.02, attack: 0.05, release: 0.6 }, 'highpass');
     rumble(audio, 900, 0.16, 0.8, { into, at: 0.02, attack: 0.08, release: 0.4 }, 'bandpass');
@@ -1042,6 +1054,20 @@ export function createSound(
   /** Something hot goes out in water. */
   function fizzle(audio: AudioContext): void {
     rumble(audio, 3200, 0.2, 0.35, { into: bus(audio), attack: 0.03, release: 0.25 }, 'highpass');
+  }
+
+  /** A long hazard sound goes through this bus until `until` of the audio clock. */
+  function lasts(into: GainNode, until: number): void {
+    hazards.set(into, Math.max(hazards.get(into) ?? 0, until));
+  }
+
+  /** A hazard sound, through the scene's bus unless it is given one of its own. */
+  function hazard(audio: AudioContext, run: (audio: AudioContext, into: AudioNode) => void,
+    into: GainNode = (sceneBus ??= bus(audio))): void {
+    lastStop = 0;
+    run(audio, into);
+    // Each source reads the clock anew, so only the stops as scheduled tell when the last one ends.
+    lasts(into, lastStop);
   }
 
   /** Shells on their way down: a whistle that falls until they strike, when they are seen to. */
@@ -1072,8 +1098,7 @@ export function createSound(
   }
 
   /** A tram's bell, struck twice and twice again by a foot on the pedal. */
-  function tramBell(audio: AudioContext): void {
-    const into = bus(audio);
+  function tramBell(audio: AudioContext, into: AudioNode): void {
     for (const at of [0, 0.16, 0.55, 0.71]) {
       tone(audio, 'sine', 1318, 1312, 0.26, 0.45, { into, at });
       tone(audio, 'sine', 3560, 3540, 0.09, 0.22, { into, at });
@@ -1154,17 +1179,19 @@ export function createSound(
     const into = (tuneBus = bus(audio));
     tuneNotes = [];
     let at = 0;
+    lastStop = 0;
     for (const [note, units] of notes) {
       const seconds = units * unit;
       if (note !== '-') {
         tuneNotes.push(
-          tone(audio, 'triangle', hzOf(note), hzOf(note), 0.16, seconds, { into, at }),
-          tone(audio, 'square', hzOf(note), hzOf(note), 0.03, seconds, { into, at }),
+          tone(audio, 'triangle', hzOf(note), hzOf(note), 0.4, seconds, { into, at }),
+          tone(audio, 'square', hzOf(note), hzOf(note), 0.075, seconds, { into, at }),
         );
       }
       at += seconds;
     }
     tuneUntil = audio.currentTime + at;
+    lasts(into, lastStop);
   }
 
   /** The match is over: a tune under way fades out, and none starts before the next 'hush'. */
@@ -1176,6 +1203,7 @@ export function createSound(
     tuneBus.gain.exponentialRampToValueAtTime(0.001, end);
     // Also those that have yet to begin, which then are never heard.
     for (const note of tuneNotes) note.stop(end);
+    hazards.delete(tuneBus);
     tuneBus = null;
     tuneNotes = [];
   }
@@ -1199,8 +1227,10 @@ export function createSound(
       source.stop(audio.currentTime + JET_SECONDS);
       return source;
     });
-    jetSources.push(tone(audio, 'sawtooth', 96, 62, 0.07, JET_SECONDS, swell));
+    lastStop = 0;
+    jetSources.push(tone(audio, 'sawtooth', 96, 62, 0.07, JET_SECONDS, swell)); // the last to stop
     jetUntil = audio.currentTime + JET_SECONDS;
+    lasts(into, lastStop);
   }
 
   /** A jet under way fades out, and another may be heard. */
@@ -1210,6 +1240,7 @@ export function createSound(
     jetBus.gain.setValueAtTime(1, ctx.currentTime);
     jetBus.gain.exponentialRampToValueAtTime(0.001, end);
     for (const source of jetSources) source.stop(end);
+    hazards.delete(jetBus);
     jetBus = null;
     jetSources = [];
     jetUntil = 0;
@@ -1225,16 +1256,14 @@ export function createSound(
   }
 
   /** A bridge or a vehicle goes into the water: the splash, and the gurgle after it. */
-  function plunge(audio: AudioContext): void {
-    const into = bus(audio);
+  function plunge(audio: AudioContext, into: AudioNode): void {
     splash(audio, into);
     rumble(audio, 420, 0.5, 0.7, { into, at: 0.1, attack: 0.1 });
     for (let i = 0; i < 5; i++) tone(audio, 'sine', 170 + (i % 3) * 60, 300 + (i % 3) * 70, 0.12, 0.09, { into, at: 0.5 + i * 0.13 });
   }
 
   /** The bell of a bridge that is to open: six quick strokes. */
-  function alarm(audio: AudioContext): void {
-    const into = bus(audio);
+  function alarm(audio: AudioContext, into: AudioNode): void {
     for (let i = 0; i < 6; i++) {
       tone(audio, 'sine', 880, 876, 0.24, 0.32, { into, at: i * 0.24 });
       tone(audio, 'sine', 2429, 2420, 0.07, 0.16, { into, at: i * 0.24 });
@@ -1242,39 +1271,41 @@ export function createSound(
   }
 
   /** The halves of a bridge going up or down: a low motor, and the teeth of its gear. */
-  function winch(audio: AudioContext): void {
-    const into = bus(audio);
+  function winch(audio: AudioContext, into: AudioNode): void {
     tone(audio, 'sawtooth', 62, 70, 0.14, 1.7, { into, attack: 0.2, release: 0.3 });
     for (let i = 0; i < 11; i++) rumble(audio, 700, 0.16, 0.05, { into, at: 0.1 + i * 0.15 }, 'bandpass');
   }
 
   /** Wind that rises and falls, with the sand in it. */
-  function gust(audio: AudioContext): void {
-    const into = bus(audio);
+  function gust(audio: AudioContext, into: AudioNode): void {
     rumble(audio, 420, 0.4, 2.4, { into, attack: 0.9, release: 1 }, 'bandpass');
     rumble(audio, 900, 0.22, 1.8, { into, at: 0.5, attack: 0.7, release: 0.8 }, 'bandpass');
     rumble(audio, 5200, 0.07, 2.2, { into, attack: 0.8, release: 0.9 }, 'highpass');
   }
 
   /** Jets of water going up: a hiss that swells, over a low rush. */
-  function jets(audio: AudioContext): void {
-    const into = bus(audio);
+  function jets(audio: AudioContext, into: AudioNode): void {
     rumble(audio, 2600, 0.24, 2, { into, attack: 0.5, release: 0.9 }, 'highpass');
     rumble(audio, 500, 0.3, 1.8, { into, at: 0.1, attack: 0.4, release: 0.8 });
   }
 
+  /** A long sound of the map as a voice: through a bus of its own, and the music makes room for it. */
+  const long = (run: (audio: AudioContext, into: AudioNode) => void) => (
+    (audio: AudioContext) => hazard(audio, run, bus(audio))
+  );
+
   const VOICES = {
-    plunge,
-    alarm,
-    winch,
-    horn,
-    shipHorn,
-    bargeHorn,
-    tramBell,
+    plunge: long(plunge),
+    alarm: long(alarm),
+    winch: long(winch),
+    horn: long(horn),
+    shipHorn: long(shipHorn),
+    bargeHorn: long(bargeHorn),
+    tramBell: long(tramBell),
     revs,
     refill,
     tankBurst,
-    hiss,
+    hiss: long(hiss),
     fizzle,
     fire(audio: AudioContext) {
       tone(audio, 'square', 180, 50, 0.5, 0.18);
@@ -1292,8 +1323,8 @@ export function createSound(
     shing,
     thunk,
     ring,
-    gust,
-    jets,
+    gust: long(gust),
+    jets: long(jets),
     crash,
   };
 
@@ -1516,6 +1547,7 @@ export function createSound(
           // The scene that caused it makes room.
           sceneBus?.gain.setValueAtTime(1, audio.currentTime);
           sceneBus?.gain.exponentialRampToValueAtTime(DUCKED, audio.currentTime + 0.2);
+          if (sceneBus) hazards.delete(sceneBus); // and the music need not make room for what is faded
           sceneBus = null;
           retire(wreckBus);
           wreckBus = bus(audio);
@@ -1523,13 +1555,13 @@ export function createSound(
         case 'splitBurst':
           return burst(audio, (wreckBus ??= bus(audio)));
         case 'shellsFall':
-          return shellsFall(audio, (sceneBus ??= bus(audio)));
+          return hazard(audio, shellsFall);
         case 'trainRun':
-          return trainRun(audio, (sceneBus ??= bus(audio)));
+          return hazard(audio, trainRun);
         case 'tramRun':
-          return tramRun(audio, (sceneBus ??= bus(audio)));
+          return hazard(audio, tramRun);
         case 'scootersRun':
-          return scootersRun(audio, (sceneBus ??= bus(audio)));
+          return hazard(audio, scootersRun);
         case 'tollHigh':
           return void toll(audio, TOLL_HIGH);
         case 'tollLow':
@@ -1545,8 +1577,14 @@ export function createSound(
         case 'jet':
           return jet(audio);
         case 'fireworksRun':
-          return fireworksRun(audio, (sceneBus ??= bus(audio)));
+          return hazard(audio, fireworksRun);
       }
+    },
+    hazardSounding() {
+      // Not `audible()`: a context that has yet to go on again is not heard.
+      if (silent() || stopped || ctx?.state !== 'running') return false;
+      for (const until of hazards.values()) if (ctx.currentTime < until) return true;
+      return false;
     },
     burning(on) {
       const audio = audible();

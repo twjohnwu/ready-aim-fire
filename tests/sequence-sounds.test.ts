@@ -415,6 +415,218 @@ describe.each(SOUNDS)('the sound of %s', (_name, cap, make) => {
   });
 });
 
+// ---------- the long sounds of a map, which the music makes room for ----------
+
+describe('a long hazard sound', () => {
+  async function unlocked(muted = false) {
+    const actual = await vi.importActual<typeof import('../src/game/sound')>('../src/game/sound');
+    const page = new EventTarget();
+    stubAudio(page, muted);
+    const sound = actual.createSound();
+    page.dispatchEvent(new Event('click'));
+    return { sound, audio: FakeContext.made[0] };
+  }
+  /** When the last of them falls silent: noise that does not loop ends with the second of it there is. */
+  const heardUntil = (sources: Node[]) => Math.max(...sources.map((s) => (
+    'kind' in s && s.kind === 'noise' && !s.loop ? Math.min(s.until, s.from + 1) : s.until
+  )));
+  const HAZARDS = ['shellsFall', 'trainRun', 'tramRun', 'scootersRun', 'fireworksRun', 'truckTune', 'jet'] as const;
+
+  it.each(HAZARDS)('%s is sounding until the last of it has ended, or a hush', async (name) => {
+    const { sound, audio } = await unlocked();
+    expect(sound.hazardSounding()).toBe(false);
+    audio.currentTime = 5;
+    sound.effect(name);
+    const end = heardUntil(audio.sources);
+    expect(sound.hazardSounding()).toBe(true);
+    audio.currentTime = end - 0.01;
+    expect(sound.hazardSounding()).toBe(true);
+    audio.currentTime = end + 0.01;
+    expect(sound.hazardSounding()).toBe(false);
+    sound.effect(name);
+    expect(sound.hazardSounding()).toBe(true);
+    sound.effect('hush');
+    expect(sound.hazardSounding()).toBe(false);
+  });
+
+  /** The map's other sounds of 0.8 s and longer, by what lets each be heard. */
+  const MAP_SOUNDS: [string, (sound: Sound) => void][] = [
+    ...([
+      ['sandstorm gust', { type: 'spell', kind: 'storm', stage: 'warn' }],
+      ['fountain jets', { type: 'spell', kind: 'fountain', stage: 'warn' }],
+      ['train horn', { type: 'trainAnnounced' }],
+      ['tram bell', { type: 'trainAnnounced', kind: 'tram' }],
+      ['ferry horn', { type: 'ferryMoved', leaves: true }],
+      ['barge horn', { type: 'bargesAnnounced' }],
+      ['bridge alarm', { type: 'bridgeAnnounced' }],
+      ['bridge winch', { type: 'bridgeOpened' }],
+      ['hydrant hiss', { type: 'hydrantBurst' }],
+      ['plunge', { type: 'boatSunk' }],
+    ] as const).map(([name, event]): [string, (s: Sound) => void] => [name, (s) => s.play([event as unknown as SimEvent])]),
+  ];
+
+  // The asked times, from the call at 5 s: when each noise starts and stops, and whether it loops.
+  it.each([
+    ['sandstorm gust', { type: 'spell', kind: 'storm', stage: 'warn' }, 2.4,
+      [[0, 2.4, true], [0.5, 2.3, true], [0, 2.2, true]]],
+    ['fountain jets', { type: 'spell', kind: 'fountain', stage: 'warn' }, 2, [[0, 2, true], [0.1, 1.9, true]]],
+    ['hydrant hiss', { type: 'hydrantBurst' }, 1.12, [[0.02, 1.12, true], [0.02, 0.82, false]]],
+  ] as const)('the noise of the %s lasts as long as is asked', async (_name, event, seconds, wanted) => {
+    const { sound, audio } = await unlocked();
+    audio.currentTime = 5;
+    sound.play([event as unknown as SimEvent]);
+    const noises = audio.sources.filter((s) => 'kind' in s && s.kind === 'noise');
+    expect(noises.map((s) => s.loop)).toEqual(wanted.map(([, , loop]) => loop));
+    noises.forEach((s, i) => {
+      expect(s.from - 5).toBeCloseTo(wanted[i][0], 6);
+      expect(s.until - 5).toBeCloseTo(wanted[i][1], 6);
+    });
+    audio.currentTime = 5 + seconds - 0.01;
+    expect(sound.hazardSounding()).toBe(true);
+    audio.currentTime = 5 + seconds + 0.01;
+    expect(sound.hazardSounding()).toBe(false);
+  });
+
+  it('does not loop noise of a second or less', async () => {
+    const { sound, audio } = await unlocked();
+    sound.effect('trainRun');
+    const noises = audio.sources.filter((s) => 'kind' in s && s.kind === 'noise');
+    expect(noises.some((s) => Math.abs(s.until - s.from - 1) < 1e-9)).toBe(true);
+    expect(noises.filter((s) => s.loop)).toEqual([]);
+  });
+
+  it.each(MAP_SOUNDS)('the %s is sounding until the last of it has ended, or a hush', async (_name, make) => {
+    const { sound, audio } = await unlocked();
+    audio.currentTime = 5;
+    make(sound);
+    const end = heardUntil(audio.sources);
+    expect(end - 5).toBeGreaterThanOrEqual(0.8);
+    expect(sound.hazardSounding()).toBe(true);
+    audio.currentTime = end - 0.01;
+    expect(sound.hazardSounding()).toBe(true);
+    audio.currentTime = end + 0.01;
+    expect(sound.hazardSounding()).toBe(false);
+    make(sound);
+    sound.effect('hush');
+    expect(sound.hazardSounding()).toBe(false);
+  });
+
+  it.each(MAP_SOUNDS)('the %s is sounding to its end by a clock that moves while it is scheduled', async (_name, make) => {
+    const { sound, audio } = await unlocked();
+    let time = 5;
+    Object.defineProperty(audio, 'currentTime', { get: () => (time += 0.002), configurable: true });
+    make(sound);
+    const end = heardUntil(audio.sources);
+    Object.defineProperty(audio, 'currentTime', { value: end - 0.001, configurable: true });
+    expect(sound.hazardSounding()).toBe(true);
+    Object.defineProperty(audio, 'currentTime', { value: end + 0.001, configurable: true });
+    expect(sound.hazardSounding()).toBe(false);
+  });
+
+  // Every turn begins with one of these: the music would dip each time.
+  it.each(['tollHigh', 'tollLow', 'strikeHigh', 'strikeLow'] as const)('%s is none', async (name) => {
+    const { sound, audio } = await unlocked();
+    sound.effect(name);
+    expect(audio.sources.length).toBeGreaterThan(0);
+    expect(sound.hazardSounding()).toBe(false);
+  });
+
+  it.each([['elise', 0.1], ['prayer', 0.9]])('the truck plays %s loud enough to be heard over the music', async (_tune, chance) => {
+    const { sound, audio } = await unlocked();
+    vi.spyOn(Math, 'random').mockReturnValue(chance);
+    sound.effect('truckTune');
+    expect(peak(audio.sources)).toBeCloseTo(0.475, 6);
+    vi.mocked(Math.random).mockRestore();
+  });
+
+  it('lasts as long as the longest of those that sound together', async () => {
+    const { sound, audio } = await unlocked();
+    sound.effect('trainRun');
+    sound.effect('shellsFall'); // the shorter one, through the same bus
+    audio.currentTime = 1.5;
+    expect(sound.hazardSounding()).toBe(true);
+  });
+
+  it('is not heard while the context has yet to go on again', async () => {
+    const { sound, audio } = await unlocked();
+    sound.effect('scootersRun');
+    Object.assign(audio, {
+      suspend: () => Promise.resolve(void (audio.state = 'suspended')),
+      resume: () => new Promise<void>(() => {}),
+    });
+    sound.hold(true);
+    sound.hold(false);
+    expect(sound.hazardSounding()).toBe(false);
+    audio.state = 'running';
+    expect(sound.hazardSounding()).toBe(true);
+  });
+
+  it.each(HAZARDS)('%s is sounding to its end by a clock that moves while it is scheduled', async (name) => {
+    const { sound, audio } = await unlocked();
+    let time = 5;
+    Object.defineProperty(audio, 'currentTime', { get: () => (time += 0.002), configurable: true });
+    sound.effect(name);
+    const end = heardUntil(audio.sources);
+    Object.defineProperty(audio, 'currentTime', { value: end - 0.001, configurable: true });
+    expect(sound.hazardSounding()).toBe(true);
+    Object.defineProperty(audio, 'currentTime', { value: end + 0.001, configurable: true });
+    expect(sound.hazardSounding()).toBe(false);
+  });
+
+  it('is not one that a splitting shot has faded away', async () => {
+    const { sound } = await unlocked();
+    sound.effect('scootersRun');
+    sound.effect('splitStart');
+    expect(sound.hazardSounding()).toBe(false);
+  });
+
+  it.each([
+    ['deflect', (s: Sound) => s.effect('deflect')],
+    ['shotDown', (s: Sound) => s.effect('shotDown')],
+    ['fuse', (s: Sound) => s.effect('fuse')],
+    ['crackle', (s: Sound) => s.effect('crackle')],
+    ['splitStart', (s: Sound) => s.effect('splitStart')],
+    ['splitBurst', (s: Sound) => s.effect('splitBurst')],
+    ['an impact', (s: Sound) => s.play([landing('shell')])],
+    ['a shot', (s: Sound) => s.play([fired], undefined, 'howitzer')],
+    ['the rotor of a helicopter', (s: Sound) => s.rotor(true)],
+    ['engines starting off', (s: Sound) => s.play([{ type: 'trainAnnounced', kind: 'scooters' } as unknown as SimEvent])],
+    ['a helicopter coming down', (s: Sound) => s.play([{ type: 'helicopterDown' } as unknown as SimEvent])],
+  ])('is not %s', async (_name, make) => {
+    const { sound } = await unlocked();
+    make(sound);
+    expect(sound.hazardSounding()).toBe(false);
+  });
+
+  it.each([
+    ['muted', (s: Sound) => s.setMuted(true)],
+    ['at volume 0', (s: Sound) => s.setVolume(0)],
+    ['while the match waits', (s: Sound) => s.hold(true)],
+    ['cut off by a new scene', (s: Sound) => s.play([], 'lanceRise')],
+  ])('is not heard %s', async (_name, stop) => {
+    const { sound, audio } = await unlocked();
+    Object.assign(audio, { suspend: () => Promise.resolve() });
+    sound.effect('scootersRun');
+    stop(sound);
+    expect(sound.hazardSounding()).toBe(false);
+  });
+
+  it.each(['truckTune', 'jet'] as const)('%s is cut off by the result', async (name) => {
+    const { sound } = await unlocked();
+    sound.effect(name);
+    sound.outcome('won');
+    expect(sound.hazardSounding()).toBe(false);
+  });
+
+  it('is none while the sound is off, or before a gesture', async () => {
+    const { sound } = await unlocked(true);
+    sound.effect('scootersRun');
+    expect(sound.hazardSounding()).toBe(false);
+    const actual = await vi.importActual<typeof import('../src/game/sound')>('../src/game/sound');
+    expect(actual.createSound().hazardSounding()).toBe(false);
+  });
+});
+
 // ---------- firing ----------
 
 describe.each(['player', 'computer'] as Side[])('the firing of the %s', (side) => {

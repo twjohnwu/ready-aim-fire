@@ -320,6 +320,8 @@ const PHRASE_FADE = 0.3; // s, from the battle to the phrase of the result
 const CUT = 0.06; // s, when music is switched off
 /** What is left of the music under a scene or a wind-up. */
 export const DUCK = 0.35;
+/** And under the long sound of a hazard of the map, which is fainter than a scene's. */
+export const HAZARD_DUCK = 0.25;
 
 /** A gain that moves in straight lines, from wherever it is. */
 function createFader(audio: AudioContext, param: AudioParam, value: number) {
@@ -328,12 +330,13 @@ function createFader(audio: AudioContext, param: AudioParam, value: number) {
   let start = 0;
   let end = 0;
   param.setValueAtTime(value, audio.currentTime);
-  return (next: number, seconds: number): void => {
+  /** `down` is how long it takes if that is a fall from where it is now. */
+  return (next: number, seconds: number, down = seconds): void => {
     const now = audio.currentTime;
     from = now >= end ? to : from + ((to - from) * (now - start)) / (end - start);
     to = next;
     start = now;
-    end = now + seconds;
+    end = now + (next < from ? down : seconds);
     param.cancelScheduledValues(now);
     param.setValueAtTime(from, now);
     param.linearRampToValueAtTime(to, end);
@@ -365,8 +368,11 @@ export interface Music {
   battle(map: MapId): void;
   /** The phrase of the result, once; then the menu's music, or nothing. */
   result(won: boolean, menuAfter: boolean): void;
-  /** Every frame of a match: a scene or a wind-up is on, and the match is close to its end. */
-  follow(ducked: boolean, tense: boolean): void;
+  /**
+   * Every frame of a match: a scene or a wind-up is on, the match is close to its end, and a long hazard
+   * sound is sounding. The music goes down to the lowest level that one of them asks for.
+   */
+  follow(ducked: boolean, tense: boolean, hazard?: boolean): void;
   on(): boolean;
   setOn(value: boolean): void;
   /** 0 to 100. */
@@ -381,7 +387,7 @@ export function createMusic(): Music {
   let noise: AudioBuffer | null = null;
   let input: GainNode | null = null;
   let setLevel: Deck['fade'] = () => {};
-  let setDuck: Deck['fade'] = () => {};
+  let setDuck: ReturnType<typeof createFader> = () => {};
   const scores = new Map<Piece, Score>();
   /** What fits the screen, whether it can be heard or not, and what follows a phrase. */
   let piece: Piece | null = null;
@@ -390,7 +396,8 @@ export function createMusic(): Music {
   let bar = 0;
   let decks: Deck[] = [];
   let timer: ReturnType<typeof setInterval> | null = null;
-  let ducked = false;
+  /** What is left of the music just now. */
+  let duckedTo = 1;
   let tense = false;
 
   const level = () => MUSIC_LEVEL * gainOf(volume);
@@ -551,6 +558,9 @@ export function createMusic(): Music {
     if (piece === next) return;
     piece = next;
     bar = 0;
+    // A phrase is heard in full from its first note, sooner than a hazard sound would let the music back;
+    // where nothing plays yet, that note is at most LATE away.
+    if (next.once) setDuck(1, timer ? PHRASE_FADE : LATE);
     if (!timer) return sync();
     const seconds = next.once ? PHRASE_FADE : CROSS_FADE;
     fadeOut(seconds);
@@ -558,11 +568,12 @@ export function createMusic(): Music {
     pump();
   }
 
-  function follow(duck: boolean, near: boolean): void {
+  function follow(duck: boolean, near: boolean, hazard = false): void {
     tense = near;
-    if (duck === ducked) return;
-    ducked = duck;
-    setDuck(duck ? DUCK : 1, duck ? 0.15 : 0.5);
+    const next = Math.min(duck ? DUCK : 1, hazard ? HAZARD_DUCK : 1);
+    if (next === duckedTo) return;
+    setDuck(next, 0.5, 0.15);
+    duckedTo = next;
   }
 
   document.addEventListener('visibilitychange', sync);
@@ -576,7 +587,7 @@ export function createMusic(): Music {
       setLevel = createFader(audio, master.gain, level());
       input = audio.createGain();
       input.connect(master);
-      setDuck = createFader(audio, input.gain, ducked ? DUCK : 1);
+      setDuck = createFader(audio, input.gain, duckedTo);
       setAudible('music', on && volume > 0);
       audio.onstatechange = sync;
       sync();
