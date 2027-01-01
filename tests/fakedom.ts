@@ -99,6 +99,8 @@ export class FakeElement extends FakeTarget {
       return String(this[name] ?? '');
     },
   };
+  /** Its own place on the page, in place of the one that all have (PageOptions.rect). */
+  box: { left: number; top: number; width: number; height: number } | null = null;
   private own = '';
   private html = '';
 
@@ -221,11 +223,20 @@ export class FakeElement extends FakeTarget {
     for (let at: FakeElement | null = this; at; at = at.parent) if (at.hidden) return;
     this.page.lastFocused = this;
   }
+  blur(): void {
+    if (this.page.lastFocused === this) this.page.lastFocused = null;
+  }
   setPointerCapture(): void {}
   releasePointerCapture(): void {}
+  /** As in a browser, moved by the `translate(…px, …px)` of its own style and of those of all that it is in; no other transform counts. */
   getBoundingClientRect() {
-    const { width, height, top = 0 } = this.page.rect;
-    return { left: 0, top, right: width, bottom: top + height, width, height };
+    let { left = 0, top = 0, width, height }: { left?: number; top?: number; width: number; height: number } = this.box ?? this.page.rect;
+    for (let at: FakeElement | null = this; at; at = at.parent) {
+      const [, x, y] = /^translate\((-?[\d.]+)px, (-?[\d.]+)px\)$/.exec(String(at.style.transform ?? '')) ?? [];
+      left += Number(x ?? 0);
+      top += Number(y ?? 0);
+    }
+    return { left, top, right: left + width, bottom: top + height, width, height };
   }
   getContext(): null {
     return null;

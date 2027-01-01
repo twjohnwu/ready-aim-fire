@@ -2,7 +2,7 @@
 // that collapsed. Drawing only; the rules already have the new heights, and so has the terrain.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { Block, MAP_D, MAP_W, type Slab, type Terrain } from '../contract';
+import { Block, MAP_D, MAP_W, type Slab, type Terrain, type Vec3 } from '../contract';
 import { hash } from './buildings';
 import type { Effects } from './effects';
 import type { Quality } from './quality';
@@ -46,7 +46,7 @@ interface Piece {
 
 /** What broke in one frame, falling by its own clock. It may have lost pieces, or all of them, to a later one,
  *  and may outlast its time where a later one dug the ground out. */
-interface Fall { pieces: Piece[]; age: number; time: number; gravity: number; large: boolean }
+interface Fall { pieces: Piece[]; age: number; time: number; gravity: number; large: boolean; middle: Vec3 }
 
 export class Falling {
   readonly root = new THREE.Group();
@@ -174,7 +174,7 @@ export class Falling {
   private advance(f: Fall, dt: number): boolean {
     const before = f.age;
     f.age += dt;
-    if (f.large && f.age < f.time && Math.floor(f.age * 6) !== Math.floor(before * 6)) this.fx.jolt(SHAKE);
+    if (f.large && f.age < f.time && Math.floor(f.age * 6) !== Math.floor(before * 6)) this.fx.jolt(SHAKE, 'small', f.middle);
     for (const p of f.pieces) {
       if (p.down && this.under(p.x, p.z) < p.floor) { // dug out: it falls again
         p.down = false;
@@ -254,6 +254,13 @@ export class Falling {
       });
     }
     const large = this.blocks > LARGE_COLLAPSE;
+    const middle = { x: 0, y: 0, z: 0 };
+    for (const { cell, to } of broken) {
+      middle.x += ((cell % MAP_W) + 0.5) / broken.length;
+      middle.y += to / broken.length;
+      middle.z += (Math.floor(cell / MAP_W) + 0.5) / broken.length;
+    }
+    if (large) this.fx.jolt(0, 'huge', middle);
     // Dust along the break.
     const stride = Math.ceil(broken.length / MAX_CLOUDS);
     for (let i = 0; i < broken.length; i += stride) {
@@ -261,7 +268,7 @@ export class Falling {
       this.cloud((cell % MAP_W) + 0.5, to + 0.5, Math.floor(cell / MAP_W) + 0.5, 1);
     }
     broken.length = this.blocks = 0;
-    return { pieces, age: 0, time, gravity: (2 * tallest) / (time * time), large };
+    return { pieces, age: 0, time, gravity: (2 * tallest) / (time * time), large, middle };
   }
 
   private cloud(x: number, y: number, z: number, size: number): void {

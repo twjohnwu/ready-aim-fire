@@ -1,5 +1,5 @@
 // Virtual stick at the bottom left. Follows one pointer, identified by pointerId.
-import { el } from './dom';
+import { el, restingBounds } from './dom';
 
 const DEAD_ZONE = 0.12;
 const KNOB_TRAVEL = 44; // px from the centre at full tilt
@@ -23,7 +23,7 @@ export function createStick(parent: HTMLElement): Stick {
   }
 
   function move(e: PointerEvent): void {
-    const r = node.getBoundingClientRect();
+    const r = restingBounds(node);
     let dx = (e.clientX - r.left - r.width / 2) / KNOB_TRAVEL;
     let dy = (e.clientY - r.top - r.height / 2) / KNOB_TRAVEL;
     const length = Math.hypot(dx, dy);

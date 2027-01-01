@@ -30,6 +30,8 @@ import { BANNER_MS } from '../ui/banner';
 import { forceDifficulty, getDifficulty } from '../ui/difficulty';
 import { forceMap, type Loadout } from '../ui/menus';
 import { addResult, loadRecord } from '../ui/record';
+import { getView } from '../ui/view';
+import { stopVibration, vibrate } from '../ui/vibration';
 import { claimMatches } from './claim';
 import { SceneHold } from './hold';
 import { createMusic } from './music';
@@ -116,8 +118,12 @@ const movesAim = (e: SimEvent, shell: ShellId): boolean => (
   AIM_MOVERS.has(e.type) || (e.type === 'sceneryBroken' && isHazard(e.kind)) || (shell === 'bomb1910' && (e.type === 'fuelBroken' || e.type === 'sceneryBroken'))
 );
 
+/** Whether the player's own move phase is on. */
+const ownMove = ({ turn, phase }: Pick<MatchState, 'turn' | 'phase'>): boolean => turn === 'player' && phase === 'move';
+
+/** The player chooses how the own move phase is seen; all else is seen from behind the gun. */
 function viewMode(state: Pick<MatchState, 'turn' | 'phase'>): ViewMode {
-  return state.turn === 'player' && state.phase === 'move' ? 'top' : 'barrel';
+  return ownMove(state) ? getView() : 'barrel';
 }
 
 function hudView(state: MatchState): HudView {
@@ -321,6 +327,10 @@ export function startGame(
   const ui = createUi(root, {
     onStart: start,
     onEndMove: () => press((sim) => sim.endMove()),
+    inOwnMove() {
+      const sim = live();
+      return !!sim && ownMove(sim.state);
+    },
     onAimDelta(dYaw, dPitch) {
       const sim = live();
       if (!sim) return;
@@ -520,9 +530,42 @@ export function startGame(
     if (match) sound.effect(stage === 'salvo' ? 'shellsFall' : `${stage}Run`);
   });
 
+  /** The HUD stands still, and the phone too, whatever the picture does. */
+  function feelNothing(): void {
+    ui.shake?.(0, 0);
+    stopVibration();
+  }
+
+  /** The HUD goes with the picture as something goes off, and the phone vibrates; neither behind a result or what covers the HUD, nor without a picture. */
+  function shake(): void {
+    if (!match || match.resultShown || renderer.contextLost()) return feelNothing();
+    const { x, y } = renderer.sway();
+    ui.shake?.(x, y);
+    if (ui.covered?.()) return; // what ran was cut off as it was covered
+    const blow = renderer.blow();
+    if (blow) vibrate(blow);
+  }
+
+  /** Ends it at once, in the picture too: the match waits, or is not seen. */
+  function stopShake(): void {
+    feelNothing();
+    renderer.stopShake(); // which settles the picture on screen
+  }
+
+  /**
+   * For a match that waits: what is stale is drawn again, without time. Not after a press that the rules have yet to tell of, as the
+   * picture would be ahead of it: it stays stale then, until it can be drawn.
+   */
+  function redraw(current: Match): void {
+    if (!stale || current.sim.state.phase !== current.phase) return;
+    renderer.frame(current.sim.state, 0);
+    stale = false;
+  }
+
   /** Drops the current match, finished or not. */
   function drop(): void {
     match = null;
+    stopShake();
     isPicking = false;
     if (versus) ui.offerSwitch(null);
     versus = null;
@@ -915,7 +958,7 @@ export function startGame(
     current.lostTurn = Math.max(0, current.lostTurn - real);
     if (current.hold.pass(real)) {
       stopDriving();
-      renderer.frame(sim.state, dt);
+      renderer.frame(sim.state, dt, real);
       ui.updateHud(current.shown, current.hold.on); // as it was, but for the controls
       announceAwards(current, real);
       return;
@@ -932,6 +975,8 @@ export function startGame(
       if (moved) current.wheels[moved] = parked(state[moved]);
     }
     driving(current, dt);
+    // Before it is shown: what a shot strikes at once has its close look only from behind the gun.
+    if (events.some((e) => e.type === 'fired')) renderer.setView('barrel');
     show(current, events);
     renderer.setView(viewMode(renderer.pictured(state)));
     burn(current);
@@ -952,7 +997,7 @@ export function startGame(
     }
     if (events.some((e) => movesAim(e, state.playerShell))) current.changes += 1;
     updateAimLine(current);
-    renderer.frame(state, dt);
+    renderer.frame(state, dt, real);
     updateHud(current);
     announceAwards(current, real);
 
@@ -1000,6 +1045,7 @@ export function startGame(
     const lost = renderer.contextLost();
     watchPicture(lost, real);
     tellAway();
+    if (lost || ui.paused()) stopShake();
     // Between two humans the match goes on: held up on one side only, the two would come apart.
     if (lost && !versus) {
       stopDriving();
@@ -1014,14 +1060,13 @@ export function startGame(
     if (ui.paused() && match && canWait()) {
       freeze();
       unduck(match);
-      // Without time, and not after a press that the rules have yet to tell of: the picture would be ahead of it.
-      if (stale && match.sim.state.phase === match.phase) renderer.frame(match.sim.state, 0);
-      stale = false;
+      redraw(match);
       return;
     }
     thaw();
-    stale = false;
     if (ui.paused()) {
+      // Between two the picture gets no frames either while this device is paused.
+      if (match) redraw(match);
       stopDriving();
       sound.burning?.(false);
       sound.rotor?.(false);
@@ -1031,7 +1076,9 @@ export function startGame(
       versus?.frame(real, true);
       return;
     }
+    stale = false;
     if (match) tick(match, Math.min(real, MAX_DT), real);
+    shake();
     versus?.frame(real, match?.hold.on === true);
     if (lost && match) ui.peerNotice('error.graphicsLost'); // after the session's own notice
   }
@@ -1040,6 +1087,7 @@ export function startGame(
   document.addEventListener('visibilitychange', () => {
     last = null;
     stale = true;
+    stopShake();
     tellAway();
   });
   const resize = () => {

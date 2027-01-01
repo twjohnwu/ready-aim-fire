@@ -2,7 +2,7 @@
 import { PITCH_MAX, PITCH_MIN, type HudView } from '../contract';
 import { t } from '../i18n';
 import type { Turn } from './aim';
-import { el, localized, onChange, textOf, translated } from './dom';
+import { el, localized, onChange, restingBounds, textOf, translated } from './dom';
 
 const RAD = Math.PI / 180;
 const MIN_DEG = Math.round(PITCH_MIN / RAD);
@@ -63,7 +63,7 @@ export function createGauges(edge: HTMLElement, centre: HTMLElement, turn: Turn)
   let pointer: number | null = null;
   let pitch = 0; // radians: the last value shown or asked for
   function drag(e: PointerEvent): void {
-    const r = scale.getBoundingClientRect();
+    const r = restingBounds(scale);
     const share = Math.max(0, Math.min(1, (r.bottom - e.clientY) / r.height));
     const target = PITCH_MIN + share * (PITCH_MAX - PITCH_MIN);
     const delta = target - pitch;

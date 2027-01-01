@@ -1,13 +1,13 @@
 // Three.js scene of one match. The game calls frame() every tick; rendering happens there.
 import * as THREE from 'three';
-import { Block, MAP_W } from '../contract';
+import { Block, MAP_D, MAP_W } from '../contract';
 import type {
   CreateRenderer, MatchState, Renderer, Side, SimEvent, Vec3, VehicleId, VehicleState,
 } from '../contract';
 import { VEHICLES } from '../sim/data';
 import { deckTop, isHeldUp, isOverDeck } from '../sim/deck';
 import { cracksOf } from '../sim/span';
-import { cellAt, inMap, middleOf } from '../sim/terrain';
+import { cellAt, inMap, middleOf, OPEN_GROUND } from '../sim/terrain';
 import type { Track } from '../sim/train';
 import { motionReduced } from '../ui/motion';
 import { Aftermath } from './aftermath';
@@ -23,13 +23,15 @@ import { BargesView } from './barges';
 import { FerryView } from './ferry';
 import { HydrantView } from './hydrants';
 import { Dressing } from './dressing';
-import { Effects } from './effects';
+import { type Blow, Effects } from './effects';
+import { Exhaust } from './exhaust';
 import { Firing, type FireCue } from './firing';
 import { Fires } from './fires';
 import { footOf, heldIn } from './foot';
 import { GroundMarks } from './ground';
 import { Hazards } from './hazards';
 import { HelicopterView } from './helicopters';
+import type { HungFx } from './hung';
 import { DESTROY_AFTER } from './killscenes';
 import { Lights } from './lights';
 import { FountainView } from './fountain';
@@ -67,6 +69,8 @@ export { type FireCue, type ResultCue, type SceneCue };
 
 /** What the scene offers on top of the contract's Renderer. */
 export interface SceneRenderer extends Renderer {
+  /** `real`: the seconds since the last frame, where `dt` is held to a limit; the shake of the camera goes by them. */
+  frame(state: MatchState, dt: number, real?: number): void;
   /** True while a slow-motion scene plays, a runner comes apart or a salvo or a train of the map is seen to come. */
   inScene(): boolean;
   /** True while a vehicle that has fired is still being loaded; the rules have to wait for the 'released' cue. */
@@ -97,6 +101,14 @@ export interface SceneRenderer extends Renderer {
   onMapStage(listener: (stage: MapStage) => void): void;
   /** `listener` hears the airliner of a map set out on a pass, from within frame(). */
   onFlyover(listener: () => void): void;
+  /** How far the camera was shaken in the last frame, in blocks per axis; 0 while the player aims in the top view. */
+  shake(): number;
+  /** How far that has moved the picture on the screen in the last frame, in blocks to the right and down: against the camera. One object, filled anew. */
+  sway(): Readonly<{ x: number; y: number }>;
+  /** The strongest blow that came with that frame; null for none. */
+  blow(): Blow | null;
+  /** Ends the shake at once: a picture that was drawn shaken is drawn again from where the camera rests. */
+  stopShake(): void;
 }
 
 /** How strong the light from the sky is. */
@@ -114,6 +126,8 @@ const HIT_SHAKE = 0.12;
 
 /** Dust off a building that cracks: at most about so many puffs, and their colour. */
 const CRACK_CLOUDS = 12;
+/** What the top view looks at. */
+const MIDDLE: Vec3 = { x: MAP_W / 2, y: OPEN_GROUND, z: MAP_D / 2 };
 /** Splashes at most where a span of a bridge goes down. */
 const SPLASHES = 8;
 const CRACK_DUST = 0x9c9388;
@@ -122,6 +136,23 @@ const CRACK_DUST = 0x9c9388;
 const VEHICLE_DEBRIS = new Map((Object.keys(VEHICLES) as VehicleId[]).map((id) => [
   id, VEHICLES[id].parts.filter((p) => p.role === 'body' || p.role === 'turret').map((p) => p.color),
 ]));
+
+type Impact = Extract<SimEvent, { type: 'impact' }>;
+type Damage = Extract<SimEvent, { type: 'damage' }>;
+
+/** A pellet of a Mangonel is small whatever it is of, and so is what a Molotov or a fuel tank scatters. */
+function blowOf({ barrage, by, shell, radius }: Impact, state: MatchState): Blow {
+  if (barrage !== undefined) return 'heavy';
+  if ((by !== 'field' && state[by].id === 'mangonel') || (shell === 'molotov' && radius > 0)) return 'small';
+  return shell === 'bomb1910' || shell === 'mjolnir' ? 'heavy' : 'shell';
+}
+
+function blowOfDamage({ cause, crit, by }: Damage, state: MatchState): Blow {
+  if (by !== 'field' && state[by].id === 'mangonel') return 'small'; // a pellet, also one that is critical
+  if (cause === 'kill') return 'huge';
+  if (cause === 'burn') return 'small';
+  return crit || cause === 'salvo' || cause === 'train' || cause === 'tram' ? 'heavy' : 'shell';
+}
 
 /** `more`: parts that come after the scene's own, with nothing else here to know of them. */
 export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: readonly Part[] = []): SceneRenderer => {
@@ -138,7 +169,8 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
   const terrain: TerrainView = pickQuality() === 'high' ? new VoxelTerrain(res) : new BoxTerrain(res);
   const surround = new Surround(res);
   const ground = new GroundMarks(res, terrain, surround);
-  const fx = new Effects(res, ground);
+  // Asked with every blow, also where the scene is drawn without a page, as in tests.
+  const fx = new Effects(res, ground, () => typeof window !== 'undefined' && motionReduced());
   const shots = new Projectiles(res, fx, surround);
   const cuts = new Cutscenes(res, fx);
   const firing = new Firing(res, fx);
@@ -175,10 +207,10 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
   const hydrants = new HydrantView(res, fx, pickQuality(), motionReduced);
   const helicopters = new HelicopterView(res, fx, motionReduced, (cell) => timber.shown.height[cell]);
   mapped.dropsFrom = (place, barrage) => helicopters.dropsFrom(place, barrage);
-  const overhead = new Overhead(res, pickQuality() === 'high', fx, motionReduced);
+  /** What lands there is a ship. */
+  const shipFx: HungFx = { haze: fx.haze.bind(fx), jolt: (amount, _blow, at) => fx.jolt(amount, 'huge', at) };
+  const overhead = new Overhead(res, pickQuality() === 'high', shipFx, motionReduced);
   const waiting = new Waiting();
-  /** In the order in which they are loaded, updated and cleared: the glow has room for so many lights, and the first come get it. */
-  const parts: readonly Part[] = [marks, fires, hazards, ...more];
   let tracks: readonly Track[] = [];
   const rig = new CameraRig(terrain, surround, shots.shown);
   const ringGeo = res.own(new THREE.RingGeometry(0.85, 1, 24));
@@ -186,6 +218,9 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
     player: new VehicleView(res, 'player', ringGeo),
     computer: new VehicleView(res, 'computer', ringGeo),
   };
+  const exhaust = new Exhaust(fx, vehicles, pickQuality());
+  /** In the order in which they are loaded, updated and cleared: the glow has room for so many lights, and the first come get it. */
+  const parts: readonly Part[] = [marks, fires, hazards, exhaust, ...more];
   scene.add(
     hemi, sun, sky.mesh, terrain.group, surround.group, vehicles.player.root, vehicles.computer.root, shots.root, fx.root, aim.root,
     cuts.root, firing.root, ground.mesh, weather.mesh, falling.root, timber.root, broken.root, shock.root,
@@ -199,6 +234,23 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
   let loaded = false;
   let time = 0;
   let aiming = false;
+  /** How far the camera is shaken in this frame. */
+  let shake = 0;
+  const sway = { x: 0, y: 0 };
+  /** The camera of the last frame, null once that is off the screen, and where it would have been without the shake. */
+  let taken: THREE.Camera | null = null;
+  const rest = new THREE.Vector3();
+  const moved = new THREE.Vector3();
+  const axis = new THREE.Vector3();
+  /** What the shake of this camera does to the picture: as it goes right and up, the picture goes left and down. */
+  function swing({ position, quaternion }: THREE.Camera): void {
+    moved.subVectors(position, rest);
+    sway.x = -moved.dot(axis.set(1, 0, 0).applyQuaternion(quaternion));
+    sway.y = moved.dot(axis.set(0, 1, 0).applyQuaternion(quaternion)); // down the screen
+  }
+  function steady(): void {
+    shake = sway.x = sway.y = 0;
+  }
   /** Where each vehicle that has lost its deck fell from, measured from where it is now, and for how many seconds it has been falling. */
   const dropped: Record<Side, { by: Vec3; since: number } | null> = { player: null, computer: null };
   /** Seconds of shaking left on each vehicle. */
@@ -258,6 +310,8 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
   const onContextRestored = () => {
     lost = false;
     resize();
+    exhaust.clear();
+    if (!firing.windingUp) firing.cancel(); // the game waits for a shot that is being loaded
   };
   // Optional: the tests stand a bare object in for the canvas.
   canvas.addEventListener?.('webglcontextlost', onContextLost);
@@ -308,6 +362,7 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
     const floor = floorOf(state, v.y);
     const shot = shots.stopped(state.projectiles, other(side), v.x, v.z, true);
     if (!shot) return;
+    firing.cancel(side);
     vehicles[side].update(v, 0, time); // the after-images stand where the rules have it now
     cuts.dodge(shot, v, state[other(side)], floor, (material) => vehicles[side].shadow(material));
     film(state);
@@ -325,6 +380,7 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
     const victim = { ...v, id, hp: hurt.hpAfter + hurt.amount, maxHp: VEHICLES[id].maxHp };
     const floor = floorOf(state, v.y);
     if (!shot || !cuts.kill(shot, victim, state[other(v.side)], floor)) return false;
+    firing.cancel(v.side);
     kill = effect;
     film(state);
     return true;
@@ -354,8 +410,10 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
       ferry.meet(event);
       const { player, computer } = drawnFrom(state);
       const now = { ...state, player, computer };
-      if (begins && event.type === 'transform') split.start(now[event.side], floorOf(state, now[event.side].y), beat);
-      else {
+      if (begins && event.type === 'transform') {
+        firing.cancel(event.side);
+        split.start(now[event.side], floorOf(state, now[event.side].y), beat);
+      } else {
         handleOne(event, now);
         waiting.show(event, timber.shown);
       }
@@ -381,6 +439,12 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
     }
   }
 
+  /** The middle one of these cells, on top of what the picture has there. */
+  function midst(cells: readonly number[]): Vec3 {
+    const cell = cells[cells.length >> 1];
+    return { ...middleOf(cell), y: timber.shown.height[cell] };
+  }
+
   /** Of the slab that was struck, as the rules or else the picture have it here, or of the terrain. */
   function debrisAt({ terrain: t }: MatchState, pos: Vec3, kind = overhead.kindAt(pos)): readonly number[] {
     return kind === null ? terrain.debrisAt(t, pos.x, pos.y, pos.z) : DEBRIS_OF[kind];
@@ -402,6 +466,7 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
       case 'impact': {
         // A bomb off the map lies on the ground there, which the rules do not have.
         const pos = e.shell === 'bomb1910' ? shots.shownAt(e.pos) : e.pos;
+        const blow = blowOf(e, state);
         strike.set(pos.x, pos.y, pos.z);
         haveStrike = true;
         ray.cell = -1;
@@ -410,11 +475,11 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
         if (e.struck) {
           struck[e.struck] = true;
           // A blade has no blast; the sparks and the damage's own debris show that it struck.
-          if (e.shell !== 'sword') fx.explode(e.pos, e.radius, VEHICLE_DEBRIS.get(e.vehicle ?? state[e.struck].id));
+          if (e.shell !== 'sword') fx.explode(e.pos, e.radius, VEHICLE_DEBRIS.get(e.vehicle ?? state[e.struck].id), blow);
         } else if (e.shell === 'sword') {
           fx.spray(pos, 8, 2.5, 0.14, [...debrisAt(state, pos, e.slab)], 0.4, 9);
         } else {
-          fx.explode(pos, e.radius, debrisAt(state, pos, e.slab));
+          fx.explode(pos, e.radius, debrisAt(state, pos, e.slab), blow);
         }
         if (e.shell === 'molotov') fx.spray(e.pos, 30, 5, 0.3, [0xff8a1e, 0xffc23c], 0.9, 9);
         if (e.on === 'vehicle') fx.spray(e.pos, 20, 8, 0.14, [0xffffff, 0xffe08a], 0.4, 10);
@@ -422,6 +487,7 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
       }
       case 'damage': {
         const v = state[e.side];
+        if (e.hpAfter <= 0) firing.cancel(e.side);
         if (e.cause === 'drowned') {
           sinking.begin(e.side);
           after.clearSide(e.side);
@@ -431,7 +497,7 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
         }
         const pos = centre(v, 0.4);
         fx.spray(pos, e.crit ? 60 : 34, e.crit ? 8 : 6, 0.3, [0xffc23c, 0xff5a1e, 0x4a4440, 0xd8d0c4], 0.8, 9);
-        fx.jolt(e.crit ? 0.105 : 0.07);
+        fx.jolt(e.crit ? 0.105 : 0.07, blowOfDamage(e, state), pos);
         if (e.cause !== 'burn') {
           // A splash, beam or reflected hit has no blast of its own on the vehicle.
           if (!struck[e.side]) fx.explode(pos, 1, VEHICLE_DEBRIS.get(v.id));
@@ -453,7 +519,7 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
         ray.z = e.to.z - e.from.z;
         haveStrike = true;
         if (!filmReflection(e, state)) fx.beam(e.from, e.to);
-        if (e.result === 'terrain') fx.explode(e.to, 1, debrisAt(state, e.to, e.slab));
+        if (e.result === 'terrain') fx.explode(e.to, 1, debrisAt(state, e.to, e.slab), 'shell');
         // The beam has no impact event; its end is where the shot landed.
         if (e.side === 'player' && e.result !== 'none') marks.landed(e.to);
         break;
@@ -488,9 +554,10 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
         if (e.shell === 'lance') fx.lightPillar(e.pos);
         else if (e.shell === 'boulder') fx.meteor(e.pos);
         else if (e.shell === 'rooster') fx.flock(e.pos);
-        else fx.explode(e.pos, 3);
+        else fx.explode(e.pos, 3, undefined, 'huge');
         break;
       case 'transform':
+        firing.cancel(e.side);
         vehicles[e.side].build(e.to);
         after.clearSide(e.side);
         if (!split.playing) fx.explode(centre(state[e.side]), 2); // the sequence has its own
@@ -516,20 +583,21 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
         if (helicopters.handle(e, state)) break;
         terrain.crack(timber.shown, e.cells);
         dust(e.cells);
-        fx.jolt(0.06);
+        fx.jolt(0.06, 'small', midst(e.cells)); // as all that is struck: the blast itself has shaken it
         break;
       }
       case 'buildingBitten':
         terrain.crack(timber.shown, e.left);
         falling.bite(timber.shown, e.cells);
-        fx.jolt(0.06);
+        fx.jolt(0.06, 'small', midst(e.cells));
         break;
       case 'slabHit':
         overhead.handle(e);
         dust(e.cells, overhead.topOf(e.cells)); // the rules may be ahead
-        fx.jolt(0.06);
+        fx.jolt(0.06, 'small', midst(e.cells));
         break;
       case 'slabFell':
+        if (e.deckOf !== undefined) fx.jolt(0, 'huge', midst(e.cells));
         if (overhead.handle(e)) falling.drop(timber.shown, e);
         hazards.remark();
         break;
@@ -541,14 +609,14 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
         if (bare.length > 0) terrain.leave(timber.shown, bare);
         falling.collapse(timber.shown, [...pieces]);
         hazards.remark();
-        fx.jolt(0.15);
+        fx.jolt(0.15, 'huge', midst(e.cells));
         break;
       }
       case 'spanHit': {
         const span = state.spans?.find(({ cells }) => cells[0] === e.cells[0]);
         if (span) terrain.crack(timber.shown, cracksOf({ ...span, lost: span.points - e.left })); // the rules may be ahead
         dust(e.cells);
-        fx.jolt(0.06);
+        fx.jolt(0.06, 'small', midst(e.cells));
         break;
       }
       case 'spanFell': {
@@ -570,14 +638,16 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
         skyShow.celebrate();
         const wait = cuts.killing ? DESTROY_AFTER : 0;
         const v = state[other(e.winner)];
+        firing.cancel(v.side);
         const isGone = sinking.has(v.side);
         sinking.takeWrecks(state); // shot on a span that then fell, the winner too
+        if (sinking.has(e.winner)) firing.cancel(e.winner);
         if (isGone) break; // the water has it
         const c = centre(v);
         const debris = VEHICLE_DEBRIS.get(v.id);
-        if (wait > 0) fx.later(wait, c.x, c.y, c.z, 5, debris);
-        else fx.explode(c, 5, debris);
-        fx.later(wait + 0.5, c.x, c.y + 0.5, c.z, 6, debris);
+        if (wait > 0) fx.later(wait, c.x, c.y, c.z, 5, debris, 'heavy');
+        else fx.explode(c, 5, debris, 'heavy');
+        fx.later(wait + 0.5, c.x, c.y + 0.5, c.z, 6, debris, 'heavy');
         for (let i = 0; i < 7; i++) {
           fx.later(
             wait + 0.15 + i * 0.14, c.x + Math.sin(i * 2.4) * 1.4, c.y + (i % 3) * 0.6, c.z + Math.cos(i * 2.4) * 1.4,
@@ -596,11 +666,12 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
         // are drawn from the state in frame().
         break;
       case 'breakdown':
+        firing.cancel(e.side);
         broken.strike(state[e.side]);
         break;
       case 'shock':
         shock.strike(e.pos, e.radius, floorOf(state, e.pos.y));
-        fx.jolt(0.06);
+        fx.jolt(0.06, state[state.turn].id === 'mangonel' ? 'small' : 'heavy', e.pos);
         break;
       case 'split': {
         // The heading of any sword in the air is near enough that of the one that split.
@@ -620,7 +691,7 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
       }
       case 'fuelBroken':
         hazards.drop(e.cell);
-        fx.explode(lyingAt(state, e.cell), 1.2, [0xe0241c, 0xffd21c, 0x4a4440]);
+        fx.explode(lyingAt(state, e.cell), 1.2, [0xe0241c, 0xffd21c, 0x4a4440], 'heavy');
         break;
       case 'sceneryBroken':
         scenery.broke(e.cell, e.kind, e.cause);
@@ -663,7 +734,7 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
         helicopters.handle(e, state);
         break;
       case 'boatHit':
-        fx.jolt(0.06);
+        fx.jolt(0.06, 'small', midst(e.cells));
         break;
       case 'boatSunk': {
         bridge.handle(e, timber.shown);
@@ -758,6 +829,8 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
       fountain.load(state, fountainOf(state.map));
       scenery.load(pictured, held);
       aiming = false;
+      steady();
+      taken = null;
       aim.set(null);
       rig.blend = rig.mode === 'barrel' ? 1 : 0;
       rig.reset();
@@ -765,8 +838,9 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
       resize();
     },
 
-    frame(state, dt) {
+    frame(state, dt, real = dt) {
       if (!loaded || lost) return;
+      fx.passTime(real);
       const slow = cuts.advance(dt);
       // After a kill that ended the match the camera stays for the last explosions.
       if (rig.staged ? !cuts.playing && state.phase !== 'over' : !firing.onShow && !split.onShow) rig.unstage();
@@ -818,8 +892,8 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
         }
         ground.drive(i, v, slow, fx);
       }
-      plating.update(vehicles, slow);
       firing.update(slow);
+      plating.update(vehicles, slow); // after it, for the cover rocks with the hull
       falling.update(slow);
       timber.update(slow);
       shots.loaded = firing.windingUp;
@@ -827,9 +901,16 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
       rig.loading = firing.windingUp || firing.recoiling;
       terrain.bombs = state.projectiles.filter((p) => p.rolling).map((p) => p.pos); // before the camera asks
       // The top view holds still while an aim line is up.
-      const camera = rig.update(drawn, slow, aiming && rig.mode === 'top' ? 0 : fx.shake);
+      shake = aiming && rig.mode === 'top' ? 0 : fx.shake;
+      let camera = rig.update(drawn, slow, 0);
+      rest.copy(camera.position);
+      if (shake > 0) camera = rig.update(drawn, 0, shake); // the same moment again, shaken
+      taken = camera;
+      if (shake > 0) swing(camera);
+      else steady();
       rig.fog(fog);
       const barrel = rig.sight(drawn, eye, look);
+      fx.lookAt(barrel ? look : MIDDLE);
       // Not the rules' own: that is ahead of the events a scene or a wind-up still holds back.
       terrain.clearView(timber.shown, barrel ? eye : null, look, player, computer);
       terrain.animate(timber.shown, dt); // real time: it also paces the chunk rebuilds
@@ -933,6 +1014,17 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
     },
 
     cameraYaw: () => rig.yaw(),
+    shake: () => shake,
+    sway: () => sway,
+    blow: () => fx.blow,
+    stopShake() {
+      fx.stopShake();
+      if (shake === 0) return;
+      steady();
+      if (!taken || lost) return;
+      taken.position.copy(rest);
+      gl.render(scene, taken);
+    },
     contextLost: () => lost,
     inScene: () => cuts.playing || split.playing || mapped.playing,
     windingUp: () => firing.windingUp,
@@ -987,12 +1079,14 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
       for (const { root } of Object.values(vehicles)) root.position.set(0, 0, 0); // back from a dodge
       if (firing.windingUp) firing.cancel();
       if (!lost) gl.clear(); // behind the title no further frame replaces the scene's last one
+      taken = null;
     },
 
     resize,
 
     dispose() {
       loaded = false;
+      taken = null;
       canvas.removeEventListener?.('webglcontextlost', onContextLost);
       canvas.removeEventListener?.('webglcontextrestored', onContextRestored);
       cuts.cancel();

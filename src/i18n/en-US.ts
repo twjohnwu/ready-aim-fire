@@ -222,6 +222,7 @@ export const enUS: Messages = {
   'audio.soundVolume': 'Sound volume',
   'audio.musicVolume': 'Music volume',
   'tool.settings': 'Settings',
+  'tool.view': 'Switch view',
   'settings.screen': 'Screen',
   'settings.direction': 'Screen direction',
   'settings.language': 'Language',
@@ -232,6 +233,7 @@ export const enUS: Messages = {
   'motion.follow': 'Follow phone',
   'motion.on': 'On',
   'motion.off': 'Off',
+  'settings.vibration': 'Vibration',
   'tool.fullscreen': 'Full screen',
   'tool.quit': 'New match',
   'hint.addToHome':

@@ -11,12 +11,12 @@ import { earnedLine } from './awards';
 import { createBannerSlot, type HitBanner } from './banner';
 import { createConfirm, type Question } from './confirm';
 import { getDirection } from './direction';
-import { button, el, localized, shownOf, tap, textOf, translated } from './dom';
+import { button, el, localized, ownKeys, shownOf, tap, textOf, translated } from './dom';
 import { fullscreenMode, keepScreenTurned, readDevice, toggleFullscreen, turnScreen } from './fullscreen';
-import { createHud } from './hud';
+import { createHud, type HudHandlers } from './hud';
 import { createHomeHint, createInstaller, isIOS, isIOSSafari } from './install';
 import { createMenus, type Loadout, type PairingHandlers, type Start, type VersusMenus } from './menus';
-import { followMotion } from './motion';
+import { followMotion, motionReduced, onMotionChange } from './motion';
 import { createPictures, type Picture } from './pictures';
 import { createSettings } from './settings';
 import { createMatchTimers } from './timers';
@@ -55,6 +55,10 @@ export interface OverlayUi extends Ui {
   /** Offers a button that hands this screen the other side, or takes it away; for trying the mode in one page. */
   offerSwitch(onSwitch: (() => void) | null): void;
   hitBanner(banner: HitBanner): void;
+  /** With every frame of a match: how far the shake has moved the picture, in blocks to the right and down; 0 and 0 as the match waits or is over. The HUD goes with it, unless motion is reduced. */
+  shake?(x: number, y: number): void;
+  /** Settings, the guidebook, a dialog or the shell picker is over the HUD: it does not shake, and the phone is not to vibrate; what still ran ended as it was covered. */
+  covered?(): boolean;
   /** ms: how long it stays, its fade included, for one that needs more than the others. */
   toast(text: string, kind?: ToastKind, ms?: number): void;
   /**
@@ -89,6 +93,7 @@ export interface OverlayUi extends Ui {
 export type OverlayHandlers = Omit<UiHandlers, 'onStart'> & {
   onStart: Start;
   audio: AudioHandlers; pairing?: PairingHandlers; picture?: Picture; onResultMenu?(open: boolean): void;
+  inOwnMove?: HudHandlers['inOwnMove'];
 };
 
 export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayUi => {
@@ -98,6 +103,8 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
   const addPicture = createPictures(handlers.picture); // one for both, so that each picture is made once
   const timers = createMatchTimers();
   const hud = createHud(wrap, handlers, addPicture, timers);
+  let isCalm = motionReduced();
+  onMotionChange(() => (isCalm = motionReduced()));
   const device = readDevice();
   const installer = createInstaller(
     { iOS: isIOS(device.userAgent, device.touchPoints), standalone: device.standalone },
@@ -182,6 +189,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
   }[fullMode];
   // On every screen: in the match at the top centre, elsewhere in the top right corner.
   const tools = el('div', 'raf-tools', '', wrap);
+  ownKeys(tools);
   const settings = createSettings(wrap, button('raf-tool raf-settings', '', tools), {
     audio: handlers.audio,
     onMute: handlers.onMute,
@@ -370,6 +378,8 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
       toast(t(`map.${map}.name`), MAP_NAME_MS, 'match');
     },
     hitBanner: banners.show,
+    shake: (x, y) => (isCalm ? hud.shake(0, 0) : hud.shake(x, y)),
+    covered: hud.covered,
     awardNotice,
     showResult(winner, earned, loadout) {
       if (resultShown) return; // one result, one count in the record

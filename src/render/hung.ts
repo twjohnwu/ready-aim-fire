@@ -167,7 +167,8 @@ export class Hung {
 
   private land(fx?: HungFx): void {
     if (!fx) return;
-    fx.jolt(JOLT);
+    const { x, z } = this.root.position; // the middle of its cells
+    fx.jolt(JOLT, 'small', { x, y: Math.max(this.to.y, 0), z });
     const { cells } = this.drop;
     const stride = Math.ceil(cells.length / CLOUDS);
     for (let i = 0; i < cells.length; i += stride) {

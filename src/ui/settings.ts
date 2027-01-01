@@ -6,6 +6,7 @@ import { DIRECTIONS, getDirection, setDirection, type Direction } from './direct
 import { button, el, localized, tap, translated } from './dom';
 import { createBookIcon } from './menu-icons';
 import { getMotion, MOTIONS, setMotion } from './motion';
+import { canVibrate, getVibration, setVibration, VIBRATIONS } from './vibration';
 
 export interface SettingsHandlers {
   audio: AudioHandlers;
@@ -65,8 +66,8 @@ export function createSettings(
   if (onFullscreen) {
     const full = translated(button('raf-full', '', screen), 'tool.fullscreen');
     // Out of the way first: what follows is a hint, a message or a new size of everything.
-    releases.push(tap(full, () => {
-      set(false);
+    releases.push(tap(full, (byKey) => {
+      set(false, byKey);
       onFullscreen();
     }));
   }
@@ -106,6 +107,7 @@ export function createSettings(
     },
   );
   choiceRow('settings.motion', 'motion', MOTIONS, (id) => `motion.${id}`, getMotion, setMotion);
+  if (canVibrate()) choiceRow('settings.vibration', 'vibration', VIBRATIONS, (id) => `motion.${id}`, getVibration, setVibration);
 
   const language = el('section', '', '', groups);
   translated(el('h3', '', '', language), 'settings.language');
@@ -115,8 +117,8 @@ export function createSettings(
   const toGuide = guide ? translated(button('raf-settings-guide', '', foot), 'menu.guide') : null;
   /** A button of the foot that leaves the panel for something else. */
   function leaveFor(node: HTMLButtonElement, action: () => void): HTMLButtonElement {
-    releases.push(tap(node, () => {
-      set(false);
+    releases.push(tap(node, (byKey) => {
+      set(false, byKey);
       action();
     }));
     return node;
@@ -138,7 +140,7 @@ export function createSettings(
     toQuit = quit;
   }
   const close = translated(button('', '', foot), 'settings.close');
-  releases.push(tap(close, () => set(false)));
+  releases.push(tap(close, (byKey) => set(false, byKey)));
 
   function refresh(): void {
     if (toGuide) toGuide.hidden = !guide!.available();
@@ -155,28 +157,25 @@ export function createSettings(
     refresh();
   }
 
-  function set(open: boolean): void {
+  /** byKey: closed from the keyboard, which gets the focus back on the gear. */
+  function set(open: boolean, byKey = false): void {
     if (root.hidden !== open) return;
     root.hidden = !open;
     refresh();
     opener.classList.toggle('raf-open', open);
     for (const release of releases) release();
     onToggle(open);
-    (open ? sound.first : opener).focus();
+    // Closed by a pointer nothing keeps the focus, as no click may follow to take it off the gear (`ownKeys`).
+    if (open) sound.first.focus();
+    else if (byKey) opener.focus();
+    else (document.activeElement as HTMLElement | null)?.blur();
   }
 
-  releases.push(tap(opener, () => {
+  releases.push(tap(opener, (byKey) => {
     const open = root.hidden !== false;
     if (open && busy?.()) return;
-    set(open);
+    set(open, byKey);
   }));
-  // During a match the keys belong to the game, unless this button was reached with the keyboard.
-  for (const type of ['keydown', 'keyup'] as const) {
-    opener.addEventListener(type, (e) => {
-      if ((e.code === 'Space' || e.code === 'Enter') && opener.matches(':focus-visible')) e.stopPropagation();
-    });
-  }
-
   // Beside the panel, pressed and released: not where a drag of a slider ends. Forgotten with every opening and
   // closing, so that a click without a press of its own here does not close it.
   let beside = false;
@@ -195,7 +194,7 @@ export function createSettings(
     to.focus();
   });
   window.addEventListener('keydown', (e) => {
-    if (e.code === 'Escape') set(false);
+    if (e.code === 'Escape') set(false, true);
   });
 
   return { setMuted: sound.setMuted, chooseDirection, open: () => set(true), refresh, setMatch };

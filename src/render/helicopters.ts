@@ -307,7 +307,7 @@ export class HelicopterView {
       shadow.removeFromParent();
       if (wreck) wreck.visible = true;
       this.fx.explode({ x: to.x, y: to.y + 0.8, z: to.z }, 2, DEBRIS);
-      this.fx.jolt(0.09);
+      this.fx.jolt(0.09, 'heavy', to);
       return false;
     }
     model.position.set(from.x + (to.x - from.x) * k, from.y + (to.y - from.y) * k * k, from.z + (to.z - from.z) * k);

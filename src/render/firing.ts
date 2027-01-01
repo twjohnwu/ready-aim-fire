@@ -1,9 +1,10 @@
 // What a vehicle does when it fires. The older machines are loaded by a small crew first and let go
 // at the 'released' cue: until then the game holds the rules and the shot is not drawn. The others
-// fire at once and only recoil. Every pose is a function of time alone, so a sequence can stop at
-// any moment and leave the model at rest. The crew is drawn only while a sequence plays.
+// fire at once and only recoil, the tanks with the whole hull. Every pose is a function of time alone,
+// so a sequence can stop at any moment and leave the model at rest. The crew is drawn only while a
+// sequence plays.
 import * as THREE from 'three';
-import type { Vec3, VehicleId, VehicleState } from '../contract';
+import type { Side, Vec3, VehicleId, VehicleState } from '../contract';
 import { along, direction } from '../sim/ballistics';
 import { VEHICLES } from '../sim/data';
 import type { GunShot } from './camera';
@@ -32,6 +33,11 @@ const CREW_FADE = 0.15;
 const FLASH = [0xfff2a0, 0xffc23c, 0xff7a1e];
 const SMOKE = 0xa8a49c;
 const DUST = 0xbfae90;
+/** Blocks by which the whole hull of a tank is thrown back as it fires. */
+const KICK = { tiger2: 0.28, abrams: 0.24, runner: 0.2, quarryback: 0.28 };
+/** Radians by which the hull tips for each block that it slides, and the farthest that it tips. */
+const TIP = 0.4;
+const MOST_TIP = THREE.MathUtils.degToRad(4);
 
 /** Eased share of the way from time `a` to time `b`. */
 const between = (t: number, a: number, b: number) => THREE.MathUtils.smoothstep(t, a, b);
@@ -44,6 +50,17 @@ function pulls(k: number, n: number): number {
 /** Recoil `s` seconds after the shot: back at once, home by `home`. */
 const recoil = (s: number, home: number) => (s <= 0 ? 0 : s < 0.05 ? s / 0.05 : 1 - between(s, 0.05, home));
 
+/** Seconds after the shot in which the hull of a tank rocks back and is at rest again. */
+const ROCK_SECONDS = 0.4;
+/** Its stiffness: the farthest back is 1 / ROCK seconds after the shot. */
+const ROCK = 15;
+/** From this time on what is left of the spring is taken out smoothly, so that it does not jump home at the end. */
+const ROCK_HOME = 0.25;
+/** A critically damped spring that was struck: 1 at its farthest, and home without swinging over. Frame times add up to a hair less than the whole. */
+const spring = (s: number) => (
+  s <= 0 || s >= ROCK_SECONDS - 1e-9 ? 0 : ROCK * s * Math.exp(1 - ROCK * s) * (1 - between(s, ROCK_HOME, ROCK_SECONDS))
+);
+
 interface Figure { group: THREE.Group; body: THREE.Mesh; arms: THREE.Mesh; at: THREE.Vector3 }
 type Item = 'stone' | 'shell';
 
@@ -51,6 +68,8 @@ type Item = 'stone' | 'shell';
 interface Playing {
   v: VehicleState;
   view: VehicleView;
+  /** Which of the models of `view` it began with. */
+  model: number;
   /** On low quality only the first of the act's crew is there. */
   crew: Figure[];
   /** What the crew carries. */
@@ -152,18 +171,25 @@ function showLoad(view: VehicleView, name: string, loaded: boolean, s: number, b
   load.scale.setScalar(Math.max(0.01, k));
 }
 
-/** A gun on its own: the barrel slides back `far` blocks, and the turret rocks by `rock` radians. */
-const gun = (far: number, flash: number, rock = 0): Act => ({
+/**
+ * A gun on its own: the barrel slides back `far` blocks, and the turret rocks by `rock` radians. The whole hull of a tank
+ * is thrown back `kick` blocks, away from where the gun points.
+ */
+const gun = (far: number, flash: number, rock = 0, kick = 0): Act => ({
   windUp: 0,
   settle: 0.6,
   flash,
-  pose({ view }, _, s) {
+  pose({ v, view }, _, s) {
     const back = recoil(s, 0.45);
     const tilt = -rock * Math.sin(share(s, 0, 0.6) * Math.PI * 2) * (1 - share(s, 0, 0.6));
     const barrel = view.piece('barrel')!;
     barrel.position.z = -far * back;
     barrel.rotation.x = tilt;
     view.piece('turret')!.rotation.x = tilt;
+    if (kick === 0) return;
+    const swung = spring(s);
+    if (swung > 0) view.rock(v.yaw, kick * swung, Math.min(kick * TIP, MOST_TIP) * swung);
+    else view.settle();
   },
 });
 
@@ -313,11 +339,11 @@ const ACTS: Record<VehicleId, Act> = {
       view.piece('turret')!.position.y = -0.04 * recoil(s, 0.3);
     },
   },
-  tiger2: gun(0.45, 1.5, 0.035),
-  abrams: gun(0.4, 1.4, 0.03),
-  runner: gun(0.25, 1),
+  tiger2: gun(0.45, 1.5, 0.035, KICK.tiger2),
+  abrams: gun(0.4, 1.4, 0.03, KICK.abrams),
+  runner: gun(0.25, 1, 0, KICK.runner),
   runnerBike: gun(0.2, 0.8),
-  quarryback: gun(0.4, 1.5, 0.035),
+  quarryback: gun(0.4, 1.5, 0.035, KICK.quarryback),
 };
 
 /** Seconds from the `fired` event to the release, for each vehicle. */
@@ -390,12 +416,13 @@ export class Firing {
     const crew = this.muster(act, v, floor);
     const item = act.item ? this.items[act.item] : null;
     if (item) this.root.add(item);
-    this.playing = { act, v, view, crew, item };
+    this.playing = { act, v, view, model: view.model, crew, item };
     if (act.windUp === 0) this.release(this.playing);
   }
 
-  /** Ends the sequence at once: the model is at rest and the crew gone. */
-  cancel(): void {
+  /** Ends the sequence at once, or only one of this `side`: the model is at rest and the crew gone. */
+  cancel(side?: Side): void {
+    if (side && this.playing?.v.side !== side) return;
     this.playing?.view.rest();
     this.playing = null;
     this.root.clear();
@@ -404,6 +431,7 @@ export class Firing {
   update(dt: number): void {
     const now = this.playing;
     if (!now) return;
+    if (now.model !== now.view.model) return this.cancel(); // what stands there now has not fired
     const { act } = now;
     const loading = this.windingUp;
     this.t += dt;

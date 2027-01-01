@@ -14,6 +14,7 @@ const FLAME_COLORS = [0xffd23c, 0xff8a1e, 0xff4a12];
 const FLAMES = 12; // 4 per burn stack
 /** Share of its brightness a sooty box keeps. */
 const SOOT = 0.42;
+const UPRIGHT = new THREE.Quaternion();
 /** Colour of the stones in the box models. */
 const STONE = 0x8b8b8b;
 
@@ -66,6 +67,10 @@ function useVoxels(): boolean {
 export class VehicleView {
   readonly root = new THREE.Group();
   id: VehicleId | null = null;
+  /** Counts the models built, so that what moves one can tell that it is gone. */
+  model = 0;
+  /** The model, without the ring and the flames: it rocks as a tank fires, and has the identity transform at rest. */
+  private body = new THREE.Group();
   private hull = new THREE.Group();
   private turret = new THREE.Group();
   private barrel = new THREE.Group();
@@ -83,6 +88,7 @@ export class VehicleView {
   private voxels = useVoxels();
   private probe = new THREE.Vector3();
   private nearest = new THREE.Vector3();
+  private axis = new THREE.Vector3();
   private y = 0;
   private snap = true;
 
@@ -91,11 +97,14 @@ export class VehicleView {
     this.ring = new THREE.Mesh(ringGeo, res.flat(SIDE_COLOR[side]));
     this.ring.rotation.x = -Math.PI / 2;
     for (let i = 0; i < FLAMES; i++) res.cube(this.flames, res.flat(FLAME_COLORS[i % 3]), 0.3, 0.3, 0.3);
-    this.root.add(this.hull, this.turret, this.barrel, this.flames, this.ring);
+    this.body.add(this.hull, this.turret, this.barrel);
+    this.root.add(this.body, this.flames, this.ring);
   }
 
   build(id: VehicleId): void {
     this.id = id;
+    this.model++;
+    this.settle();
     this.snap = true;
     for (const group of [this.hull, this.turret, this.barrel]) {
       group.traverse((o) => { if (o instanceof THREE.InstancedMesh) o.dispose(); });
@@ -130,10 +139,43 @@ export class VehicleView {
     return node.localToWorld(out.set(at[0] - pivot[0], at[1] - pivot[1], at[2] - pivot[2]));
   }
 
-  /** Puts `obj` where the hull is drawn. */
+  /** Where a point of the hull, given in hull-local space, is in the world as the hull is drawn. */
+  onHull(at: V3, out: THREE.Vector3): THREE.Vector3 {
+    this.hull.updateWorldMatrix(true, false);
+    return this.hull.localToWorld(out.set(at[0], at[1], at[2]));
+  }
+
+  /**
+   * Draws the model pushed `back` blocks away from `yaw`, and tipped that way by `tilt` radians over the edge it stands
+   * on there, until the next call, settle() or rest(). Where the vehicle is does not change.
+   */
+  rock(yaw: number, back: number, tilt: number): void {
+    const sin = Math.sin(yaw);
+    const cos = Math.cos(yaw);
+    const edge = this.id === null ? 0 : VEHICLES[this.id].radius;
+    const { body, probe } = this;
+    body.quaternion.setFromAxisAngle(this.axis.set(cos, 0, -sin), -tilt);
+    probe.copy(this.hull.position);
+    probe.x -= sin * edge;
+    probe.z -= cos * edge;
+    body.position.copy(probe).sub(probe.applyQuaternion(body.quaternion));
+    body.position.x -= sin * back;
+    body.position.z -= cos * back;
+  }
+
+  /** Ends the rocking: the model stands where the vehicle is. */
+  settle(): void {
+    this.body.position.set(0, 0, 0);
+    this.body.rotation.set(0, 0, 0);
+  }
+
+  /** Puts `obj`, which is in nothing that is moved, where the hull is drawn, rocking and all. */
   carry(obj: THREE.Object3D): void {
-    obj.position.copy(this.hull.position).add(this.root.position);
-    obj.rotation.y = this.hull.rotation.y;
+    const { body, hull, root } = this;
+    obj.position.copy(hull.position);
+    obj.rotation.set(0, hull.rotation.y, 0);
+    if (!body.quaternion.equals(UPRIGHT)) obj.quaternion.premultiply(body.quaternion);
+    obj.position.applyQuaternion(body.quaternion).add(body.position).add(root.position);
   }
 
   /**
@@ -151,8 +193,9 @@ export class VehicleView {
     return copy;
   }
 
-  /** Puts every movable piece back in place. */
+  /** Puts the model and every movable piece of it back in place. */
   rest(): void {
+    this.settle();
     for (const { node } of this.pieces.values()) {
       node.position.set(0, 0, 0);
       node.rotation.set(0, 0, 0);

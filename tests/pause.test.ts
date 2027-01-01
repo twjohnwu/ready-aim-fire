@@ -169,6 +169,7 @@ describe.each(Object.entries(WAYS))('against the computer, %s', (name, { stop, g
   it('stops the rules and the shell in the air, for as long as it takes', () => {
     const { sim, steps } = shoot();
     stop();
+    frames(1); // which draws the picture once more, settled, as the shot was shaking it
     const before = [JSON.stringify(sim.state), steps.length, drawn.frames];
     frames(20 * 60);
     expect([JSON.stringify(sim.state), steps.length, drawn.frames]).toEqual(before);

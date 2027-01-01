@@ -57,7 +57,8 @@
 }
 
 .raf-settings-groups .raf-direction,
-.raf-settings-groups .raf-motion {
+.raf-settings-groups .raf-motion,
+.raf-settings-groups .raf-vibration {
   font-size: 14px;
 }
 

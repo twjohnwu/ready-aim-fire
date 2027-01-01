@@ -130,7 +130,7 @@ describe.each(QUALITIES)('the defences of a vehicle, %s quality', (quality) => {
       expect(left(copies)).toBe(0);
       expect(JSON.stringify(match.sim.state)).toBe(rules);
       expect(view.root.position.length()).toBe(0);
-      const [hull] = view.root.children;
+      const [hull] = view.root.children[0].children;
       expect([hull.position.x, hull.position.z, hull.rotation.y]).toEqual([v.x, v.z, v.heading]);
       expect(hull.position.y).toBeCloseTo(v.y, 6);
     });

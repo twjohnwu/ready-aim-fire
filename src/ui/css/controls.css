@@ -151,6 +151,37 @@
   grid-area: 3 / 2;
 }
 
+/* In the middle of the screen, flush with the bottom edge, between the stick and the buttons. Round, also for its
+   focus ring; the finger has the whole square. */
+.raf-view {
+  position: absolute;
+  left: calc(50% - 24px);
+  bottom: var(--safe-b);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.raf-view::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+/* the ring of .raf-bare, drawn inwards: below the button there is no screen left for it */
+.raf-view.raf-bare:focus-visible {
+  outline-offset: -3px;
+  box-shadow: inset 0 0 0 5px #000;
+}
+
+.raf-art-view {
+  width: 40px;
+}
+
 /* short screens (phones in landscape): a smaller, see-through pad covers less of the view */
 @media (max-height: 419px) {
   .raf-title {

@@ -19,6 +19,9 @@ const DEBRIS: readonly number[] = [0x8c6440, 0x5d4630, 0x8b8f94];
 /** Colours a fireball cube goes through before it turns to smoke. */
 const RAMP = [0xffffff, 0xffe24a, 0xff8a1e, 0x8a1c10].map((c) => new THREE.Color(c));
 export const MAX_PUFFS = 384; // explosions, dust, shot trails and damaged vehicles
+/** Places behind those for what each of the two vehicles blows out: it takes none from the others, and can go alone. */
+export const MAX_WAFTS = 24;
+const ALL_PUFFS = MAX_PUFFS + 2 * MAX_WAFTS;
 const EMBER = [0xffc23c, 0xff8a1e, 0xffe27a, 0xff5a12];
 const SPLASH = [0x4a9be0, 0x9fd0f5, 0xffffff];
 const FEATHERS = [0xffffff, 0xf4efe2, 0xd9822b];
@@ -29,9 +32,24 @@ const SPARK = 0;
 const BALL = 1;
 const CHUNK = 2;
 const BOUNCED = 3;
-/** Camera shake per axis; both axes together stay within 0.15 blocks. */
-const SHAKE_MAX = 0.105;
-const SHAKE_SECONDS = 0.25;
+/** How much a blow shakes the camera, as so many times ORDINARY. A small one goes by its own amount, as all do with motion reduced. */
+export const BLOWS = { small: 1, shell: 2, heavy: 3, huge: 4 } as const;
+export type Blow = keyof typeof BLOWS;
+/** Blocks per axis. */
+const ORDINARY = 0.06;
+/** Camera shake per axis; both axes together stay within 0.5 blocks. */
+const SHAKE_MAX = 0.5 * Math.SQRT1_2;
+/** A blow is at its strongest for so many seconds, and over after so many. */
+const SHAKE_HOLD = 0.15;
+const SHAKE_SECONDS = 0.5;
+/** Of small blows, and with motion reduced of all: both axes together stay within 0.15 blocks. */
+const CALM_MAX = 0.105;
+/** With motion reduced it dies down from the first moment. */
+const CALM_SECONDS = 0.25;
+/** In full up to so many blocks from what the camera looks at, and down to a share of it from so many on. */
+const NEAR = 6;
+const FAR = 25;
+const FAR_SHARE = 1 / 3;
 
 /** Damage number height as a share of the screen height: 28 px on a 400 px screen. */
 const NUMBER_HEIGHT = 28 / 400;
@@ -65,23 +83,35 @@ interface Bird extends Timed {
   body: THREE.Mesh | undefined;
 }
 interface Guard extends Timed { soldier: Soldier; baseY: number }
-interface Burst { delay: number; x: number; y: number; z: number; radius: number; debris: readonly number[] }
+interface Burst { delay: number; x: number; y: number; z: number; radius: number; debris: readonly number[]; blow: Blow }
 interface Puff {
   x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; life: number; size: number;
   strength: number;
+  /** Seconds in which it starts small and comes slowly to `strength`; 0 for one that is there at once. */
+  thicken: number;
 }
+/** What the camera is shaken by from one blow on: how far at first, and for how many seconds by now. */
+interface Swing { peak: number; age: number }
 interface Ring { x: number; y: number; z: number; age: number; life: number; reach: number }
 
 export class Effects {
   readonly root = new THREE.Group();
-  /** Current shake amplitude in blocks. */
-  shake = 0;
-  private shakePeak = 0;
-  private shakeLeft = 0;
+  /** The strongest blow of the last frame; null for none. */
+  blow: Blow | null = null;
+  private nextBlow: Blow | null = null;
+  /** Of the blows that are not small, which add to what is left of those before, and of the small ones, which add to nothing. */
+  private strong: Swing = { peak: 0, age: 0 };
+  private slight: Swing = { peak: 0, age: 0 };
+  /** The strongest of each that have come since the last frame, 0 for none. */
+  private newStrong = 0;
+  private newSlight = 0;
+  private looksAt = new THREE.Vector3();
+  private isLooking = false;
 
   private smokePuffs: FadeMesh;
   private puffs: Puff[] = [];
   private nextPuff = 0;
+  private nextWaft = [0, 0];
   private shockwaves: FadeMesh;
   private rings: Ring[] = [];
   private nextRing = 0;
@@ -118,7 +148,8 @@ export class Effects {
   private forward = new THREE.Vector3();
   private tmp = new THREE.Vector3();
 
-  constructor(private res: Res, private ground: GroundMarks) {
+  /** `still`: motion is to be reduced, so the shake is slight. */
+  constructor(private res: Res, private ground: GroundMarks, private still: () => boolean = () => false) {
     this.particles = res.own(new THREE.InstancedMesh(
       res.box, res.own(new THREE.MeshBasicMaterial({ color: 0xffffff })), MAX_PARTICLES,
     ));
@@ -128,9 +159,9 @@ export class Effects {
     this.glow = new Glow(res);
     this.root.add(this.particles, this.light, this.glow.root);
 
-    this.smokePuffs = new FadeMesh(res, res.box.clone(), MAX_PUFFS);
-    for (let i = 0; i < MAX_PUFFS; i++) {
-      this.puffs.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 0, life: 0, size: 0, strength: 0 });
+    this.smokePuffs = new FadeMesh(res, res.box.clone(), ALL_PUFFS);
+    for (let i = 0; i < ALL_PUFFS; i++) {
+      this.puffs.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 0, life: 0, size: 0, strength: 0, thicken: 0 });
     }
     this.shockwaves = new FadeMesh(res, new THREE.RingGeometry(0.78, 1, 28).rotateX(-Math.PI / 2), MAX_RINGS, {
       blending: THREE.AdditiveBlending,
@@ -203,17 +234,15 @@ export class Effects {
       this.tracers.push({ obj, age: 0, life: 0 });
     }
 
-    for (let i = 0; i < 16; i++) this.bursts.push({ delay: 0, x: 0, y: 0, z: 0, radius: 0, debris: DEBRIS });
+    for (let i = 0; i < 16; i++) this.bursts.push({ delay: 0, x: 0, y: 0, z: 0, radius: 0, debris: DEBRIS, blow: 'small' });
   }
 
   clear(): void {
     this.count = 0;
     this.particles.count = 0;
-    this.shake = this.shakePeak = this.shakeLeft = 0;
-    for (let i = 0; i < MAX_PUFFS; i++) {
-      this.puffs[i].life = 0;
-      this.smokePuffs.hide(i);
-    }
+    this.stopShake();
+    this.isLooking = false;
+    for (let i = 0; i < ALL_PUFFS; i++) this.dropPuff(i);
     for (let i = 0; i < MAX_RINGS; i++) {
       this.rings[i].life = 0;
       this.shockwaves.hide(i);
@@ -285,16 +314,99 @@ export class Effects {
     this.light.position.set(x, y + 1.5, z);
   }
 
-  /** Camera shake, for at most a quarter of a second. */
-  jolt(amount: number): void {
-    const peak = Math.min(SHAKE_MAX, amount);
-    if (peak < this.shake) return;
-    this.shakePeak = this.shake = peak;
-    this.shakeLeft = SHAKE_SECONDS;
+  /** What the camera looks at from now on. */
+  lookAt({ x, y, z }: Vec3): void {
+    this.looksAt.set(x, y, z);
+    this.isLooking = true;
+  }
+
+  /** The share of a blow there that gets to the camera. */
+  private reach(at?: Vec3): number {
+    if (!at || !this.isLooking) return 1;
+    const { x, y, z } = this.looksAt;
+    const far = Math.hypot(at.x - x, at.y - y, at.z - z);
+    if (!Number.isFinite(far)) return 1; // as without a place
+    return THREE.MathUtils.mapLinear(THREE.MathUtils.clamp(far, NEAR, FAR), NEAR, FAR, 1, FAR_SHARE);
+  }
+
+  /**
+   * Camera shake. `amount` is that of a small blow, and of any with motion reduced, 0 for none then. Those of one frame are the
+   * same blow, of which the strongest counts; one that is not small adds to what is left of those before that were not small either.
+   */
+  jolt(amount: number, blow: Blow = 'small', at?: Vec3): void {
+    if (!this.nextBlow || BLOWS[blow] > BLOWS[this.nextBlow]) this.nextBlow = blow;
+    const still = this.still();
+    const isSlight = still || blow === 'small';
+    const size = (isSlight ? Math.min(CALM_MAX, amount) : BLOWS[blow] * ORDINARY) * (still ? 1 : this.reach(at));
+    if (!Number.isFinite(size)) return; // the only way in: no other number is ever kept
+    if (isSlight) this.newSlight = Math.max(this.newSlight, size);
+    else this.newStrong = Math.max(this.newStrong, size);
+  }
+
+  /** Current shake amplitude in blocks, per axis; slight from the moment that motion is reduced, whatever came before. */
+  get shake(): number {
+    const { strong, slight, newStrong, newSlight } = this;
+    if (strong.peak + slight.peak + newStrong + newSlight === 0) return 0;
+    const still = this.still();
+    const shake = Math.max(this.strongest(still), this.left(slight, still), newSlight);
+    return still ? Math.min(CALM_MAX, shake) : shake;
+  }
+
+  private left({ peak, age }: Swing, still: boolean): number {
+    const share = still ? 1 - age / CALM_SECONDS : (SHAKE_SECONDS - age) / (SHAKE_SECONDS - SHAKE_HOLD);
+    return peak * THREE.MathUtils.clamp(share, 0, 1);
+  }
+
+  /** Of the blows that are not small, with those of this frame. */
+  private strongest(still: boolean): number {
+    return Math.min(SHAKE_MAX, this.left(this.strong, still) + this.newStrong);
+  }
+
+  /**
+   * Before each frame: the real seconds since the last one, also in slow motion. What has come since begins with this frame.
+   * A time that is none, below 0 or without end, ends it all, with what has come since.
+   */
+  passTime(real: number): void {
+    if (!(real >= 0 && real < Infinity)) return this.stopShake();
+    this.grow(this.strong, real);
+    this.grow(this.slight, real);
+  }
+
+  private grow(swing: Swing, real: number): void {
+    swing.age += real;
+    if (swing.age >= SHAKE_SECONDS) this.set(swing, 0);
+  }
+
+  /** At the end of a frame: what has come in it has been seen, and dies down from now on. */
+  private beginShake(): void {
+    this.blow = this.nextBlow;
+    this.nextBlow = null;
+    const { newStrong, newSlight } = this;
+    if (newStrong + newSlight === 0) return;
+    const still = this.still();
+    const strong = this.strongest(still);
+    // A small one that is weaker than what is there is not felt, nor later on.
+    const isFelt = newSlight > 0 && newSlight >= Math.max(strong, this.left(this.slight, still));
+    if (newStrong > 0) this.set(this.strong, strong);
+    if (isFelt) this.set(this.slight, newSlight);
+    this.newStrong = this.newSlight = 0;
+  }
+
+  private set(swing: Swing, peak: number): void {
+    swing.peak = peak;
+    swing.age = 0;
+  }
+
+  /** Ends it at once. */
+  stopShake(): void {
+    this.set(this.strong, 0);
+    this.set(this.slight, 0);
+    this.newStrong = this.newSlight = 0;
+    this.blow = this.nextBlow = null;
   }
 
   /** Bloom, embers, fireball, sparks, flying debris, smoke, and on the ground a shockwave and scorch. */
-  explode(pos: Vec3, radius: number, debris: readonly number[] = DEBRIS): void {
+  explode(pos: Vec3, radius: number, debris: readonly number[] = DEBRIS, blow: Blow = 'small'): void {
     const r = Math.max(0.6, Math.min(radius, 6));
     this.fireball(pos, r);
     this.spray(pos, Math.round(8 + r * 6), 3 + r * 1.6, 0.18, FIRE, 0.4, 4);
@@ -322,7 +434,7 @@ export class Effects {
       ring.reach = 1 + r * 1.2;
       this.ground.scorch(pos.x, pos.y, pos.z, r);
     }
-    this.jolt(0.04 + 0.025 * r);
+    this.jolt(0.04 + 0.025 * r, blow, pos);
   }
 
   /** Glowing cubes flung out on arcs, each with a short trail. */
@@ -366,9 +478,8 @@ export class Effects {
 
   private puff(
     x: number, y: number, z: number, vx: number, vy: number, vz: number,
-    life: number, size: number, color: number, delay: number, strength = 0.75,
+    life: number, size: number, color: number, delay: number, strength = 0.75, i = this.nextPuff++ % MAX_PUFFS,
   ): void {
-    const i = this.nextPuff++ % MAX_PUFFS;
     const p = this.puffs[i];
     p.x = x;
     p.y = y;
@@ -380,8 +491,14 @@ export class Effects {
     p.life = life;
     p.size = size;
     p.strength = strength;
+    p.thicken = 0;
     this.smokePuffs.hide(i);
     this.smokePuffs.tint(i, this.color.setHex(color));
+  }
+
+  private dropPuff(i: number): void {
+    this.puffs[i].life = 0;
+    this.smokePuffs.hide(i);
   }
 
   /** A thin wisp of smoke that drifts up: shot trails and damaged vehicles. */
@@ -392,6 +509,25 @@ export class Effects {
       x + jitter(0.2), y + jitter(0.2), z + jitter(0.2), jitter(0.2), rise, jitter(0.2),
       life, size, color, 0, strength,
     );
+  }
+
+  /**
+   * A puff that drifts its own way: what the vehicle of this slot (0 or 1) blows out. With `thicken` it starts small and
+   * nearly clear, and takes so many seconds to come to `strength`.
+   */
+  waft(
+    slot: number, x: number, y: number, z: number, vx: number, vy: number, vz: number,
+    size: number, color: number, life: number, strength: number, thicken = 0,
+  ): void {
+    const i = MAX_PUFFS + slot * MAX_WAFTS + (this.nextWaft[slot]++ % MAX_WAFTS);
+    this.puff(x, y, z, vx, vy, vz, life, size, color, 0, strength, i);
+    this.puffs[i].thicken = thicken;
+  }
+
+  /** Takes all at once what that vehicle has blown out. */
+  clearWafts(slot: number): void {
+    const first = MAX_PUFFS + slot * MAX_WAFTS;
+    for (let i = first; i < first + MAX_WAFTS; i++) this.dropPuff(i);
   }
 
   /** One feather drifting down from a rooster. */
@@ -433,7 +569,9 @@ export class Effects {
   }
 
   /** Queue an explosion for later. */
-  later(delay: number, x: number, y: number, z: number, radius: number, debris: readonly number[] = DEBRIS): void {
+  later(
+    delay: number, x: number, y: number, z: number, radius: number, debris: readonly number[] = DEBRIS, blow: Blow = 'small',
+  ): void {
     const b = this.bursts.find((e) => e.radius === 0);
     if (!b) return;
     b.delay = delay;
@@ -442,6 +580,7 @@ export class Effects {
     b.z = z;
     b.radius = radius;
     b.debris = debris;
+    b.blow = blow;
   }
 
   number(pos: Vec3, amount: number, crit: boolean): void {
@@ -498,7 +637,7 @@ export class Effects {
     e.obj.position.set(pos.x, pos.y - 1, pos.z);
     e.obj.visible = true;
     this.spray(pos, 70, 5, 0.22, [0xffffff, 0xfff1a8, 0xffd23c], 1.2, -1);
-    this.jolt(SHAKE_MAX);
+    this.jolt(CALM_MAX, 'huge', pos);
   }
 
   meteor(pos: Vec3): void {
@@ -515,7 +654,7 @@ export class Effects {
 
   /** The meteor hits the ground: a large blast and a ring of smaller ones. */
   crash(pos: Vec3): void {
-    this.explode(pos, 5);
+    this.explode(pos, 5, DEBRIS, 'huge');
     for (let i = 0; i < 5; i++) {
       const a = (i / 5) * Math.PI * 2;
       this.later(0.12 + i * 0.07, pos.x + Math.cos(a) * 2.2, pos.y, pos.z + Math.sin(a) * 2.2, 2);
@@ -569,8 +708,6 @@ export class Effects {
   // ---------- per frame ----------
 
   update(dt: number, camera: THREE.Camera): void {
-    this.shakeLeft = Math.max(0, this.shakeLeft - dt);
-    this.shake = (this.shakePeak * this.shakeLeft) / SHAKE_SECONDS;
     this.light.intensity *= Math.exp(-dt * 7);
 
     this.updateParticles(dt);
@@ -581,9 +718,10 @@ export class Effects {
       if (b.radius === 0) continue;
       b.delay -= dt;
       if (b.delay > 0) continue;
-      this.explode(b, b.radius, b.debris);
+      this.explode(b, b.radius, b.debris, b.blow);
       b.radius = 0;
     }
+    this.beginShake();
 
     this.glow.update(dt);
 
@@ -754,13 +892,12 @@ export class Effects {
 
   private updatePuffs(dt: number): void {
     let alive = 0;
-    for (let i = 0; i < MAX_PUFFS; i++) {
+    for (let i = 0; i < ALL_PUFFS; i++) {
       const p = this.puffs[i];
       if (p.life === 0) continue;
       p.age += dt;
       if (p.age >= p.life) {
-        p.life = 0;
-        this.smokePuffs.hide(i);
+        this.dropPuff(i);
         continue;
       }
       alive++;
@@ -769,12 +906,17 @@ export class Effects {
       p.y += p.vy * dt;
       p.z += p.vz * dt;
       const k = p.age / p.life;
-      const s = p.size * (0.6 + k);
+      let s = p.size * (0.6 + k);
+      let opacity = p.strength * Math.min(1, p.age * 8) * (1 - k);
+      if (p.thicken > 0) {
+        s = p.size * (0.35 + 1.65 * k);
+        opacity = p.strength * Math.min(1, p.age / p.thicken) ** 2 * Math.min(1, (p.life - p.age) / (p.life - p.thicken));
+      }
       this.m.makeScale(s, s, s).setPosition(p.x, p.y, p.z);
       this.smokePuffs.place(i, this.m);
-      this.smokePuffs.opacity(i, p.strength * Math.min(1, p.age * 8) * (1 - k));
+      this.smokePuffs.opacity(i, opacity);
     }
-    this.smokePuffs.commit(alive > 0 ? MAX_PUFFS : 0);
+    this.smokePuffs.commit(alive > 0 ? ALL_PUFFS : 0);
   }
 
   private updateRings(dt: number): void {

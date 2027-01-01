@@ -1,5 +1,6 @@
 // A tiny WebAudio synth: firing, explosion, hit, beam and the sequences' own, with no asset files.
 import type { SceneryCause, ShellId, Side, SimEvent, SpellKind, Vec3, VehicleId } from '../contract';
+import { endsPress, isReleasedOn, restingBounds } from '../ui/dom';
 import { gainOf, load, loadVolume, setAudible, store, type Music } from './music';
 
 const MUTE_KEY = 'raf-muted';
@@ -1421,11 +1422,12 @@ export function createSound(
     const audio = audibleFront();
     if (!audio || !button || button.disabled || ignored(button)) return;
     if (event.type === 'pointerup') {
-      const { button: which, clientX: x, clientY: y } = event as PointerEvent;
-      const r = button.getBoundingClientRect();
+      const release = event as PointerEvent;
+      if (!endsPress(release)) return; // dropped as something covered the button: it has not acted
+      const r = restingBounds(button);
       // A button that hid itself as it acted has no box left to be outside of.
       const gone = r.right === r.left;
-      if (which !== 0 || (!gone && (x < r.left || x > r.right || y < r.top || y > r.bottom))) return;
+      if (release.button !== 0 || (!gone && !isReleasedOn(button, release))) return;
     }
     const kind = toneOf(button);
     if (!kind) return;

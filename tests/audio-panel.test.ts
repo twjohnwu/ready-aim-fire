@@ -61,17 +61,21 @@ describe('the sound group of the settings', () => {
     expect(tools.children.filter((n) => !n.classes().includes('raf-paused-label')).map((n) => n.attributes['aria-label'] ?? n.textContent)).toEqual([t('tool.settings'), t('pvp.switchSide')]);
   });
 
-  it('opens and closes, and gives the focus back', () => {
+  it('opens and closes, and gives the focus back to the keyboard', () => {
     const { opener, backdrop, close, soundSwitch } = setup();
     expect(backdrop.hidden).toBe(true);
-    const ways: (() => void)[] = [
-      () => press(close), () => press(backdrop), () => key(soundSwitch, 'Escape'), () => send(close, 'click', { detail: 0 }),
+    // Closed by a pointer, the gear does not keep the focus: Enter and Space would go to it (`ownKeys`).
+    const ways: [() => void, FakeElement | null][] = [
+      [() => touch(close, () => root), null], [() => press(backdrop), null],
+      // Also where no click comes after the release.
+      [() => page.release(close), null], [() => { opener.focus(); page.release(opener); }, null],
+      [() => key(soundSwitch, 'Escape'), opener], [() => send(close, 'click', { detail: 0 }), opener],
     ];
-    for (const leave of ways) {
+    for (const [leave, focused] of ways) {
       press(opener);
       expect([backdrop.hidden, page.focused]).toEqual([false, soundSwitch]);
       leave();
-      expect([backdrop.hidden, page.focused]).toEqual([true, opener]);
+      expect([backdrop.hidden, page.focused]).toEqual([true, focused]);
     }
     send(opener, 'click', { detail: 0 }); // with the keyboard
     expect(backdrop.hidden).toBe(false);

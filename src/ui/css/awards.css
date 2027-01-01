@@ -145,6 +145,11 @@
   transform: translateX(-50%);
 }
 
+/* above the view button; upright the notice is at the top (css/upright.css) */
+.raf:not(.raf-upright) > .raf-hud:has(> .raf-view:not([hidden])) ~ .raf-award-slot {
+  bottom: calc(var(--safe-b) + 64px);
+}
+
 .raf-award-notice {
   width: max-content;
   max-width: 60vw;

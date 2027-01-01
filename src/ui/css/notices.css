@@ -43,6 +43,18 @@
   }
 }
 
+/* The view button is in the middle of the bottom edge: messages end above it. */
+.raf > .raf-hud:has(> .raf-view:not([hidden])) ~ .raf-toasts {
+  bottom: calc(var(--safe-b) + 64px);
+}
+
+/* on a phone on its side they begin higher by as much, so that two still have room */
+@media (max-height: 519px) {
+  .raf:not(.raf-upright) > .raf-hud:not([hidden]):has(> .raf-view:not([hidden])) ~ .raf-toasts {
+    top: calc(100% - var(--safe-b) - 170px);
+  }
+}
+
 .raf-toast:last-child {
   margin-bottom: auto; /* where all have room, they begin at the top */
 }

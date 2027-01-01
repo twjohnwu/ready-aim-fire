@@ -157,7 +157,7 @@ function strike(cause: Cause, quality = 'low', side: Side = cause === 'reflect' 
 /** Where the model's hull is drawn, and which way it points. */
 function hullOf(view: VehicleView): { at: THREE.Vector3; yaw: number } {
   view.root.updateMatrixWorld(true);
-  const hull = view.root.children[0];
+  const hull = view.root.children[0].children[0];
   return { at: hull.getWorldPosition(new THREE.Vector3()), yaw: hull.rotation.y };
 }
 /** The pieces of the runner in the picture. */

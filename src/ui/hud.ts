@@ -6,7 +6,7 @@ import { SUDDEN_DEATH_ROUND } from '../sim/shelling';
 import { createAimControls, FINE_STEP, type Turn } from './aim';
 import { AIM_ART, ARMS_ART, fireArt, pictureButton, shellArt } from './arms';
 import { place } from './art';
-import { button, el, localized, onChange, shownOf, tap, textOf, translated } from './dom';
+import { button, displace, el, localized, onChange, ownKeys, shownOf, tap, textOf, translated } from './dom';
 import { shortLine } from './facts';
 import { createGauges } from './gauges';
 import { createMovement } from './movement';
@@ -14,6 +14,8 @@ import { createPictures, type AddPicture, type Placed } from './pictures';
 import { SHELL_ORDER } from './shell-order';
 import { createStick } from './stick';
 import { createMatchTimers, type MatchTimers } from './timers';
+import { stopVibration } from './vibration';
+import { flipView, otherView, VIEW_ART } from './view';
 
 export interface Hud {
   show(): void;
@@ -28,9 +30,21 @@ export interface Hud {
   /** waiting: a scene holds the match, and what is pressed would be lost: the buttons are off. */
   update(view: HudView, waiting?: boolean): void;
   stick(): { x: number; y: number };
+  /** Moves all of it with a picture that is so many blocks to the right and down of its place; 0 and 0 put it back. It stays still while it is covered. */
+  shake(x: number, y: number): void;
+  /** It is blocked, or its shell picker is open. */
+  covered(): boolean;
   /** What pushes vehicles on the map of this match: it is named to one that cannot drive for it. */
   pushedBy(kind: 'train' | 'tram'): void;
 }
+
+export type HudHandlers = UiHandlers & {
+  /**
+   * Whether a press may switch the view, as the match is at that moment: the HUD may not have been told yet of a shot
+   * or the end of the move. No in another phase, in a scene and without a picture.
+   */
+  inOwnMove?(): boolean;
+};
 
 const DRIVE_KEYS: Record<string, [number, number]> = {
   KeyW: [0, 1], ArrowUp: [0, 1],
@@ -52,6 +66,11 @@ const COUNTDOWN_FROM = 10;
 /** On an upright screen, how long what happened to the side that is not on turn stays up. */
 export const GLANCE_MS = 2000;
 
+/** How far the HUD goes for each block that the picture is moved: 10 px at the most, both axes together. */
+const SHAKE_PX = 20;
+/** To an eighth of a pixel: that is exact in binary, so nothing of it is left once it is taken off a place again. */
+const toEighth = (px: number): number => Math.round(px * 8) / 8;
+
 /** Whether something happened to a vehicle that is to be seen; its shields count only as they go down or are back. */
 const struck = (a: HudView['player'], b: HudView['player']) =>
   a.id !== b.id || a.hp !== b.hp || a.burnStacks !== b.burnStacks || a.brokenDown !== b.brokenDown ||
@@ -60,7 +79,7 @@ const struck = (a: HudView['player'], b: HudView['player']) =>
 
 export function createHud(
   parent: HTMLElement,
-  handlers: UiHandlers,
+  handlers: HudHandlers,
   addPicture: AddPicture = createPictures(),
   timers: MatchTimers = createMatchTimers(),
 ): Hud {
@@ -231,6 +250,12 @@ export function createHud(
   const showEndMove = shownOf(endMove);
   const showFire = shownOf(fire);
   const showPass = shownOf(pass);
+  // In the middle of the bottom edge: the tools have no room for it in a match of two in one page.
+  const viewButton = button('raf-bare raf-view', '', root);
+  localized(() => viewButton.setAttribute('aria-label', t('tool.view')));
+  const setViewArt = onChange<string>(place('view', '', viewButton));
+  const showViewButton = shownOf(viewButton);
+  ownKeys(viewButton);
   const showAim = onChange<boolean>((v) => {
     aim.surface.hidden = !v;
     aim.pad.hidden = !v;
@@ -263,7 +288,7 @@ export function createHud(
       second.textContent = name === s.nameEn ? '' : s.nameEn;
     });
     node.addEventListener('click', () => {
-      picker.hidden = true;
+      showPicker(false);
       if (live && canChangeShell()) handlers.onChangeShell(s.id);
     });
     // Not before the picker is first opened: making a picture takes the graphics a moment. Asked again each
@@ -275,7 +300,7 @@ export function createHud(
     const setEnabled = onChange<boolean>((v) => (node.disabled = !v));
     return { id: s.id, node, showPicture, setEnabled, setDesc: textOf(desc), setWait: textOf(wait), showWait: shownOf(wait) };
   });
-  closeButton.addEventListener('click', () => (picker.hidden = true));
+  closeButton.addEventListener('click', () => showPicker(false));
 
   const canChangeShell = () =>
     !!view &&
@@ -298,15 +323,42 @@ export function createHud(
     aim.release();
   });
 
-  /** Driving, aiming, firing and ending the move are off behind the picker or the rotate prompt. */
-  const active = () => live && !blocked && picker.hidden;
+  /** Something is over it: what blocks it, or its own picker. */
+  const covered = () => blocked || !picker.hidden;
+  /** Driving, aiming, firing, ending the move and switching the view are off behind the picker or the rotate prompt. */
+  const active = () => live && !covered();
+
+  /** Whether there is a view to choose: only in the own move phase. */
+  const canSwitchView = () => live && !waiting && view?.turn === 'player' && view.phase === 'move';
+
+  function syncView(): void {
+    const shown = canSwitchView();
+    showViewButton(shown);
+    // What is hidden may keep the focus, and with it Enter and Space (`ownKeys`).
+    if (!shown && document.activeElement === viewButton) viewButton.blur();
+    // Also out of the tab order while something is over it.
+    viewButton.disabled = covered();
+    if (shown) setViewArt(VIEW_ART[otherView()]); // what a press brings
+  }
+  syncView();
+
+  function showPicker(open: boolean): void {
+    picker.hidden = !open;
+    if (open) lieStill(); // it goes over the tools, which it cannot inside a transform (css/base.css)
+    syncView();
+  }
 
   const releaseTaps = [
     tap(shellButton, () => {
       if (!active() || !canChangeShell()) return;
       releaseAll();
-      picker.hidden = false;
+      showPicker(true);
       for (const o of options) o.showPicture();
+    }),
+    tap(viewButton, () => {
+      if (!canSwitchView() || !active() || handlers.inOwnMove?.() === false) return;
+      flipView(); // the game reads it with its next frame
+      syncView();
     }),
     tap(endMove, () => {
       if (active() && canEndMove()) handlers.onEndMove();
@@ -330,7 +382,7 @@ export function createHud(
   window.addEventListener('keydown', (e) => {
     if (!live || blocked || e.ctrlKey || e.metaKey || e.altKey) return;
     if (!picker.hidden) {
-      if (e.code === 'Escape') picker.hidden = true;
+      if (e.code === 'Escape') showPicker(false);
       return;
     }
     if (e.code in DRIVE_KEYS) held.add(e.code);
@@ -453,6 +505,7 @@ export function createHud(
     setActing(!waiting);
     markCurrent(next.playerShell);
     if (!picker.hidden && !canChangeShell()) picker.hidden = true;
+    syncView();
   }
 
   // The game may be paused or over, so the last view is drawn again at once.
@@ -460,10 +513,21 @@ export function createHud(
     if (view) update(view, waiting);
   });
 
+  function shake(x: number, y: number): void {
+    if ((x === 0 && y === 0) || covered()) return displace(root, 0, 0);
+    displace(root, toEighth(x * SHAKE_PX), toEighth(y * SHAKE_PX));
+  }
+
+  /** As something covers it: the phone does not vibrate any longer either. */
+  function lieStill(): void {
+    shake(0, 0);
+    stopVibration();
+  }
+
   function freeze(): void {
     live = false;
-    picker.hidden = true;
     releaseAll();
+    showPicker(false);
   }
 
   return {
@@ -475,6 +539,7 @@ export function createHud(
       endGlance();
       live = true;
       root.hidden = false;
+      syncView(); // no button of the seat before
     },
     hide() {
       freeze();
@@ -483,13 +548,19 @@ export function createHud(
     freeze,
     block(on) {
       blocked = on;
-      if (on) releaseAll();
+      if (on) {
+        releaseAll();
+        lieStill();
+      }
+      syncView();
     },
     setUpright(on) {
       upright = on;
       showFighters();
     },
     update,
+    shake,
+    covered,
     pushedBy(kind) {
       pusher = kind;
       namePusher();

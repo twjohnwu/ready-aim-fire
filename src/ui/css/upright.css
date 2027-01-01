@@ -115,6 +115,11 @@
   top: max(var(--safe-t) + 240px, 100% - var(--safe-b) - 374px);
 }
 
+/* On a narrow screen the stick makes room for the view button in the middle. */
+.raf-upright .raf-stick {
+  left: max(var(--safe-l), min(var(--safe-l) + 18px, 50% - 172px));
+}
+
 /* between the gauge and the fire button: 44px keys on the narrowest phones */
 .raf-upright .raf-pad {
   --key: min(50px, (100vw - var(--safe-l) - var(--safe-r) - 188px) / 3);
