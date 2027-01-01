@@ -8,7 +8,7 @@ const KEY = 'raf-vibration';
 export const VIBRATIONS: readonly Vibration[] = ['on', 'off'];
 
 /** ms; none for a small blow. */
-const LENGTHS: Record<Blow, number> = { small: 0, shell: 20, heavy: 40, huge: 70 };
+const LENGTHS: Record<Blow, number> = { small: 0, shell: 60, heavy: 120, huge: 200 };
 /** ms from the start of one to that of the next, at least. */
 const APART = 150;
 

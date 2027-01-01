@@ -459,7 +459,7 @@ describe('the HUD and the phone', () => {
     shaken(0.1, 'huge');
     frames(3);
     expect(moved()).toBe('none');
-    expect(buzz).toHaveBeenCalledWith(70);
+    expect(buzz).toHaveBeenCalledWith(200);
     reduces.matches = false;
     reduces.dispatchEvent(new Event('change'));
     frames(1);
@@ -684,9 +684,9 @@ describe('the HUD and the phone', () => {
     shaken(0, 'huge');
     frames(1);
     shaken(0);
-    expect(buzz.mock.calls).toEqual([[70]]);
+    expect(buzz.mock.calls).toEqual([[200]]);
     COVERS[name][0]();
-    expect(buzz.mock.calls).toEqual([[70], [0]]); // without a frame
+    expect(buzz.mock.calls).toEqual([[200], [0]]); // without a frame
   });
 
   const switchOff = async () => (await import('../src/ui/vibration')).setVibration('off');
@@ -704,7 +704,7 @@ describe('the HUD and the phone', () => {
     shaken(0, 'huge');
     frames(1);
     shaken(0);
-    expect(buzz.mock.calls).toEqual([[70]]);
+    expect(buzz.mock.calls).toEqual([[200]]);
     buzz.mockClear();
     await stop();
     frames(3, 10);
@@ -729,7 +729,7 @@ describe('the HUD and the phone', () => {
     shaken(0, 'huge');
     frames(1);
     shaken(0);
-    frames(10); // it is over
+    frames(15); // it is over
     buzz.mockClear();
     page.release(one('raf-settings'));
     frames(5);
@@ -747,7 +747,7 @@ describe('the HUD and the phone', () => {
     expect(buzz).toHaveBeenLastCalledWith(0);
   });
 
-  it.each([['small', null], ['shell', 20], ['heavy', 40], ['huge', 70]] as const)('a %s blow vibrates for %s ms', async (blow, ms) => {
+  it.each([['small', null], ['shell', 60], ['heavy', 120], ['huge', 200]] as const)('a %s blow vibrates for %s ms', async (blow, ms) => {
     await begin();
     shaken(0, blow);
     frames(1);
@@ -794,7 +794,7 @@ describe('the HUD and the phone', () => {
     expect(store.get('raf-vibration')).toBe('on');
     shaken(0, 'huge');
     frames(1);
-    expect(buzz).toHaveBeenCalledWith(70);
+    expect(buzz).toHaveBeenCalledWith(200);
   });
 
   it('has no switch where the browser cannot vibrate', async () => {
