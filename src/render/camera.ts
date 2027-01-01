@@ -4,10 +4,11 @@
 // to a slow-motion scene, or a machine being loaded, for as long as it is staged.
 import * as THREE from 'three';
 import {
-  MAP_D, MAP_W, PITCH_MAX, type DamageCause, type MatchState, type ProjectileState, type Side, type SimEvent, type Vec3,
+  MAP_D, MAP_W, PITCH_MAX, type MatchState, type ProjectileState, type Side, type SimEvent, type Vec3,
 } from '../contract';
 import type { ViewMode } from '../contract';
 import { VEHICLES } from '../sim/data';
+import { otherSide } from '../sim/damage';
 import { distanceToHull } from '../sim/hit';
 import { OPEN_GROUND } from '../sim/terrain';
 import { type Beyond, offMap } from './beyond';
@@ -50,22 +51,19 @@ const HIT_NEAR = 3;
 /** Angle of the close camera off the line from the shooter to the victim: a three-quarter view. */
 const HIT_ANGLE = 0.75;
 
-const NOT_OF_SHOT: ReadonlySet<DamageCause> = new Set(['burn', 'reflect', 'salvo', 'train', 'tram', 'scooters', 'bridge']);
-
 /**
- * The vehicle to look at closely because of these events: the opponent of the turn owner, when the
- * shot struck it or landed within a few blocks. Fire that ticks, reflected shots, and the shells, trains and bridge of the map do not count.
+ * The vehicle to look at closely because of these events: the opponent of whoever fired, in whosever turn that is, when the shot
+ * struck it or landed within a few blocks. Fire that ticks, reflected shots and all that is the map's doing do not count.
  */
 export function hitVictim(events: SimEvent[], state: MatchState): Side | null {
-  const victim: Side = state.turn === 'player' ? 'computer' : 'player';
-  const v = state[victim];
+  const isNear = (side: Side, pos: Vec3) => distanceToHull(state[side], pos) <= HIT_NEAR;
   for (const e of events) {
     if (e.type === 'damage') {
-      if (e.side === victim && !NOT_OF_SHOT.has(e.cause)) return victim;
+      if (e.by !== 'field' && e.by !== e.side && e.cause !== 'burn') return e.side;
     } else if (e.type === 'impact') {
-      if (e.barrage === undefined && distanceToHull(v, e.pos) <= HIT_NEAR) return victim;
+      if (e.by !== 'field' && isNear(otherSide(e.by), e.pos)) return otherSide(e.by);
     } else if (e.type === 'beam' && e.result === 'terrain') {
-      if (distanceToHull(v, e.to) <= HIT_NEAR) return victim;
+      if (isNear(otherSide(e.side), e.to)) return otherSide(e.side);
     }
   }
   return null;

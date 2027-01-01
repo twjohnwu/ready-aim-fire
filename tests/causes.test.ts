@@ -8,13 +8,14 @@ import { duelOf, isCopyOf, PROTOCOL, readMessage, type MatchSetup, type TickInpu
 import { createDuel, type Duel, type Snapshot } from '../src/sim';
 import type { Barrage } from '../src/sim/barrage';
 import { exactAim } from '../src/sim/computer';
+import { HOVER_TOP, noHelicopters } from '../src/sim/helicopters';
 import { JET_TURNS } from '../src/sim/hydrants';
 import type { Builder } from '../src/sim/maps/builder';
 import type { Track } from '../src/sim/train';
 import { refreshVehicle } from '../src/sim/vehicle';
 import { IDLE, land, ofType, repeatTick, stepWhile, throwAt, throwOnto } from './helpers';
 import { expectAlike, play, steady } from './lockstep-kit';
-import { cellOf, drawbridge, guns, line, ON_LOW, playUntil, RANGE, range } from './range';
+import { cellOf, DECK, decks, drawbridge, guns, line, ON_DECK, ON_LOW, playUntil, RANGE, range, SHIP, ship, UNDER_CARGO } from './range';
 import { playScript } from './script';
 import { copyOf } from './tamper';
 
@@ -30,9 +31,10 @@ const causesOf = (events: SimEvent[]) => events.filter(isTold).map((e) => [e.typ
 
 /** Two humans on the range, whose floor is of grass where it is to burn. */
 function duelWith(
-  more: Partial<MatchConfig> = {}, { fuel = [], barrages = [], tracks = [], floor = Block.Dirt }: { fuel?: number[]; barrages?: Barrage[]; tracks?: Track[]; floor?: Block } = {},
+  more: Partial<MatchConfig> = {},
+  { fuel = [], barrages = [], tracks = [], floor = Block.Dirt, built }: { fuel?: number[]; barrages?: Barrage[]; tracks?: Track[]; floor?: Block; built?: (b: Builder) => void } = {},
 ): Duel {
-  range(barrages, undefined, fuel, tracks);
+  range(barrages, undefined, fuel, tracks, undefined, built);
   const duel = createDuel({
     seed: 1, map: RANGE, playerVehicle: 'abrams', computerVehicle: 'tiger2', playerShell: 'shell', pvp: { computerShell: 'shell' }, ...more,
   });
@@ -90,6 +92,61 @@ describe('what a side shoots', () => {
     expect(ofType(events, 'damage')).toMatchObject([{ side: 'player', cause: 'reflect', by: 'player' }]);
   });
 
+  it.each(SIDES)('the %s: the fall of who was on a deck that it has brought down', (side) => {
+    const duel = duelWith({}, { built: decks({ points: 1 }) });
+    waitFor(duel, side);
+    const foe = duel.state[otherOf(side)];
+    Object.assign(foe, { x: 23.7, z: 26.2, y: DECK.top, deck: 1 });
+    refreshVehicle(foe, duel.state.terrain);
+    const events = throwOnto(duel, side, [{ x: 19.4, y: DECK.top + 0.6, z: ON_DECK[0].z }]);
+    expect(ofType(events, 'droppedOff').map((e) => e.side)).toEqual([foe.side]);
+    expect(ofType(events, 'damage')).toMatchObject([{ side: foe.side, cause: 'fell', by: side }]);
+  });
+
+  /** What a Runner suffers that is here under what this side brings down with one shot. */
+  function bringDown(side: Side, built: (b: Builder) => void, at: { x: number; z: number }, spot: { x: number; y: number; z: number }) {
+    const duel = duelWith({ [side === 'player' ? 'computerVehicle' : 'playerVehicle']: 'runner' }, { built });
+    waitFor(duel, side);
+    const foe = duel.state[otherOf(side)];
+    Object.assign(foe, at);
+    refreshVehicle(foe, duel.state.terrain);
+    return ofType(throwOnto(duel, side, [spot]), 'damage').map((e) => [e.side, e.cause, e.by]);
+  }
+
+  it.each(SIDES)('the %s: what falls on somebody', (side) => {
+    expect(bringDown(side, ship(), UNDER_CARGO[0], { x: 26.6, y: SHIP.top + 0.6, z: 25.5 })).toEqual([[otherOf(side), 'fell', side]]);
+  });
+
+  it.each(SIDES)('the %s: what crushes a Runner, and then its bike', (side) => {
+    // A sign that kills for good: it comes down on a row beside where it hung too.
+    const sign = (b: Builder) => {
+      const board = b.slab(20, 24, 26, 26, { kind: Block.Wood, bottom: 8, top: 10 });
+      b.drop([{ any: true, falls: [board], harm: 'kill', stands: [26, 28].map((z) => b.dormant(20, 24, z, z, { kind: Block.Wood, height: 5 })) }]);
+    };
+    expect(bringDown(side, sign, { x: 22.5, z: 26.5 }, { x: 20.5, y: 10.6, z: 26.5 })).toEqual(Array(2).fill([otherOf(side), 'crushed', side]));
+  });
+
+  /** Only one helicopter hovers, over this cell of the runway, and this side shoots it down; the other one is under it, or not. */
+  function shootDown(side: Side, isUnder: boolean): SimEvent[] {
+    const over = cellOf(14, 20);
+    const duel = createDuel({ seed: 1, map: 'airport', playerVehicle: 'howitzer', computerVehicle: 'howitzer', playerShell: 'shell', pvp: { computerShell: 'shell' } });
+    const { state } = duel;
+    waitFor(duel, side);
+    state.helicopters = { ...noHelicopters(), up: [{ cell: over, bomb: null }], next: null };
+    state.salvos = [];
+    if (isUnder) Object.assign(state[otherOf(side)], middle(over));
+    refreshVehicle(state[otherOf(side)], state.terrain);
+    return throwOnto(duel, side, [{ ...middle(over), y: HOVER_TOP + 0.05, vel: { x: 0, y: -3, z: 0 } }]);
+  }
+
+  it.each(SIDES)('the %s: the impact on a helicopter', (side) => {
+    expect(ofType(shootDown(side, false), 'impact')).toMatchObject([{ slab: Block.Metal, by: side }]);
+  });
+
+  it.each(SIDES)('the %s: the damage of a helicopter that comes down on somebody', (side) => {
+    expect(ofType(shootDown(side, true), 'damage')).toMatchObject([{ side: otherOf(side), cause: 'fell', by: side }]);
+  });
+
   it('in a match against the computer each side has its own', () => {
     for (const seed of [1, 2, 3]) {
       let turn: Side = 'player';
@@ -142,6 +199,14 @@ describe('what the map does', () => {
       }
     }
     expect(seen).toEqual(expect.arrayContaining(['salvo', 'burn']));
+  });
+
+  it('what falls by a salvo', () => {
+    const duel = duelWith({}, { barrages: [guns([cellOf(20, 26), cellOf(24, 26)])], built: ship() });
+    playUntil(duel, ({ state }) => state.turnNumber === 2 && state.phase === 'flight' && state.projectiles.length === 0);
+    Object.assign(duel.state.computer, UNDER_CARGO[0]);
+    const events = playUntil(duel, turnOf(3));
+    expect(ofType(events, 'damage')).toMatchObject([{ side: 'computer', cause: 'fell', by: 'field' }]);
   });
 
   it('a train', () => {
@@ -206,6 +271,22 @@ describe('a fire', () => {
     two.load(copyOf(one));
     expect(two.hash()).toBe(one.hash());
     expect(ticks(playUntil(two, turnOf(3)))).toEqual(Array(2).fill(['computer', 'player']));
+  });
+});
+
+describe('the hash', () => {
+  it('differs when nothing but who has lit a fire does', () => {
+    const duel = duelWith({ playerShell: 'molotov', pvp: { computerShell: 'molotov' } });
+    burn(duel, 'player', 'computer');
+    const copy = copyOf(duel);
+    const hashOf = (by: Side) => {
+      const other = duelWith();
+      other.load({ ...structuredClone(copy), shots: { ...structuredClone(copy.shots), fires: { computer: by } } });
+      return other.hash();
+    };
+    expect(copy.shots.fires).toEqual({ computer: 'player' });
+    expect(hashOf('player')).toBe(duel.hash());
+    expect(hashOf('computer')).not.toBe(duel.hash());
   });
 });
 

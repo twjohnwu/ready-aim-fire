@@ -272,7 +272,7 @@ describe('a vehicle that slides off', () => {
     waiting.take(slid, 'landed', false);
     expect(waiting.pictured(state, state.terrain).computer.x).toBe(x);
     const hurt: SimEvent = { type: 'damage', side: 'computer', amount: 1000, cause: 'bridge', part: null, crit: false, halved: false, hpAfter: 1, by: 'field' };
-    expect([hitVictim([hurt], state), hitVictim([{ ...hurt, cause: 'direct' } as SimEvent], state)]).toEqual([null, 'computer']);
+    expect([hitVictim([hurt], state), hitVictim([{ ...hurt, cause: 'direct', by: 'player' } as SimEvent], state)]).toEqual([null, 'computer']);
   });
 });
 

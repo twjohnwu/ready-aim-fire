@@ -137,7 +137,7 @@ const RECORDED: SimEvent[] = [
   { type: 'dodged', side: 'player' },
   { type: 'dodged', side: 'computer' },
   hit('player', 'direct', 9000, 'body'),
-  hit('computer', 'blast', 9200), // its own blast
+  { ...hit('computer', 'blast', 9200), by: 'computer' } as SimEvent, // its own blast
   { type: 'collapse', cells: [2] },
   { type: 'burn', side: 'computer', stacks: 0 },
   turn('player'),
@@ -253,6 +253,15 @@ describe('counting', () => {
     const crushed: SimEvent = { type: 'damage', side: 'player', amount: 1, cause: 'crushed', part: null, crit: false, halved: false, hpAfter: 0, by: 'computer' };
     counter.count([crushed, { type: 'transform', side: 'player', to: 'runnerBike' }], FACTS);
     expect(counter.count([crushed, { type: 'over', winner: 'computer' }], FACTS).add).toMatchObject({ 'vehicle.runner': 1, 'vehicle.runnerBike': 1 });
+  });
+
+  it('counts the damage and the hits that the player has caused, in whosever turn', () => {
+    const counter = tally();
+    const by = (cause: 'direct' | 'blast', hpAfter: number, who: 'player' | 'computer' | 'field') => ({ ...hit('computer', cause, hpAfter, 'body'), by: who }) as SimEvent;
+    counter.count([turn('player'), { type: 'fired', side: 'player', shell: 'shell', proc: false }], FACTS);
+    expect(counter.count([by('blast', 9900, 'field'), by('direct', 9800, 'field'), by('direct', 9500, 'player')], FACTS).add).toEqual({ damage: 300, direct: 1 });
+    counter.count([turn('computer'), { type: 'fired', side: 'computer', shell: 'shell', proc: false }], FACTS);
+    expect(counter.count([by('blast', 9400, 'computer'), by('direct', 9200, 'player')], FACTS).add).toEqual({ damage: 200, direct: 1 });
   });
 
   it('takes back what a repair replaces, and counts what it brings', () => {

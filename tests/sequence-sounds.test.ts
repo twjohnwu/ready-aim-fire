@@ -841,6 +841,36 @@ describe('the rooster shot down', () => {
   });
 });
 
+describe('whose shot it is', () => {
+  /** What is heard of this event alone, in a step of the turn of this side. */
+  function heardIn(turn: Side, query: string, event: SimEvent): Node[] {
+    const { sim } = begin(query);
+    sim.state.turn = turn;
+    vi.spyOn(sim, 'step').mockReturnValueOnce([event]);
+    frames(1);
+    return calls().filter((c) => c.events.length > 0 || c.name === 'shotDown').flatMap((c) => c.nodes);
+  }
+
+  it.each(['player', 'computer'] as Side[])('tells a pellet of a Mangonel from a shell, in the turn of the %s', (turn) => {
+    const query = 'vehicle=mangonel&enemy=tiger2&shell=shell&seed=1';
+    const blasts = (['player', 'computer', 'field'] as const).map((by) => {
+      const nodes = heardIn(turn, query, { ...landing('shell'), by } as SimEvent);
+      expect(nodes.length).toBeGreaterThan(0);
+      return blast(nodes);
+    });
+    expect(blasts).toEqual([false, true, true]);
+  });
+
+  it.each(['player', 'computer'] as Side[])('tells a rooster that is shot down by who stops it, in the turn of the %s', (turn) => {
+    const query = 'vehicle=abrams&enemy=abrams&shell=rooster&seed=2';
+    const down = (['player', 'computer'] as const).map((side) => {
+      heardIn(turn, query, { type: 'blocked', side });
+      return named('shotDown').length;
+    });
+    expect(down).toEqual([0, 1]);
+  });
+});
+
 // ---------- the split ----------
 
 describe('a runner that comes apart', () => {

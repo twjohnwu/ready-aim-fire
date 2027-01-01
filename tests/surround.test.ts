@@ -13,10 +13,12 @@ import { Res } from '../src/render/res';
 import { Surround } from '../src/render/surround';
 import { THEMES } from '../src/render/themes';
 import type { Landmark } from '../src/render/themes/parts';
+import { ToppledView } from '../src/render/toppled';
 import { VoxelTerrain } from '../src/render/voxels';
 import { VEHICLES } from '../src/sim/data';
 import { OPEN_GROUND } from '../src/sim/maps/builder';
 import { AVENUE, CROSS_STREETS, TOWER_HIGH } from '../src/sim/maps/downtown';
+import { createSim, resumeSim } from '../src/sim';
 import { createMatch } from '../src/sim/match';
 import { isFuseLit } from '../src/sim/projectile';
 import { mulberry32 } from '../src/sim/rng';
@@ -485,5 +487,110 @@ describe.each(QUALITIES)('the renderer with a shot past the border, %s quality',
     };
     expect(run(true)).toBe(run(false));
     expect(land).toHaveBeenCalledTimes(shell === 'beam' ? 0 : 1);
+  });
+});
+
+describe.each(QUALITIES)('the surroundings of one match, loaded again, %s quality', (quality) => {
+  const config = { playerVehicle: 'tiger2', computerVehicle: 'abrams', playerShell: 'shell', seed: 7, map: 'downtown' } as const;
+  beforeEach(() => {
+    vi.stubGlobal('location', { search: `?q=${quality}` });
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const startOf = ({ terrain }: Sim['state']) => ({ ...terrain, height: terrain.height.slice(), kind: terrain.kind.slice() });
+
+  /** What a renderer has around the map once it has loaded this state of a match that began on `laid`. */
+  function loaded(state: Sim['state'], laid?: Sim['state']['terrain']): string[] {
+    const spy = vi.spyOn(Surround.prototype, 'load');
+    const renderer = createRenderer({ clientWidth: 800, clientHeight: 400 } as HTMLCanvasElement);
+    renderer.loadMatch(state, laid);
+    const around = bytes(spy.mock.contexts[spy.mock.contexts.length - 1] as Surround);
+    renderer.dispose();
+    spy.mockRestore();
+    return around;
+  }
+
+  /** A crater or a broken building on the cells of a rectangle. */
+  function dig({ height, kind }: Sim['state']['terrain'], x0: number, x1: number, z0: number, z1: number): void {
+    for (let z = z0; z < z1; z++) {
+      for (let x = x0; x < x1; x++) [height[z * MAP_W + x], kind[z * MAP_W + x]] = [1, Block.Dirt];
+    }
+  }
+
+  it.each([
+    ['in the middle of the map', MAP_W / 2 - 2, MAP_W / 2 + 2, MAP_D / 2 - 2, MAP_D / 2 + 2],
+    ['at the border', 0, 4, MAP_D / 2 - 2, MAP_D / 2 + 2],
+  ])('stay as they were after damage %s', (_name, x0, x1, z0, z1) => {
+    const { state } = createSim(config);
+    const laid = startOf(state);
+    const before = loaded(state, laid);
+    dig(state.terrain, x0, x1, z0, z1);
+    expect(loaded(state, laid)).toEqual(before);
+  });
+
+  it('stay as they were in a resumed saved match', () => {
+    const sim = createSim(config);
+    const before = loaded(sim.state, startOf(sim.state));
+    const start = sim.state.terrain.height.slice();
+    let from = null;
+    for (let turn = 0; turn < 20 && !from; turn++) {
+      if (sim.state.turn === 'player' && sim.state.phase === 'move') {
+        sim.endMove();
+        sim.setAim(Math.PI / 2, 0.6);
+        sim.fire();
+      }
+      for (let i = 0; i < 3600 && sim.state.turn === 'player'; i++) sim.step(FRAME, IDLE);
+      for (let i = 0; i < 3600 && sim.state.turn !== 'player'; i++) sim.step(FRAME, IDLE);
+      const begun = sim.turnBegun();
+      if (begun && sim.state.terrain.height.some((h, i) => h !== start[i])) from = begun;
+    }
+    const resumed = resumeSim(config, structuredClone({ ...from!, told: 0 }));
+    expect(resumed!.state.terrain.height).not.toEqual(start);
+    expect(loaded(resumed!.state, createSim(config).state.terrain)).toEqual(before);
+  });
+
+  // Water, barges, ferry and what has toppled are arranged in the picture before the surroundings go by it.
+  it.each(MAP_IDS)('%s: look at the start as the state alone makes them, and stay so', (map) => {
+    const { state } = createSim({ ...config, map });
+    const laid = startOf(state);
+    const before = loaded(state);
+    expect(loaded(state, laid)).toEqual(before);
+    dig(state.terrain, 0, 4, 0, MAP_D);
+    dig(state.terrain, MAP_W / 2 - 4, MAP_W / 2 + 4, 0, MAP_D);
+    expect(loaded(state, laid)).toEqual(before);
+  });
+
+  /** What a renderer draws on the map itself once it has loaded this state: the columns and what lies of a fallen building. */
+  function onMap(state: Sim['state'], laid?: Sim['state']['terrain']): { height: number[]; kind: number[]; fallen: string[] } {
+    const columns = [vi.spyOn(VoxelTerrain.prototype, 'load'), vi.spyOn(BoxTerrain.prototype, 'load')];
+    const toppled = vi.spyOn(ToppledView.prototype, 'load');
+    const renderer = createRenderer({ clientWidth: 800, clientHeight: 400 } as HTMLCanvasElement);
+    renderer.loadMatch(state, laid);
+    const [drawn] = columns.flatMap((spy) => spy.mock.calls).map(([terrain]) => terrain);
+    const fallen = (toppled.mock.contexts[0] as ToppledView).root.children.flatMap((node) => node.children.length ? node.children : [node])
+      .map((mesh) => (mesh as THREE.Mesh).geometry.getAttribute('position').array.join());
+    const shown = { height: [...drawn.height], kind: [...drawn.kind], fallen };
+    renderer.dispose();
+    for (const spy of [...columns, toppled]) spy.mockRestore();
+    return shown;
+  }
+
+  it('leave the map itself and its fallen building as the match is now, not as it began', () => {
+    const { state } = createSim({ ...config, map: 'shanghai' });
+    const laid = startOf(state);
+    for (const { area: [x0, x1, z0, z1], kind } of THEMES.shanghai.toppled!) {
+      for (let z = z0; z <= z1; z++) {
+        for (let x = x0; x <= x1; x++) [state.terrain.height[z * MAP_W + x], state.terrain.kind[z * MAP_W + x]] = [OPEN_GROUND + 4, kind];
+      }
+    }
+    dig(state.terrain, 0, 4, 0, MAP_D);
+    const now = onMap(state);
+    expect(now.fallen.length).toBeGreaterThan(0);
+    expect(now.height).not.toEqual(onMap(createSim({ ...config, map: 'shanghai' }).state).height);
+    expect(onMap(state, laid)).toEqual(now);
   });
 });

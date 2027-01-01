@@ -2,7 +2,7 @@
 import {
   Block, MAP_D, MAP_W, SUDDEN_DEATH_TURNS,
   type DriveInput, type HudView, type MapId, type MatchState, type Phase, type Renderer,
-  type ShellId, type Side, type Sim, type SimEvent, type Ui, type Vec3, type VehicleId, type VehicleState, type ViewMode,
+  type ShellId, type Side, type Sim, type SimEvent, type Terrain, type Ui, type Vec3, type VehicleId, type VehicleState, type ViewMode,
 } from '../contract';
 import { addCounts, forgetOldJournal, forPvp, loadCounts, type Earned } from '../awards/store';
 import { AWARDS, metalOf } from '../awards/table';
@@ -65,6 +65,8 @@ const SIDES = ['player', 'computer'] as const;
 
 interface Match {
   sim: Sim;
+  /** The terrain as the match began, which the renderer's surroundings go by. */
+  laid: Terrain;
   /** Against another human. What it counts for the awards waits here for the result. */
   pvp: Ledger | null;
   announcer: Announcer;
@@ -108,6 +110,11 @@ interface Match {
 }
 
 interface Wheels { x: number; z: number; still: number; speed: number }
+
+/** A copy of what the surroundings of a match go by, which the rules dig into. */
+const copyOf = (t: Terrain): Terrain => ({
+  ...t, height: t.height.slice(), kind: t.kind.slice(), crater: t.crater.slice(), ...(t.jets && { jets: t.jets.slice() }),
+});
 
 const parked = ({ x, z }: { x: number; z: number }): Wheels => ({ x, z, still: Infinity, speed: 0 });
 
@@ -170,8 +177,10 @@ function sceneSound(events: SimEvent[], cue: SceneCue | FireCue | null, moment: 
   return shell === 'lance' || shell === 'boulder' || shell === 'rooster' ? `${shell}${moment}` : undefined;
 }
 
-/** The shell of the side on turn. */
-const shellInPlay = ({ turn, playerShell, computerShell }: MatchState): ShellId => (turn === 'player' ? playerShell : computerShell);
+/** Whether a rooster was shot down: that is the shell of the opponent of who stopped it. */
+const isRoosterDown = (events: SimEvent[], { playerShell, computerShell }: MatchState): boolean => (
+  events.some((e) => e.type === 'blocked' && (e.side === 'player' ? computerShell : playerShell) === 'rooster')
+);
 
 /** By what the HUD shows, so that the music does not give a hit away before its scene does. */
 function isTense({ quietTurns, player, computer }: HudView): boolean {
@@ -179,8 +188,8 @@ function isTense({ quietTurns, player, computer }: HudView): boolean {
     || player.hp < player.maxHp * LOW_HP || computer.hp < computer.maxHp * LOW_HP;
 }
 
-/** Where this step's impacts are heard from: the local player's vehicle, on every device. */
-function placeOf(state: MatchState): Place {
+/** Where the impacts of these events are heard from: the local player's vehicle, on every device. */
+function placeOf(state: MatchState, events: SimEvent[]): Place {
   const { kind, height } = state.terrain;
   return {
     ear: state.player,
@@ -191,7 +200,7 @@ function placeOf(state: MatchState): Place {
       const cell = row * MAP_W + column;
       return kind[cell] === Block.Water && y - height[cell] <= 1;
     },
-    pellets: state[state.turn].id === 'mangonel',
+    pellets: events.some((e) => e.type === 'impact' && e.by !== 'field' && state[e.by].id === 'mangonel'),
   };
 }
 
@@ -476,7 +485,7 @@ export function startGame(
   function report(current: Match, events: SimEvent[], scene?: SceneSound): void {
     current.announcer.announce(events);
     const shot = events.find((e) => e.type === 'fired');
-    sound.play(events, scene, shot && current.sim.state[shot.side].id, placeOf(current.sim.state));
+    sound.play(events, scene, shot && current.sim.state[shot.side].id, placeOf(current.sim.state, events));
     ringBell(current, events);
     playTruck(current, events);
     if (events.some((e) => e.type === 'over' && e.lots)) ui.toast(t('toast.bothDestroyed'), 'match');
@@ -497,8 +506,7 @@ export function startGame(
     current.held = current.held.filter((e) => renderer.waits(e));
     report(current, events, sceneSound(events, cue, 'Strike'));
     // Its squawk and feathers suit no other shell.
-    const rooster = shellInPlay(current.sim.state) === 'rooster';
-    if (rooster && events.some((e) => e.type === 'blocked')) sound.effect('shotDown');
+    if (isRoosterDown(events, current.sim.state)) sound.effect('shotDown');
     burn(current);
     updateHud(current);
   }
@@ -649,19 +657,21 @@ export function startGame(
     const { playerVehicle: vehicle, computerVehicle = sim.state.computer.id } = config;
     const tally = createTally({ vehicle, computerVehicle, mode: sim.state.difficulty, animals, luck });
     tally.load(notes);
-    const opened = open(sim, luck, loadout, { sim, keeper: createKeeper({ config, loadout, luck, animals }, { id, mark }, isKeeping) }, tally);
+    // The saved state has its craters by now: the start is what the settings make.
+    const opened = open(sim, luck, loadout, { sim, keeper: createKeeper({ config, loadout, luck, animals }, { id, mark }, isKeeping) }, tally, createSim(config).state.terrain);
     if (!sim.state.winner) opened.solo?.keeper.save(turn, { notes, earned: [...earned] }, isCounted);
     opened.earned = earned;
   }
 
   /** Puts a match on the screen, in place of the one before. `luck`: a win of it is one of everything random. */
-  function open(sim: Sim, luck: boolean, loadout?: Loadout, solo: Match['solo'] = null, begun?: Tally): Match {
+  function open(sim: Sim, luck: boolean, loadout?: Loadout, solo: Match['solo'] = null, begun?: Tally, laid = copyOf(sim.state.terrain)): Match {
     const { id: vehicle } = sim.state.player;
     const pvp = sim.state.pvp === true;
     const tally = begun
       ?? createTally({ vehicle, computerVehicle: sim.state.computer.id, mode: pvp ? 'pvp' : sim.state.difficulty, animals: hasAnimals(sim.state), luck });
     const created: Match = {
       sim,
+      laid,
       pvp: pvp ? createLedger(tally, KEEP) : null,
       announcer: createAnnouncer(
         (text) => ui.toast(text),
@@ -702,7 +712,7 @@ export function startGame(
     created.announcer.sync(sim.state); // a match switched to may be under way
     sound.effect('hush'); // nothing of the match before is heard in this one
     renderer.setView(viewMode(sim.state));
-    renderer.loadMatch(sim.state);
+    renderer.loadMatch(sim.state, laid);
     ui.showHud(pvp);
     ui.showMap(sim.state.map);
     onScreen('match', pvp ? 'two' : 'single');
@@ -720,13 +730,18 @@ export function startGame(
     if (notice?.includes('pvp.noResult')) sound.outcome?.('none');
   };
 
+  /** The terrain as the last match between two humans began. */
+  let versusStart: Terrain | undefined;
+
   const stage: Stage = {
     play(sim: Lockstep, luck = false) {
       renderer.endScene();
       renderer.clearFalling();
       if (versus?.recorded) addCounts(forPvp({ add: { started: 1 }, min: {} }));
       ui.clearMessages('match', 'event'); // those of the seat or the match before, such as "your vehicle"
-      const opened = open(sim, luck);
+      // A match that is under way is one that the other seat of this page has opened at its start.
+      const opened = open(sim, luck, undefined, null, undefined, sim.ticks > 0 ? versusStart : undefined);
+      versusStart = opened.laid;
       sim.onEvents = (tick, events) => count(opened, events, tick);
       sim.onRewind = (tick) => opened.pvp?.rewind(tick);
     },
@@ -744,7 +759,7 @@ export function startGame(
       match.resultIn = RESULT_DELAY;
       renderer.endScene();
       renderer.clearFalling();
-      renderer.loadMatch(sim.state);
+      renderer.loadMatch(sim.state, match.laid);
       sound.effect('hush');
       match.wheels = { player: parked(sim.state.player), computer: parked(sim.state.computer) };
       updateHud(match);
@@ -988,7 +1003,7 @@ export function startGame(
     report(current, visible, sceneSound(events, cue, 'Rise'));
     if (state.projectiles.some((p) => p.shell === 'bomb1910' && isFuseLit(p))) sound.effect('fuse');
     // A rooster shot down without a scene is heard at once; a filmed one, when it bursts.
-    if (shellInPlay(state) === 'rooster' && visible.some((e) => e.type === 'blocked')) sound.effect('shotDown');
+    if (isRoosterDown(visible, state)) sound.effect('shotDown');
     if (
       (state.quietTurns ?? 0) >= SUDDEN_DEATH_TURNS &&
       events.some((e) => e.type === 'over')
@@ -1033,7 +1048,7 @@ export function startGame(
     ui.peerNotice(null);
     if (!versus || !match) return;
     // The match went on, and the scene has seen nothing of it.
-    renderer.loadMatch(match.sim.state);
+    renderer.loadMatch(match.sim.state, match.laid);
     match.aimKey = null;
   }
 

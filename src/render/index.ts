@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { Block, MAP_D, MAP_W } from '../contract';
 import type {
-  CreateRenderer, MatchState, Renderer, Side, SimEvent, Vec3, VehicleId, VehicleState,
+  CreateRenderer, MatchState, Renderer, Side, SimEvent, Terrain, Vec3, VehicleId, VehicleState,
 } from '../contract';
 import { VEHICLES } from '../sim/data';
 import { deckTop, isHeldUp, isOverDeck } from '../sim/deck';
@@ -69,6 +69,8 @@ export { type FireCue, type ResultCue, type SceneCue };
 
 /** What the scene offers on top of the contract's Renderer. */
 export interface SceneRenderer extends Renderer {
+  /** `laid`: the terrain as the match began, which the surroundings go by; left out, that of the state. */
+  loadMatch(state: MatchState, laid?: Terrain): void;
   /** `real`: the seconds since the last frame, where `dt` is held to a limit; the shake of the camera goes by them. */
   frame(state: MatchState, dt: number, real?: number): void;
   /** True while a slow-motion scene plays, a runner comes apart or a salvo or a train of the map is seen to come. */
@@ -471,7 +473,7 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
         haveStrike = true;
         ray.cell = -1;
         // Molotov fireballs (the only molotov impacts with a radius) scatter after the landing.
-        if (e.barrage === undefined && state.turn === 'player' && !(e.shell === 'molotov' && e.radius > 0)) marks.landed(pos);
+        if (e.by === 'player' && !(e.shell === 'molotov' && e.radius > 0)) marks.landed(pos);
         if (e.struck) {
           struck[e.struck] = true;
           // A blade has no blast; the sparks and the damage's own debris show that it struck.
@@ -771,7 +773,7 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
   }
 
   return {
-    loadMatch(state) {
+    loadMatch(state, start) {
       for (const part of parts) part.clear();
       const theme = THEMES[state.map];
       const [skyColor, sunColor, strength, bounce] = theme.mood;
@@ -786,7 +788,10 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
       storm.load(state, skyColor, sun.intensity, skyOf(theme));
       hemi.color.setHex(theme.skylight ?? 0xffffff);
       hemi.groundColor.setHex(bounce);
-      const seen = toppled.load(state, helicopters.load(state, barges.load(state, ferry.load(state, bridge.load(state)))));
+      const arranged = (of: MatchState) => toppled.load(of, helicopters.load(of, barges.load(of, ferry.load(of, bridge.load(of)))));
+      // The start of the match as the picture had it, before any wreck. First, as the views are to be left with the match as it is.
+      const atStart = start && arranged({ ...state, terrain: start, helicopters: undefined });
+      const seen = arranged(state);
       const laid = state.helicopters ? { ...state, terrain: seen } : state; // its wrecks are no part of what the map has laid out
       // The terrain renderer gets the picture's own copy, never the match's: it writes into what it draws (asGround()).
       timber.load(seen, theme.look);
@@ -796,7 +801,7 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
       hydrants.load(state);
       lights.load(seen, terrain, theme.look?.lights);
       skyShow.load(state.map);
-      surround.load(state.map, seen, state.deep);
+      surround.load(state.map, seen, state.deep, atStart);
       ground.load(seen);
       shaking.player = shaking.computer = 0;
       dropped.player = dropped.computer = null;

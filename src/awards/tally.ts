@@ -153,9 +153,9 @@ export function createTally({ vehicle, computerVehicle, mode, animals = false, l
             const lost = Math.max(0, enemyHp - e.hpAfter); // the HP taken, not the overkill
             enemyHp = e.hpAfter;
             // A thrown-back beam was thrown back by the player's shields.
-            const mine = e.cause === 'reflect' || (e.cause === 'burn' ? myFire : shooter === 'player');
+            const mine = e.cause === 'reflect' || (e.cause === 'burn' ? myFire : e.by === 'player');
             if (mine && lost > 0) add('damage', lost);
-            if (shooter !== 'player' || (e.cause !== 'direct' && e.cause !== 'kill')) break;
+            if (e.by !== 'player' || (e.cause !== 'direct' && e.cause !== 'kill')) break;
             add('direct');
             if (e.part === 'wheel') add('wheel');
             if (e.part === 'barrel' && e.cause === 'direct') add('barrel'); // only then is it 1.5x

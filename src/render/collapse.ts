@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Block, MAP_D, MAP_W, type Slab, type Terrain, type Vec3 } from '../contract';
+import { LARGE_CRATER_DEPTH } from '../sim/terrain';
 import { hash } from './buildings';
 import type { Effects } from './effects';
 import type { Quality } from './quality';
@@ -23,8 +24,6 @@ const LIE = 0.3;
 const SINK = 0.2;
 /** A longer frame moves the pieces in steps of at most this, so that none jumps past a column or an edge. */
 const STEP = 1 / 30;
-/** Ground in a crater goes down by this much, which is not a fall. */
-const DUG = 2;
 const MAX_CLOUDS = 28;
 const DUST = [0xb8aea0, 0x9c9388, 0x857b70];
 const SHAKE = 0.08;
@@ -106,7 +105,8 @@ export class Falling {
   /** A crater was dug: what stood in it comes down. Trees fall whole (timber.ts). */
   dug(t: Terrain, cells: number[]): void {
     for (const i of cells) if (this.kind[i] === Block.Leaf) this.lower(t, i, Infinity);
-    for (const i of cells) if (t.crater[i] === 1) this.lower(t, i, DUG);
+    // Ground in a crater goes down by this much, which is not a fall.
+    for (const i of cells) if (t.crater[i] === 1) this.lower(t, i, LARGE_CRATER_DEPTH);
   }
 
   /** A building lost a part of itself, which nothing waits for. */

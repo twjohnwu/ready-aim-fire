@@ -209,8 +209,11 @@ export class Surround implements Beyond {
     res.own(this);
   }
 
-  /** Builds the surroundings of a new match and frees those of the last one. */
-  load(map: MapId, t: Terrain, deep: readonly number[] = []): void {
+  /**
+   * Builds the surroundings of a match and frees those built before. They go by `laid`, the terrain as the match began, where `t`
+   * may be dug by then: so they stay the same for the whole match, however often it is loaded.
+   */
+  load(map: MapId, t: Terrain, deep: readonly number[] = [], laid: Terrain = t): void {
     this.dispose();
     this.deep = new Set(deep);
     this.deepWater = THEMES[map].look?.deepWater ?? DEEP_WATER;
@@ -219,7 +222,7 @@ export class Surround implements Beyond {
     const sheet = new Quads(500);
     const high = new Quads(200);
     let lowest = Infinity;
-    const land = this.survey(map, t);
+    const land = this.survey(map, laid);
 
     const put = (quads: Quads, dir: number, at: number, u0: number, u1: number, v0: number, v1: number, look: Skin) => {
       quads.add(dir, at * UNITS, u0 * UNITS, u1 * UNITS, v0 * UNITS, v1 * UNITS, look.rgba, look.tile, look.look);
@@ -334,9 +337,9 @@ export class Surround implements Beyond {
   // ---------- ground ----------
 
   /** Asks the outskirts what every cell is, and notes it for the drawing and the shots. */
-  private survey(map: MapId, t: Terrain): Land {
+  private survey(map: MapId, laid: Terrain): Land {
     const { xs, zs, fine } = this;
-    const seed = seedOf(t);
+    const seed = seedOf(laid);
     const land: Land = { fine, seed, snow: this.weathering === 'snow', chance: (x, z, salt) => rnd(x, z, salt * 131 + seed) };
     const outskirts = THEMES[map];
     for (let j = 0, c = 0; j + 1 < zs.length; j++) {
@@ -344,7 +347,7 @@ export class Surround implements Beyond {
         const x = (xs[i] + xs[i + 1]) / 2;
         const z = (zs[j] + zs[j + 1]) / 2;
         if (!offMap(x, z)) continue;
-        const { kind, h } = outskirts.land(x, z, outBy(x, z), edgeOf(t, x, z), land);
+        const { kind, h } = outskirts.land(x, z, outBy(x, z), edgeOf(laid, x, z), land);
         this.kind[c] = kind;
         this.water[c] = -1;
         this.height[c] = h;

@@ -1,4 +1,5 @@
 // A match against the computer is kept as each turn begins, and goes on from there in a later visit, once.
+import type { Mesh } from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Block, SUDDEN_DEATH_TURNS, type Difficulty, type DriveInput, type MapId, type MatchConfig, type Sim } from '../src/contract';
 import { addCounts, resetAwards } from '../src/awards/store';
@@ -6,6 +7,7 @@ import * as gameModule from '../src/game/game';
 import type { GamePage } from '../src/game/game';
 import { createKeeper, loadSaved, type Resumable } from '../src/game/saved';
 import * as i18nModule from '../src/i18n';
+import { Surround } from '../src/render/surround';
 import { setLang, t } from '../src/i18n';
 import { createUpdatePolicy } from '../src/pwa/update';
 import { createSim, type SoloSim, type TurnStart } from '../src/sim';
@@ -368,6 +370,27 @@ function leave(): void {
   page.release(page.root.all('raf-settings-quit')[0]);
   page.release(page.root.all('raf-confirm').find((node) => !node.hidden && node.textContent.includes(t('confirm.quit')))!.all('raf-yes')[0]);
 }
+
+describe('the country around the map of a match that is resumed', () => {
+  it('is that of its start, whatever has been dug since', () => {
+    onScreen = undefined;
+    const around = vi.spyOn(Surround.prototype, 'load');
+    const shapes = () => (around.mock.contexts.at(-1) as Surround).group.children.map(
+      (mesh) => (mesh as Mesh).geometry.getAttribute('position').array.join(),
+    );
+    visit(SOLO);
+    const first = shapes();
+    const start = match().state.terrain.height.slice();
+    toTurn(5);
+    expect(match().state.terrain.height).not.toEqual(start);
+
+    visit();
+    answer('raf-yes');
+    expect(match().state.terrain.height).not.toEqual(start);
+    expect(shapes()).toEqual(first);
+    around.mockRestore();
+  });
+});
 
 describe('what is stored', () => {
   beforeEach(() => (onScreen = undefined));

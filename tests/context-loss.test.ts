@@ -1,13 +1,15 @@
+import type { Mesh } from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Sim, UiHandlers } from '../src/contract';
+import { Block, type Sim, type Terrain, type UiHandlers } from '../src/contract';
 import { RELOAD_AFTER, startGame } from '../src/game/game';
 import { Session } from '../src/net/session';
 import type { SceneRenderer } from '../src/render';
+import { Surround } from '../src/render/surround';
 
 /** The game on stand-ins for the GPU and the overlay, with a canvas that can lose its context. */
 const seen = vi.hoisted(() => ({
   notice: null as string | null, onPick: null as ((pick: unknown) => void) | null,
-  reload: false, drawn: 0, stick: { x: 0, y: 0 }, handlers: null as unknown,
+  reload: false, drawn: 0, stick: { x: 0, y: 0 }, handlers: null as unknown, switchSeat: () => {},
 }));
 
 vi.mock('../src/game/sound', () => ({
@@ -35,7 +37,7 @@ vi.mock('../src/ui', () => ({
       showTitle: nothing, showHud: nothing, showError: nothing, setMuted: nothing, showMap: nothing,
       updateHud: nothing, toast: nothing, hitBanner: nothing, awardNotice: nothing, showResult: nothing,
       clearMessages: nothing,
-      offerSwitch: nothing, peerNotice: (key: string | null) => void (seen.notice = key),
+      offerSwitch: (go: () => void) => void (seen.switchSeat = go), peerNotice: (key: string | null) => void (seen.notice = key),
       offerReload: (on: boolean) => void (seen.reload = on), stick: () => seen.stick, paused: () => false,
       versus: {
         setPeer: nothing, showConnecting: nothing, showWait: nothing, showVersusResult: nothing,
@@ -174,6 +176,71 @@ describe('a lost graphics context', () => {
       expect(Math.hypot(step.mock.calls[0][1].x, step.mock.calls[0][1].z)).toBeCloseTo(1);
       useAll();
       expect(acts.map((act) => act.mock.calls.length)).toEqual([1, 1, 1, 1, 1]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves the country around the map as it was at the start, also for the other seat, whatever has been dug', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const around = vi.spyOn(Surround.prototype, 'load');
+      const { lose, restore, sim, raf } = await beginVersus();
+      const shapes = () => (around.mock.contexts.at(-1) as Surround).group.children.map(
+        (mesh) => (mesh as Mesh).geometry.getAttribute('position').array.join(),
+      );
+      const dig = ({ state }: Sim) => {
+        state.terrain.height.fill(1, 0, state.terrain.height.length / 2);
+        state.terrain.kind.fill(Block.Dirt, 0, state.terrain.kind.length / 2);
+      };
+      const first = shapes();
+      const loads = around.mock.calls.length;
+      frames(5);
+
+      dig(sim);
+      lose();
+      frames(1);
+      restore();
+      frames(1);
+      expect(around.mock.calls.length).toBe(loads + 1);
+      expect(shapes()).toEqual(first);
+
+      seen.switchSeat();
+      const other = raf()!.sim;
+      expect(other).not.toBe(sim);
+      dig(other);
+      seen.switchSeat();
+      expect(raf()!.sim).toBe(sim);
+      expect(around.mock.calls.length).toBe(loads + 3);
+      expect(shapes()).toEqual(first);
+
+      seen.switchSeat(); // the other seat again, dug by now
+      expect(raf()!.sim).toBe(other);
+      expect(around.mock.calls.length).toBe(loads + 4);
+      expect(shapes()).toEqual(first);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps for the surroundings a copy of the start that no digging reaches', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { lose, restore, sim, renderer } = await beginVersus();
+      const load = vi.spyOn(renderer, 'loadMatch');
+      lose();
+      frames(1);
+      restore();
+      frames(1);
+      const laid = load.mock.calls[0][1]!;
+      const first = structuredClone(laid);
+      const live = Object.entries(sim.state.terrain).filter(([, value]) => Array.isArray(value) || ArrayBuffer.isView(value));
+      expect(live.map(([name]) => name)).toEqual(['height', 'kind', 'crater']);
+      for (const [name, array] of live) {
+        expect(laid[name as keyof Terrain]).not.toBe(array);
+        (array as Uint8Array).fill(9);
+      }
+      expect(laid).toEqual(first);
     } finally {
       vi.useRealTimers();
     }
