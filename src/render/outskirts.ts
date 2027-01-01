@@ -3,6 +3,7 @@
 // Nothing taller than a fence stands within CLEAR blocks of the border: the camera behind a gun at the
 // edge of the map is there.
 import { Block, MAP_D, MAP_W } from '../contract';
+import { BRIDGES, DECK_TOP } from '../sim/maps/highway';
 import { OPEN_GROUND } from '../sim/terrain';
 import { outBy } from './beyond';
 import { type Skin, skin, SNOW_CAP, waves } from './skins';
@@ -377,9 +378,9 @@ export const RAILING = skin(0xc9ccd0, 0);
 const SIGN = skin(0x2f6f52, 0);
 const BOARD = [0xb93a32, 0x2c5a94, 0xe0b64a];
 /** The rows of the two carriageways, the second of each just beyond it, as the bridges of the field have them. */
-const CARRIAGEWAYS = [[9, 16], [24, 31]] as const;
+const CARRIAGEWAYS = BRIDGES.map(([first, last]) => [first, last + 1] as const);
 /** How high over the ground they run, and the first and the last row of the hills at both ends of the field. */
-const RAISED = 5;
+const RAISED = DECK_TOP - OPEN_GROUND;
 const HILL = [7, 32] as const;
 
 const highway: Outskirts = {

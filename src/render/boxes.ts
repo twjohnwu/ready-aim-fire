@@ -366,7 +366,7 @@ export class BoxTerrain extends TerrainView {
       && kind !== Block.Rubble;
     // Higher columns are lighter so height reads in the straight-down view; facades less so.
     const shade = (building ? this.buildings.tone[i] : 0.9 + n * 0.16)
-      * (1 + Math.max(-3, Math.min(h - 3, 8)) * (building ? 0.025 : 0.07))
+      * (1 + Math.max(-3, Math.min(h - OPEN_GROUND, 8)) * (building ? 0.025 : 0.07))
       * (this.rim(t, i) ? SINGED : 1);
     // The top two levels of an Art Deco tower are decorations, set back from the edge.
     if (!cut && building && style === Style.Deco && this.buildings.intact(t, i)) h -= 2;
@@ -402,7 +402,7 @@ export class BoxTerrain extends TerrainView {
     if (kind === Block.Leaf && cut) {
       face = TILES[Block.Grass];
     } else if (kind === Block.Leaf && !crater) {
-      top = Math.min(3, Math.max(h - 1, 0));
+      top = Math.min(OPEN_GROUND, Math.max(h - 1, 0));
       face = TILES[Block.Grass];
       // A shot is stopped by the whole column, so the trunk fills the cell's width.
       const leafH = this.christmas(t, i) ? h - top : Math.min(LEAF_HEIGHT, h - top);

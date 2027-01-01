@@ -3,7 +3,6 @@
 // decoration: low quality has all of it, with fewer flames to a cell.
 import * as THREE from 'three';
 import { MAP_D, MAP_W, type MatchState, type RunKind, type Terrain, type Vec3 } from '../contract';
-import { BLAST_RADIUS } from '../sim/damage';
 import { FUEL_MAX } from '../sim/fuel';
 import { OPEN_GROUND } from '../sim/maps/builder';
 import { middleOf } from '../sim/terrain';
@@ -11,6 +10,8 @@ import type { Track } from '../sim/train';
 import type { Effects } from './effects';
 import { footOf, type Held } from './foot';
 import type { Glow } from './glow';
+import { WarningMarks } from './markers';
+import type { Frame, Part } from './part';
 import type { Quality } from './quality';
 import type { Res } from './res';
 
@@ -49,7 +50,7 @@ export const TANK = [
   [0x2b2b2e, [-0.47, 0.24, 0], [0.16, 0.18, 0.2]],
 ] as const;
 
-export class Hazards {
+export class Hazards implements Part {
   readonly root = new THREE.Group();
   private rails: THREE.InstancedMesh;
   private sleepers: THREE.InstancedMesh;
@@ -57,10 +58,8 @@ export class Hazards {
   private posts: THREE.InstancedMesh;
   private lamps: THREE.InstancedMesh[];
   private flames: THREE.InstancedMesh[];
-  private marks: THREE.Group[] = [];
+  private marks: WarningMarks;
   private held: Held = new Map();
-  private ring: THREE.BufferGeometry;
-  private warning: THREE.MeshBasicMaterial;
   private tracks: readonly Track[] = [];
   private terrain: Terrain | null = null;
   private fuel: number[] = [];
@@ -94,29 +93,39 @@ export class Hazards {
       make(res.own(new THREE.MeshBasicMaterial({ color: RED })), MAX_LAMPS / 2)];
     const cone = res.own(new THREE.ConeGeometry(0.5, 1, 5).translate(0, 0.5, 0));
     this.flames = [0xff5a12, 0xffc830].map((color) => make(res.flat(color), CELLS * FLAMES.high / 2, cone));
-    this.ring = res.own(new THREE.RingGeometry(0.84, 1, 32).rotateX(-Math.PI / 2));
-    // No depth test: a mark is seen through whatever stands there.
-    this.warning = res.own(new THREE.MeshBasicMaterial({
-      color: RED, transparent: true, depthTest: false, depthWrite: false, fog: false,
-    }));
+    this.marks = new WarningMarks(res, this.root);
   }
 
   /** A new match, or one taken over: its rails are laid, and the rest is drawn as `state` has it. `held`: the tanks that are on a deck. */
   load(state: MatchState, tracks: readonly Track[], held: Held = new Map()): void {
+    this.clear();
     this.held = held;
     this.tracks = tracks;
+    this.terrain = state.terrain;
+    this.lay(state.terrain);
+    this.sync(state);
+  }
+
+  clear(): void {
+    this.held = new Map();
+    this.tracks = [];
+    this.terrain = null;
     this.fuel = [];
     this.marked = [];
     this.burning = [];
     this.warned = '';
     this.lampsAt = [];
     this.smokeIn = 0;
-    this.terrain = state.terrain;
     for (const mesh of this.tanks) mesh.mesh.count = 0;
-    for (const mesh of [this.posts, ...this.lamps, ...this.flames]) mesh.count = 0;
-    for (const mark of this.marks) mark.visible = false;
-    this.lay(state.terrain);
-    this.sync(state);
+    for (const mesh of [this.rails, this.sleepers, this.posts, ...this.lamps, ...this.flames]) mesh.count = 0;
+    this.marks.clear();
+  }
+
+  update({ drawn, settled, secret, time, dt }: Frame): void {
+    // Neither a beam still being loaded nor a scene takes a tank or a mark away early, or puts one there.
+    if (settled) this.sync(settled);
+    if (!secret) this.fires(drawn.burning);
+    this.animate(time, dt);
   }
 
   /** Takes over what the rules now have; only what differs is written. */
@@ -164,9 +173,7 @@ export class Hazards {
 
   /** Once a frame, between the glow's begin() and end(). */
   animate(time: number, dt: number): void {
-    const pulse = 0.5 + 0.5 * Math.sin(time * 7);
-    this.warning.opacity = 0.45 + 0.55 * pulse;
-    for (const mark of this.marks) if (mark.visible) mark.scale.setScalar(BLAST_RADIUS.shell * (0.93 + 0.07 * pulse));
+    this.marks.animate(time);
     // The two rows of lights take turns.
     const lit = Math.floor(time * BLINK * 2) % 2;
     this.lamps.forEach((mesh, i) => (mesh.material as THREE.MeshBasicMaterial).color.setHex(i === lit ? this.light.on : this.light.off));
@@ -216,28 +223,10 @@ export class Hazards {
     }
   }
 
-  /** A ring as wide as the blast and a cross, on each of these cells. */
+  /** On each of these cells, where it goes off: on what hangs there, or under what stands there. */
   private mark(cells: number[]): void {
     this.marked = cells;
-    while (this.marks.length < cells.length) {
-      const group = new THREE.Group();
-      const ring = new THREE.Mesh(this.ring, this.warning);
-      group.add(ring);
-      for (const turn of [Math.PI / 4, -Math.PI / 4]) {
-        this.res.cube(group, this.warning, 1.2, 0.04, 0.2).rotation.y = turn;
-      }
-      for (const child of group.children) child.renderOrder = 5;
-      this.marks.push(group);
-      this.root.add(group);
-    }
-    this.marks.forEach((group, i) => {
-      group.visible = i < cells.length;
-      if (!group.visible) return;
-      const cell = cells[i];
-      const height = this.topOver(cell) || (this.terrain ? footOf(this.terrain, cell) : OPEN_GROUND); // where it goes off: on what hangs there, or under what stands there
-      group.position.set((cell % MAP_W) + 0.5, height + 0.12, Math.floor(cell / MAP_W) + 0.5);
-      group.scale.setScalar(BLAST_RADIUS.shell);
-    });
+    this.marks.put(cells, (cell) => this.topOver(cell) || (this.terrain ? footOf(this.terrain, cell) : OPEN_GROUND));
   }
 
   /** Lights on both sides of the track of this id; none for ''. */

@@ -9,6 +9,7 @@ import {
 import type { ViewMode } from '../contract';
 import { VEHICLES } from '../sim/data';
 import { distanceToHull } from '../sim/hit';
+import { OPEN_GROUND } from '../sim/terrain';
 import { type Beyond, offMap } from './beyond';
 import { terrainTop } from './projectiles';
 import type { TerrainView } from './terrain';
@@ -26,7 +27,7 @@ const MAX_LOOK_UP = rad(10);
 const PIVOT_DROP = rad(24);
 const TOP_FOV = 20;
 const BARREL_FOV = 62;
-const GROUND = 3;
+const GROUND = OPEN_GROUND;
 /**
  * On an upright screen the barrel view needs this much more than its angle and distances: half of it
  * comes from a wider lens, half from standing further back. As much is then seen across as on a square one.

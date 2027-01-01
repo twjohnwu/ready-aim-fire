@@ -1,6 +1,6 @@
 import { Block, MAP_D, MAP_W } from '../../contract';
 import type { Part } from '../kit/model';
-import { CROSSING_TANK, SIDE_ROAD, STALL_ROWS, STATIONS } from '../../sim/maps/taipei';
+import { CROSSING_TANK, MAIN_ROAD, SIDE_ROAD, STALL, STALL_COLUMNS, STALL_ROWS, STATIONS } from '../../sim/maps/taipei';
 import { building, CLEAR, G, hills, type Kit, mod, ringRoad, STEEL, town, townhouses, trees, TYRE } from '../outskirts';
 import { type Skin, skin } from '../skins';
 import { clearOf, slab, solid, steps, type Theme, wheel } from './parts';
@@ -165,9 +165,11 @@ function lanterns(kit: Kit, x0: number, x1: number, z: number): void {
 
 /** Over the lanes of the two night markets: the north-western one and, turned, the south-eastern one. */
 function marketLanterns(kit: Kit): void {
+  // A post one cell beyond the stalls at each end.
+  const [from, to] = [STALL_COLUMNS[0] - 1, STALL_COLUMNS[3] + STALL.long + 1];
   for (const z of STALL_ROWS.map((row) => row + 3.5)) {
-    lanterns(kit, 12, 28, z);
-    lanterns(kit, MAP_W - 28, MAP_W - 12, MAP_D - z);
+    lanterns(kit, from, to, z);
+    lanterns(kit, MAP_W - to, MAP_W - from, MAP_D - z);
   }
 }
 
@@ -181,7 +183,7 @@ function pump(kit: Kit, x: number, z: number): void {
 
 /** The traffic lights at the crossing. */
 function trafficLights(kit: Kit): void {
-  for (const [x, z] of [[SIDE_ROAD[0] - 0.5, 16.5], [SIDE_ROAD[1] + 1.5, 23.5]]) {
+  for (const [x, z] of [[SIDE_ROAD[0] - 0.5, MAIN_ROAD[0] - 0.5], [SIDE_ROAD[1] + 1.5, MAIN_ROAD[1] + 1.5]]) {
     slab(kit, x, z, G, G + 3, 0.0625, 0.0625, STEEL);
     slab(kit, x, z, G + 3, G + 3.75, 0.1875, 0.1875, WIRE, WIRE, true);
     slab(kit, x, z, G + 3.25, G + 3.5, 0.25, 0.25, NEON[3], NEON[3], true);

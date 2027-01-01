@@ -1,5 +1,5 @@
 import { Block, MAP_W } from '../../contract';
-import { DECK } from '../../sim/maps/london';
+import { DECK, ROADWAY, SPANS } from '../../sim/maps/london';
 import { outBy } from '../beyond';
 import { G, type Kit, ringRoad, town, townhouses } from '../outskirts';
 import { type Skin, skin } from '../skins';
@@ -18,11 +18,11 @@ const BLUE = skin(0x5f9ac0, 0);
 const WHITE = skin(0xe8ecee, 0);
 const WALLS = [0xa8764c, 0x9a5a44, 0xc8b48c, 0xe0dccc];
 /** The road of the bridge runs on into the town on both banks. */
-const ROAD = [17, 24] as const;
+const ROAD = [ROADWAY[0], ROADWAY[1] + 1] as const;
 /** How wide the stone embankment along each bank is. */
 const EMBANKMENT = 3;
 /** The middles of the stone piers under the bridge: 4 clear blocks from bank to pier, pier to pier and pier to bank, and none under the part that opens. */
-export const PIERS = [16.5, 21.5, 42.5, 47.5] as const;
+export const PIERS = [SPANS[0][1], SPANS[1][1], SPANS[2][0], SPANS[3][0]].map((column) => column + 0.5);
 const PIER_STONE = skin(0x8f897c, 2);
 const PIER_CAP = skin(0xaaa496, 1);
 

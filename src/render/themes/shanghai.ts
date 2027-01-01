@@ -1,7 +1,7 @@
 // Shanghai at night: the river across the field and on past it, the tall towers of the new bank behind the top one, the old city's
 // roofs behind the bottom one. The ferry and the barges lie moored out on the river: they are part of the picture only.
 import { Block, MAP_D, MAP_W } from '../../contract';
-import { FALLEN, PEARL } from '../../sim/maps/shanghai';
+import { FALLEN, PEARL, PROMENADES, RIVER as WATER } from '../../sim/maps/shanghai';
 import { KIT, placed, stamp } from '../kit';
 import { type Part, Parts } from '../kit/model';
 import { LANDMARKS } from '../kit/landmarks';
@@ -11,8 +11,8 @@ import { Tile } from '../textures';
 import { clearOf, skyline, slab, solid, type Theme } from './parts';
 
 /** The river runs across, from and to, at the rows of the field's own water. */
-export const RIVER = { z0: 15, z1: 25 } as const;
-const PROMENADE = 2;
+export const RIVER = { z0: WATER[0], z1: WATER[1] + 1 } as const;
+const PROMENADE = PROMENADES[0][1] + 1 - PROMENADES[0][0];
 /** Behind the new bank: the tower that turns as it climbs, and the one with a window through its top. */
 export const TWIST = { x: 20, z: -32 } as const;
 export const OPENER = { x: 46, z: -30 } as const;

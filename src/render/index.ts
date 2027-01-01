@@ -25,6 +25,7 @@ import { HydrantView } from './hydrants';
 import { Dressing } from './dressing';
 import { Effects } from './effects';
 import { Firing, type FireCue } from './firing';
+import { Fires } from './fires';
 import { footOf, heldIn } from './foot';
 import { GroundMarks } from './ground';
 import { Hazards } from './hazards';
@@ -36,8 +37,9 @@ import { MapEvents } from './mapevents';
 import { StormView } from './sandstorm';
 import { ToppledView } from './toppled';
 import { MapScene, type MapStage } from './mapscene';
-import { Markers } from './markers';
+import { GroundMarkers } from './markers';
 import { Overhead } from './overhead';
+import type { Frame, Part } from './part';
 import { Plating } from './plating';
 import { Projectiles } from './projectiles';
 import { pickQuality } from './quality';
@@ -121,7 +123,8 @@ const VEHICLE_DEBRIS = new Map((Object.keys(VEHICLES) as VehicleId[]).map((id) =
   id, VEHICLES[id].parts.filter((p) => p.role === 'body' || p.role === 'turret').map((p) => p.color),
 ]));
 
-export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRenderer => {
+/** `more`: parts that come after the scene's own, with nothing else here to know of them. */
+export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: readonly Part[] = []): SceneRenderer => {
   const gl = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   const res = new Res();
   const scene = new THREE.Scene();
@@ -140,8 +143,9 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   const cuts = new Cutscenes(res, fx);
   const firing = new Firing(res, fx);
   const aim = new AimLine(res);
-  const marks = new Markers(res);
-  const after = new Aftermath(fx);
+  const marks = new GroundMarkers(res);
+  const fires = new Fires(fx.glow);
+  const after = new Aftermath(fx, fires);
   const sinking = new Sinking();
   const falling = new Falling(res, fx, pickQuality());
   const dressing = new Dressing(res, pickQuality());
@@ -173,6 +177,8 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   mapped.dropsFrom = (place, barrage) => helicopters.dropsFrom(place, barrage);
   const overhead = new Overhead(res, pickQuality() === 'high', fx, motionReduced);
   const waiting = new Waiting();
+  /** In the order in which they are loaded, updated and cleared: the glow has room for so many lights, and the first come get it. */
+  const parts: readonly Part[] = [marks, fires, hazards, ...more];
   let tracks: readonly Track[] = [];
   const rig = new CameraRig(terrain, surround, shots.shown);
   const ringGeo = res.own(new THREE.RingGeometry(0.85, 1, 24));
@@ -182,11 +188,13 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
   };
   scene.add(
     hemi, sun, sky.mesh, terrain.group, surround.group, vehicles.player.root, vehicles.computer.root, shots.root, fx.root, aim.root,
-    cuts.root, firing.root, marks.root, ground.mesh, weather.mesh, falling.root, timber.root, broken.root, shock.root,
+    cuts.root, firing.root, ground.mesh, weather.mesh, falling.root, timber.root, broken.root, shock.root,
     split.root, swords.root,
-    plating.root, lights.root, hazards.root, mapped.shells, mapped.train, scenery.root, dressing.root,
+    plating.root, lights.root, mapped.shells, mapped.train, scenery.root, dressing.root,
     war.root, bridge.root, ferry.root, barges.root, toppled.root, overhead.root, skyShow.root, mapEvents.root, storm.mesh, fountain.root, hydrants.root, helicopters.root, helicopters.shadows,
   );
+  // Last, though made earlier: what is drawn first goes by the order in which objects are made, not by their place here.
+  for (const { root } of parts) if (root) scene.add(root);
 
   let loaded = false;
   let time = 0;
@@ -693,6 +701,7 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
 
   return {
     loadMatch(state) {
+      for (const part of parts) part.clear();
       const theme = THEMES[state.map];
       const [skyColor, sunColor, strength, bounce] = theme.mood;
       sky.set(skyColor, skyOf(theme));
@@ -743,13 +752,13 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
       sinking.load(state);
       falling.load(seen);
       const held = heldIn(state.terrain);
-      hazards.load({ ...state, terrain: timber.shown }, tracks, held);
+      const pictured = { ...state, terrain: timber.shown };
+      for (const part of parts) part.load?.(pictured, tracks, held);
       mapEvents.load(state);
       fountain.load(state, fountainOf(state.map));
-      scenery.load({ ...state, terrain: timber.shown }, held);
+      scenery.load(pictured, held);
       aiming = false;
       aim.set(null);
-      marks.clear();
       rig.blend = rig.mode === 'barrel' ? 1 : 0;
       rig.reset();
       loaded = true;
@@ -845,21 +854,22 @@ export const createRenderer = (...[canvas]: Parameters<CreateRenderer>): SceneRe
         state.projectiles, state.terrain, terrain, still ? 0 : slow, time, zoom, camera, viewHeight,
       );
       aim.update(time);
-      marks.root.visible = !rig.filming; // the flag would stand in the middle of the picture
-      marks.update(drawn, camera, viewHeight, time, rig.mode === 'barrel' && !rig.hitting);
       if (!secret) after.update(player, computer, slow, time);
       // Neither a beam still being loaded nor a scene takes a sword, a tank or a mark away early, or puts one there.
-      if (!secret && !waiting.ground && !mapped.playing) {
+      const settled = !secret && !waiting.ground && !mapped.playing ? { ...state, terrain: timber.shown } : null;
+      const now: Frame = {
+        drawn, settled, secret, slow, time, dt, camera, viewHeight,
+        filming: rig.filming, barrel: rig.mode === 'barrel' && !rig.hitting,
+      };
+      for (const part of parts) part.update(now);
+      if (settled) {
         swords.stand(state);
-        hazards.sync({ ...state, terrain: timber.shown });
         mapEvents.sync(state);
-        scenery.sync({ ...state, terrain: timber.shown });
+        scenery.sync(settled);
         bridge.sync(state);
         hydrants.sync(state);
         helicopters.sync(state);
       }
-      if (!secret) hazards.fires(drawn.burning);
-      hazards.animate(time, dt);
       mapEvents.animate(time);
       fountain.update(state, time);
       bridge.blink(time);

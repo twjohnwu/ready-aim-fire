@@ -1,7 +1,7 @@
 // The port under a grey sky: the sea to the east and the south, halls and stacks of containers inland, and the floating crane
 // that holds the ship over the field.
 import { Block, MAP_D, MAP_W } from '../../contract';
-import { SHIP, TUNNEL } from '../../sim/maps/warehouse';
+import { CONTAINER, SHIP, TUNNEL } from '../../sim/maps/warehouse';
 import { outBy } from '../beyond';
 import { KIT } from '../kit';
 import { type Part, Parts } from '../kit/model';
@@ -93,8 +93,10 @@ function light(kit: Kit): void {
 /** Containers of the size of those on the field, on top of each other. */
 function stack(kit: Kit, x: number, z: number, layers: number, r: number): void {
   const y = kit.ground(x, z);
-  for (let n = 0; n < layers; n++) slab(kit, x, z, y + n * 2, y + n * 2 + 1.9375, 2, 1, PAINT[Math.floor(r * 6 + n * 2.5) % PAINT.length]);
-  kit.stops(x - 2, x + 2, z - 1, z + 1, y + layers * 2, Block.Metal);
+  const { high } = CONTAINER;
+  const [long, wide] = [CONTAINER.long / 2, CONTAINER.wide / 2];
+  for (let n = 0; n < layers; n++) slab(kit, x, z, y + n * high, y + (n + 1) * high - 0.0625, long, wide, PAINT[Math.floor(r * 6 + n * 2.5) % PAINT.length]);
+  kit.stops(x - long, x + long, z - wide, z + wide, y + layers * high, Block.Metal);
 }
 
 /** Inland, a hall or an array of stacks to every yard. */
@@ -136,7 +138,7 @@ function freighter(kit: Kit, { x, z, yaw }: (typeof SHIPS)[number]): void {
 function tunnelRoof(): Part[] {
   const [x0, x1, z0, z1] = TUNNEL;
   const [long, wide] = [(x1 + 1 - x0) / 2, (z1 + 1 - z0) / 2];
-  const [bottom, top] = [G + 4, G + 6];
+  const [bottom, top] = [G + 4, G + 4 + CONTAINER.high];
   const parts = new Parts();
   for (let n = 0; n < 4; n++) {
     const [x, z] = [x0 + (n % 2) * long, z0 + Math.floor(n / 2) * wide];
