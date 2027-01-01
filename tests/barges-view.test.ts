@@ -195,7 +195,7 @@ describe('the picture of the barges', () => {
     const { top, deck } = state.barges!;
     const hit = (x: number, y: number, z: number) => {
       explode.mockClear();
-      renderer.handle([{ type: 'impact', pos: { x, y, z }, shell: 'shell', on: 'ground', radius: 2 }], state);
+      renderer.handle([{ type: 'impact', pos: { x, y, z }, shell: 'shell', on: 'ground', radius: 2, by: 'player' }], state);
       return explode.mock.calls[0][2];
     };
     const ferry = deckAt(state.ferry!, state.turnNumber)[0];

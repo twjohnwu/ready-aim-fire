@@ -316,7 +316,7 @@ it('is not shown when the instant kill strikes the bike: the match ends', () => 
   const start = vi.spyOn(Split.prototype, 'start');
   const { computer } = sim.state;
   renderer.handle([
-    { type: 'damage', side: 'computer', amount: computer.hp, cause: 'kill', part: null, crit: false, halved: false, hpAfter: 0 },
+    { type: 'damage', side: 'computer', amount: computer.hp, cause: 'kill', part: null, crit: false, halved: false, hpAfter: 0, by: 'player' },
     { type: 'over', winner: 'player' },
   ], sim.state);
   frames(1);
@@ -401,7 +401,7 @@ it('takes the pieces away on the way back to the title after the hold', () => {
 
 describe('what waits for the bike', () => {
   const damage = (side: Side, cause: 'direct' | 'burn' | 'kill'): SimEvent => (
-    { type: 'damage', side, amount: 1, cause, part: null, crit: false, halved: false, hpAfter: 0 }
+    { type: 'damage', side, amount: 1, cause, part: null, crit: false, halved: false, hpAfter: 0, by: side === 'player' ? 'computer' : 'player' }
   );
   const change = (side: Side): SimEvent => ({ type: 'transform', side, to: 'runnerBike' });
 

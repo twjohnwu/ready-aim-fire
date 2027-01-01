@@ -12,7 +12,7 @@ import { distanceTo } from '../sim/bite';
 import { BURNING_TURNS, isBurning, isGrass } from '../sim/burning';
 import { areStagesLeft, BOMB_POINTS, cellsOf, isHeldDown, isLeftOf, isWornFrom, pointsOf, pointsTaken, reachesSlab, RUBBLE_MAX, SHELL_POINTS, SPLIT_BOMB_POINTS } from '../sim/collapse';
 import { FALL_DAMAGE, isBarred } from '../sim/deck';
-import { BURN_TURNS, killChance, MAX_BURN_STACKS, otherSide, SHIELD_COOLDOWN } from '../sim/damage';
+import { BURN_TURNS, type Fires, isOnFire, killChance, MAX_BURN_STACKS, otherSide, SHIELD_COOLDOWN } from '../sim/damage';
 import { BOATS_MAX, columnsOf, isAfloat, isOnMiddle, landingsOf, openIn } from '../sim/drawbridge';
 import { OPEN_TURNS, type ScheduledBridge } from '../sim/bridgeplan';
 import { downBy, hangingOf, isFinal, isHarmedBy, isNeverHeld, isUp, isWreckUp, stagedSince, stageOf, stagesAt, stagesBy, stagesOf, tanksSince, withLosses } from '../sim/drops';
@@ -43,7 +43,7 @@ import { areDrawn } from './openings';
 import { areSpellsOf, type KnownSpells, spellsKnown } from './spells';
 
 /** Goes up whenever a message changes. Every message carries it as `v`. */
-export const PROTOCOL = 6;
+export const PROTOCOL = 7;
 
 /** The build of the game; both devices need the same one, as both reckon the match. */
 export const buildVersion = (): string => (typeof __BUILD_VERSION__ === 'undefined' ? 'dev' : __BUILD_VERSION__);
@@ -147,6 +147,7 @@ const shape = (fields: Record<string, Check>): Check => (v) => (
 );
 
 const side = oneOf('player', 'computer');
+const cause = oneOf('player', 'computer', 'field');
 const shell = keyOf(SHELLS);
 const vehicle = keyOf(VEHICLES);
 const choosable: Check = (v) => vehicle(v) && VEHICLES[v as VehicleId].selectable;
@@ -240,6 +241,7 @@ const snapshotShape = shape({
     nextId: upTo(MANY), throws: list(list(side, 2), SHOTS_MAX),
     struck: list(places, SHOTS_MAX),
     fuel: list(shape({ cell: upTo(CELLS - 1), lit: list(side, 2) }), CELLS), fuelLit: list(side, 2), groundLit: list(side, 2),
+    fires: maybe(shape({ player: maybe(cause), computer: maybe(cause) })),
     payloads: list(shape({
       id: upTo(MANY), damage: num, throw: maybe(count), fuel: maybe(count), by: maybe(side), missed: maybe(oneOf(true)), whole: maybe(oneOf(true)),
       track: maybe(shape({ body: shape({ pos: place, vel: velocity, fuse, rolling: bool, lit: maybe(oneOf(true)) }), from: place, ahead: within(-TICK, TICK) })),
@@ -471,9 +473,26 @@ function areBuildingsRight(snapshot: Snapshot): boolean {
   return payloads.every((p) => p.damage === damage) && payloads.length < thrownWith(id, loaded, damage);
 }
 
+/**
+ * Whether it is told of just those who are there and burn who has lit them: a side only once it can have fired. What is new since the fires of this turn have
+ * burnt is of the side whose turn it is, unless a fuel tank or burning ground has lit it.
+ */
+function areFiresRight({ state, shots: { fires, fuelLit, groundLit } }: Snapshot): boolean {
+  const { turn, turnNumber, phase } = state;
+  const hasFired = (of: Side) => turnNumber > (of === 'player' ? 1 : 2) || (of === turn && (phase === 'flight' || phase === 'over'));
+  return (fires !== undefined) === SIDES.some((of) => isOnFire(state[of])) && SIDES.every((of) => {
+    const { burnStacks, burnTurnsLeft } = state[of];
+    const by = fires?.[of];
+    if (by === undefined || !isOnFire(state[of])) return by === undefined && !isOnFire(state[of]);
+    if (by !== 'field' && !hasFired(by)) return false;
+    if (burnStacks > 1 || burnTurnsLeft < BURN_TURNS || groundLit.includes(of)) return true;
+    return by === turn || (by === 'field' && fuelLit.includes(of));
+  });
+}
+
 const snapshot: Check = (v) => (
   snapshotShape(v) && isDecidedRight(v as Snapshot) && areShotsWhole(v as Snapshot) && isGroundRight(v as Snapshot)
-    && areBuildingsRight(v as Snapshot)
+    && areBuildingsRight(v as Snapshot) && areFiresRight(v as Snapshot)
 );
 
 /** The vehicle picked for the match, or what is left of it once it has split. */
@@ -534,6 +553,8 @@ interface Earlier {
   fuel: number[];
   broken: { cell: number; lit: Side[]; balls: number[]; by?: Side }[];
   fuelLit: Side[];
+  /** Who had lit those that burnt. */
+  fires?: Fires;
   burning: BurningCell[];
   scenery: Scenery[];
   harmed: Record<Side, number>;
@@ -582,7 +603,7 @@ function earlierOf(then: Snapshot): Earlier {
     trains: state.trains, nextTrains, pushed: pushedIn(state), vehicles: { player: state.player, computer: state.computer },
     landed: state.phase === 'flight' && state.projectiles.length === 0,
     split: SIDES.filter((of) => state[of].id === 'runnerBike'), done: shots.throws.flat(),
-    fuel: state.fuel, fuelLit: shots.fuelLit,
+    fuel: state.fuel, fuelLit: shots.fuelLit, fires: shots.fires,
     broken: shots.fuel.map(({ cell, lit }) => ({ cell, lit, balls: ballsOf(cell, shots), by: breakerOf(cell, shots) })),
     burning: state.burning, scenery: state.scenery, harmed: state.harmed, openings, nextOpening, boat, boatBefore, sunk, skipped,
     aboard: state.aboard ?? null, stacks: state.stacks ?? [], stacksBefore: then.stacksBefore ?? [], spells: spellsKnown(then), hydrants: state.hydrants, helicopters: state.helicopters ?? null,
@@ -1715,16 +1736,10 @@ const isLeftAlone = ({ barrages, tracks }: GeneratedMap, state: Snapshot['state'
   landedIn(barrages, state).every(({ fires }) => fires) && !runningIn(tracks, state).some((track) => rulesOf(track).breaks)
 );
 
-/**
- * Whether a jet can have put out this side since `then`, in the turn that it still is: one reaches it where it is, or it may have come by one
- * on its way. Whoever has driven has less energy. That it burns says nothing: something else may have set it alight again after that.
- */
-function mayBeDoused({ state }: Snapshot, { vehicles }: Earlier, of: Side): boolean {
-  const jets = state.hydrants?.jets.map(({ cell }) => cell) ?? [];
-  if (jets.length === 0) return false;
-  const [was, is] = [vehicles?.[of], state[of]];
-  return !was || was.id !== is.id || was.energy !== is.energy || !isSamePlace(was, is) || isSprayed(jets, is);
-}
+/** The jets that ran then, and those that have come since: not one that had ended by then. */
+const openedSince = ({ hydrants }: Snapshot['state'], then: Earlier): number[] => (
+  then.hydrants ? [...then.hydrants.whole, ...then.hydrants.jets.map(({ cell }) => cell)].filter((cell) => !hydrants?.whole.includes(cell)) : []
+);
 
 /**
  * Whether each fuel tank lay there before, on ground that no crater was dug in since, or has come down there with a stage, and what they throw and light is of
@@ -1742,7 +1757,7 @@ function isFuelOf(world: GeneratedMap, now: Terrain, snapshot: Snapshot, then: E
   const held = heldIn(world, snapshot);
   if (!fuel.every((cell) => dropped.includes(cell) || (then.fuel.includes(cell) && (held.has(cell) || !isDugSince(then.terrain, now, cell))))) return false;
   const broken = new Map(then.broken.map((tank) => [tank.cell, tank]));
-  const isStillIn = (lit: readonly Side[]) => (side: Side) => lit.includes(side) || mayBeDoused(snapshot, then, side); // whom a jet has put out is no longer among those that were lit
+  const isStillIn = (lit: readonly Side[]) => (side: Side) => lit.includes(side) || openedSince(state, then).length > 0; // whom a jet has put out is no longer among those that were lit
   if (!shots.fuel.every(({ cell, lit }) => {
     if (then.fuel.includes(cell) || fellSince.includes(cell)) return breakerOf(cell, shots) !== undefined || !isLeftAlone(world, state);
     const was = broken.get(cell);
@@ -1814,8 +1829,7 @@ function isGroundOf(world: GeneratedMap, now: Terrain, snapshot: Snapshot, then:
   const { state, shots } = snapshot;
   const { burning, turn, turnNumber } = state;
   if (!burning.every(({ cell }) => isGrass(now, cell))) return false;
-  // The jets that ran then, and those that have come since: not one that had ended by then.
-  const opened = then.hydrants && [...then.hydrants.whole, ...then.hydrants.jets.map(({ cell }) => cell)].filter((cell) => !state.hydrants?.whole.includes(cell));
+  const opened = openedSince(state, then);
   const burnsOn = (was: BurningCell) => burning.some(({ cell, until }) => cell === was.cell && until >= was.until);
   if (!then.burning.every((was) => was.until <= turnNumber || !isGrass(now, was.cell) || isWetted(opened, was.cell) || burnsOn(was))) return false;
   const fresh = burning.filter(({ cell, until, by }) => !then.burning.some((lit) => lit.cell === cell && lit.until === until && lit.by === by));
@@ -1867,6 +1881,23 @@ function areHydrantsOf(world: GeneratedMap, now: Terrain, snapshot: Snapshot, th
     && SIDES.every((of) => phase === 'over' || [0, BURN_TURNS].includes(state[of].burnTurnsLeft) || !isSprayed(running, state[of]));
 }
 
+/**
+ * Whether the fire of a vehicle that burnt before is still of whom it was, unless a jet has run since, wherever that was, or the fire can have
+ * burnt out by itself. None is the map's where that sends nothing that lights one or breaks a tank. This only asks what is plausible, and the
+ * replay decides: it alone refuses another owner where the water came to nobody, or where burning ground has fed the fire in its last turn.
+ */
+function areFiresOf(world: GeneratedMap, { state, shots }: Snapshot, then: Earlier): boolean {
+  const turns = state.turnNumber - then.turnNumber;
+  const isWet = openedSince(state, then).length > 0;
+  const byMap = !isLeftAlone(world, state) || landedIn(world.barrages, state).length > 0;
+  return SIDES.every((of) => {
+    const by = shots.fires?.[of];
+    const was = then.vehicles?.[of];
+    const isSame = !isWet && was?.id === state[of].id && was.burnTurnsLeft > turns;
+    return by === undefined || (isSame ? by === then.fires?.[of] : by !== 'field' || byMap);
+  });
+}
+
 /** A Runner that had split stays a bike, and it was not lit and put out by a throw that began after that. */
 function isSplitSince({ state, shots }: Snapshot, { turnNumber, split, done }: Earlier): boolean {
   return split.every((of) => {
@@ -1912,7 +1943,7 @@ function canBeCopy(snapshot: Snapshot, setup: MatchSetup, map: MapId, world?: Ge
     && isDamagedSince(whole, now, snapshot, earlier) && areLevelsOf(whole, now, snapshot) && isCrushedRight(whole, snapshot, earlier) && areHeldRight(whole, now, snapshot, earlier) && isStillSince(snapshot, earlier)
     && isTerrainOf(whole, now, snapshot, earlier) && areSwordsOf(whole, now, snapshot, earlier)
     && areSalvosOf(whole, snapshot, earlier) && areTrainsOf(whole, snapshot, earlier) && areSpellsOf(whole, snapshot, earlier.spells, isOnSchedule) && arePushedRight(whole, snapshot, earlier)
-    && isFuelOf(whole, now, snapshot, earlier) && isSceneryOf(whole, now, snapshot, earlier) && areHarmedSince(whole, snapshot, earlier) && isGroundOf(whole, now, snapshot, earlier) && areHydrantsOf(whole, now, snapshot, earlier) && isSplitSince(snapshot, earlier);
+    && isFuelOf(whole, now, snapshot, earlier) && isSceneryOf(whole, now, snapshot, earlier) && areHarmedSince(whole, snapshot, earlier) && isGroundOf(whole, now, snapshot, earlier) && areHydrantsOf(whole, now, snapshot, earlier) && areFiresOf(whole, snapshot, earlier) && isSplitSince(snapshot, earlier);
 }
 
 const MESSAGES: Record<Message['t'], Record<string, Check>> = {

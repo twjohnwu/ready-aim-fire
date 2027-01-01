@@ -359,8 +359,9 @@ describe('two matches that have come to differ', () => {
     const mirrored = all(logs[1]).map(([tick, events]) => [tick, events.map((e) => {
       if (e.type === 'phase') return { ...e, turn: otherSide(e.turn) };
       if (e.type === 'over') return { ...e, winner: otherSide(e.winner) };
-      if (e.type === 'impact' && e.struck) return { ...e, struck: otherSide(e.struck) };
-      return 'side' in e ? { ...e, side: otherSide(e.side) } : e;
+      const by = 'by' in e && e.by && e.by !== 'field' ? { by: otherSide(e.by) } : {};
+      if (e.type === 'impact') return { ...e, ...(e.struck && { struck: otherSide(e.struck) }), ...by };
+      return 'side' in e ? { ...e, side: otherSide(e.side), ...by } : e;
     })]);
     expect(mirrored).toEqual(all(logs[0])); // those before the repair too, back to the last match alike
     expect(host.repairs).toBe(0);

@@ -246,13 +246,13 @@ afterEach(() => {
 const CREWED: VehicleId[] = ['ballista', 'mangonel', 'trebuchet', 'howitzer', 'mortar'];
 const GUNS: VehicleId[] = ['tiger2', 'abrams', 'runner', 'runnerBike', 'quarryback'];
 const fired: SimEvent = { type: 'fired', side: 'player', shell: 'shell', proc: false };
-const bottle: SimEvent = { type: 'impact', pos: { x: 0, y: 0, z: 0 }, shell: 'molotov', on: 'ground', radius: 1 };
+const bottle: SimEvent = { type: 'impact', pos: { x: 0, y: 0, z: 0 }, shell: 'molotov', on: 'ground', radius: 1, by: 'player' };
 const SCENE_CAP = 1.8;
 
 /** Columns of a building that came down. */
 const fall = (cells: number): SimEvent => ({ type: 'collapse', cells: Array.from({ length: cells }, (_, i) => i) });
 const landing = (shell: ShellId, x = 0): SimEvent => (
-  { type: 'impact', pos: { x, y: 3, z: 0 }, shell, on: 'ground', radius: 2 }
+  { type: 'impact', pos: { x, y: 3, z: 0 }, shell, on: 'ground', radius: 2, by: 'player' }
 );
 const LANDING: ShellId[] = ['shell', 'boulder', 'lance', 'rooster', 'bomb1910'];
 const dry: Place = { ear: { x: 0, y: 3, z: 0 }, wet: () => false, pellets: false };

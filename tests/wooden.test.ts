@@ -75,7 +75,7 @@ describe('a fire on a vehicle of wood', () => {
   it.each([['trebuchet', 1, 250], ['ballista', 2, 350], ['mangonel', 3, 450], ['howitzer', 3, 400]] as const)(
     'the %s with %i stacks loses %i once in each of four turns', (id, stacks, amount) => {
       const duel = duelWith(id);
-      for (let i = 0; i < stacks; i++) igniteVehicle({ state: duel.state, emit: () => {} } as unknown as Arena, duel.state.computer);
+      for (let i = 0; i < stacks; i++) igniteVehicle({ state: duel.state, emit: () => {} } as unknown as Arena, duel.state.computer, 'player');
       const had = duel.state.computer.hp;
       const turns = [1, 2, 3, 4, 5].map(() => burnt(pass(duel, 1)));
       expect(turns).toEqual([...Array(4).fill([['computer', amount]]), []]);

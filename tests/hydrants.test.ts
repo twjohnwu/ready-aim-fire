@@ -906,7 +906,6 @@ describe('two devices', () => {
     ['a jet of a later turn', ({ state }) => (state.hydrants = { ...state.hydrants!, jets: [{ cell: POST, until: state.turnNumber + 4 }] })],
     ['a jet of this turn, before its shot', ({ state }) => (state.hydrants = { ...state.hydrants!, jets: [{ cell: POST, until: state.turnNumber + 3 }] })],
     ['a jet beside a whole hydrant on the same cell', ({ state }) => (state.hydrants = { ...state.hydrants!, whole: [POST] })],
-    ['an old fire beside the jet', ({ state }) => Object.assign(state.computer, { x: 22.5, z: 30.5, burnStacks: 1, burnTurnsLeft: 2 })],
     ['another field', ({ state }) => Object.assign(state.hydrants!, { more: 1 })],
   ])('a copy is refused with %s', (_name, tamper) => {
     const duel = wet();
@@ -919,6 +918,17 @@ describe('two devices', () => {
   });
 
   const LANCES: MatchSetup = { seed: 1, map: RANGE, host: 'player', delay: 6, player: { vehicle: 'abrams', shell: 'lance' }, computer: { vehicle: 'abrams', shell: 'lance' } };
+
+  it('a copy is refused with an old fire beside the jet, and taken with that fire out of the water\'s reach', () => {
+    const duel = wet();
+    const isGood = (x: number) => {
+      const s = copyOf(duel);
+      Object.assign(s.state.computer, { x, z: 30.5, burnStacks: 1, burnTurnsLeft: 2 });
+      s.shots.fires = { computer: 'player' }; // without an owner it is refused wherever it burns
+      return isTaken(s) && isCopyOf(s, LANCES, RANGE, mapOf(LANCES));
+    };
+    expect([isGood(22.5), isGood(26.5)]).toEqual([false, true]);
+  });
 
   it('a copy is refused with a hydrant that has burst before the shot of its turn, or by a shot that did not come by there', () => {
     const duel = duelWith();
@@ -1101,12 +1111,13 @@ describe('two devices', () => {
     expect(Math.min(relit, forged)).toBeGreaterThan(0);
   });
 
-  it('a copy may leave out of those that a tank has lit this turn only who a jet can have put out since', () => {
+  it('a copy may leave out of those that a tank has lit this turn only where a jet has run since', () => {
     const duel = wet();
     const { x, z } = middle(POST);
     put(duel, duel.state.computer, x + 2, z);
-    const isGood = (is: Partial<VehicleState>, was: Partial<VehicleState> = is) => {
+    const isGood = (is: Partial<VehicleState>, was: Partial<VehicleState> = is, runs = true) => {
       const [s, then] = [copyOf(duel), copyOf(duel)];
+      if (!runs) for (const { state } of [s, then]) state.hydrants = { whole: [POST], jets: [] };
       Object.assign(then.state.computer, { burnStacks: 1, burnTurnsLeft: 3 }, was);
       then.shots.fuelLit = ['computer'];
       Object.assign(s.state.computer, is);
@@ -1114,9 +1125,11 @@ describe('two devices', () => {
     };
     const far = { x: x + 12, z };
     expect(isGood({})).toBe(true); // right beside it
-    expect(isGood(far)).toBe(false);
+    expect(isGood(far)).toBe(true); // it may have driven there and back, and made up for what that took with a fuel tank
     expect(isGood({ ...far, energy: 60 }, { x: x - 9, z })).toBe(true); // it may have driven past
     expect(isGood({ ...far, energy: 60 }, { ...far, energy: 90 })).toBe(true); // and back again
+    const burns = { ...far, burnStacks: 1, burnTurnsLeft: 3 }; // it may be another fire by now, but not without water
+    expect([isGood(burns, far), isGood(burns, far, false)]).toEqual([true, false]);
   });
 
   it('a copy is refused with a hydrant that is whole on ground that a crater has dug, and with any on another map', () => {

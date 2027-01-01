@@ -53,10 +53,10 @@ export function portably<T>(work: () => T): T {
   }
 }
 
-/** FNV-1a over the event log, without whose vehicle an impact has struck and what that was, and who was on a ferry: the recorded digests are older than that. */
+/** FNV-1a over the event log, without whose vehicle an impact has struck and what that was, who was on a ferry, and whose doing an impact or a damage is: the recorded digests are older than that. */
 export function digest(events: SimEvent[]): string {
   let hash = 0x811c9dc5;
-  const told = events.map((e) => (e.type === 'impact' ? { ...e, struck: undefined, vehicle: undefined } : e.type === 'ferryMoved' ? { ...e, aboard: undefined } : e));
+  const told = events.map((e) => (e.type === 'impact' ? { ...e, struck: undefined, vehicle: undefined, by: undefined } : e.type === 'damage' ? { ...e, by: undefined } : e.type === 'ferryMoved' ? { ...e, aboard: undefined } : e));
   for (const char of JSON.stringify(told)) hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193) >>> 0;
   return hash.toString(16).padStart(8, '0');
 }

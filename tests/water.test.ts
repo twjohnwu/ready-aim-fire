@@ -54,7 +54,7 @@ describe('a vehicle over deep water', () => {
     const { maxHp } = state.computer;
     const events = throwOnto(duel, 'player', [over({ x: 48.5, z: ON_SPAN.z })]);
     expect(ofType(events, 'damage')).toEqual([
-      { type: 'damage', side: 'computer', amount: maxHp, cause: 'drowned', part: null, crit: false, halved: false, hpAfter: 0 },
+      { type: 'damage', side: 'computer', amount: maxHp, cause: 'drowned', part: null, crit: false, halved: false, hpAfter: 0, by: 'player' },
     ]);
     expect([state.phase, state.winner, state.computer.hp, state.computer.y]).toEqual(['over', 'player', 0, 2]);
     expect(isDrowned(state, state.computer)).toBe(true);

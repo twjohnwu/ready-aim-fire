@@ -25,7 +25,7 @@ export function igniteOnGround(arena: Arena, v: VehicleState): boolean {
   const fire = fireUnder(arena.state, v);
   if (!fire) return false;
   const { by = null } = fire;
-  igniteVehicle({ ...arena, emit: (e) => arena.emit(e.type === 'burn' ? { ...e, by } : e) }, v);
+  igniteVehicle({ ...arena, emit: (e) => arena.emit(e.type === 'burn' ? { ...e, by } : e) }, v, by ?? 'field');
   return true;
 }
 

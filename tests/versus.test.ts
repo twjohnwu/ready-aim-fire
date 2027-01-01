@@ -1370,8 +1370,11 @@ function ignite(
       if (!lit && dt > 0 && match.ticks === at) {
         lit = true;
         Object.assign(rules.state[side], { burnStacks: 1, burnTurnsLeft: left });
+        const copy = structuredClone(rules.save());
+        copy.shots.fires![side] = 'player'; // who has fired by then
+        rules.load(copy);
         if (heard) events.push({ type: 'burn', side, stacks: 1 });
-        if (hit) events.push({ ...HIT, side });
+        if (hit) events.push({ ...HIT, side, by: 'player' });
       }
       return events;
     };
@@ -1389,9 +1392,10 @@ function loseFire([host, guest]: Lockstep[], at: number, side: Side): void {
   agreeOn(guest);
   const { agreed } = guest as unknown as { agreed: { match: Snapshot } };
   Object.assign(agreed.match.state[side], { burnStacks: 1, burnTurnsLeft: 3 });
+  agreed.match.shots.fires = { [side]: 'player' };
 }
 
-const HIT = { type: 'damage', side: 'player' as Side, amount: 1, cause: 'direct', part: 'body', crit: false, halved: false, hpAfter: 1 } as const;
+const HIT = { type: 'damage', side: 'player' as Side, amount: 1, cause: 'direct', part: 'body', crit: false, halved: false, hpAfter: 1, by: 'computer' } as const;
 
 describe('the fire messages of a match that was repaired', () => {
   const told = (phone: Phone, words: RegExp) => phone.root.textContent.match(words)?.length ?? 0;

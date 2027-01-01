@@ -206,6 +206,30 @@ const CASES: Record<string, [() => string, Change]> = {
   'two wrecks in one place': [wreck, ({ helicopters }) => helicopters.wrecks.push({ ...helicopters.wrecks[0] })],
 };
 
+describe('a record of a version that did not tell who had lit a fire', () => {
+  const burning = () => once('burning', () => find('farm', 'easy', ({ player, computer }) => [player, computer].some((v) => v.hp > 0 && v.burnStacks > 0), (sim) => {
+    const { turn, phase, player, computer, terrain } = sim.state;
+    if (turn === 'player' && phase === 'move') sim.endMove();
+    if (turn !== 'player' || sim.state.phase !== 'aim') return { x: 0, z: 0 };
+    sim.changeShell('molotov');
+    const { yaw, pitch } = exactAim(player, computer, 'molotov', terrain);
+    sim.setAim(yaw, pitch);
+    sim.fire();
+    return { x: 0, z: 0 };
+  }));
+
+  it('is dropped for its build, and when a fire burns in it even where the build is the same', () => {
+    const text = burning();
+    const { shots } = JSON.parse(text).turn.snapshot;
+    expect(shots.fires).toEqual({ computer: 'player' });
+    expect(load(text)).toMatchObject({ luck: false });
+    expect(load(JSON.stringify({ ...JSON.parse(text), build: 'v1.6.1 (0000000)' }))).toBe('invalid');
+    const data = JSON.parse(text) as Json;
+    delete data.turn.snapshot.shots.fires;
+    expect(load(JSON.stringify(data))).toBe('invalid');
+  }, 120_000);
+});
+
 describe('a record in which something is not where the map has it', () => {
   it.each(Object.entries(CASES))('%s is refused', (_, [make, change]) => {
     const text = make();

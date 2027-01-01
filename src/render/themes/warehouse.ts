@@ -1,7 +1,7 @@
 // The port under a grey sky: the sea to the east and the south, halls and stacks of containers inland, and the floating crane
 // that holds the ship over the field.
 import { Block, MAP_D, MAP_W } from '../../contract';
-import { CONTAINER, SHIP, TUNNEL } from '../../sim/maps/warehouse';
+import { CONTAINER, SHIP, TUNNEL, TUNNEL_BOTTOM } from '../../sim/maps/warehouse';
 import { outBy } from '../beyond';
 import { KIT } from '../kit';
 import { type Part, Parts } from '../kit/model';
@@ -138,7 +138,7 @@ function freighter(kit: Kit, { x, z, yaw }: (typeof SHIPS)[number]): void {
 function tunnelRoof(): Part[] {
   const [x0, x1, z0, z1] = TUNNEL;
   const [long, wide] = [(x1 + 1 - x0) / 2, (z1 + 1 - z0) / 2];
-  const [bottom, top] = [G + 4, G + 4 + CONTAINER.high];
+  const [bottom, top] = [TUNNEL_BOTTOM, TUNNEL_BOTTOM + CONTAINER.high];
   const parts = new Parts();
   for (let n = 0; n < 4; n++) {
     const [x, z] = [x0 + (n % 2) * long, z0 + Math.floor(n / 2) * wide];

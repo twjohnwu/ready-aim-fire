@@ -11,6 +11,9 @@ function follow(seen: VehicleState, v: VehicleState, side: Side): VehicleState {
   return Object.assign(seen, v, { side });
 }
 
+/** Whose doing it is, from the other side; the map has none. */
+const turnedBy = ({ by }: { by?: Side | 'field' }): { by?: Side | 'field' } => (by && by !== 'field' ? { by: otherSide(by) } : {});
+
 /** Reads through to the rules' own shot, also after it is out of play: the scene looks at where it ended. */
 function seenShot(p: ProjectileState): ProjectileState {
   return {
@@ -76,7 +79,8 @@ export class Perspective {
     if (e.type === 'phase') return { ...e, turn: otherSide(e.turn) };
     if (e.type === 'over') return { ...e, winner: otherSide(e.winner) };
     if (e.type === 'burn' && e.by) return { ...e, side: otherSide(e.side), by: otherSide(e.by) };
-    if (e.type === 'impact') return e.struck ? { ...e, struck: otherSide(e.struck) } : e;
+    if (e.type === 'impact') return { ...e, ...(e.struck && { struck: otherSide(e.struck) }), ...turnedBy(e) };
+    if (e.type === 'damage') return { ...e, side: otherSide(e.side), ...turnedBy(e) };
     if (e.type === 'ferryMoved') return e.aboard ? { ...e, aboard: otherSide(e.aboard) } : e;
     return 'side' in e ? { ...e, side: otherSide(e.side) } : e;
   }

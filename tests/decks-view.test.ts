@@ -190,7 +190,7 @@ describe('the picture of a deck', () => {
       view.refresh();
       expect(['deck' in view.state.player, 'deck' in view.state.computer]).toEqual(local === 'player' ? [false, true] : [true, false]);
       state.player.deck = kept;
-      const hit: SimEvent = { type: 'impact', pos: TOP, shell: 'shell', on: 'vehicle', radius: 3, struck: 'computer' };
+      const hit: SimEvent = { type: 'impact', pos: TOP, shell: 'shell', on: 'vehicle', radius: 3, struck: 'computer', by: 'player' };
       expect(view.event(hit)).toMatchObject({ struck: local === 'player' ? 'computer' : 'player' });
     }
   });
@@ -287,7 +287,7 @@ describe('what is told of it', () => {
     setLang(lang);
     vi.stubGlobal('performance', { now: () => 0 });
     const [banners, toasts]: [HitBanner[], string[]] = [[], []];
-    const damage = { type: 'damage', side: 'player', amount: 2000, cause: 'fell', part: null, crit: false, halved: false, hpAfter: 10 } as const;
+    const damage = { type: 'damage', side: 'player', amount: 2000, cause: 'fell', part: null, crit: false, halved: false, hpAfter: 10, by: 'computer' } as const;
     const { announce } = createAnnouncer((text) => void toasts.push(text), undefined, (one) => void banners.push(one));
     announce([
       { type: 'slabFell', cells: [1], bottom: 7, top: 8, kind: Block.Road, deckOf: 1 }, { type: 'slabFell', cells: [2], bottom: 8, top: 10, kind: Block.Metal, rides: true },

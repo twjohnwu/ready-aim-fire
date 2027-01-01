@@ -561,6 +561,7 @@ describe('a copy of a match with barges', () => {
     const first = firstOf(duel);
     until(duel, first - 1);
     Object.assign(state.player, { hp: 1, burnStacks: 1, burnTurnsLeft: 2 });
+    duel.load(forged(duel, ({ shots }) => void (shots.fires = { player: 'computer' })));
     const before = copyOf(duel);
     next(duel);
     expect([state.phase, state.turnNumber, state.winner, state.player.hp]).toEqual(['over', first, 'computer', 0]);

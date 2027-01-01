@@ -36,7 +36,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const drowned: SimEvent = { type: 'damage', side: 'computer', amount: 4000, cause: 'drowned', part: null, crit: false, halved: false, hpAfter: 0 };
+const drowned: SimEvent = { type: 'damage', side: 'computer', amount: 4000, cause: 'drowned', part: null, crit: false, halved: false, hpAfter: 0, by: 'player' };
 const matchOn = (computerVehicle: 'runner' | 'abrams' = 'abrams') => {
   range([], undefined, [], [], undefined, strip());
   return createSim({ seed: 1, map: RANGE, playerVehicle: 'abrams', computerVehicle, playerShell: 'shell' });

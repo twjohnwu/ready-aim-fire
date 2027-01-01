@@ -183,7 +183,7 @@ function open(arena: Arena, bridge: Drawbridge, passage: Passage, landings: read
   for (const { side, to } of landings) {
     const v = state[side];
     const amount = Math.min(SLIDE_DAMAGE, v.hp - 1);
-    if (amount > 0) applyDamage(arena, v, amount, 'bridge');
+    if (amount > 0) applyDamage(arena, v, amount, 'bridge', 'field');
     const from = { x: v.x, y: v.y, z: v.z };
     setDown(v, state.terrain, to);
     emit({ type: 'slid', side, from, to: { x: v.x, y: v.y, z: v.z } });

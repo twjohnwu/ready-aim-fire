@@ -31,7 +31,7 @@ function arenaFor(target: VehicleId, ...rolls: number[]) {
 
 function direct(target: VehicleId, part: PartHit, damage = 1000, proc = false) {
   const { arena, events, v } = arenaFor(target);
-  dealDirect(arena, v, part, { shell: 'shell', damage, proc, pos: { x: 0, y: 0, z: 0 } });
+  dealDirect(arena, v, part, { shell: 'shell', damage, proc, pos: { x: 0, y: 0, z: 0 }, by: 'player' });
   return { events, v, arena };
 }
 
@@ -156,7 +156,7 @@ describe('hit order', () => {
     expect([v.speed, v.hp]).toEqual([5, 9000]);
     expect(events.map((e) => e.type)).toEqual(['shield', 'damage', 'wheelHit']);
     dealDirect(arena, v, { role: 'wheel', wheel: 2 }, {
-      shell: 'shell', damage: 1000, proc: false, pos: { x: 0, y: 0, z: 0 },
+      shell: 'shell', damage: 1000, proc: false, pos: { x: 0, y: 0, z: 0 }, by: 'player',
     });
     expect(v.speed).toBe(5);
     expect(ofType(events, 'wheelHit')).toHaveLength(1);
@@ -201,7 +201,7 @@ describe('blast', () => {
     const events = shoot(sim, beside);
     expect(ofType(events, 'impact')[0]).toMatchObject({ on: 'ground', radius: 2, shell: 'shell' });
     expect(ofType(events, 'damage')).toEqual([
-      { type: 'damage', side: 'computer', amount: 500, cause: 'blast', part: null, crit: false, halved: false, hpAfter: 9500 },
+      { type: 'damage', side: 'computer', amount: 500, cause: 'blast', part: null, crit: false, halved: false, hpAfter: 9500, by: 'player' },
     ]);
     expect(ofType(events, 'terrainChanged')).toHaveLength(1);
   });
@@ -248,7 +248,7 @@ describe('Mangonel', () => {
 
   it('6 pellets of a 1000-damage shell take exactly 1000', () => {
     const { arena, v } = arenaFor('abrams');
-    const pellet = { shell: 'lance', damage: 1000 / 6, proc: false, pos: { x: 0, y: 0, z: 0 } } as const;
+    const pellet = { shell: 'lance', damage: 1000 / 6, proc: false, pos: { x: 0, y: 0, z: 0 }, by: 'player' } as const;
     for (let i = 0; i < 6; i++) dealDirect(arena, v, { role: 'body' }, pellet);
     expect(v.hp).toBe(9000);
     for (let i = 0; i < 54; i++) dealDirect(arena, v, { role: 'body' }, pellet);
@@ -475,7 +475,7 @@ describe('Molotov and burn', () => {
 
   it('caps at 3 stacks', () => {
     const { arena, v } = arenaFor('abrams');
-    for (let i = 0; i < 5; i++) igniteVehicle(arena, v);
+    for (let i = 0; i < 5; i++) igniteVehicle(arena, v, 'player');
     expect(v.burnStacks).toBe(3);
   });
 
@@ -586,12 +586,12 @@ describe('Rampart Runner', () => {
     v.energy = 37;
     v.wheelsHit[0] = true;
     const { x, z } = v;
-    applyDamage(arena, v, 99999, 'direct');
+    applyDamage(arena, v, 99999, 'direct', 'player');
     expect(v).toMatchObject({ id: 'runnerBike', hp: 3000, maxHp: 3000, energy: 37, x, z, speed: 7 });
     expect(v.wheelsHit).toEqual([false, false]);
     expect(events.at(-1)).toEqual({ type: 'transform', side: 'computer', to: 'runnerBike' });
     expect(arena.state.winner).toBeNull();
-    applyDamage(arena, v, 3000, 'direct');
+    applyDamage(arena, v, 3000, 'direct', 'player');
     expect(arena.state).toMatchObject({ phase: 'over', winner: 'player' });
   });
 });

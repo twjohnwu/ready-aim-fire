@@ -810,7 +810,7 @@ describe('a map scene', () => {
     Object.assign(v, { hp: 3000, y: 3, burnStacks: 0, brokenDown: false, paralysis: 'paralysed', wheelsHit: v.wheelsHit.map(() => false) });
     const before = structuredClone(state);
     const hurt = (cause: 'burn' | 'salvo' | 'train', hpAfter: number): SimEvent => (
-      { type: 'damage', side: 'player', amount: 1, cause, part: null, crit: false, halved: false, hpAfter }
+      { type: 'damage', side: 'player', amount: 1, cause, part: null, crit: false, halved: false, hpAfter, by: 'field' }
     );
     const cell = cellOf(Math.floor(v.x), Math.floor(v.z));
     const events: SimEvent[] = [

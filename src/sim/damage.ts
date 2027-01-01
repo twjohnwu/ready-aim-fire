@@ -8,6 +8,10 @@ import { blastReaches } from './roof';
 import type { World3 } from './terrain';
 import { HAS_SHIELD, refreshVehicle } from './vehicle';
 
+/** Whose doing something is: that of a side, or of the map. */
+export type Cause = Side | 'field';
+export type Fires = Partial<Record<Side, Cause>>;
+
 /** Everything the rules need to read or change during a match. */
 export interface Arena {
   state: MatchState;
@@ -16,6 +20,8 @@ export interface Arena {
   emit(event: SimEvent): void;
   /** Set while damage lands on several vehicles at once: nobody has won until all of it is applied. */
   batch?: boolean;
+  /** Who has lit the vehicle of each side first, of the fire that is on it. It counts for just those that are isOnFire(): what an older fire has left here is overwritten by the next. */
+  fires?: Fires;
 }
 
 /** As much of it as breaking what lies on the ground takes. */
@@ -130,13 +136,13 @@ interface DamageDetail {
 }
 
 export function applyDamage(
-  arena: Arena, v: VehicleState, amount: number, cause: DamageCause, detail: DamageDetail = {},
+  arena: Arena, v: VehicleState, amount: number, cause: DamageCause, by: Cause, detail: DamageDetail = {},
 ): void {
   if (arena.state.phase === 'over') return;
   v.hp = hpAfter(v.hp, amount);
   arena.emit({
     type: 'damage', side: v.side, amount, cause, part: detail.part ?? null,
-    crit: detail.crit ?? false, halved: detail.halved ?? false, hpAfter: v.hp,
+    crit: detail.crit ?? false, halved: detail.halved ?? false, hpAfter: v.hp, by,
   });
   if (v.hp === 0) defeat(arena, v);
 }
@@ -146,11 +152,11 @@ export function applyDamage(
  * motorbike of a Kamikaze Tank, so this is no applyDamage(). Who has won is told as after any damage. So too one that has fallen
  * with its deck where there is no room for it on the ground: `cause`.
  */
-export function drown(arena: Arena, v: VehicleState, cause: 'drowned' | 'fell' = 'drowned'): void {
+export function drown(arena: Arena, v: VehicleState, by: Cause, cause: 'drowned' | 'fell' = 'drowned'): void {
   if (arena.state.phase === 'over' || v.hp === 0) return;
   const amount = v.hp;
   v.hp = 0;
-  arena.emit({ type: 'damage', side: v.side, amount, cause, part: null, crit: false, halved: false, hpAfter: 0 });
+  arena.emit({ type: 'damage', side: v.side, amount, cause, part: null, crit: false, halved: false, hpAfter: 0, by });
   if (!arena.batch) decideWinner(arena);
 }
 
@@ -184,20 +190,20 @@ export function isStopped(arena: Arena, v: VehicleState, shell: ShellId): boolea
 
 /** Damage of a direct hit that was neither dodged nor blocked. */
 export function dealDirect(
-  arena: Arena, v: VehicleState, part: PartHit, shot: { shell: ShellId; damage: number; proc: boolean; pos: Vec3 },
+  arena: Arena, v: VehicleState, part: PartHit, shot: { shell: ShellId; damage: number; proc: boolean; pos: Vec3; by: Cause },
 ): void {
   const { emit } = arena;
   if (HAS_SHIELD.has(v.id)) emit({ type: 'shield', side: v.side });
   if (shot.proc) {
     emit({ type: 'procEffect', shell: shot.shell, pos: shot.pos });
-    applyDamage(arena, v, v.hp, 'kill', { part: part.role });
+    applyDamage(arena, v, v.hp, 'kill', shot.by, { part: part.role });
     return;
   }
 
   const crit = part.role === 'barrel' || v.id === 'mortar';
   const halved = HALVES_DIRECT.has(v.id);
   const target = v.id;
-  applyDamage(arena, v, shot.damage * (crit ? CRIT : 1) * (halved ? HALVED_SHARE : 1), 'direct', {
+  applyDamage(arena, v, shot.damage * (crit ? CRIT : 1) * (halved ? HALVED_SHARE : 1), 'direct', shot.by, {
     part: part.role, crit, halved,
   });
 
@@ -221,7 +227,7 @@ export function reflectBeam(arena: Arena, shooter: VehicleState, target: Vehicle
   arena.emit({ type: 'shield', side: target.side });
   target.shieldTurns = SHIELD_COOLDOWN;
   arena.emit({ type: 'shieldDown', side: target.side, turns: SHIELD_COOLDOWN });
-  applyDamage(arena, shooter, REFLECT_DAMAGE, 'reflect');
+  applyDamage(arena, shooter, REFLECT_DAMAGE, 'reflect', shooter.side);
 }
 
 /** Vehicles caught in a blast, the shooter's opponent first. */
@@ -253,8 +259,10 @@ export function shock(arena: Arena, owner: Side, pos: Vec3, rolled: Set<Side>): 
   }
 }
 
-export function igniteVehicle(arena: Arena, v: VehicleState): void {
+/** A fire that is on it already burns stronger and longer, and stays the doing of who has lit it first. */
+export function igniteVehicle(arena: Arena, v: VehicleState, by: Cause): void {
   if (arena.state.phase === 'over') return;
+  if (v.burnStacks === 0 && arena.fires) arena.fires[v.side] = by;
   v.burnStacks = Math.min(MAX_BURN_STACKS, v.burnStacks + 1);
   v.burnTurnsLeft = BURN_TURNS;
   arena.emit({ type: 'burn', side: v.side, stacks: v.burnStacks });
@@ -262,11 +270,16 @@ export function igniteVehicle(arena: Arena, v: VehicleState): void {
 
 export const burnDamage = (id: VehicleId, stacks: number): number => 100 + stacks * 100 + (VEHICLES[id].wooden ? WOOD_BURN : 0);
 
+/** Whether it is there and burns: for just as long it is told who has lit it. A wreck keeps the stacks that it had. */
+export const isOnFire = ({ hp, burnStacks }: Pick<VehicleState, 'hp' | 'burnStacks'>): boolean => hp > 0 && burnStacks > 0;
+
+export const causeOfFire = ({ fires }: Pick<Arena, 'fires'>, side: Side): Cause => fires?.[side] ?? 'field';
+
 /** One burn tick, run at the start of every turn of either side. */
 export function tickBurn(arena: Arena, v: VehicleState): void {
   if (v.burnStacks === 0 || arena.state.phase === 'over') return;
   const id = v.id;
-  applyDamage(arena, v, burnDamage(id, v.burnStacks), 'burn');
+  applyDamage(arena, v, burnDamage(id, v.burnStacks), 'burn', causeOfFire(arena, v.side));
   if (v.id !== id || v.hp === 0) return;
   v.burnTurnsLeft -= 1;
   if (v.burnTurnsLeft > 0) return;

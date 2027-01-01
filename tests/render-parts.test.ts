@@ -107,7 +107,7 @@ it('has no fire left on a vehicle after the first load, when one was started bef
     real.apply(this, args);
   });
   const renderer = createRenderer(canvas());
-  renderer.handle([{ type: 'damage', side: 'player', amount: 10, cause: 'direct', part: 'body', crit: false, halved: false, hpAfter: 90 }], state);
+  renderer.handle([{ type: 'damage', side: 'player', amount: 10, cause: 'direct', part: 'body', crit: false, halved: false, hpAfter: 90, by: 'computer' }], state);
   expect(fires?.live).toBe(1);
   renderer.loadMatch(state);
   expect(fires?.live).toBe(0);

@@ -208,7 +208,7 @@ describe('a roof that falls, in the picture', () => {
       renderer.loadMatch(state);
       const pos = { x: ROOF.x0 - 1e-6, y: 7.5, z: 26.5 };
       renderer.handle([shell === 'shell'
-        ? { type: 'impact', pos, shell, on: 'ground', radius: 2, slab: Block.Metal }
+        ? { type: 'impact', pos, shell, on: 'ground', radius: 2, slab: Block.Metal, by: 'player' }
         : { type: 'beam', side: 'player', from: { x: 10, y: 7.5, z: 26.5 }, to: pos, result: 'terrain', slab: Block.Metal }], state);
       expect(explode.mock.calls.at(-1)![2], shell).toEqual(DEBRIS_OF[Block.Metal]);
       renderer.dispose();
@@ -221,7 +221,7 @@ describe('a roof that falls, in the picture', () => {
     const waiting = new Waiting();
     Object.assign(state.computer, { id: 'runner', hp: 500 } satisfies Partial<VehicleState>);
     waiting.saw(state);
-    waiting.take({ type: 'damage', side: 'computer', amount: 500, cause: 'crushed', part: null, crit: false, halved: false, hpAfter: 0 }, null, false);
+    waiting.take({ type: 'damage', side: 'computer', amount: 500, cause: 'crushed', part: null, crit: false, halved: false, hpAfter: 0, by: 'player' }, null, false);
     waiting.next();
     expect(waiting.pictured(state, state.terrain).computer.hp).toBe(500);
   });
@@ -236,8 +236,8 @@ describe('what is told of it', () => {
     const [banners, toasts]: [HitBanner[], string[]] = [[], []];
     createAnnouncer((text) => void toasts.push(text), undefined, (one) => void banners.push(one)).announce([
       { type: 'slabHit', cells: [1], left: 1 }, { type: 'slabFell', cells: [1], bottom: 7, top: 8, kind: Block.Metal },
-      { type: 'damage', side: 'player', amount: 1000, cause: 'crushed', part: null, crit: false, halved: false, hpAfter: 0 },
-      { type: 'damage', side: 'computer', amount: 100, cause: 'blast', part: null, crit: false, halved: false, hpAfter: 10 },
+      { type: 'damage', side: 'player', amount: 1000, cause: 'crushed', part: null, crit: false, halved: false, hpAfter: 0, by: 'player' },
+      { type: 'damage', side: 'computer', amount: 100, cause: 'blast', part: null, crit: false, halved: false, hpAfter: 10, by: 'player' },
     ]);
     expect([banners.map(({ label }) => t(label)), toasts]).toEqual([[banner], [falls]]);
     expect(t('guide.case.roof.body', { points: 3 })).toContain('3');

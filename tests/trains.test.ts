@@ -135,7 +135,7 @@ describe('what a train does to a vehicle', () => {
   it.each<[VehicleState['id']]>([['abrams'], ['tiger2'], ['mortar'], ['howitzer'], ['ballista'], ['quarryback']])(
     'a %s loses what a plain hit of a Shell takes, and is pushed, whatever it has against shots', (vehicle) => {
       const { damage, pushed, player, events } = crossed(({ state }) => put(state.player, 14.3), { more: { playerVehicle: vehicle as 'abrams' } });
-      expect(damage).toEqual([{ type: 'damage', side: 'player', amount: 1000, cause: 'train', part: null, crit: false, halved: false, hpAfter: player.maxHp - 1000 }]);
+      expect(damage).toEqual([{ type: 'damage', side: 'player', amount: 1000, cause: 'train', part: null, crit: false, halved: false, hpAfter: player.maxHp - 1000, by: 'field' }]);
       expect(pushed.length).toBe(1);
       expect(events.filter((e) => ['dodged', 'blocked', 'shield', 'wheelHit'].includes(e.type))).toEqual([]);
     },

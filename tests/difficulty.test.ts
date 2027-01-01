@@ -422,7 +422,7 @@ describe('driving of a smart computer', () => {
     const { state } = sim;
     for (let z = 26; z < 34; z++) state.terrain.height[z * MAP_W + 47] = 7;
     const brain = new Tactician(mode, state, mulberry32(1));
-    brain.watch({ type: 'damage', side: 'computer', amount: 1, cause: 'direct', part: 'body', crit: false, halved: false, hpAfter: 1 });
+    brain.watch({ type: 'damage', side: 'computer', amount: 1, cause: 'direct', part: 'body', crit: false, halved: false, hpAfter: 1, by: 'player' });
     const plan = brain.planDrive();
     expect(plan).not.toBeNull();
     const covered = drive(state.computer, state.player, state.terrain, plan!.x, plan!.z, plan!.distance / state.computer.speed);

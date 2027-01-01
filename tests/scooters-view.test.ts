@@ -16,7 +16,7 @@ import { rig } from './helpers';
 const LANGS = Object.keys(TABLES) as Lang[];
 const fx = () => ({ haze: vi.fn(), glow: { sprite: vi.fn(), bloom: vi.fn(), ember: vi.fn() } });
 const passed: SimEvent = { type: 'trainPassed', track: 'scooters', direction: -1, kind: 'scooters' };
-const hurt: SimEvent = { type: 'damage', side: 'player', amount: 300, cause: 'scooters', part: null, crit: false, halved: false, hpAfter: 1 };
+const hurt: SimEvent = { type: 'damage', side: 'player', amount: 300, cause: 'scooters', part: null, crit: false, halved: false, hpAfter: 1, by: 'field' };
 
 beforeEach(() => void vi.stubGlobal('location', { search: '?q=low' }));
 afterEach(() => {

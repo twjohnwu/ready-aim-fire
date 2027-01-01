@@ -24,7 +24,7 @@ const TRUCK_LONG = 6;
 /** Every vehicle is 2 wide. */
 const WIDE = 2;
 /** The hills reach a row beyond both bridges, and a ramp leads down from each to the road: one row for each block. */
-const HILL_ROWS = [7, 32] as const;
+export const HILL_ROWS = [7, 32] as const;
 const STARTS = { first: { x: 2.5, z: 12.5, height: DECK_TOP }, second: { x: MAP_W - 2.5, z: MAP_D - 12.5, height: DECK_TOP } };
 /** The first rows of the three lanes of the north road, one row left free between two: too narrow for any vehicle. */
 const ROAD_LANES = [0, 3, 6] as const;

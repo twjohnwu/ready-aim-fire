@@ -8,6 +8,8 @@ type Area = readonly [x0: number, x1: number, z0: number, z1: number];
 /** The street from west to east, and the rows of the tram track down it, on which both start. */
 export const STREET = [16, 23] as const;
 export const TRAM_LANES = [19, 20] as const;
+/** From this row on it is harbour. */
+export const QUAY = 36;
 /** The tram: it rings its bell a round ahead, but on hell. */
 export const TRAM: Track = {
   id: 'tram', kind: 'tram', along: 'x', lanes: TRAM_LANES, rounds: [3, 4],
@@ -52,7 +54,9 @@ export const SIGNS: readonly { x: number; lies: readonly [number, number]; model
 
 /** Bamboo scaffolding against the flats over the street: hung clear of the ground, one point, whatever stood under it. */
 export const SCAFFOLDS: readonly Area[] = [[11, 13, 16, 16], [21, 23, 16, 16], [41, 43, 16, 16], [52, 54, 16, 16]];
+export const SCAFFOLD_BOTTOM = OPEN_GROUND + 1;
 /** The food stalls, in the market and along the south side of the street: cover of one point, on legs. */
+export const STALL_TOP = OPEN_GROUND + 2;
 export const STALLS: readonly Area[] = [[27, 28, 11, 11], [32, 33, 13, 13], [36, 37, 11, 11], [26, 27, 23, 23], [31, 32, 23, 23], [36, 37, 23, 23]];
 /** Where the three fuel tanks lie: near each start, and in the side lane. */
 export const TANKS = [[13, 21], [50, 18], [31, 31]] as const;
@@ -71,7 +75,7 @@ export function hongkong(rng: Rng): Builder {
   b.land(0, MAP_W - 1, ...STREET, OPEN_GROUND, Block.Road);
   b.land(0, MAP_W - 1, ...TRAM_LANES, OPEN_GROUND, Block.Rail);
   for (const area of LANE) b.land(...area, OPEN_GROUND, Block.Concrete);
-  b.land(0, MAP_W - 1, 36, 39, OPEN_GROUND - 1, Block.Water);
+  b.land(0, MAP_W - 1, QUAY, 39, OPEN_GROUND - 1, Block.Water);
   b.tracks.push(TRAM);
   b.starts = STARTS;
 
@@ -83,8 +87,8 @@ export function hongkong(rng: Rng): Builder {
     const fallen = b.dormant(x, x, ...lies, { kind: Block.Metal, height: OPEN_GROUND + 2 });
     b.drop([{ any: true, falls: [sign], harm: SIGN_HARM, stands: [fallen] }]);
   }
-  for (const area of SCAFFOLDS) b.slab(...area, { kind: Block.Wood, bottom: OPEN_GROUND + 1, top: OPEN_GROUND + 6, points: 1 });
-  for (const area of STALLS) b.slab(...area, { kind: Block.Wood, bottom: OPEN_GROUND + 1, top: OPEN_GROUND + 2, points: 1 });
+  for (const area of SCAFFOLDS) b.slab(...area, { kind: Block.Wood, bottom: SCAFFOLD_BOTTOM, top: OPEN_GROUND + 6, points: 1 });
+  for (const area of STALLS) b.slab(...area, { kind: Block.Wood, bottom: OPEN_GROUND + 1, top: STALL_TOP, points: 1 });
 
   // No cover is scattered on the track, nor along the middle of the side lane.
   for (let x = 0; x < MAP_W; x++) for (const z of TRAM_LANES) b.keepClear.push(cellOf(x, z));

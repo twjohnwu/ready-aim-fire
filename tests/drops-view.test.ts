@@ -264,7 +264,7 @@ describe('the picture of the ship', () => {
 
   it('that lets something fall on the opponent has the camera look there', () => {
     const { state } = match();
-    const fell: SimEvent = { type: 'damage', side: 'computer', amount: 1000, cause: 'fell', part: null, crit: false, halved: false, hpAfter: 10 };
+    const fell: SimEvent = { type: 'damage', side: 'computer', amount: 1000, cause: 'fell', part: null, crit: false, halved: false, hpAfter: 10, by: 'player' };
     expect(hitVictim([fell], { ...state, turn: 'player' })).toBe('computer');
   });
 });
@@ -281,7 +281,7 @@ describe('what is told of its stages', () => {
     vi.stubGlobal('performance', { now: () => (now += 60_000) });
     const [banners, toasts]: [HitBanner[], string[]] = [[], []];
     const announcer = createAnnouncer((text) => void toasts.push(text), undefined, (one) => void banners.push(one));
-    announcer.announce([stage(1, 'hangingShip'), { type: 'damage', side: 'player', amount: 1000, cause: 'fell', part: null, crit: false, halved: false, hpAfter: 5 }]);
+    announcer.announce([stage(1, 'hangingShip'), { type: 'damage', side: 'player', amount: 1000, cause: 'fell', part: null, crit: false, halved: false, hpAfter: 5, by: 'computer' }]);
     announcer.announce([{ type: 'slabFell', cells: [1], bottom: 7, top: 11, kind: Block.Metal, stage: 2 }, stage(2, 'hangingShip')]);
     announcer.announce([stage(3, 'hangingShip')]);
     announcer.announce([stage(1)]);

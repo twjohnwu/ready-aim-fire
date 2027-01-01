@@ -210,7 +210,7 @@ describe('Cutscenes', () => {
 
   it('holds everything from the killing impact on, and nothing without a kill', () => {
     const pos = { x: 1, y: 1, z: 1 };
-    const impact = { type: 'impact', pos, shell: 'rooster', on: 'vehicle', radius: 0 } as const;
+    const impact = { type: 'impact', pos, shell: 'rooster', on: 'vehicle', radius: 0, by: 'player' } as const;
     const effect = { type: 'procEffect', shell: 'rooster', pos } as const;
     const before: SimEvent[] = [{ ...impact }, { type: 'wheelHit', side: 'computer', wheel: 0 }];
     const after: SimEvent[] = [{ ...impact }, { type: 'shield', side: 'computer' }, effect, { type: 'over', winner: 'player' }];

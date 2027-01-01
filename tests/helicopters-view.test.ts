@@ -199,7 +199,7 @@ describe('the picture of a helicopter', () => {
     const fx = { glow: { sprite() {}, bloom() {}, ember() {} }, haze() {}, spray() {}, feather() {}, crash() {} };
     const scene = new MapScene(res, fx as never);
     scene.dropsFrom = (place, barrage) => view.dropsFrom(place, barrage);
-    const strikes = (pos: typeof mark, barrage = 'bombs'): SimEvent => ({ type: 'impact', pos, shell: 'shell', on: 'ground', radius: 2, barrage });
+    const strikes = (pos: typeof mark, barrage = 'bombs'): SimEvent => ({ type: 'impact', pos, shell: 'shell', on: 'ground', radius: 2, barrage, by: 'field' });
     const sudden: SimEvent = { type: 'salvoLanded', barrage: 'suddenDeath', cells: [] };
     scene.begin([{ type: 'salvoLanded', barrage: 'bombs', cells: [] }, strikes(mark), strikes({ ...mark, x: 40.5 }), sudden, strikes(mark, 'suddenDeath')], state, []);
     const placeOf = (i: number) => {

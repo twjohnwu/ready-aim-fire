@@ -556,7 +556,7 @@ describe('the game loop while a machine is loaded', () => {
       const [vehicle, enemy] = side === 'player' ? [id, 'tiger2'] : ['tiger2', id];
       const { sim, renderer } = begin(`vehicle=${vehicle}&shell=shell&enemy=${enemy}&map=battlefield&seed=1`);
       const { player } = sim.state;
-      renderer.handle([{ type: 'impact', pos: { x: player.x + 9, y: 3, z: player.z }, shell: 'shell', on: 'ground', radius: 1 }], sim.state);
+      renderer.handle([{ type: 'impact', pos: { x: player.x + 9, y: 3, z: player.z }, shell: 'shell', on: 'ground', radius: 1, by: 'player' }], sim.state);
       if (side === 'player') shoot(sim, 0.5);
       else {
         sim.endMove();

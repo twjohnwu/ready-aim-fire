@@ -99,7 +99,7 @@ describe('the tram of Hong Kong', () => {
   it.each<VehicleId>(['abrams', 'tiger2', 'mortar', 'quarryback'])('takes 500 off a %s and shoves it 3 blocks on, so that it cannot drive in its next move', (vehicle) => {
     const { duel, damage, pushed, state: { player } } = crossed((duel) => put(duel.state.player, 28.5, 20.5, duel), vehicle);
     expect(damage).toEqual([{
-      type: 'damage', side: 'player', amount: 500, cause: 'tram', part: null, crit: false, halved: false, hpAfter: player.maxHp - 500,
+      type: 'damage', side: 'player', amount: 500, cause: 'tram', part: null, crit: false, halved: false, hpAfter: player.maxHp - 500, by: 'field',
     }]);
     expect(pushed).toEqual([{ type: 'pushed', side: 'player', from: { x: 28.5, y: 3, z: 20.5 }, to: { x: 31.5, y: 3, z: 20.5 } }]);
     expect([player.x, player.pushed]).toEqual([31.5, true]);

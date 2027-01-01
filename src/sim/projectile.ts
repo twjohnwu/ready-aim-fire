@@ -13,10 +13,10 @@ import { placeOf } from './barrage';
 import { douseGround, igniteOnGround, isBurning, lightGround } from './burning';
 import { crackedCells, crush, fallOnto, isHeldDown, isUnderHull, pointsTaken, rise, rubbleRng, SHELL_POINTS, standingCells, strikeBuildings } from './collapse';
 import {
-  applyDamage, BASE_DAMAGE, BLAST_RADIUS, BLAST_SHARE, blastVictims, damageBatch, dealDirect, drown, igniteVehicle,
-  isBlocked, isDodged, isStopped, killChance, otherSide, reflectBeam, reflectsBeam, shock,
+  applyDamage, BASE_DAMAGE, BLAST_RADIUS, BLAST_SHARE, blastVictims, causeOfFire, damageBatch, dealDirect, drown, igniteVehicle,
+  isBlocked, isDodged, isOnFire, isStopped, killChance, otherSide, reflectBeam, reflectsBeam, shock,
 } from './damage';
-import type { Arena } from './damage';
+import type { Arena, Cause, Fires } from './damage';
 import { VEHICLES } from './data';
 import { carriedBy, dormantsOf, hangingOf, isDue, isFinal, isHarmedBy, isNeverHeld, isUp, leftUntil, stageOf, stagesOf, strandedBy } from './drops';
 import { FALL_DAMAGE, isHeldUp, isLevelWith, isOnDeck } from './deck';
@@ -134,6 +134,8 @@ export interface ShotsRecord {
   fuelLit: Side[];
   /** The sides that burning ground has set on fire since the fires of this turn have burnt. */
   groundLit: Side[];
+  /** Who has lit each side that isOnFire(), first of all that did; left out when none is. */
+  fires?: Fires;
   /** Each is of a throw, or of the fuel tank from the cell `fuel`. */
   payloads: { id: number; damage: number; throw?: number; fuel?: number; by?: Side; missed?: boolean; whole?: boolean; track?: BombTrack }[];
 }
@@ -314,7 +316,7 @@ export class Projectiles {
       const { victims, fuel } = this.burst('shell', at, {
         owner: state.turn, points: SHELL_POINTS, reached, under: slab === undefined ? at : null, slab, tree: at, barrage,
       });
-      for (const v of victims) if (v.hp > 0) applyDamage(this.arena, v, BASE_DAMAGE.shell * BLAST_SHARE, 'salvo');
+      for (const v of victims) if (v.hp > 0) applyDamage(this.arena, v, BASE_DAMAGE.shell * BLAST_SHARE, 'salvo', this.cause);
       this.scatterFuel([...fuel, ...this.dropSpans()]);
       this.landDropped();
     }
@@ -334,7 +336,7 @@ export class Projectiles {
     const met = [state.player, state.computer].filter((v) => v.hp > 0 && isOnTrack(track, v))
       .sort((a, b) => direction * (placeAlong(track, a) - placeAlong(track, b)));
     for (const v of met) {
-      applyDamage(this.arena, v, damage, track.kind ?? 'train');
+      applyDamage(this.arena, v, damage, track.kind ?? 'train', this.cause);
       if (v.hp <= 0) continue;
       if (pushes === 'clear') this.push(v, track, direction);
       if (pushes === 'shove') this.shove(v, track, direction);
@@ -418,6 +420,8 @@ export class Projectiles {
     const thrown = all.filter(({ fuel }) => fuel === undefined);
     const throws = [...new Set(thrown.map((payload) => payload.affected))];
     const struckBy = new Map(thrown.map((payload) => [payload.affected, payload.struck]));
+    const { arena } = this;
+    const burning = (['player', 'computer'] as const).filter((side) => isOnFire(arena.state[side]));
     const litBy = new Map(all.flatMap(({ fuel, affected }) => (fuel === undefined ? [] : [[fuel, affected] as const])));
     return {
       nextId: this.nextId,
@@ -426,6 +430,7 @@ export class Projectiles {
       fuel: [...litBy].map(([cell, sides]) => ({ cell, lit: [...sides].sort() })),
       fuelLit: [...this.fuelLit].sort(),
       groundLit: [...this.groundLit].sort(),
+      ...(burning.length > 0 && { fires: Object.fromEntries(burning.map((side) => [side, causeOfFire(arena, side)])) }),
       payloads: [...this.payloads].map(([id, { damage, affected, fuel, by, missed, whole, track }]) => ({
         id, damage, ...(fuel === undefined ? { throw: throws.indexOf(affected) } : { fuel }),
         ...(by && { by }), ...(missed && { missed }), ...(whole && { whole }), ...(track && { track }),
@@ -434,7 +439,8 @@ export class Projectiles {
   }
 
   /** `record` must be a copy of its own: the shots go on in it. The projectiles that it is about are in the state already. */
-  load({ nextId, throws, struck, fuel, fuelLit, groundLit, payloads }: ShotsRecord): void {
+  load({ nextId, throws, struck, fuel, fuelLit, groundLit, fires, payloads }: ShotsRecord): void {
+    this.arena.fires = { ...fires };
     const affected = throws.map((sides) => new Set(sides));
     const hit = struck.map((places) => new Set(places));
     const litBy = new Map(fuel.map(({ cell, lit }) => [cell, new Set(lit)]));
@@ -616,7 +622,7 @@ export class Projectiles {
     breakScenery(this.arena, struck, 'beam', this.by);
     const fuel = breakFuel(this.arena, [...fuelInBeam(state, from, end.pos), ...struck]); // it may end on the edge of that cell
     if (reflected) reflectBeam(this.arena, shooter, target);
-    else if (part) dealDirect(this.arena, target, part, { shell: 'beam', damage: BASE_DAMAGE.beam, proc: false, pos: end.pos });
+    else if (part) dealDirect(this.arena, target, part, { shell: 'beam', damage: BASE_DAMAGE.beam, proc: false, pos: end.pos, by: this.cause });
     if (end.hit === 'terrain') this.hurt(() => { // a place on the edge of a cell is in that which it struck
       this.touch(end.slab?.cell ?? cellAt(end.pos.x, end.pos.z), end.slab !== undefined, new Set());
       fuel.push(...this.dropSlabs() ?? []);
@@ -745,7 +751,7 @@ export class Projectiles {
       if (BLAST_RADIUS[p.shell] === 0) this.open(this.lyingAt(p.pos, 0, p.pos).hydrants);
       return;
     }
-    this.arena.emit({ type: 'impact', pos: p.pos, shell: p.shell, on: 'vehicle', radius: BLAST_RADIUS[p.shell], struck: target.side, vehicle: target.id });
+    this.arena.emit({ type: 'impact', pos: p.pos, shell: p.shell, on: 'vehicle', radius: BLAST_RADIUS[p.shell], struck: target.side, vehicle: target.id, by: this.cause });
     const radius = BLAST_RADIUS[p.shell];
     let victims = blastVictims(this.arena.state, p.owner, p.pos, radius, target);
     const riders = onDecks(victims);
@@ -767,8 +773,8 @@ export class Projectiles {
       breakInBlast(this.arena, p.pos, radius, this.by);
       breakScenery(this.arena, reached.scenery, reached.cause, this.by);
       this.open(reached.hydrants);
-      if (isStruck) dealDirect(this.arena, target, part, { shell: p.shell, damage: payload.damage, proc: p.proc, pos: p.pos });
-      for (const v of victims) if (v.hp > 0) applyDamage(this.arena, v, payload.damage * BLAST_SHARE, 'blast');
+      if (isStruck) dealDirect(this.arena, target, part, { shell: p.shell, damage: payload.damage, proc: p.proc, pos: p.pos, by: this.cause });
+      for (const v of victims) if (v.hp > 0) applyDamage(this.arena, v, payload.damage * BLAST_SHARE, 'blast', this.cause);
       if (p.shell === 'mjolnir') shock(this.arena, p.owner, p.pos, payload.affected);
       sunk = this.dropSpans();
     });
@@ -788,7 +794,7 @@ export class Projectiles {
     const payload = this.remove(p);
     const { pos } = hovering;
     p.pos = pos;
-    if (p.shell !== 'bomb1910') this.arena.emit({ type: 'impact', pos, shell: p.shell, on: 'ground', radius: BLAST_RADIUS[p.shell], slab: Block.Metal });
+    if (p.shell !== 'bomb1910') this.arena.emit({ type: 'impact', pos, shell: p.shell, on: 'ground', radius: BLAST_RADIUS[p.shell], slab: Block.Metal, by: this.cause });
     this.hurt(() => this.bringDown(hovering));
     if (p.shell === 'molotov') this.shatter(p.owner, pos, payload);
     if (p.shell === 'mjolnir') shock(this.arena, p.owner, pos, payload.affected);
@@ -802,7 +808,7 @@ export class Projectiles {
     breakOnCells(this.arena, cells, 'crater', this.by);
     this.liftBombs(cells);
     this.changed(cells);
-    for (const v of [state[otherSide(state.turn)], state[state.turn]]) if (under.includes(v)) applyDamage(this.arena, v, BASE_DAMAGE.shell, 'fell');
+    for (const v of [state[otherSide(state.turn)], state[state.turn]]) if (under.includes(v)) applyDamage(this.arena, v, BASE_DAMAGE.shell, 'fell', this.cause);
   }
 
   /** The 1910 shells on the ground where a wreck has come down on these cells are on top of that now: they lie or roll on there, and their fuses burn on. */
@@ -851,7 +857,7 @@ export class Projectiles {
         under: struck ? middleOf(struck.cell) : slab ? null : p.pos, slab: slab?.kind, tree: struck || slab ? null : p.pos,
         on: slab?.cell ?? (struck ? undefined : cellsAt(p.pos)[0]),
       });
-      for (const v of victims) if (v.hp > 0) applyDamage(this.arena, v, payload.damage * BLAST_SHARE, 'blast');
+      for (const v of victims) if (v.hp > 0) applyDamage(this.arena, v, payload.damage * BLAST_SHARE, 'blast', this.cause);
       broken = [...fuel, ...this.dropSpans()];
     });
     if (p.shell === 'molotov') this.shatter(p.owner, at, payload);
@@ -870,7 +876,7 @@ export class Projectiles {
   ): { victims: VehicleState[]; fuel: number[] } {
     const { state, world, emit } = this.arena;
     const radius = BLAST_RADIUS[shell];
-    emit({ type: 'impact', pos: at, shell, on: 'ground', radius, ...(barrage !== undefined && { barrage }), ...(slab !== undefined && { slab }) });
+    emit({ type: 'impact', pos: at, shell, on: 'ground', radius, by: this.cause, ...(barrage !== undefined && { barrage }), ...(slab !== undefined && { slab }) });
     const inBlast = () => ({ victims: this.victims(owner, at, radius), lying: this.lyingAt(at, radius, under) });
     let caught = inBlast(); // before the ground is dug away
     const riders = onDecks(caught.victims);
@@ -1071,8 +1077,8 @@ export class Projectiles {
     for (const { v, from } of riders) this.dropOff(v, from, fallen.find(({ stage }) => stage.cells.includes(cellAt(from.x, from.z)))!.stage.cells);
     for (const { v, stage } of hurt) {
       const { harm } = stage;
-      applyDamage(this.arena, v, harm === Infinity ? v.hp : harm, harm === Infinity ? 'crushed' : 'fell');
-      if (v.hp > 0 && isFinal(stage)) applyDamage(this.arena, v, v.hp, 'crushed'); // the bike that was left of it
+      applyDamage(this.arena, v, harm === Infinity ? v.hp : harm, harm === Infinity ? 'crushed' : 'fell', this.cause);
+      if (v.hp > 0 && isFinal(stage)) applyDamage(this.arena, v, v.hp, 'crushed', this.cause); // the bike that was left of it
     }
     if (tanks.length > 0) for (const v of this.inTurn(this.vehicles())) takeFuel(this.arena, v, []);
     return fuel;
@@ -1106,7 +1112,7 @@ export class Projectiles {
     const isFree = (spot: Spot) => !isBurning(state, spot) && touchedBy(state, { ...v, ...spot, y: heightAt(state.terrain, spot.x, spot.z) }).length === 0;
     const to = isDeep(state, v) ? null : bankFor(world, v, state[otherSide(v.side)], isFree);
     this.dropped.delete(v.side);
-    if (!to) return drown(this.arena, v);
+    if (!to) return drown(this.arena, v, this.cause);
     const from = { x: v.x, y: v.y, z: v.z };
     setDown(v, state.terrain, to);
     emit({ type: 'ashore', side: v.side, from, to: { x: v.x, y: v.y, z: v.z } });
@@ -1136,11 +1142,16 @@ export class Projectiles {
     this.dropped.delete(v.side);
     setDown(v, state.terrain, to);
     emit({ type: 'droppedOff', side: v.side, from, to: { x: v.x, y: v.y, z: v.z } });
-    if (!free) return drown(this.arena, v, 'fell');
+    if (!free) return drown(this.arena, v, this.cause, 'fell');
     driveThrough(this.arena, v, to, null);
     takeFuel(this.arena, v, [to, to]);
     this.passJets();
-    if (v.hp > 0) applyDamage(this.arena, v, FALL_DAMAGE, 'fell');
+    if (v.hp > 0) applyDamage(this.arena, v, FALL_DAMAGE, 'fell', this.cause);
+  }
+
+  /** Whose doing what now comes down is, as an impact and the damage tell it. */
+  private get cause(): Cause {
+    return this.by ?? 'field';
   }
 
   private vehicles(): readonly VehicleState[] {
@@ -1210,7 +1221,7 @@ export class Projectiles {
     if (payload.affected.has(v.side)) return;
     payload.affected.add(v.side);
     if (payload.fuel !== undefined) this.fuelLit.add(v.side);
-    igniteVehicle(payload.fuel !== undefined && !payload.by ? this.ofOthers() : this.arena, v);
+    igniteVehicle(payload.fuel !== undefined && !payload.by ? this.ofOthers() : this.arena, v, this.cause);
   }
 
   /** The arena for a fire that is not the doing of the side on turn: the event says so. */
@@ -1263,7 +1274,7 @@ export class Projectiles {
   private landFireball(p: ProjectileState, pos: Vec3, struck: Obstacle | null, slab?: Touch): void {
     const { state, world, emit } = this.arena;
     const payload = this.remove(p);
-    emit({ type: 'impact', pos, shell: 'molotov', on: 'ground', radius: FIREBALL_REACH, ...(slab && { slab: slab.kind }) });
+    emit({ type: 'impact', pos, shell: 'molotov', on: 'ground', radius: FIREBALL_REACH, by: this.cause, ...(slab && { slab: slab.kind }) });
     // On a deck, as on any slab, it goes out: it only breaks what lies there.
     const under = slab ? [] : cellsAt(struck ? middleOf(struck.cell) : p.pos);
     for (const cell of under) lightGround(this.arena, cell, this.by); // before a tree there is felled: that was no grass
@@ -1339,7 +1350,7 @@ export class Projectiles {
     const crater = state[p.owner].id === 'mangonel' ? MEDIUM_CRATER_RADIUS : LARGE_CRATER_RADIUS;
     const payload = this.remove(p);
     const slab = slabUnder(state.terrain, p.pos);
-    emit({ type: 'impact', pos: p.pos, shell: p.shell, on: 'ground', radius, ...(slab !== undefined && { slab }) });
+    emit({ type: 'impact', pos: p.pos, shell: p.shell, on: 'ground', radius, by: this.cause, ...(slab !== undefined && { slab }) });
     const inBlast = () => ({ victims: this.victims(p.owner, p.pos, radius), lying: this.lyingAt(p.pos, radius, p.pos) });
     let caught = inBlast();
     const riders = onDecks(caught.victims);
@@ -1361,7 +1372,7 @@ export class Projectiles {
       this.open(lying.hydrants);
       const fuel = this.breakFuelOf(lying.fuel, dug);
       // One before it in the same volley may have made a wreck of it.
-      for (const v of victims) if (v.hp > 0) applyDamage(this.arena, v, payload.damage * BLAST_SHARE, 'blast');
+      for (const v of victims) if (v.hp > 0) applyDamage(this.arena, v, payload.damage * BLAST_SHARE, 'blast', this.cause);
       broken = [...crushed ?? [], ...fuel, ...this.dropSpans()];
     });
     this.scatterFuel(broken);

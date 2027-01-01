@@ -58,7 +58,7 @@ describe('the scooter wave of Taipei', () => {
   it.each<VehicleId>(['abrams', 'tiger2', 'mortar', 'quarryback'])('takes 300 off a %s and leaves it where it is, free to drive', (vehicle) => {
     const { damage, events, duel, state: { player } } = crossed((of) => put(of.state.player, 31.5, 25.5, of), vehicle);
     expect(damage).toEqual([{
-      type: 'damage', side: 'player', amount: 300, cause: 'scooters', part: null, crit: false, halved: false, hpAfter: player.maxHp - 300,
+      type: 'damage', side: 'player', amount: 300, cause: 'scooters', part: null, crit: false, halved: false, hpAfter: player.maxHp - 300, by: 'field',
     }]);
     expect([ofType(events, 'pushed'), player.x, player.z, player.pushed]).toEqual([[], 31.5, 25.5, false]);
     player.brokenDown = false;

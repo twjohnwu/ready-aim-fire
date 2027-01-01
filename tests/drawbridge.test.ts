@@ -191,7 +191,7 @@ describe('who is on the middle part as it opens', () => {
   it.each<[VehicleId]>([['howitzer'], ['tiger2'], ['quarryback'], ['abrams'], ['mortar'], ['ballista']])('a %s loses 1000, whatever it has against shots', (playerVehicle) => {
     const { player, events } = opened((duel) => put(duel.state.player, ON_LOW), { playerVehicle });
     expect(ofType(events, 'damage')).toEqual([
-      { type: 'damage', side: 'player', amount: 1000, cause: 'bridge', part: null, crit: false, halved: false, hpAfter: player.maxHp - 1000 },
+      { type: 'damage', side: 'player', amount: 1000, cause: 'bridge', part: null, crit: false, halved: false, hpAfter: player.maxHp - 1000, by: 'field' },
     ]);
     expect(events.filter((e) => ['dodged', 'blocked', 'shield', 'wheelHit'].includes(e.type))).toEqual([]);
   });

@@ -134,16 +134,16 @@ describe('the picture of the ferry', () => {
 
   /** What a shot does to the player where it stands. */
   const hits: [string, SimEvent][] = [
-    ['damage', { type: 'damage', side: 'player', amount: 5, hpAfter: 40, crit: false, cause: 'direct' } as SimEvent],
-    ['an impact', { type: 'impact', pos: { x: 32.5, y: 4, z: 21.5 }, shell: 'shell', on: 'vehicle', radius: 1, struck: 'player', vehicle: 'howitzer' }],
+    ['damage', { type: 'damage', side: 'player', amount: 5, hpAfter: 40, crit: false, cause: 'direct', by: 'computer' } as SimEvent],
+    ['an impact', { type: 'impact', pos: { x: 32.5, y: 4, z: 21.5 }, shell: 'shell', on: 'vehicle', radius: 1, struck: 'player', vehicle: 'howitzer', by: 'computer' }],
     ['a beam', { type: 'beam', side: 'computer', from: { x: 41.5, y: 4, z: 6.5 }, to: { x: 32.5, y: 4, z: 21.5 }, result: 'vehicle' }],
     ['a split', { type: 'transform', side: 'player', to: 'runnerBike' }],
   ];
   it.each(hits)('has who boards in the middle of the deck by the time that %s is seen there', (_name, e) => {
     const { state, view, board } = watch();
     board();
-    view.meet({ type: 'impact', pos: { x: 5, y: 3, z: 5 }, shell: 'shell', on: 'ground', radius: 1 });
-    view.meet({ type: 'damage', side: 'computer', amount: 5, hpAfter: 40, crit: false, cause: 'direct' } as SimEvent);
+    view.meet({ type: 'impact', pos: { x: 5, y: 3, z: 5 }, shell: 'shell', on: 'ground', radius: 1, by: 'computer' });
+    view.meet({ type: 'damage', side: 'computer', amount: 5, hpAfter: 40, crit: false, cause: 'direct', by: 'player' } as SimEvent);
     expect([view.moving, view.ride(state.player).z > state.player.z + 1]).toEqual([true, true]);
     view.meet(e);
     expect([view.moving, view.ride(state.player)]).toEqual([false, state.player]);
@@ -173,7 +173,7 @@ describe('the picture of the ferry', () => {
     const other = watch();
     other.board();
     other.until(3);
-    other.view.meet({ type: 'damage', side: 'computer', amount: 5, hpAfter: 40, crit: false, cause: 'burn' } as SimEvent);
+    other.view.meet({ type: 'damage', side: 'computer', amount: 5, hpAfter: 40, crit: false, cause: 'burn', by: 'player' } as SimEvent);
     expect(other.view.moving).toBe(true);
   });
 

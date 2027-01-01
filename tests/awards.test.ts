@@ -121,7 +121,7 @@ const FACTS: MatchFacts = { turnNumber: 9, hp: 5000, maxHp: 10000, harmed: 0 };
 const hit = (
   side: 'player' | 'computer', cause: 'direct' | 'blast' | 'burn' | 'reflect' | 'kill', hpAfter: number,
   part: 'body' | 'wheel' | 'barrel' | null = null,
-): SimEvent => ({ type: 'damage', side, amount: 1, cause, part, crit: part === 'barrel', halved: false, hpAfter });
+): SimEvent => ({ type: 'damage', side, amount: 1, cause, part, crit: part === 'barrel', halved: false, hpAfter, by: (cause === 'reflect') === (side === 'player') ? 'player' : 'computer' });
 const turn = (side: 'player' | 'computer'): SimEvent => ({ type: 'phase', turn: side, phase: 'move' });
 
 const RECORDED: SimEvent[] = [
@@ -250,7 +250,7 @@ describe('counting', () => {
 
   it('counts a bike as driven that is crushed later than it split off', () => {
     const counter = createTally({ vehicle: 'runner', computerVehicle: 'abrams', mode: 'pvp' });
-    const crushed: SimEvent = { type: 'damage', side: 'player', amount: 1, cause: 'crushed', part: null, crit: false, halved: false, hpAfter: 0 };
+    const crushed: SimEvent = { type: 'damage', side: 'player', amount: 1, cause: 'crushed', part: null, crit: false, halved: false, hpAfter: 0, by: 'computer' };
     counter.count([crushed, { type: 'transform', side: 'player', to: 'runnerBike' }], FACTS);
     expect(counter.count([crushed, { type: 'over', winner: 'computer' }], FACTS).add).toMatchObject({ 'vehicle.runner': 1, 'vehicle.runnerBike': 1 });
   });

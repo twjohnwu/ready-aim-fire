@@ -165,7 +165,7 @@ describe.each(QUALITIES)('the defences of a vehicle, %s quality', (quality) => {
       } else if (how === 'match end') renderer.handle([{ type: 'over', winner: 'player' }], sim.state);
       else if (how === 'destroyed') {
         const damage = {
-          type: 'damage', side: 'computer', amount: 1, cause: 'burn', part: null, crit: false, halved: false, hpAfter: 0,
+          type: 'damage', side: 'computer', amount: 1, cause: 'burn', part: null, crit: false, halved: false, hpAfter: 0, by: 'player',
         } as const;
         renderer.handle([damage, { type: 'over', winner: 'player' }], sim.state);
       } else renderer.loadMatch(sim.state);
@@ -205,9 +205,9 @@ describe.each(QUALITIES)('the defences of a vehicle, %s quality', (quality) => {
       const { shots, flight } = volley();
       const { pos } = shots[1];
       const kill: SimEvent[] = [
-        { type: 'impact', pos, shell: 'lance', on: 'vehicle', radius: 0 },
+        { type: 'impact', pos, shell: 'lance', on: 'vehicle', radius: 0, by: 'computer' },
         { type: 'procEffect', shell: 'lance', pos },
-        { type: 'damage', side: 'player', amount: 9, cause: 'kill', part: 'body', crit: false, halved: false, hpAfter: 0 },
+        { type: 'damage', side: 'player', amount: 9, cause: 'kill', part: 'body', crit: false, halved: false, hpAfter: 0, by: 'computer' },
       ];
       const state = flight();
       renderer.handle([{ type, side: 'player' }, ...kill], state);
@@ -257,7 +257,7 @@ describe.each(QUALITIES)('the defences of a vehicle, %s quality', (quality) => {
     it.each(['burn', 'reflect', 'blast', 'direct', 'kill'] as const)('does not show on damage by %s that is not halved', (cause) => {
       const { state } = rig('tiger2', 'quarryback').sim;
       renderer.loadMatch(state);
-      renderer.handle([{ type: 'damage', side: 'player', amount: 9, cause, part: null, crit: false, halved: false, hpAfter: 9 }], state);
+      renderer.handle([{ type: 'damage', side: 'player', amount: 9, cause, part: null, crit: false, halved: false, hpAfter: 9, by: cause === 'reflect' ? 'player' : 'computer' }], state);
       renderer.frame(state, FRAME);
       expect(covers()).toEqual([]);
     });
@@ -285,7 +285,7 @@ describe.each(QUALITIES)('the defences of a vehicle, %s quality', (quality) => {
       const { state } = rig('abrams', 'tiger2').sim;
       renderer.loadMatch(state);
       const hit: SimEvent = {
-        type: 'damage', side: 'computer', amount: 100, cause: 'direct', part: 'body', crit: false, halved: true, hpAfter: 9000,
+        type: 'damage', side: 'computer', amount: 100, cause: 'direct', part: 'body', crit: false, halved: true, hpAfter: 9000, by: 'player',
       };
       for (let i = 0; i < 4; i++) {
         renderer.handle([hit, hit], state);

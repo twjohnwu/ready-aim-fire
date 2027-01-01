@@ -1,15 +1,13 @@
 // The street at night after rain: neon on the house fronts, the Peak and tower blocks behind the flats, and the harbour with
 // a junk and a ferry along the bottom. What stands on the field here is picture only: the legs of the stalls and scaffolds.
 import { Block, MAP_D, MAP_W } from '../../contract';
-import { SCAFFOLDS, STALLS, STREET, TRAM_LANES } from '../../sim/maps/hongkong';
+import { QUAY, SCAFFOLD_BOTTOM, SCAFFOLDS, STALL_TOP, STALLS, STREET, TRAM_LANES } from '../../sim/maps/hongkong';
 import { placed, stall, STALLS as KIT_STALLS } from '../kit';
 import { CLEAR, FAR, G, type Kit, ringRoad, town, townhouses, trees } from '../outskirts';
 import { skin, waves } from '../skins';
 import { Tile } from '../textures';
 import { clearOf, MIDDLE, type Shell, skyline, slab, solid, steps, type Theme } from './parts';
 
-/** From this row on it is harbour. */
-const QUAY = 36;
 /** The two towers stand past the ends of the street, a little to the top of it: from under the tall flats no other way shows them. */
 const TALL = { x: MAP_W + 32, z: 12 };
 const PRISM = { x: -32, z: 12 };
@@ -108,7 +106,7 @@ const FOOD_STALLS = STALLS.map((area): Shell => ({
   area,
   parts(fine) {
     const [x0, x1, z0, z1] = area;
-    const { parts } = stall({ ...KIT_STALLS.foodStall, depth: z1 - z0 + 1, width: x1 - x0 + 1, height: 2 }, fine);
+    const { parts } = stall({ ...KIT_STALLS.foodStall, depth: z1 - z0 + 1, width: x1 - x0 + 1, height: STALL_TOP - G }, fine);
     return placed(parts, (x0 + x1 + 1) / 2, G, (z0 + z1 + 1) / 2, z0 > (STREET[0] + STREET[1]) / 2 ? 1 : 3);
   },
 }));
@@ -117,7 +115,7 @@ const FOOD_STALLS = STALLS.map((area): Shell => ({
 function legs(kit: Kit): void {
   for (const [x0, x1, z0, z1] of SCAFFOLDS) {
     for (const x of [x0 + 0.125, x1 + 0.875]) {
-      for (const z of [z0 + 0.125, z1 + 0.875]) slab(kit, x, z, G, G + 1, 0.0625, 0.0625, BAMBOO);
+      for (const z of [z0 + 0.125, z1 + 0.875]) slab(kit, x, z, G, SCAFFOLD_BOTTOM, 0.0625, 0.0625, BAMBOO);
     }
   }
 }

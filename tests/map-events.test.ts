@@ -24,7 +24,7 @@ import { rig as match } from './helpers';
 
 const LANGS = Object.keys(TABLES) as Lang[];
 const hurt = (cause: 'salvo' | 'train'): SimEvent => (
-  { type: 'damage', side: 'player', amount: 100, cause, part: null, crit: false, halved: false, hpAfter: 900 }
+  { type: 'damage', side: 'player', amount: 100, cause, part: null, crit: false, halved: false, hpAfter: 900, by: 'field' }
 );
 
 beforeEach(() => void vi.stubGlobal('location', { search: '?q=low' }));

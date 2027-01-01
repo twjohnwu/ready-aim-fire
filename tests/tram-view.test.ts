@@ -136,7 +136,7 @@ describe('the tram, read and heard', () => {
     expect(told[0]).toMatch(/2/);
     expect(told[0]).not.toMatch(/\{|toast\./);
     told.length = 0;
-    announcer.announce([announced('tram'), { type: 'damage', side: 'player', amount: 500, cause: 'tram', part: null, crit: false, halved: false, hpAfter: 1 }]);
+    announcer.announce([announced('tram'), { type: 'damage', side: 'player', amount: 500, cause: 'tram', part: null, crit: false, halved: false, hpAfter: 1, by: 'field' }]);
     expect(told).toEqual([t('toast.tramAnnounced', { turns: 2 })]);
     expect(told[0]).toMatch(/2/);
     expect(told[0]).not.toMatch(/\{|toast\./);

@@ -170,10 +170,12 @@ describe('between two devices', () => {
     expect(readMessage({ v: PROTOCOL, t: 'in', m: 1, n: 0, i: [{ acts }] })).toMatchObject({ i: [{ acts: [{ aim: [0, Math.PI / 2] }, { aim: [0, Math.PI / 2] }] }] });
   });
 
-  it('one that still has the old limit is refused', () => {
-    expect(PROTOCOL).toBe(6);
-    expect(read(duelOf(), 0, 5)).toBe('version');
-    expect(readMessage({ v: 5, t: 'hello', build: 'x' })).toBe('version');
+  it('one that still has the old limit is refused, and one of right before it was told who lit a fire', () => {
+    expect(PROTOCOL).toBe(7);
+    for (const v of [5, 6]) {
+      expect(read(duelOf(), 0, v), `v${v}`).toBe('version');
+      expect(readMessage({ v, t: 'hello', build: 'x' }), `v${v}`).toBe('version');
+    }
   });
 
   it('a Mangonel straight up may have struck what is behind it, as far as its pellets come down there', () => {

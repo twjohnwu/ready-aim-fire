@@ -543,9 +543,10 @@ export type SimEvent =
   /**
    * `barrage`: it is a shell of this barrage of the map, and no side's shot. `slab`: what the slab is of that it went off against or on.
    * `struck`: whose vehicle it has hit, when it is on one: another may be right over that, or under it. `vehicle`: what that was as it was
-   * hit, which it may not be any more once all of the blast is told.
+   * hit, which it may not be any more once all of the blast is told. `by`: whose doing it is, 'field' when that is the map's: a shell of it, or
+   * what a fuel tank throws that it broke.
    */
-  | { type: 'impact'; pos: Vec3; shell: ShellId; on: 'ground' | 'vehicle'; radius: number; barrage?: string; slab?: Block; struck?: Side; vehicle?: VehicleId }
+  | { type: 'impact'; pos: Vec3; shell: ShellId; on: 'ground' | 'vehicle'; radius: number; barrage?: string; slab?: Block; struck?: Side; vehicle?: VehicleId; by: Side | 'field' }
   /** The map has fired at these cells; it lands with the turn that begins so many turns from now. Not told of a hidden salvo. */
   | { type: 'salvoAnnounced'; barrage: string; cells: number[]; turns: number; fires?: true }
   /** It lands now, a hidden one too: the impact of each shell, and what comes of it, follows. `fires`: of fireworks, the grass that they light. */
@@ -559,8 +560,12 @@ export type SimEvent =
   | { type: 'trainPassed'; track: string; direction: TrainRun['direction']; kind?: Exclude<RunKind, 'train'> }
   /** After the damage: the train or the tram has pushed the vehicle along the track; the tram also one that had no way to go, `to` where it was. */
   | { type: 'pushed'; side: Side; from: Vec3; to: Vec3 }
+  /**
+   * `by`: whose doing it is, as for an impact: of all that a shot sets off the side that fired it, also of a beam that is thrown back at that one;
+   * of a fire the side that has lit it first, in whosever turn it burns.
+   */
   | { type: 'damage'; side: Side; amount: number; cause: DamageCause; part: PartBox['role'] | null;
-      crit: boolean; halved: boolean; hpAfter: number }
+      crit: boolean; halved: boolean; hpAfter: number; by: Side | 'field' }
   | { type: 'dodged'; side: Side }
   | { type: 'blocked'; side: Side } // machine gun shot the shell down
   | { type: 'shield'; side: Side } // shield soldier animation (ballista, mangonel, trebuchet)

@@ -146,6 +146,8 @@ describe('a copy of a match with decks', () => {
       const lost = (s: Snapshot) => {
         Object.assign(s.state.computer, { ...ON_DECK[0], y: 3, hp: 0 });
         Object.assign(s.state, { phase: 'over', winner: 'player' });
+        expect(s.shots.fires).toEqual({ computer: 'player' });
+        delete s.shots.fires; // a wreck has none
       };
       expect(takes(lost, before), vehicle).toBe(true);
       vi.restoreAllMocks();

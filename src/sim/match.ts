@@ -184,7 +184,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Rules {
     (salvos, held) => projectiles.foretell(salvos, held),
   );
   const arena: Arena = {
-    state, world, rng,
+    state, world, rng, fires: {},
     emit: (event) => {
       if (event.type === 'damage' && event.amount > 0) {
         hpLost = true;

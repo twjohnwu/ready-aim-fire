@@ -12,6 +12,8 @@ const STARTS = { first: { x: 10.5, z: 20.5 }, second: { x: 54.5, z: 29.5 } };
 export const CONTAINER = { long: 4, wide: 2, high: 2 };
 /** The lane of the cargo tunnel, on the line between the starts: five rows, less and the widest vehicle does not fit. */
 export const TUNNEL: Area = [28, 35, 22, 26];
+/** The underside of its roof. */
+export const TUNNEL_BOTTOM = OPEN_GROUND + 4;
 /** The stacks that are its walls, with their layers. No two of one height touch, so that each is drawn as a stack of its own. */
 const WALLS = [[28, 20, 3], [32, 20, 2], [28, 27, 2], [32, 27, 3]] as const;
 
@@ -90,7 +92,7 @@ export function warehouse(rng: Rng): Builder {
 
   for (const { area, kind, high } of PORT) b.fill(...area, OPEN_GROUND + randInt(rng, ...high), kind);
   for (const [x, z, layers] of [...WALLS, ...QUAY_STACKS]) stack(b, x, z, layers);
-  b.slab(...TUNNEL, { kind: Block.Metal, top: OPEN_GROUND + 4 + CONTAINER.high });
+  b.slab(...TUNNEL, { kind: Block.Metal, bottom: TUNNEL_BOTTOM, top: TUNNEL_BOTTOM + CONTAINER.high });
   ship(b);
 
   const lots = [...LOTS];
