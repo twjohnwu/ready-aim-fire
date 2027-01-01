@@ -2,10 +2,10 @@
 // barrel camera and their see-through ghosts, lane marks, and the heights other views ask for.
 // boxes.ts draws one box per cell (low quality), voxels.ts quarter-block voxels (high quality).
 import * as THREE from 'three';
-import { Block, MAP_D, MAP_W, type Terrain, type Vec3, type VehicleState } from '../contract';
+import { Block, MAP_D, MAP_W, type MapObject, type Terrain, type Vec3, type VehicleState } from '../contract';
 import { VEHICLES } from '../sim/data';
 import { OPEN_GROUND } from '../sim/terrain';
-import { Buildings, Style } from './buildings';
+import { Buildings, Layout, Style } from './buildings';
 import { footOf } from './foot';
 import type { Look } from './looks';
 import { terrainTop } from './projectiles';
@@ -85,6 +85,7 @@ export abstract class TerrainView {
   /** True where the surface is voxels, so marks on the ground follow it voxel by voxel. */
   abstract readonly fine: boolean;
   readonly buildings = new Buildings();
+  protected layout = new Layout();
   /** Where the 1910 shells on the ground lie. */
   bombs: readonly Vec3[] = [];
   /** The removed upper part of each cut column: it still blocks shots and driving. */
@@ -122,13 +123,12 @@ export abstract class TerrainView {
 
   load(
     t: Terrain, look?: Look, cracked: readonly number[] = [], bare: readonly number[] = [], deep: readonly number[] = [],
+    objects?: readonly MapObject[],
   ): void {
-    this.buildings.load(t, look);
+    this.layout.load(t, objects);
     this.bare.fill(0);
-    for (const i of bare) {
-      this.bare[i] = 1;
-      this.buildings.style[i] = Style.None; // nothing is hung on it either
-    }
+    for (const i of bare) this.bare[i] = 1;
+    this.tellBuildings(t, look);
     this.markLanes(t);
     this.cut.fill(0);
     this.cracked.fill(0);
@@ -143,8 +143,21 @@ export abstract class TerrainView {
   /** The columns of these cells changed. */
   update(t: Terrain, cells: number[]): void {
     for (const i of cells) this.cracked[i] = this.bare[i] = 0; // what stood there came down
-    this.redraw(t, cells, true);
+    const other = this.layout.follow(t);
+    if (other.length > 0) {
+      this.tellBuildings(t, this.buildings.look);
+      this.tell(t);
+    }
+    // A street that has become narrower, or wider again, has its middle elsewhere, as after a repair.
+    if (cells.some((i) => (this.kinds[i] === Block.Road) !== (t.kind[i] === Block.Road))) other.push(...this.markLanes(t));
+    this.redraw(t, other.length > 0 ? [...new Set([...cells, ...other])] : cells, true);
     if (cells.some((i) => this.cut[i] === 1)) this.drawGhosts(t);
+  }
+
+  /** By the layout as it is now; nothing is hung on a cell that a model stands for. */
+  private tellBuildings(t: Terrain, look?: Look): void {
+    this.buildings.load(t, look, this.layout);
+    for (let i = 0; i < CELLS; i++) if (this.bare[i] === 1) this.buildings.style[i] = Style.None;
   }
 
   /** A model stands from now on for the columns of these cells, until they change. */
@@ -187,6 +200,9 @@ export abstract class TerrainView {
 
   /** Draws a new map, with nothing cut. */
   protected abstract build(t: Terrain): void;
+
+  /** Tells all else than the buildings by the layout as it is now; they have been told already. */
+  protected abstract tell(t: Terrain): void;
 
   /** Draws these cells again: their columns changed (`dug`), or only how they are drawn: cut or whole, with cracks. */
   protected abstract redraw(t: Terrain, cells: readonly number[], dug: boolean): void;
@@ -299,8 +315,9 @@ export abstract class TerrainView {
     this.drawGhosts(t);
   }
 
-  /** Lane dashes go down the middle of a street 3 to 9 cells wide, along its long way. */
-  private markLanes(t: Terrain): void {
+  /** Lane dashes go down the middle of a street 3 to 9 cells wide, along its long way. Returns the cells on which that has changed. */
+  private markLanes(t: Terrain): number[] {
+    const before = this.lane.slice();
     const road = (x: number, z: number) => x >= 0 && z >= 0 && x < MAP_W && z < MAP_D
       && t.kind[z * MAP_W + x] === Block.Road;
     for (let i = 0; i < CELLS; i++) {
@@ -322,6 +339,7 @@ export abstract class TerrainView {
         if (acrossZ >= 3 && acrossZ <= 9 && n === (acrossZ - 1) >> 1) this.lane[i] = 1;
       } else if (acrossX >= 3 && acrossX <= 9 && acrossX < acrossZ && w === (acrossX - 1) >> 1) this.lane[i] = 2;
     }
+    return [...before.keys()].filter((i) => before[i] !== this.lane[i]);
   }
 
   /** One see-through box per cut column, from the drawn top up to the real one. */

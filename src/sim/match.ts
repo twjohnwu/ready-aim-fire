@@ -37,7 +37,7 @@ import type { Snapshot } from './snapshot';
 import { Spells } from './spells';
 import { Tactician } from './tactics';
 import type { Drive } from './tactics';
-import { generateMap, MAP_IDS, startsOf } from './terrain';
+import { generateMap, MAP_IDS, objectsOf, startsOf } from './terrain';
 import { drawRun, firstRun, kindIn } from './train';
 import * as trig from './trig';
 import { createVehicle, drive } from './vehicle';
@@ -125,6 +125,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Rules {
   const { map, computerVehicle, world } = drawStart(config, rng);
   const starts = startsOf(world, config.firstSeat);
   const placed = settled(world.scenery);
+  const objects = objectsOf(world);
   const [bridge] = runningIn(world.drawbridge ? [world.drawbridge] : [], { difficulty: config.difficulty ?? 'easy', ...(config.pvp && { pvp: true }) });
   const [barges] = runningIn(world.barges ? [world.barges] : [], { difficulty: config.difficulty ?? 'easy', ...(config.pvp && { pvp: true }) });
   const state: MatchState = {
@@ -143,6 +144,7 @@ export function createRules(config: MatchConfig, rng: SeededRng): Rules {
     burning: [],
     scenery: placed.scenery,
     ...(world.landmarks && { landmarks: world.landmarks }),
+    ...(objects.length > 0 && { objects }),
     ...(world.spans && { spans: world.spans }),
     ...(world.deep && { deep: world.deep }),
     ...(bridge && { drawbridge: bridge.bridge, passage: { openings: [], boat: null, sunk: 0 } }),
@@ -604,11 +606,11 @@ export function createRules(config: MatchConfig, rng: SeededRng): Rules {
   }
 
   /**
-   * All of the match but its terrain, what the map says of it for good (the names of buildings, deep water, where the spans
+   * All of the match but its terrain, what the map says of it for good (the names of buildings, what it has laid out, deep water, where the spans
    * are, the drawbridge, the ferry, the barges), and what follows from the rest: cracks, and which shots are of a fuel tank.
    */
   function outline(): Omit<Snapshot, 'terrain'> {
-    const { terrain: _, cracked: __, landmarks: ___, spans: _____, deep: ______, drawbridge: _______, ferry: ________, barges: _________, ...rest } = state;
+    const { terrain: _, cracked: __, landmarks: ___, objects: __________, spans: _____, deep: ______, drawbridge: _______, ferry: ________, barges: _________, ...rest } = state;
     return {
       state: { ...rest, projectiles: rest.projectiles.map(({ fuel: ____, ...p }) => p) }, rng: rng.state ?? 0, hpLost, beamFired, beamReflected, settleLeft, driven,
       shots: projectiles.save(),

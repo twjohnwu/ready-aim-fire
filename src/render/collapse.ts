@@ -2,7 +2,7 @@
 // that collapsed. Drawing only; the rules already have the new heights, and so has the terrain.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { Block, MAP_D, MAP_W, type Slab, type Terrain, type Vec3 } from '../contract';
+import { Block, MAP_D, MAP_W, type MapObject, type Slab, type Terrain, type Vec3 } from '../contract';
 import { LARGE_CRATER_DEPTH } from '../sim/terrain';
 import { hash } from './buildings';
 import type { Effects } from './effects';
@@ -30,7 +30,7 @@ const SHAKE = 0.08;
 
 export type FallFx = Pick<Effects, 'haze' | 'jolt'>;
 
-/** The part of one column that came down, and how high the ground is that it falls to. */
+/** The part of one column that came down, and how high the ground is that it falls to: lower than `to` where a crater is dug under it. */
 interface Column { cell: number; from: number; to: number; floor: number; kind: number }
 
 interface Piece {
@@ -54,6 +54,8 @@ export class Falling {
   /** The columns as they were last shown. */
   private height = new Uint8Array(CELLS);
   private kind = new Uint8Array(CELLS);
+  /** The ground under what the map has laid out, as it was; 0 where there is nothing of that. */
+  private foot = new Uint8Array(CELLS);
   /** The terrain of the last break, while there is one: what bears a piece is its height now, where the piece is now. */
   private ground: Terrain | null = null;
   /** Columns broken since the last frame. */
@@ -90,10 +92,12 @@ export class Falling {
     return this.mesh.count;
   }
 
-  load(t: Terrain): void {
+  load(t: Terrain, objects: readonly MapObject[] = []): void {
     this.cancel();
     this.height.set(t.height);
     this.kind.set(t.kind);
+    this.foot.fill(0);
+    for (const { cells, ground } of objects) cells.forEach((cell, n) => (this.foot[cell] = ground[n]));
   }
 
   cancel(): void {
@@ -105,8 +109,12 @@ export class Falling {
   /** A crater was dug: what stood in it comes down. Trees fall whole (timber.ts). */
   dug(t: Terrain, cells: number[]): void {
     for (const i of cells) if (this.kind[i] === Block.Leaf) this.lower(t, i, Infinity);
-    // Ground in a crater goes down by this much, which is not a fall.
-    for (const i of cells) if (t.crater[i] === 1) this.lower(t, i, LARGE_CRATER_DEPTH);
+    for (const i of cells) {
+      if (t.crater[i] !== 1) continue;
+      // The ground itself is dug out and does not fall. Where it is not known how high that was, it goes down by this much at most.
+      if (this.foot[i] > 0) this.lower(t, i, 0, this.foot[i]);
+      else this.lower(t, i, LARGE_CRATER_DEPTH);
+    }
   }
 
   /** A building lost a part of itself, which nothing waits for. */
@@ -135,16 +143,17 @@ export class Falling {
     for (const i of cells) if (t.height[i] > this.height[i]) this.lower(t, i, Infinity);
   }
 
-  /** Takes over the new height of a column; blocks that fell, if they were more than `least`. */
-  private lower(t: Terrain, cell: number, least: number): number {
+  /** Takes over the new height of a column; blocks that fell, if they were more than `least`. Nothing below `foot` did. */
+  private lower(t: Terrain, cell: number, least: number, foot = 0): number {
     const from = this.height[cell];
-    const to = t.height[cell];
+    const floor = t.height[cell];
+    const to = Math.max(floor, foot);
     const kind = this.kind[cell];
     this.ground = t;
-    this.height[cell] = to;
+    this.height[cell] = floor;
     this.kind[cell] = t.kind[cell];
     if (from - to <= least) return 0;
-    this.broken.push({ cell, from, to, floor: to, kind });
+    this.broken.push({ cell, from, to, floor, kind });
     return from - to;
   }
 

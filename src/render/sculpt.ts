@@ -4,7 +4,7 @@
 import { Block, MAP_D, MAP_W, type Terrain } from '../contract';
 import { CHRISTMAS_TREE } from '../sim/maps/builder';
 import { OPEN_GROUND } from '../sim/terrain';
-import { hash, Prop, Style, type Buildings } from './buildings';
+import { hash, Prop, Style, type Buildings, type Layout } from './buildings';
 import { Covers } from './cover';
 import type { LowLook } from './looks';
 import { DEEP_OPACITY, deepShades } from './skins';
@@ -180,14 +180,18 @@ export class Sculptor {
     private cracked: Uint8Array,
   ) {}
 
-  load(t: Terrain): void {
+  load(t: Terrain, layout: Layout): void {
     this.t = t;
-    this.covers.load(t, this.buildings.look.traffic);
-    const { style, seed } = this.buildings;
-    this.sheds.clear();
+    this.covers.load(t, this.buildings.look.traffic, layout);
     const { look } = this.buildings;
     this.deeps = deepShades(look.deepWater).map((c) => rgba(c, DEEP_OPACITY));
     this.leaves = look.leaves?.map((c) => material(c, 2, Tile.Plain, SWAY)) ?? null;
+    this.findSheds();
+  }
+
+  private findSheds(): void {
+    const { style, seed, look } = this.buildings;
+    this.sheds.clear();
     for (let i = 0; i < style.length; i++) if (style[i] === Style.Glass) this.sheds.add(seed[i]);
     if (look.sheds) return;
     for (let i = 0; i + MAP_W + 1 < style.length; i++) {

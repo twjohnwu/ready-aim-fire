@@ -1,5 +1,5 @@
 import { Block, MAP_D, MAP_W } from '../contract';
-import type { Ferry, Leads, MapId, Scenery, Side, Slab, Span, Terrain, Vec3 } from '../contract';
+import type { Ferry, Leads, MapId, MapObject, Scenery, Side, Slab, Span, Terrain, Vec3 } from '../contract';
 import type { Barrage, Scheduled } from './barrage';
 import { layBarges } from './bargeplan';
 import type { ScheduledBarges } from './bargeplan';
@@ -612,6 +612,25 @@ export function generateMap(map: MapId, rng: Rng): GeneratedMap {
   return Object.assign(world, {
     cover, buildings, ...(barrages.length > 0 && { barrages }), ...(tracks.length > 0 && { tracks }), ...(drawbridge && { drawbridge }), ...(barges && { barges }), ...(storm && { storm }), ...(fountain && { fountain }), fuel,
     ...(laid.length > 0 && { scenery: laid }), ...(hydrants.length > 0 && { hydrants }), ...(named.length > 0 && { landmarks: Object.fromEntries(named) }),
+  });
+}
+
+/** What the map has built and scattered, as it is before anything happens to it. What has no columns, as a roof, is not among them. */
+export function objectsOf({ terrain, ground, buildings, cover }: GeneratedMap): MapObject[] {
+  const shapes = new Map(cover.map(({ cells, shape }) => [cells, shape]));
+  return buildings.flatMap(({ cells, rises }, id): MapObject[] => {
+    if (cells.length === 0) return [];
+    const around = new Set(cells.flatMap((cell) => {
+      const x = cell % MAP_W;
+      return [x > 0 ? cell - 1 : -1, x < MAP_W - 1 ? cell + 1 : -1, cell - MAP_W, cell + MAP_W].filter((to) => to >= 0 && to < ground.length);
+    }));
+    for (const cell of cells) around.delete(cell);
+    return [{
+      id, kind: shapes.get(cells) ?? 'building', cells,
+      height: cells.map((cell) => rises?.height ?? terrain.height[cell]), block: cells.map((cell) => rises?.kind ?? terrain.kind[cell]),
+      ground: cells.map((cell) => ground[cell]), beside: [...around].map((cell) => [cell, terrain.height[cell]] as const),
+      ...(rises && { rises: true as const, stages: { of: rises.by ?? id, from: rises.from, to: rises.to } }),
+    }];
   });
 }
 

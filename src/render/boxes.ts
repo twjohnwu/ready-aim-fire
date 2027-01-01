@@ -121,7 +121,7 @@ export class BoxTerrain extends TerrainView {
   }
 
   protected build(t: Terrain): void {
-    this.covers.load(t, this.buildings.look.traffic);
+    this.tell(t);
     for (const layer of this.layers()) {
       layer.mesh.count = 0;
       layer.slot.fill(-1);
@@ -129,6 +129,10 @@ export class BoxTerrain extends TerrainView {
     for (let i = 0; i < CELLS; i++) this.setCell(t, i);
     this.flush();
     this.dress(t);
+  }
+
+  protected tell(t: Terrain): void {
+    this.covers.load(t, this.buildings.look.traffic, this.layout);
   }
 
   protected redraw(t: Terrain, cells: readonly number[], dug: boolean): void {
@@ -362,14 +366,16 @@ export class BoxTerrain extends TerrainView {
     const n = noise(i);
     const style = this.buildings.style[i];
     const car = this.covers.paint(t, i);
-    const building = style !== Style.None && !car && !crater && kind !== Block.Scorched
-      && kind !== Block.Rubble;
+    const intact = this.buildings.intact(t, i);
+    // Where it is not known what was laid, a lower column of the same building keeps its facade.
+    const building = !car && (this.layout.isKnown ? intact
+      : style !== Style.None && !crater && kind !== Block.Scorched && kind !== Block.Rubble);
     // Higher columns are lighter so height reads in the straight-down view; facades less so.
     const shade = (building ? this.buildings.tone[i] : 0.9 + n * 0.16)
       * (1 + Math.max(-3, Math.min(h - OPEN_GROUND, 8)) * (building ? 0.025 : 0.07))
       * (this.rim(t, i) ? SINGED : 1);
     // The top two levels of an Art Deco tower are decorations, set back from the edge.
-    if (!cut && building && style === Style.Deco && this.buildings.intact(t, i)) h -= 2;
+    if (!cut && building && style === Style.Deco && intact) h -= 2;
 
     this.hide(this.trunks, i);
     this.hide(this.leaves, i);
@@ -440,7 +446,8 @@ export class BoxTerrain extends TerrainView {
       else if (low) this.color.setHex(low.body);
       else if (own !== null) this.color.setHex(own).multiplyScalar(bed);
       else this.color.setScalar(bed);
-      if (this.cracked[i] === 1) this.color.multiplyScalar(CRACKED[0] + CRACKED[1] * n);
+      // The ground under a model shows no cracks: in play nobody tells of those of what has just come down.
+      if (this.cracked[i] === 1 && (this.bare[i] === 0 || !this.layout.isKnown)) this.color.multiplyScalar(CRACKED[0] + CRACKED[1] * n);
       this.put(this.ground, i, face[0], face[1], face[2], lit);
     }
   }

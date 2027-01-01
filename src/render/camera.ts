@@ -1,10 +1,10 @@
-// The two views and the blend between them. The top view is orthographic; the blend
-// runs on a perspective camera that starts from an equivalent narrow-angle framing.
-// The barrel view cuts to a close look at a vehicle when a shot strikes it or lands beside it, and
-// to a slow-motion scene, or a machine being loaded, for as long as it is staged.
+// The camera of the views in views.ts, and the blends between them. The view from above is orthographic; its blend
+// with one that has an eye runs on a perspective camera that starts from an equivalent narrow-angle framing. From
+// one eye to another is a change of framing. The barrel view cuts to a close look at a vehicle when a shot strikes
+// it or lands beside it, and to a slow-motion scene, or a machine being loaded, for as long as it is staged.
 import * as THREE from 'three';
 import {
-  MAP_D, MAP_W, PITCH_MAX, type MatchState, type ProjectileState, type Side, type SimEvent, type Vec3,
+  MAP_D, MAP_W, type MatchState, type ProjectileState, type Side, type SimEvent, type Vec3,
 } from '../contract';
 import type { ViewMode } from '../contract';
 import { VEHICLES } from '../sim/data';
@@ -14,18 +14,14 @@ import { OPEN_GROUND } from '../sim/terrain';
 import { type Beyond, offMap } from './beyond';
 import { terrainTop } from './projectiles';
 import type { TerrainView } from './terrain';
+import { BARREL_FRAMES, type Frames, type Framing, type Pose, type View, VIEWS } from './views';
 
 const BLEND_SECONDS = 0.5;
-/** Blend between the barrel view framings. */
+/** Blend between the framings of an eye, also those of two views. */
 const FRAMING_SECONDS = 0.4;
 /** The camera follows a landed shot's impact point this long before moving on. */
 const HOLD_SECONDS = 1;
 const rad = THREE.MathUtils.degToRad;
-const MIN_AIM_LOOK = rad(2);
-/** However high the barrel points, the aim camera looks up no more than this. */
-const MAX_LOOK_UP = rad(10);
-/** Angle of the gun pivot below the view axis: keeps the barrel at the bottom of the screen. */
-const PIVOT_DROP = rad(24);
 const TOP_FOV = 20;
 const BARREL_FOV = 62;
 const GROUND = OPEN_GROUND;
@@ -38,8 +34,6 @@ const reachOf = (aspect: number) => 1 / Math.sqrt(Math.min(1, aspect));
 const UPRIGHT_TILT = rad(6);
 /** Half of what an upright top view shows of the long axis, at least: the starts are clear of bars and controls. */
 const UPRIGHT_HALF = 45;
-/** How far past the player's vehicle the view is kept clear in the aim and watch framings. */
-const CLEAR_AHEAD = 5;
 /** Screen-up in the top view is world -z, so +x (the long axis) points right. */
 const TOP_YAW = Math.PI;
 /** On an upright screen it is +x: the long axis runs up, away from the player's start. */
@@ -89,12 +83,10 @@ const GUN_VIEW_ROOM = 1.05;
 export interface StageView { at: THREE.Vector3; yaw: number; back: number; lift: number }
 
 /**
- * aim: behind the player's gun. follow: behind the player's shot. watch: facing the computer.
+ * aim, follow, watch: as the view has them (`View.eye`).
  * hit: close on a victim. stage: on a slow-motion scene or a machine being loaded.
  */
-type Framing = 'aim' | 'follow' | 'watch' | 'hit' | 'stage';
-
-interface Pose { pos: THREE.Vector3; yaw: number; pitch: number }
+type Moment = keyof Frames | 'hit' | 'stage';
 
 const pose = (): Pose => ({ pos: new THREE.Vector3(), yaw: 0, pitch: 0 });
 
@@ -102,33 +94,42 @@ export class CameraRig {
   mode: ViewMode = 'top';
   /** True while the player's shot is still in the gun or has just left it: the view does not follow it yet. */
   loading = false;
-  /** 0 = top, 1 = barrel. */
+  /** 0 = from above, 1 = from an eye. */
   blend = 0;
   private ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 500);
   private persp = new THREE.PerspectiveCamera(BARREL_FOV, 1, 0.3, 3000);
   private halfH = MAP_D / 2 + 1;
   private topYaw = TOP_YAW;
-  /** See reachOf; 1 unless the screen is upright. */
-  private reach = 1;
-  private tilt = 0;
+  /** What the framings read of the rig (`Stand` in views.ts): only the rig writes it. */
+  private stand = {
+    /** See reachOf; 1 unless the screen is upright. */
+    reach: 1,
+    tilt: 0,
+    /** Smoothed towards `centre`, and the yaw of the shots that it is the middle of. */
+    focus: new THREE.Vector3(),
+    followYaw: 0,
+    topAt: (state: MatchState, x: number, z: number) => this.topAt(state, x, z),
+  };
   private lens = BARREL_FOV;
   private topDistance = 100;
   private target = new THREE.Vector3();
-  /** Yaw of the camera as last drawn, and its turn away from topYaw at the barrel end. */
+  /** Yaw of the camera as last drawn, and its turn away from topYaw at the end of the eye. */
   private drawnYaw = TOP_YAW;
   private swing = 0;
-  /** What the barrel view shows now, where it is heading, and where the blend started. */
+  /** What the eye shows now, where it is heading, and where the blend started. */
   private current = pose();
   private goal = pose();
   private from = pose();
-  private framing: Framing = 'aim';
+  private moment: Moment = 'aim';
+  /** Those of the last view that had an eye: on the way up from it the eye stays what it was. */
+  private frames: Frames = BARREL_FRAMES;
+  /** The one of them that is shown; null for a close look or a scene. */
+  private framing: Framing | null = null;
   private mix = 1;
   private fresh = true;
   private hold = 0;
-  /** Centre of the player's shots, and the smoothed point the camera looks at. */
+  /** Centre of the player's shots. */
   private centre = new THREE.Vector3();
-  private focus = new THREE.Vector3();
-  private followYaw = 0;
   private time = 0;
   /** Seconds left of the close look, whom it is at, and whether this shot has had one. */
   private hitLeft = 0;
@@ -165,10 +166,15 @@ export class CameraRig {
     this.ortho.bottom = -this.halfH;
     this.ortho.updateProjectionMatrix();
     this.persp.aspect = aspect;
-    this.reach = reachOf(aspect);
-    this.lens = upright ? 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(rad(BARREL_FOV / 2)) * this.reach)) : BARREL_FOV;
-    this.tilt = UPRIGHT_TILT * Math.min(1, 2 * Math.max(0, 1 - aspect)); // all of it from 1:2 on
+    this.stand.reach = reachOf(aspect);
+    this.lens = upright ? 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(rad(BARREL_FOV / 2)) * this.stand.reach)) : BARREL_FOV;
+    this.stand.tilt = UPRIGHT_TILT * Math.min(1, 2 * Math.max(0, 1 - aspect)); // all of it from 1:2 on
     this.topDistance = this.halfH / Math.tan(THREE.MathUtils.degToRad(TOP_FOV / 2));
+  }
+
+  /** What the view that is set is like. */
+  get view(): View {
+    return VIEWS[this.mode];
   }
 
   /** Yaw of the picture on screen, also part-way through a blend. */
@@ -197,7 +203,7 @@ export class CameraRig {
    */
   stage(views: readonly [StageView, StageView], state: MatchState): void {
     const obstacle = ({ at, yaw, back }: StageView) => (
-      this.topAt(state, at.x - Math.sin(yaw) * back * this.reach, at.z - Math.cos(yaw) * back * this.reach)
+      this.topAt(state, at.x - Math.sin(yaw) * back * this.stand.reach, at.z - Math.cos(yaw) * back * this.stand.reach)
     );
     this.cutTo('scene', obstacle(views[0]) <= obstacle(views[1]) ? views[0] : views[1]);
   }
@@ -257,9 +263,9 @@ export class CameraRig {
     this.hitUsed = false;
   }
 
-  /** Cuts to a close look at `victim`, once the gun has been seen; once per shot, and only from the barrel view. */
+  /** Cuts to a close look at `victim`, once the gun has been seen; once per shot, and only from a view that has them. */
   hit(victim: Side): void {
-    if (this.hitUsed || this.staged || this.mode !== 'barrel') return;
+    if (this.hitUsed || this.staged || !this.view.closeLook) return;
     this.hitUsed = true;
     this.victim = victim;
     this.hitLeft = HIT_CAM_SECONDS;
@@ -292,36 +298,32 @@ export class CameraRig {
   }
 
   /**
-   * The barrel camera's eye and what it looks at, for clearing terrain out of the way.
-   * False once the picture is the top view. Call after update().
+   * The camera's eye and what it looks at, for clearing terrain out of the way.
+   * False once the picture is the one from above. Call after update().
    */
-  sight({ player, computer }: MatchState, eye: THREE.Vector3, at: THREE.Vector3): boolean {
+  sight(state: MatchState, eye: THREE.Vector3, at: THREE.Vector3): boolean {
     // Stays true while the camera leaves the gun, so cut columns do not rise around it.
     if (this.blend === 0) return false;
     eye.copy(this.current.pos);
-    if (this.framing === 'hit') {
-      const v = this.victim === 'player' ? player : computer;
+    if (this.moment === 'hit') {
+      const v = state[this.victim];
       at.set(v.x, v.y, v.z);
       return true;
     }
-    if (this.framing === 'stage') {
+    if (this.moment === 'stage') {
       at.copy(this.stageView.at);
       return true;
     }
-    if (this.framing === 'follow') {
-      at.copy(this.focus);
-      return true;
-    }
-    // Watching, the computer is far off and marked by its arrow: only the own vehicle is cleared.
-    const yaw = this.framing === 'aim' ? player.yaw : this.current.yaw;
-    at.set(player.x + Math.sin(yaw) * CLEAR_AHEAD, player.y, player.z + Math.cos(yaw) * CLEAR_AHEAD);
+    this.frames[this.moment].clear(at, state, this.stand, this.current.yaw);
     return true;
   }
 
   /** Forget the last match: the next frame starts on its framing without a blend. */
   reset(): void {
     this.fresh = true;
-    this.framing = 'aim';
+    this.moment = 'aim';
+    // A match loaded under the view from above must not leave a scene by the framings of the one before it.
+    this.frames = BARREL_FRAMES;
     this.hold = 0;
     this.onStage = null;
     this.newShot();
@@ -330,7 +332,7 @@ export class CameraRig {
     this.swing = 0;
   }
 
-  /** Distance beyond which the barrel view fades; pushed out of sight in the top view. */
+  /** Distance beyond which the view of an eye fades; pushed out of sight from above. */
   fog(fog: THREE.Fog): void {
     const t = this.ease();
     fog.near = THREE.MathUtils.lerp(this.topDistance + 100, 28, t);
@@ -343,13 +345,15 @@ export class CameraRig {
 
   update(state: MatchState, dt: number, shake: number): THREE.Camera {
     this.time += dt;
-    // Coming from the top view, the top blend does the smoothing.
+    // Coming from above, that blend does the smoothing.
     if (this.blend === 0) this.fresh = true;
     this.tickHit(state, dt);
+    const { eye } = this.view;
+    if (eye) this.frames = eye;
     const step = dt / BLEND_SECONDS;
     // The close look outlasts the turn's end by a moment before the view rises.
-    this.blend = this.mode === 'barrel' || this.hitting ? Math.min(1, this.blend + step) : Math.max(0, this.blend - step);
-    this.frameBarrel(state, dt);
+    this.blend = eye || this.hitting ? Math.min(1, this.blend + step) : Math.max(0, this.blend - step);
+    this.frameEye(state, dt);
     const sx = Math.sin(this.time * 61) * shake;
     const sz = Math.cos(this.time * 47) * shake;
 
@@ -380,8 +384,8 @@ export class CameraRig {
     return this.persp;
   }
 
-  /** Picks the barrel view framing for this moment and moves the current pose towards it. */
-  private frameBarrel(state: MatchState, dt: number): void {
+  /** Picks the framing of the eye for this moment and moves the current pose towards it. */
+  private frameEye(state: MatchState, dt: number): void {
     const flight = state.turn === 'player' && state.phase === 'flight' && !this.loading;
     const shots = state.projectiles.filter((p) => p.fuel === undefined); // those of a fuel tank are nobody's shot
     const following = flight && shots.length > 0;
@@ -393,40 +397,40 @@ export class CameraRig {
         this.centre.y += Math.max(0, pos.y) / shots.length;
         this.centre.z += pos.z / shots.length;
       }
-      if (this.hold === 0) this.focus.copy(this.centre);
+      if (this.hold === 0) this.stand.focus.copy(this.centre);
       this.hold = HOLD_SECONDS;
-      this.followYaw = state.player.yaw;
+      this.stand.followYaw = state.player.yaw;
     } else if (!flight || state.projectiles.length === 0) {
       // While only what a tank threw is in the air, the view stays where the shot was last seen.
       this.hold = Math.max(0, this.hold - dt);
     }
     // Smoothed so that a pellet landing does not jerk the view; settles on the impact point.
-    this.focus.lerp(this.centre, Math.min(1, dt * 12));
+    this.stand.focus.lerp(this.centre, Math.min(1, dt * 12));
 
-    let next: Framing = this.framing;
+    let next = this.moment;
     if (this.filming) next = 'stage';
     else if (this.hitting) next = 'hit';
     else if (following || this.hold > 0) next = 'follow';
     else if (state.phase !== 'over' || next === 'stage') next = state.turn === 'computer' ? 'watch' : 'aim';
 
-    if (next === 'aim') this.aimPose(state);
-    else if (next === 'follow') this.followPose(state);
-    else if (next === 'watch') this.watchPose(state);
+    const framing = next === 'hit' || next === 'stage' ? null : this.frames[next];
+    if (framing) framing.place(this.goal, state, this.stand);
     else if (next === 'hit') this.hitPose(state);
     else this.stagePose(state);
 
     const { current, goal, from } = this;
     // Going to the close look or a scene is a cut; leaving it is blended like the others.
-    if (this.fresh || ((next === 'hit' || next === 'stage') && this.framing !== next)) {
+    if (this.fresh || (!framing && this.moment !== next)) {
       this.mix = 1;
       this.fresh = false;
-    } else if (next !== this.framing) {
+    } else if (framing !== this.framing) {
       from.pos.copy(current.pos);
       from.yaw = current.yaw;
       from.pitch = current.pitch;
       this.mix = 0;
     }
-    this.framing = next;
+    this.moment = next;
+    this.framing = framing;
     this.mix = Math.min(1, this.mix + dt / FRAMING_SECONDS);
     if (this.mix === 1) {
       current.pos.copy(goal.pos);
@@ -441,49 +445,21 @@ export class CameraRig {
     current.pitch = THREE.MathUtils.lerp(from.pitch, goal.pitch, k);
   }
 
-  /** Drawn height of the column the barrel camera would be over. */
-  private topAt({ terrain, player, computer }: MatchState, x: number, z: number): number {
+  /** Drawn height of the column the camera would be over. */
+  topAt({ terrain, player, computer }: MatchState, x: number, z: number): number {
     if (this.beyond && offMap(x, z)) return this.beyond.top(x, z);
     return this.terrainView.topUnderCamera(terrain, x, z, player, computer);
-  }
-
-  /** Behind and above the player's gun, along the aim yaw. */
-  private aimPose(state: MatchState): void {
-    const { player } = state;
-    const def = VEHICLES[player.id];
-    const back = (def.muzzleLen * 1.2 + 4.5) * this.reach;
-    const pivot = player.y + def.pivot[1];
-    const raise = THREE.MathUtils.clamp(player.pitch / PITCH_MAX, 0, 1);
-    const wanted = Math.min(MAX_LOOK_UP, THREE.MathUtils.lerp(MIN_AIM_LOOK, MAX_LOOK_UP, raise));
-    const x = player.x - Math.sin(player.yaw) * back;
-    const z = player.z - Math.cos(player.yaw) * back;
-    const y = Math.max(pivot + back * Math.tan(PIVOT_DROP - wanted), this.topAt(state, x, z) + 1.2);
-    this.goal.pos.set(x, y, z);
-    this.goal.yaw = player.yaw;
-    // Tilts down further if a wall pushed the camera up, so the barrel stays on screen.
-    this.goal.pitch = Math.min(wanted, PIVOT_DROP - Math.atan2(y - pivot, back)) - this.tilt;
-  }
-
-  /** Behind and above the player's shot, looking at it. */
-  private followPose(state: MatchState): void {
-    const back = 9 * this.reach;
-    const x = this.focus.x - Math.sin(this.followYaw) * back;
-    const z = this.focus.z - Math.cos(this.followYaw) * back;
-    const y = Math.max(this.focus.y + 4.5 * this.reach, this.topAt(state, x, z) + 1.5);
-    this.goal.pos.set(x, y, z);
-    this.goal.yaw = this.followYaw;
-    this.goal.pitch = Math.atan2(this.focus.y - y, back);
   }
 
   /** Close on the struck vehicle, three quarters on from the shooter's side. */
   private hitPose(state: MatchState): void {
     const v = state[this.victim];
     const foe = state[this.victim === 'player' ? 'computer' : 'player'];
-    const back = (VEHICLES[v.id].radius * 1.5 + 6) * this.reach;
+    const back = (VEHICLES[v.id].radius * 1.5 + 6) * this.stand.reach;
     const yaw = Math.atan2(v.x - foe.x, v.z - foe.z) + HIT_ANGLE;
     const x = v.x - Math.sin(yaw) * back;
     const z = v.z - Math.cos(yaw) * back;
-    const y = Math.max(v.y + 4.5 * this.reach, this.topAt(state, x, z) + 1.5);
+    const y = Math.max(v.y + 4.5 * this.stand.reach, this.topAt(state, x, z) + 1.5);
     this.goal.pos.set(x, y, z);
     this.goal.yaw = yaw;
     this.goal.pitch = Math.atan2(v.y + 1.4 - y, back);
@@ -492,7 +468,7 @@ export class CameraRig {
   /** Where the scene or the machine wants the camera, raised over whatever stands there. */
   private stagePose(state: MatchState): void {
     const { at, yaw } = this.stageView;
-    const reach = this.onStage === 'scene' ? this.reach : 1; // a machine being loaded is framed for the screen already
+    const reach = this.onStage === 'scene' ? this.stand.reach : 1; // a machine being loaded is framed for the screen already
     const back = this.stageView.back * reach;
     const lift = this.stageView.lift * reach;
     const x = at.x - Math.sin(yaw) * back;
@@ -501,18 +477,5 @@ export class CameraRig {
     this.goal.pos.set(x, y, z);
     this.goal.yaw = yaw;
     this.goal.pitch = Math.atan2(at.y - y, back);
-  }
-
-  /** Behind and above the player's vehicle, facing the computer's; independent of the barrel. */
-  private watchPose(state: MatchState): void {
-    const { player, computer } = state;
-    const back = 10 * this.reach;
-    const yaw = Math.atan2(computer.x - player.x, computer.z - player.z);
-    const x = player.x - Math.sin(yaw) * back;
-    const z = player.z - Math.cos(yaw) * back;
-    const y = Math.max(player.y + 6 * this.reach, this.topAt(state, x, z) + 1.5);
-    this.goal.pos.set(x, y, z);
-    this.goal.yaw = yaw;
-    this.goal.pitch = Math.min(rad(-14), rad(13) - Math.atan2(y - player.y - 1, back));
   }
 }

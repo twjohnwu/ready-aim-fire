@@ -797,7 +797,7 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
       timber.load(seen, theme.look);
       terrain.load(timber.shown, theme.look, [...state.cracked, ...(state.spans ?? []).flatMap(cracksOf)], [
         ...dressing.load(laid, bigTreeOf(state.map)), ...war.load(laid, theme.war), ...overhead.load(state),
-      ], state.deep);
+      ], state.deep, state.objects);
       hydrants.load(state);
       lights.load(seen, terrain, theme.look?.lights);
       skyShow.load(state.map);
@@ -826,7 +826,7 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
       kill = null;
       after.clear();
       sinking.load(state);
-      falling.load(seen);
+      falling.load(seen, state.objects);
       const held = heldIn(state.terrain);
       const pictured = { ...state, terrain: timber.shown };
       for (const part of parts) part.load?.(pictured, tracks, held);
@@ -837,7 +837,7 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
       steady();
       taken = null;
       aim.set(null);
-      rig.blend = rig.mode === 'barrel' ? 1 : 0;
+      rig.blend = rig.view.eye ? 1 : 0;
       rig.reset();
       loaded = true;
       resize();
@@ -905,8 +905,8 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
       shots.over = drawn.phase === 'over';
       rig.loading = firing.windingUp || firing.recoiling;
       terrain.bombs = state.projectiles.filter((p) => p.rolling).map((p) => p.pos); // before the camera asks
-      // The top view holds still while an aim line is up.
-      shake = aiming && rig.mode === 'top' ? 0 : fx.shake;
+      // Some views hold still while an aim line is up.
+      shake = aiming && !rig.view.shakesInAim ? 0 : fx.shake;
       let camera = rig.update(drawn, slow, 0);
       rest.copy(camera.position);
       if (shake > 0) camera = rig.update(drawn, 0, shake); // the same moment again, shaken
@@ -945,7 +945,7 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
       const settled = !secret && !waiting.ground && !mapped.playing ? { ...state, terrain: timber.shown } : null;
       const now: Frame = {
         drawn, settled, secret, slow, time, dt, camera, viewHeight,
-        filming: rig.filming, barrel: rig.mode === 'barrel' && !rig.hitting,
+        filming: rig.filming, barrel: rig.view.arrow && !rig.hitting,
       };
       for (const part of parts) part.update(now);
       if (settled) {

@@ -1,6 +1,6 @@
-// Buildings on the tall Brick, Concrete and Metal columns: a style per connected footprint and the
+// Buildings on the tall Brick, Concrete and Metal columns: a style per footprint, as the rules have laid it, and the
 // extra boxes that dress it, New York's unless the map has a look of its own (looks.ts). Drawing only; collision stays the plain column.
-import { Block, MAP_D, MAP_W, type Terrain } from '../contract';
+import { Block, MAP_D, MAP_W, type MapObject, type Terrain } from '../contract';
 import { OPEN_GROUND } from '../sim/terrain';
 import { type Look, NEW_YORK } from './looks';
 import { shade } from './skins';
@@ -17,6 +17,8 @@ export const enum Prop { Tank = 1, AirCon = 2, Hut = 4, Spire = 8, Escape = 16, 
 /** Neighbour steps: +x, -x, +z, -z. */
 export const DX = [1, -1, 0, 0];
 export const DZ = [0, 0, 1, -1];
+/** The stages of what rises without any. */
+const ALWAYS = { from: 0, to: Infinity };
 /** How far each side of the two upper levels of an Art Deco tower is drawn in. */
 const SETBACK = [0.14, 0.3];
 
@@ -32,9 +34,144 @@ export function hash(n: number): number {
   return (h ^ (h >>> 13)) >>> 0;
 }
 
+const isWhole = (t: Terrain, { height, block }: MapObject, cell: number, n: number): boolean => (
+  t.height[cell] === height[n] && t.kind[cell] === block[n] && t.crater[cell] === 0
+);
+
+/**
+ * What stands by now of the things that rise with the stages of one building; not heaps of rubble, which are drawn as any other. Several of
+ * them can have cells in common, one after the other, so one cell tells nothing: of all stages it is the one that the terrain fits best.
+ * What has risen is whole, rubble or a crater, and what has yet to rise or is gone stands nowhere. Of those that fit alike it is the one
+ * with the fewest cells lost, and then the last: a guess where just those cells are left of one that another one, as high and of the same
+ * kind, would be whole on. No map has two such.
+ */
+function standingOf(t: Terrain, risers: readonly MapObject[]): MapObject[] {
+  const stages = [...new Set(risers.flatMap(({ stages: { from, to } = ALWAYS }) => [from, to]))].filter(Number.isFinite).sort((a, b) => b - a);
+  let best: { up: MapObject[]; odd: number; lost: number } | null = null;
+  for (const stage of stages) {
+    const up = risers.filter(({ stages: { from, to } = ALWAYS }) => from <= stage && stage < to);
+    const taken = new Set(up.flatMap(({ cells }) => cells));
+    let [odd, lost] = [0, 0];
+    for (const one of risers) {
+      const isUp = up.includes(one);
+      one.cells.forEach((cell, n) => {
+        const whole = isWhole(t, one, cell, n);
+        if (isUp && !whole) {
+          lost++;
+          if (t.kind[cell] !== Block.Rubble && t.crater[cell] === 0) odd++;
+        } else if (!isUp && whole && one.block[n] !== Block.Rubble && !taken.has(cell)) odd++;
+      });
+    }
+    if (!best || odd < best.odd || (odd === best.odd && lost < best.lost)) best = { up, odd, lost };
+  }
+  return (best?.up ?? []).filter((one) => one.block[0] !== Block.Rubble && one.cells.some((cell, n) => isWhole(t, one, cell, n)));
+}
+
+/**
+ * What the rules say was laid on the map (MatchState.objects) over the ground as it is by now. By this and not by what is left a thing is
+ * told, so that a repair in the middle of a match finds it again. Of a cell that is in no object the ground now is all that is known.
+ */
+export class Layout {
+  /** The columns as they were laid; `crater` is 0 on all that are of an object or beside one. */
+  readonly laid: Terrain = { height: new Uint8Array(CELLS), kind: new Uint8Array(CELLS), crater: new Uint8Array(CELLS) };
+  /** The object of each cell, null for none. One that has yet to rise has none of them. */
+  readonly of: (MapObject | null)[] = new Array<MapObject | null>(CELLS).fill(null);
+  /** As it was given them; without them every cell is told by the ground alone. */
+  private objects?: readonly MapObject[];
+  /** Those among them that rise, by the building whose stages let them. */
+  private risers: MapObject[][] = [];
+  /** Those among them that have risen and of which something still stands. */
+  private up: MapObject[] = [];
+
+  load(t: Terrain, objects?: readonly MapObject[]): this {
+    if (objects !== this.objects) {
+      const risers = new Map<number, MapObject[]>();
+      for (const one of objects ?? []) {
+        if (!one.rises) continue;
+        const of = one.stages?.of ?? one.id;
+        risers.set(of, [...risers.get(of) ?? [], one]);
+      }
+      this.risers = [...risers.values()];
+    }
+    this.objects = objects;
+    for (const layer of ['height', 'kind', 'crater'] as const) this.laid[layer].set(t[layer]);
+    this.of.fill(null);
+    for (const { beside } of objects ?? []) {
+      for (const [cell, height] of beside) [this.laid.height[cell], this.laid.crater[cell]] = [height, 0];
+    }
+    this.up = this.risen(t);
+    for (const one of objects ?? []) if (!one.rises) this.lay(one);
+    for (const one of this.up) this.lay(one);
+    return this;
+  }
+
+  /**
+   * Lays all out as load() would by now, when something has risen since or the last of what had is gone. Returns the cells of that and of
+   * what is right beside it, each once, which may be told as something else from now on.
+   */
+  follow(t: Terrain): number[] {
+    if (this.risers.length === 0) return [];
+    const [before, up] = [this.up, this.risen(t)];
+    const other = [...up.filter((one) => !before.includes(one)), ...before.filter((one) => !up.includes(one))];
+    if (other.length === 0) return [];
+    this.load(t, this.objects);
+    return [...new Set(other.flatMap(({ cells, beside }) => [...cells, ...beside.flatMap(([cell]) => this.of[cell]?.cells ?? [])]))];
+  }
+
+  /** False for a match that does not say what was laid: all is told by the ground alone. */
+  get isKnown(): boolean {
+    return this.objects !== undefined;
+  }
+
+  /** True for a cell that is known to be in no object, however it looks by now: what craters leave of a paved yard is no barrier. */
+  isGround(i: number): boolean {
+    return this.isKnown && this.of[i] === null;
+  }
+
+  /** What of it stands the terrain tells, so that it is the same in play as after a repair. */
+  private risen(t: Terrain): MapObject[] {
+    return this.risers.flatMap((risers) => standingOf(t, risers));
+  }
+
+  /**
+   * The cells that join this one in a footprint: of its own object, and laid as high and of the same kind. It counts as `seen` with them. Where
+   * it is not known what was laid, a crater ends it, unless it goes on `throughCraters`.
+   */
+  footprint(first: number, seen: Uint8Array, throughCraters = false): number[] {
+    const { laid: { height, kind, crater }, of } = this;
+    const cells = [first];
+    seen[first] = 1;
+    for (let n = 0; n < cells.length; n++) {
+      for (let side = 0; side < 4; side++) {
+        const j = nextTo(cells[n], side);
+        if (j < 0 || seen[j] || of[j] !== of[first] || kind[j] !== kind[first] || height[j] !== height[first]) continue;
+        if (!throughCraters && crater[j] !== crater[first]) continue;
+        seen[j] = 1;
+        cells.push(j);
+      }
+    }
+    return cells;
+  }
+
+  private lay(one: MapObject): void {
+    const { laid, of } = this;
+    one.cells.forEach((cell, n) => {
+      of[cell] = one;
+      [laid.height[cell], laid.kind[cell], laid.crater[cell]] = [one.height[n], one.block[n], 0];
+    });
+  }
+}
+
+/** The cell on that side of one, -1 off the map. */
+export function nextTo(i: number, side: number): number {
+  const x = (i % MAP_W) + DX[side];
+  const z = Math.floor(i / MAP_W) + DZ[side];
+  return x < 0 || z < 0 || x >= MAP_W || z >= MAP_D ? -1 : z * MAP_W + x;
+}
+
 export class Buildings {
   look = NEW_YORK;
-  /** Style of each cell as the match started. */
+  /** Style of each cell as it was laid. */
   readonly style = new Uint8Array(CELLS);
   /** Brightness of each cell's footprint, so neighbouring buildings differ a little. */
   readonly tone = new Float32Array(CELLS);
@@ -46,32 +183,22 @@ export class Buildings {
   /** Street face of a fire escape or stoop. */
   readonly face = new Uint8Array(CELLS);
 
-  load(t: Terrain, look: Look = NEW_YORK): void {
+  load(t: Terrain, look: Look = NEW_YORK, layout = new Layout().load(t)): void {
     this.look = look;
     this.style.fill(0);
     this.props.fill(0);
     this.tone.fill(1);
-    this.height.set(t.height);
-    this.kind.set(t.kind);
+    const { laid } = layout;
+    this.height.set(laid.height);
+    this.kind.set(laid.kind);
     const seen = new Uint8Array(CELLS);
     for (let i = 0; i < CELLS; i++) {
-      if (seen[i] || this.styleFor(t, i) === Style.None) continue;
-      // A footprint is the connected cells of one kind and height.
-      const cells = [i];
-      seen[i] = 1;
-      for (let n = 0; n < cells.length; n++) {
-        for (let side = 0; side < 4; side++) {
-          const j = this.next(cells[n], side);
-          if (j < 0 || seen[j] || t.kind[j] !== t.kind[i] || t.height[j] !== t.height[i] || t.crater[j]) continue;
-          seen[j] = 1;
-          cells.push(j);
-        }
-      }
-      this.dress(t, cells, this.styleFor(t, i));
+      if (seen[i] || layout.isGround(i) || this.styleFor(laid, i) === Style.None) continue;
+      this.dress(laid, layout.footprint(i, seen), this.styleFor(laid, i));
     }
   }
 
-  /** True while the column still stands as it did at the start. */
+  /** True while the column still stands as it was laid. */
   intact(t: Terrain, i: number): boolean {
     return this.style[i] !== Style.None && t.crater[i] === 0 && t.height[i] === this.height[i]
       && t.kind[i] === this.kind[i];
@@ -155,9 +282,7 @@ export class Buildings {
   }
 
   next(i: number, side: number): number {
-    const x = (i % MAP_W) + DX[side];
-    const z = Math.floor(i / MAP_W) + DZ[side];
-    return x < 0 || z < 0 || x >= MAP_W || z >= MAP_D ? -1 : z * MAP_W + x;
+    return nextTo(i, side);
   }
 
   /** True where the neighbour on that side is lower, so the face shows at the top. */

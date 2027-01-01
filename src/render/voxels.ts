@@ -115,10 +115,14 @@ export class VoxelTerrain extends TerrainView {
   }
 
   protected build(t: Terrain): void {
-    this.sculptor.load(t);
+    this.tell(t);
     for (let c = 0; c < CHUNKS; c++) this.buildChunk(t, c);
     this.rest.fill(0);
     this.pour(t);
+  }
+
+  protected tell(t: Terrain): void {
+    this.sculptor.load(t, this.layout);
   }
 
   protected redraw(t: Terrain, cells: readonly number[], dug: boolean): void {

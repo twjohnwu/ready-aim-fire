@@ -451,6 +451,25 @@ export interface Helicopters {
   next: number | null;
 }
 
+/** One thing that the map has built or scattered, as it was laid out: how it is by now is for the terrain to tell. */
+export interface MapObject {
+  /** Its place in the list of the buildings, the same all match long. */
+  readonly id: number;
+  /** The shape of a piece of scattered cover; all else that is built, a car or a container too, is a 'building'. */
+  readonly kind: 'barrier' | 'crates' | 'container' | 'building';
+  readonly cells: readonly number[];
+  /** Of each of these cells the top of its column, the kind of that, and the ground under it. */
+  readonly height: readonly number[];
+  readonly block: readonly Block[];
+  readonly ground: readonly number[];
+  /** The cells right beside it, and how high those were. */
+  readonly beside: readonly (readonly [cell: number, height: number])[];
+  /** It is not there from the start: a stage of something that comes down lets it stand, all of it or nothing. */
+  readonly rises?: true;
+  /** Of what rises: the one whose stages these are, by its place in that list, from how many of them on it stands, and no longer after how many. */
+  readonly stages?: { readonly of: number; readonly from: number; readonly to: number };
+}
+
 export interface MatchState {
   map: MapId;
   terrain: Terrain;
@@ -477,6 +496,8 @@ export interface MatchState {
    * changes: how such a building is by now tells landmarkStage() in src/sim/landmark.ts.
    */
   landmarks?: Readonly<Record<string, readonly number[]>>;
+  /** All that the map has built or scattered, for the picture alone; left out when there is nothing. It never changes. */
+  objects?: readonly MapObject[];
   /** The spans of the bridges, in the order of the map; left out when there are none. */
   spans?: readonly Span[];
   /**

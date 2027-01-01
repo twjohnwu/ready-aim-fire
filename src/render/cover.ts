@@ -1,13 +1,18 @@
-// Tells the small cover objects (barriers, crate stacks, containers) and the traffic of the highway from ground and buildings,
+// Tells the small cover objects (barriers, crate stacks, containers) and the traffic of the highway from ground and buildings, as they were laid,
 // and gives each its voxel shape. The shapes fill their cells, as the rules do.
-import { Block, MAP_D, MAP_W, type Terrain } from '../contract';
-import { hash } from './buildings';
+import { Block, MAP_D, MAP_W, type MapObject, type Terrain } from '../contract';
+import { hash, Layout, nextTo } from './buildings';
 import { Tile } from './textures';
 import { GLOW, material, PER, type Volume } from './volume';
 
 const CELLS = MAP_W * MAP_D;
 
 const enum Cover { None, Barrier, Crates, Container, Car, Van, Truck }
+
+/** What the rules have scattered, by its shape. */
+const SHAPES: Record<MapObject['kind'], Cover> = {
+  barrier: Cover.Barrier, crates: Cover.Crates, container: Cover.Container, building: Cover.None,
+};
 
 const BARRIER = material(0xb9b6ac, 1);
 const BARRIER_FOOT = material(0x9a978e, 2);
@@ -46,6 +51,7 @@ const CAB_HIGH = 10;
 export class Covers {
   private type = new Uint8Array(CELLS);
   private height = new Uint8Array(CELLS);
+  private kind = new Uint8Array(CELLS);
   /** Ground level around the object. */
   private base = new Uint8Array(CELLS);
   /** Footprint of the object each cell belongs to. */
@@ -53,59 +59,55 @@ export class Covers {
   private z0 = new Uint8Array(CELLS);
   private w = new Uint8Array(CELLS);
   private d = new Uint8Array(CELLS);
+  /** See Layout.isKnown. */
+  private isKnown = false;
 
-  load(t: Terrain, traffic = false): void {
+  load(t: Terrain, traffic = false, layout = new Layout().load(t)): void {
     this.type.fill(Cover.None);
-    this.height.set(t.height);
+    this.isKnown = layout.isKnown;
     const seen = new Uint8Array(CELLS);
-    for (let i = 0; i < CELLS; i++) {
-      const kind = t.kind[i];
-      if (seen[i] || (kind !== Block.Concrete && kind !== Block.Wood && kind !== Block.Metal)) continue;
-      this.classify(t, i, seen, traffic);
-    }
+    for (let i = 0; i < CELLS; i++) if (!seen[i] && !layout.isGround(i)) this.classify(layout, i, seen, traffic);
   }
 
-  /** Looks at the connected cells of one kind and height, and at what surrounds them. */
-  private classify(t: Terrain, first: number, seen: Uint8Array, traffic: boolean): void {
-    const kind = t.kind[first];
-    const h = t.height[first];
-    const cells = [first];
-    seen[first] = 1;
+  /** Looks at the footprint of a cell as it was laid, and at what surrounded it. */
+  private classify(layout: Layout, first: number, seen: Uint8Array, traffic: boolean): void {
+    const { laid, of } = layout;
+    const one = of[first];
+    const kind = laid.kind[first];
+    if (kind !== Block.Concrete && kind !== Block.Wood && kind !== Block.Metal) return;
+    const h = laid.height[first];
+    const cells = layout.footprint(first, seen, true);
     let below = h;
     let beside = 0;
     let [x0, x1, z0, z1] = [MAP_W, 0, MAP_D, 0];
-    for (let n = 0; n < cells.length; n++) {
-      const x = cells[n] % MAP_W;
-      const z = Math.floor(cells[n] / MAP_W);
+    for (const i of cells) {
+      const x = i % MAP_W;
+      const z = Math.floor(i / MAP_W);
       x0 = Math.min(x0, x);
       x1 = Math.max(x1, x);
       z0 = Math.min(z0, z);
       z1 = Math.max(z1, z);
-      for (const [nx, nz] of [[x + 1, z], [x - 1, z], [x, z + 1], [x, z - 1]]) {
-        if (nx < 0 || nz < 0 || nx >= MAP_W || nz >= MAP_D) continue;
-        const j = nz * MAP_W + nx;
-        if (t.kind[j] === kind && t.height[j] === h) {
-          if (!seen[j]) cells.push(j);
-          seen[j] = 1;
-        } else if (t.height[j] < h) {
-          below = Math.min(below, t.height[j]);
-          beside = Math.max(beside, t.height[j]);
-        }
+      for (let side = 0; side < 4; side++) {
+        const j = nextTo(i, side);
+        if (j < 0 || laid.height[j] >= h) continue;
+        below = Math.min(below, laid.height[j]);
+        beside = Math.max(beside, laid.height[j]);
       }
     }
     const w = x1 - x0 + 1;
     const d = z1 - z0 + 1;
-    if (cells.length !== w * d || below === h) return;
-    let type = Cover.None;
-    let rise = h - below;
-    if (kind === Block.Wood && cells.length <= 4) type = Cover.Crates;
-    else if (kind === Block.Concrete && cells.length <= 3 && rise <= 2) {
-      type = Cover.Barrier;
-      rise = 1;
-    } else if (kind === Block.Metal && cells.length === 8 && Math.min(w, d) === 2) {
-      type = Cover.Container;
-      rise = Math.max(2, rise); // of a stack, one container to every two blocks
+    let type = SHAPES[one?.kind ?? 'building'];
+    if (cells.length !== w * d || (type === Cover.None && below === h)) return;
+    // What is scattered stands on level ground, whatever drops or rises right beside it.
+    let rise = h - (one && type !== Cover.None ? one.ground[0] : below);
+    // What the map itself has laid out has no name yet: it is told by its footprint and height.
+    if (type === Cover.None) {
+      if (kind === Block.Wood && cells.length <= 4) type = Cover.Crates;
+      else if (kind === Block.Concrete && cells.length <= 3 && rise <= 2) type = Cover.Barrier;
+      else if (kind === Block.Metal && cells.length === 8 && Math.min(w, d) === 2) type = Cover.Container;
     }
+    if (type === Cover.Barrier) rise = 1;
+    else if (type === Cover.Container) rise = Math.max(2, rise); // of a stack, one container to every two blocks
     // At the edge of the road one side of a car looks down on the slope, so the higher ground counts.
     if (traffic && kind === Block.Metal && Math.min(w, d) === 2) {
       const high = h - beside;
@@ -115,6 +117,8 @@ export class Covers {
     }
     for (const i of cells) {
       this.type[i] = type;
+      this.height[i] = h;
+      this.kind[i] = kind;
       this.base[i] = h - rise;
       this.x0[i] = x0;
       this.z0[i] = z0;
@@ -123,10 +127,10 @@ export class Covers {
     }
   }
 
-  /** True while the cell carries an object that stands as it did at the start. */
+  /** True while the cell carries an object that stands as it was laid; where that is not known, one that is as high and no rubble. */
   intact(t: Terrain, i: number): boolean {
     return this.type[i] !== Cover.None && t.crater[i] === 0 && t.height[i] === this.height[i]
-      && t.kind[i] !== Block.Rubble;
+      && (this.isKnown ? t.kind[i] === this.kind[i] : t.kind[i] !== Block.Rubble);
   }
 
   /** For the plain drawing: colour of a car, van or truck in one cell and of the windows around it, else null. */
