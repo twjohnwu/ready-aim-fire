@@ -15,6 +15,7 @@ import { button, el, localized, ownKeys, shownOf, tap, textOf, translated } from
 import { fullscreenMode, keepScreenTurned, readDevice, toggleFullscreen, turnScreen } from './fullscreen';
 import { createHud, type HudHandlers } from './hud';
 import { createHomeHint, createInstaller, isIOS, isIOSSafari } from './install';
+import { guardPresses, take, topLayer } from './keys';
 import { createMenus, type Loadout, type PairingHandlers, type Start, type VersusMenus } from './menus';
 import { followMotion, motionReduced, onMotionChange } from './motion';
 import { createPictures, type Picture } from './pictures';
@@ -100,9 +101,10 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
   localized(() => (document.documentElement.lang = getLang()));
   followMotion();
   const wrap = el('div', 'raf', '', root);
+  guardPresses(wrap);
   const addPicture = createPictures(handlers.picture); // one for both, so that each picture is made once
   const timers = createMatchTimers();
-  const hud = createHud(wrap, handlers, addPicture, timers);
+  const hud = createHud(wrap, handlers, addPicture, timers, () => isAnyOpen());
   let isCalm = motionReduced();
   onMotionChange(() => (isCalm = motionReduced()));
   const device = readDevice();
@@ -137,11 +139,22 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
   onLangChange(() => awardNotice(notice));
 
   const rotate = el('div', 'raf-rotate', '', wrap);
+  rotate.hidden = true;
   el('div', 'raf-rotate-icon', '', rotate);
   translated(el('p', '', '', rotate), 'screen.rotate');
   const playUpright = translated(button('raf-play-upright', '', rotate), 'screen.playUpright');
   tap(playUpright, () => settings.chooseDirection('follow'));
   playUpright.addEventListener('keyup', (e) => e.stopPropagation()); // the game takes the space bar's from a button
+  /** What had the focus as the prompt came. */
+  let beneath: HTMLElement | null = null;
+  /** What the prompt has made inert. */
+  let under: HTMLElement[] = [];
+  /** Under the prompt nothing takes a press or the focus: Tab has its button alone to go to. */
+  function syncInert(): void {
+    for (const node of under) node.inert = false;
+    under = rotate.hidden ? [] : (Array.from(wrap.children) as HTMLElement[]).filter((node) => node !== rotate && !node.inert);
+    for (const node of under) node.inert = true;
+  }
   const portrait = window.matchMedia?.(UPRIGHT_QUERY);
   const mustTurn = () => !!portrait?.matches && getDirection() === 'landscape';
   let confirming = false;
@@ -163,11 +176,15 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     wrap.classList.toggle('raf-paused', still);
     timers.hold(still);
   }
+  let closeHint = () => {}; // of Settings, made further down: it goes before whatever else needs the screen or the keys
   const syncBlock = () => {
+    if (mustTurn() || confirming || hinting) closeHint();
     hud.block(mustTurn() || confirming || hinting || reading());
     syncPause();
   };
   const syncRotate = () => {
+    const isNew = rotate.hidden === mustTurn(); // the prompt comes, or goes
+    if (isNew && rotate.hidden) beneath = document.activeElement as HTMLElement | null;
     rotate.hidden = !mustTurn();
     menus.setTurned(mustTurn()); // no code is read on a screen that the prompt hides
     const upright = !!portrait?.matches && !mustTurn();
@@ -175,6 +192,12 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     hud.setUpright(upright);
     hud.block(true); // the controls move under the fingers that hold them
     syncBlock();
+    // Only now: a hint that was open has let go of the prompt, and the controls of the HUD can take the focus again.
+    syncInert();
+    if (isNew) {
+      if (rotate.hidden) playUpright.blur();
+      (rotate.hidden ? beneath : playUpright)?.focus(); // what is no longer shown does not take it
+    }
     resumeDialog?.syncCover();
   };
   portrait?.addEventListener?.('change', syncRotate);
@@ -190,6 +213,8 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
   // On every screen: in the match at the top centre, elsewhere in the top right corner.
   const tools = el('div', 'raf-tools', '', wrap);
   ownKeys(tools);
+  /** The title has a guidebook button of its own; the two-player screens, which share its class, have none. */
+  const onTitle = () => wrap.querySelector('.raf-title')?.className.split(' ').includes('raf-versus') === false;
   const settings = createSettings(wrap, button('raf-tool raf-settings', '', tools), {
     audio: handlers.audio,
     onMute: handlers.onMute,
@@ -202,17 +227,23 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
       adjusting = open;
       syncBlock();
     },
-    busy: () => menus.busy(),
-    guide: { available: menus.hasGuide, open: menus.openGuide },
+    busy: () => menus.busy() || onResume !== null, // nor over the question whether a match goes on
+    covered: () => !rotate.hidden || mustTurn(),
+    guide: { available: () => menus.hasGuide() && !onTitle(), open: menus.openGuide },
     match: {
       canRead: menus.canReadInMatch,
       read: menus.openMatchGuide,
       quit: () => (pvp ? leaveDialog : quitDialog).open(), // only after a yes
     },
   });
+  closeHint = settings.closeHint;
   tools.appendChild(pausedLabel);
   // A match may begin or end under the open panel, and the guidebook come over it or go.
-  menus.onScreen(() => {
+  menus.onScreen((isOther) => {
+    if (isOther) {
+      closeHint(); // it would leave the new screen inert
+      hud.closePicker(); // it would lie over the guidebook
+    }
     settings.refresh();
     syncBlock();
   });
@@ -255,14 +286,16 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     isCovered: () => !rotate.hidden || mustTurn(),
   });
 
+  /** Anything at all is open over the match or the menus: then no key is for what is under it. */
+  const isAnyOpen = () => topLayer(wrap) !== null || menus.isReading() || hud.covered();
   let onSwitch: (() => void) | null = null;
   const switchButton = translated(button('raf-tool', '', tools), 'pvp.switchSide');
   switchButton.hidden = true;
   tap(switchButton, () => onSwitch?.());
   window.addEventListener('keydown', (e) => {
-    if (e.code !== 'Tab' || !onSwitch) return;
-    e.preventDefault();
-    onSwitch();
+    if (e.code !== 'Tab' || !onSwitch || isAnyOpen()) return;
+    e.preventDefault(); // also as it repeats: the focus stays where it is
+    if (take(e)) onSwitch();
   });
 
   function setSolo(on: boolean): void {
@@ -281,7 +314,13 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
   peerLine.setAttribute('role', 'status');
   const showPeerLine = shownOf(peerLine);
   const setPeerLine = textOf(el('span', '', '', peerLine));
+  /** The picture is lost, and this device has said so; until it is back. */
+  let blind = false;
   function peerNotice(key: MessageKey | null): void {
+    if (key === 'error.graphicsLost' && !blind) { // told with every frame
+      blind = true;
+      closeHint();
+    }
     showPeerLine(key !== null);
     if (key) setPeerLine(t(key));
   }
@@ -293,6 +332,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
   }
   offerReload(false);
   onLangChange(() => offerReload(!reloadButton.hidden));
+  let isUpdateOffered = false;
   tap(reloadButton, () => window.location.reload());
 
   lockZoom(document);
@@ -300,6 +340,8 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
   let resultShown = false;
 
   let errorNode: HTMLElement | null = null;
+
+  syncInert(); // of a page that is opened upright: most of it has been made since the prompt came
 
   function toast(text: string, least = TOAST_MS, kind: ToastKind = 'event', ms?: number): void {
     const node = el('div', `raf-toast raf-toast-${kind}`, text, toasts);
@@ -361,7 +403,11 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
       },
     },
     peerNotice,
-    offerReload,
+    offerReload(on) {
+      blind = on;
+      if (on) closeHint();
+      offerReload(on);
+    },
     offerSwitch(handler) {
       onSwitch = handler;
       switchButton.hidden = handler === null;
@@ -393,12 +439,20 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
       menus.showResult(winner, earned, loadout);
     },
     updating: menus.setUpdating,
-    offerUpdate: menus.offerUpdate,
+    offerUpdate(offer) {
+      if (offer && (offer.failed || !isUpdateOffered)) closeHint(); // not with each second that is counted down
+      isUpdateOffered = offer !== null;
+      menus.offerUpdate(offer);
+    },
     lock(on) {
-      if (on) resumeDialog?.close();
+      if (on) {
+        closeHint();
+        resumeDialog?.close();
+      }
       menus.lock(on);
     },
     askResume(answer) {
+      settings.close(); // the question and the panel do not both hear the keys
       onResume = answer;
       resumeDialog?.open();
     },
@@ -407,6 +461,7 @@ export const createUi = (root: HTMLElement, handlers: OverlayHandlers): OverlayU
     stick: () => hud.stick(),
     paused,
     showError(text) {
+      closeHint();
       if (!errorNode) {
         errorNode = el('p', '', '', el('div', 'raf-error', '', wrap));
         errorNode.setAttribute('role', 'alert');

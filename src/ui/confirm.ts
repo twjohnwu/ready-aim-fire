@@ -1,6 +1,7 @@
 // In-game yes/no dialog (window.confirm would freeze the page and leave fullscreen on phones).
 import { t, type MessageKey } from '../i18n';
 import { button, el, localized, tap, translated } from './dom';
+import { dialogKeys } from './keys';
 
 export interface Confirm {
   open(): void;
@@ -51,7 +52,7 @@ export function createConfirm(
     if (open) syncCover();
   }
 
-  /** The focus goes on what loses nothing. The dialogs over a match leave the keys to that. */
+  /** The focus goes on what loses nothing. The dialogs over a match take it with Tab only. */
   function syncCover(): void {
     root.inert = choice.isCovered();
     if (root.inert) for (const release of releases) release();
@@ -76,14 +77,7 @@ export function createConfirm(
     })),
     tap(no, unlessCovered(refuse)),
   ];
-  window.addEventListener('keydown', (e) => {
-    if (root.hidden || choice.isCovered()) return;
-    if (e.code === 'Escape') refuse();
-    else if (e.code === 'Tab' && choice.name) {
-      e.preventDefault(); // the focus goes round between the two, wherever it was
-      (e.target === yes ? no : yes).focus();
-    }
-  });
+  dialogKeys(root, refuse, choice.name ? [yes, no] : [no, yes], choice.isCovered); // first what loses nothing
 
   return { open: () => set(true), close: refuse, syncCover };
 }

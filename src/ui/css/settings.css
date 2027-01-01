@@ -62,6 +62,30 @@
   font-size: 14px;
 }
 
+/* The "i" after the name of a row reaches up into the gap above its row only, not into the row before it. */
+.raf-settings-groups .raf-modes .raf-info {
+  margin-top: -10px;
+}
+
+/* A dialog over the panel: over the open gear too, which would close the panel under it. */
+.raf-over-settings {
+  z-index: var(--z-open-gear);
+}
+
+/* No larger than its text: the longer title stays on one line on a narrow phone. */
+.raf-over-settings h3 {
+  font-size: 1em;
+}
+
+.raf-over-settings p {
+  margin-top: 10px;
+}
+
+/* The name of a menu of the phone, in the way to one of its switches. */
+.raf-menu-name {
+  white-space: nowrap;
+}
+
 /* In a match the guidebook and New match stand before Close, on a second line where there is no room for all. */
 .raf-settings-panel .raf-confirm-row {
   flex-wrap: wrap;
@@ -84,9 +108,38 @@
   margin-bottom: 10px;
 }
 
-.raf-audio-row .raf-btn {
-  width: 118px;
-  padding: 6px 4px;
+/* As wide as the longer name, so that both sliders begin at the same place. */
+.raf-audio-name {
+  min-width: 5ch;
+  text-align: left;
+  white-space: nowrap;
+}
+
+/* 48px each way, from .raf-btn */
+.raf-audio-switch {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 50%;
+}
+
+/* The finger has the whole square. */
+.raf-audio-switch::after {
+  content: '';
+  position: absolute;
+  inset: -3px; /* the border too */
+}
+
+.raf-art-speaker,
+.raf-art-note {
+  width: 40px;
+}
+
+.raf-audio-switch:not(.raf-off) .raf-ban {
+  display: none;
 }
 
 .raf-audio-row input {
@@ -123,6 +176,7 @@
 
 .raf-audio-row output {
   width: 3ch;
+  margin-left: auto; /* upright the slider is on a line of its own */
   text-align: right;
 }
 

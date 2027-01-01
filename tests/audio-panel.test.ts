@@ -3,6 +3,7 @@ import { setLang, t } from '../src/i18n';
 import { createUi } from '../src/ui';
 import type { AudioHandlers } from '../src/ui/audio';
 import { install, type FakeElement } from './fakedom';
+import { sheet } from './sheet';
 
 let page: ReturnType<typeof install>;
 let root: FakeElement;
@@ -279,17 +280,54 @@ describe('the sound group of the settings', () => {
   it('shows what is set, and in the heading when nothing can be heard', () => {
     const first = setup({ sound: 35, music: 80, on: false, muted: true });
     expect([first.soundSlider.value, first.musicSlider.value]).toEqual(['35', '80']);
-    expect([first.soundSwitch.textContent, first.musicSwitch.textContent]).toEqual(['Sound off', 'Music off']);
+    expect([first.soundSwitch.attributes['aria-label'], first.musicSwitch.attributes['aria-label']]).toEqual(['Sound off', 'Music off']);
     expect(first.heading.textContent).toBe('Audio off');
     press(first.opener);
     expect(first.backdrop.hidden).toBe(false);
     press(first.musicSwitch);
-    expect([first.musicSwitch.textContent, first.heading.textContent]).toEqual(['Music on', 'Audio']);
+    expect([first.musicSwitch.attributes['aria-label'], first.heading.textContent]).toEqual(['Music on', 'Audio']);
     drag(first.musicSlider, 0);
     expect(first.heading.textContent).toBe('Audio off');
     setLang('zh-TW');
-    expect([first.musicSwitch.textContent, first.heading.textContent]).toEqual(['音樂開', '聲音關']);
+    expect([first.musicSwitch.attributes['aria-label'], first.heading.textContent]).toEqual(['音樂開', '聲音關']);
     expect(first.soundSlider.attributes['aria-label']).toBe('音效音量');
+  });
+
+  it.each([['en-US', ['Sound', 'Music'], ['Sound on', 'Sound off', 'Music on', 'Music off']],
+    ['zh-TW', ['音效', '音樂'], ['音效開', '音效關', '音樂開', '音樂關']]] as const)(
+    'has one round button with a picture after each name, crossed out while it is off, in %s', (lang, names, [soundOn, soundOff, musicOn, musicOff]) => {
+      const { did, opener, panel, soundSwitch, musicSwitch } = setup();
+      setLang(lang);
+      send(opener, 'click', { detail: 0 });
+      const rows = panel.all('raf-audio-row');
+      expect(rows.map((n) => n.children[0].textContent)).toEqual(names);
+      expect(rows.map((n) => n.all('raf-btn'))).toEqual([[soundSwitch], [musicSwitch]]);
+      expect([soundSwitch.all('raf-art-speaker').length, musicSwitch.all('raf-art-note').length]).toEqual([1, 1]);
+      const state = (node: FakeElement) => [node.attributes['aria-label'], node.classes().includes('raf-off'), node.textContent];
+      const byKey = (node: FakeElement) => void send(node, 'click', { detail: 0 });
+      for (const [node, on, off] of [[soundSwitch, soundOn, soundOff], [musicSwitch, musicOn, musicOff]] as const) {
+        for (const act of [press, byKey]) {
+          expect(state(node)).toEqual([on, false, '']);
+          act(node);
+          expect(state(node)).toEqual([off, true, '']);
+          expect(node.svgs()).toBe(1); // the same picture, under the ring
+          act(node);
+        }
+        expect(state(node)).toEqual([on, false, '']);
+      }
+      expect(did).toEqual([...[true, false, true, false].map((v) => ['muted', v]), ...[false, true, false, true].map((v) => ['music', v])]);
+    },
+  );
+
+  it('shows the ring only over what is off, on a button no smaller than a finger', () => {
+    const rule = (selector: string) => sheet().split(`\n${selector} {`)[1]?.split('}')[0] ?? '';
+    const { soundSwitch } = setup();
+    expect(soundSwitch.all('raf-art')[0].innerHTML.match(/<g class="raf-ban">/g)).toHaveLength(1);
+    expect(rule('.raf-audio-switch:not(.raf-off) .raf-ban')).toMatch(/display: none;/);
+    expect(rule('.raf-audio-switch')).toMatch(/flex: none;[^]*border-radius: 50%;/);
+    expect(rule('.raf-audio-switch')).not.toMatch(/(width|height):/); // the 48px of every button stand
+    expect(rule('.raf-btn')).toMatch(/min-width: 48px;\s*min-height: 48px;/);
+    expect(rule('.raf-audio-name')).toMatch(/white-space: nowrap;/);
   });
 
   it('has sliders that the zoom lock leaves to one finger, and not to two', () => {

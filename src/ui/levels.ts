@@ -4,6 +4,7 @@ import { draw } from './art';
 import type { Confirm } from './confirm';
 import { DIFFICULTIES } from './difficulty';
 import { button, el, localized, tap, translated } from './dom';
+import { dialogKeys } from './keys';
 
 const ROWS = ['aim', 'shell', 'move', 'energy', 'shelling'] as const;
 
@@ -51,14 +52,7 @@ export function createLevels(parent: HTMLElement, opener: () => HTMLElement | nu
   }
 
   const release = tap(close, () => set(false));
-  root.addEventListener('keydown', (e) => {
-    if (e.code !== 'Tab') return;
-    e.preventDefault(); // the focus stays inside: the text and Close
-    (e.target === close ? body : close).focus();
-  });
-  window.addEventListener('keydown', (e) => {
-    if (e.code === 'Escape') set(false);
-  });
+  dialogKeys(root, () => set(false), [close, body]);
 
   return { open: () => set(true), close: () => set(false) };
 }

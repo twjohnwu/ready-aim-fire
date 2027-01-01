@@ -76,6 +76,7 @@ export class FakeElement extends FakeTarget {
   className = '';
   hidden = false;
   disabled = false;
+  inert = false;
   value = '';
   type = '';
   scrollTop = 0;
@@ -217,10 +218,10 @@ export class FakeElement extends FakeTarget {
     delete this.attributes[name];
   }
 
-  /** As in a browser, what is not shown, not in the page or disabled does not take the focus. */
+  /** As in a browser, what is not shown, not in the page, disabled or inert does not take the focus. */
   focus(): void {
     if (!this.isConnected || this.disabled) return;
-    for (let at: FakeElement | null = this; at; at = at.parent) if (at.hidden) return;
+    for (let at: FakeElement | null = this; at; at = at.parent) if (at.hidden || at.inert) return;
     this.page.lastFocused = this;
   }
   blur(): void {
@@ -357,7 +358,7 @@ class Page {
   }
   /**
    * A user cannot press what is detached, hidden or disabled; a test that wants the raw events has `send`.
-   * There is no layout here, so a press on what another element covers is not refused: the test has to know.
+   * There is no layout here, so a press on what another element covers, or on what is `inert`, is not refused: the test has to know.
    */
   private pressable(node: FakeTarget): void {
     const why = this.unpressable(node);

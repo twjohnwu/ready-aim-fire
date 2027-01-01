@@ -1,5 +1,6 @@
 // Installing the game as an app: Chromium's own prompt, or on iOS the written steps.
 import { button, el, tap, translated } from './dom';
+import { dialogKeys } from './keys';
 
 /** prompt: the browser's install dialog. hint: written steps. none: no button. */
 export type InstallMode = 'prompt' | 'hint' | 'none';
@@ -94,9 +95,7 @@ export function createHomeHint(
   }
 
   const release = tap(close, () => set(false));
-  window.addEventListener('keydown', (e) => {
-    if (e.code === 'Escape') set(false);
-  });
+  dialogKeys(root, () => set(false), [close]);
 
   return { open: () => set(true) };
 }

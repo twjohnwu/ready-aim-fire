@@ -1,3 +1,5 @@
+// @ts-expect-error: this project has no types for Node
+import { setMaxListeners } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MAP_W, type Renderer, type Side, type Ui } from '../src/contract';
 import { RELOAD_AFTER, type GamePage } from '../src/game/game';
@@ -84,6 +86,9 @@ class Node extends EventTarget {
   querySelector(selector: string): Node | null {
     return this.all(selector.slice(1))[0] ?? null;
   }
+  querySelectorAll(selector: string): Node[] {
+    return this.all(selector.slice(1));
+  }
   all(name: string): Node[] {
     const own = this.className.split(' ').includes(name) ? [this] : [];
     return [...own, ...this.children.flatMap((c) => c.all(name))];
@@ -130,6 +135,7 @@ class Phone {
       setTimeout: () => 0, clearTimeout: () => {}, matchMedia: (query: string) => Object.assign(new EventTarget(), { matches: query.includes('reduced-motion') }),
       location, history: { state: null, replaceState },
     });
+    setMaxListeners(20, this.page); // one overlay hears keys in more than the 10 places that Node warns at
   }
 
   on<T>(work: () => T): T {

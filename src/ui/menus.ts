@@ -14,6 +14,7 @@ import { createConfirm } from './confirm';
 import { DIFFICULTIES, getDifficulty, setDifficulty } from './difficulty';
 import { button, el, shownOf, textOf, translated } from './dom';
 import type { Installer } from './install';
+import { take, topLayer } from './keys';
 import { woodenLine } from './facts';
 import { renderGuide, type GuideTab } from './guide';
 import { createLevels } from './levels';
@@ -117,6 +118,8 @@ export interface Menus extends VersusMenus {
   openMatchGuide(): void;
   /** The guidebook is up over a match. */
   coversMatch(): boolean;
+  /** The guidebook or the awards are open, over whatever. */
+  isReading(): boolean;
   /** Whether the prompt to turn the phone is shown. */
   setTurned(on: boolean): void;
   /** No press that leads on counts: a drawn button is about to take the screen away, or lock() is on. */
@@ -138,8 +141,8 @@ export interface Menus extends VersusMenus {
   lock(on: boolean): void;
   /** Draws the open screen again, keeping the scroll positions. */
   redraw(): void;
-  /** `listener` is called each time a menu has been drawn or closed. */
-  onScreen(listener: () => void): void;
+  /** `listener` is called each time a menu has been drawn or closed. isOther: not the one that was there, drawn again. */
+  onScreen(listener: (isOther: boolean) => void): void;
 }
 
 export function createMenus(
@@ -328,7 +331,9 @@ export function createMenus(
   }, () => {}); // only on a menu, where nothing has to stand still
 
   /** Told of every screen that is drawn or closed. */
-  let watcher = () => {};
+  let watcher: (isOther: boolean) => void = () => {};
+  /** What drew the screen that is open. */
+  let drawn: (() => void) | null = null;
 
   let levelsButton: HTMLElement | null = null;
   const levelsDialog = createLevels(parent, () => levelsButton);
@@ -377,8 +382,7 @@ export function createMenus(
   let dismiss: (() => void) | null = null;
   // First of all on the page, so that a dialog over the screen is still open here, and is all that this press closes.
   window.addEventListener('keydown', (e) => {
-    if (e.code !== 'Escape' || e.repeat || !dismiss || turned) return; // held down it closes one thing, not all
-    if ([...parent.querySelectorAll<HTMLElement>('.raf-confirm')].every((dialog) => dialog.hidden)) dismiss();
+    if (e.code === 'Escape' && dismiss && !turned && !topLayer(parent) && take(e)) dismiss();
   }, true);
 
   function open(className: string): HTMLElement {
@@ -392,7 +396,9 @@ export function createMenus(
     screen.hidden = false;
     syncBar();
     resetDock();
-    watcher();
+    const isOther = current !== drawn;
+    drawn = current;
+    watcher(isOther);
     return screen;
   }
 
@@ -422,7 +428,8 @@ export function createMenus(
     screen.textContent = '';
     syncBar();
     syncDock();
-    watcher();
+    drawn = null;
+    watcher(true);
   }
 
   const recordLine = (id: Difficulty, r: MatchRecord) =>
@@ -858,7 +865,7 @@ export function createMenus(
   return {
     showTitle, showResult, showVersus, showPairing, close, redraw, busy, hasGuide, openGuide, setTurned,
     picking: () => isOpen('raf-select'),
-    canReadInMatch, openMatchGuide, coversMatch: () => overMatch,
+    canReadInMatch, openMatchGuide, coversMatch: () => overMatch, isReading: () => dismiss !== null,
     onScreen(listener) {
       watcher = listener;
     },

@@ -345,6 +345,42 @@ const INFO = svg(12, 12,
   box(3, 0, 6, 12, LIGHT), box(0, 3, 12, 6, LIGHT), box(1, 1, 10, 10, LIGHT),
   box(5, 2, 2, 2, '#10203f'), box(5, 5, 2, 5, '#10203f'));
 
+/** What says "off": a red ring with a bar across, edged in black, over the whole of a picture of 20 by 20. css/settings.css shows it. */
+const BAN = group('raf-ban', ...Array.from({ length: 400 }, (_, i) => {
+  const x = i % 20;
+  const y = Math.floor(i / 20);
+  const far = Math.hypot(x - 9.5, y - 9.5);
+  const aside = Math.abs(x - y);
+  if (far > 9.6) return '';
+  if (far >= 7.6 || aside <= 1) return box(x, y, 1, 1, '#e0452f');
+  return aside === 2 ? box(x, y, 1, 1, BLACK) : '';
+}));
+
+const SPEAKER = svg(20, 20, at(3, 5, pixels(
+  '......kkk.......',
+  '.....kkwk..kk...',
+  'kkkkkkwwk.kkwk..',
+  'kwwwwwwwk.kwkwk.',
+  'kwwwwwwwk.kwkwk.',
+  'kwwwwwwwk.kwkwk.',
+  'kwwwwwwwk.kwkwk.',
+  'kkkkkkwwk.kkwk..',
+  '.....kkwk..kk...',
+  '......kkk.......')), BAN);
+
+const NOTE = svg(20, 20, at(4, 4, pixels(
+  '....kkkkkkkk',
+  '....kwwwwwwk',
+  '....kwwwwwwk',
+  '....kwkkkkwk',
+  '....kwk..kwk',
+  '....kwk..kwk',
+  '.kkkkwk.kkwk',
+  'kwwwwwkkwwwk',
+  'kwwwwwkwwwwk',
+  'kwwwwkkwwwk.',
+  '.kkkk..kkk..')), BAN);
+
 /** Puts a picture of fixed shapes in; the returned function puts another in its place. */
 export function place(name: string, picture: string, parent: Element): (picture: string) => void {
   const node = el('span', `raf-art raf-art-${name}`, '', parent);
@@ -352,7 +388,7 @@ export function place(name: string, picture: string, parent: Element): (picture:
   return (next) => (node.innerHTML = next);
 }
 
-const ART = { start: START, duel: DUEL, trophy: TROPHY, book: BOOK, gear: GEAR, info: INFO, ...LEVELS };
+const ART = { start: START, duel: DUEL, trophy: TROPHY, book: BOOK, gear: GEAR, info: INFO, speaker: SPEAKER, note: NOTE, ...LEVELS };
 
 /** Adds the picture to a button or a heading, which has its name as text or as a label; returns the picture's node. */
 export function draw(art: keyof typeof ART, parent: Element): HTMLElement {

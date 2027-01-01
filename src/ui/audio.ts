@@ -1,6 +1,7 @@
-// The sound group of the settings: a switch and a volume slider each for effects and music.
+// The sound group of the settings: a name, a switch and a volume slider each for effects and music.
 import { t, type MessageKey } from '../i18n';
-import { button, el, localized, tap } from './dom';
+import { draw } from './art';
+import { button, el, localized, tap, translated } from './dom';
 
 /** What the group reads as it is built and sets as it is used. Volumes go from 0 to 100. */
 export interface AudioHandlers {
@@ -43,14 +44,17 @@ export function createAudioRows(
   const heading = el('h3', '', '', parent);
 
   function addRow(
-    [onKey, offKey, volumeKey]: MessageKey[],
+    art: 'speaker' | 'note',
+    [nameKey, onKey, offKey, volumeKey]: MessageKey[],
     on: boolean,
     volume: number,
     setOn: (value: boolean) => void,
     setVolume: (value: number) => void,
   ): Row {
     const line = el('div', 'raf-audio-row', '', parent);
-    const toggle = button('', '', line);
+    translated(el('span', 'raf-audio-name', '', line), nameKey);
+    const toggle = button('raf-audio-switch', '', line);
+    draw(art, toggle);
     const slider = el('input', '', '', line);
     Object.assign(slider, { type: 'range', min: '0', max: '100', step: '5' });
     slider.value = String(volume); // after the limits, which it is held to
@@ -67,7 +71,10 @@ export function createAudioRows(
     });
     const row: Row = {
       on, slider, toggle,
-      label: () => (toggle.textContent = t(row.on ? onKey : offKey)),
+      label() {
+        toggle.setAttribute('aria-label', t(row.on ? onKey : offKey));
+        toggle.classList.toggle('raf-off', !row.on);
+      },
     };
     localized(row.label);
     releases.push(tap(toggle, () => {
@@ -81,12 +88,12 @@ export function createAudioRows(
 
   const releases: (() => void)[] = [];
   const effects = addRow(
-    ['tool.soundOn', 'tool.soundOff', 'audio.soundVolume'], true, sound.volume(),
+    'speaker', ['audio.sound', 'tool.soundOn', 'tool.soundOff', 'audio.soundVolume'], true, sound.volume(),
     (on) => onMute(!on), sound.setVolume,
   );
   effects.slider.addEventListener('change', () => sound.sample()); // let go of, or moved with a key
   const tunes = addRow(
-    ['tool.musicOn', 'tool.musicOff', 'audio.musicVolume'], music.on(), music.volume(),
+    'note', ['audio.music', 'tool.musicOn', 'tool.musicOff', 'audio.musicVolume'], music.on(), music.volume(),
     music.setOn, music.setVolume,
   );
 

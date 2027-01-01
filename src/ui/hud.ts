@@ -9,6 +9,7 @@ import { place } from './art';
 import { button, displace, el, localized, onChange, ownKeys, shownOf, tap, textOf, translated } from './dom';
 import { shortLine } from './facts';
 import { createGauges } from './gauges';
+import { dialogKeys } from './keys';
 import { createMovement } from './movement';
 import { createPictures, type AddPicture, type Placed } from './pictures';
 import { SHELL_ORDER } from './shell-order';
@@ -34,6 +35,8 @@ export interface Hud {
   shake(x: number, y: number): void;
   /** It is blocked, or its shell picker is open. */
   covered(): boolean;
+  /** Closes the shell picker, if it is open: for a screen that comes over the match, which the picker would hide. */
+  closePicker(): void;
   /** What pushes vehicles on the map of this match: it is named to one that cannot drive for it. */
   pushedBy(kind: 'train' | 'tram'): void;
 }
@@ -82,6 +85,8 @@ export function createHud(
   handlers: HudHandlers,
   addPicture: AddPicture = createPictures(),
   timers: MatchTimers = createMatchTimers(),
+  /** Anything at all is open over the HUD: then no key is for it. Left out, it goes by what it knows itself (`covered`). */
+  isAnyOpen?: () => boolean,
 ): Hud {
   const root = el('div', 'raf-hud', '', parent);
   root.hidden = true;
@@ -301,6 +306,7 @@ export function createHud(
     return { id: s.id, node, showPicture, setEnabled, setDesc: textOf(desc), setWait: textOf(wait), showWait: shownOf(wait) };
   });
   closeButton.addEventListener('click', () => showPicker(false));
+  dialogKeys(picker, () => showPicker(false), undefined, () => blocked, parent);
 
   const canChangeShell = () =>
     !!view &&
@@ -379,12 +385,9 @@ export function createHud(
     gauges.release();
   }
 
+  const isDeaf = isAnyOpen ?? covered;
   window.addEventListener('keydown', (e) => {
-    if (!live || blocked || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (!picker.hidden) {
-      if (e.code === 'Escape') showPicker(false);
-      return;
-    }
+    if (!live || isDeaf() || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.code in DRIVE_KEYS) held.add(e.code);
     else if (e.code in TURN_KEYS) {
       const [right, up] = TURN_KEYS[e.code];
@@ -400,7 +403,7 @@ export function createHud(
   });
   window.addEventListener('keyup', (e) => {
     held.delete(e.code);
-    if (live && picker.hidden && e.code === 'Space') e.preventDefault();
+    if (live && !isDeaf() && e.code === 'Space') e.preventDefault();
   });
   window.addEventListener('blur', releaseAll);
   document.addEventListener('visibilitychange', releaseAll);
@@ -561,6 +564,7 @@ export function createHud(
     update,
     shake,
     covered,
+    closePicker: () => showPicker(false),
     pushedBy(kind) {
       pusher = kind;
       namePusher();

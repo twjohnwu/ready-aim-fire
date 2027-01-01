@@ -81,10 +81,33 @@ describe('the way into the guidebook and back', () => {
     expect(screen().classes()).toContain('raf-title');
   });
 
-  it('is in Settings on every menu, and closing it returns to where it was', () => {
+  it('is not in Settings on the title, which has its own button, whatever was open before', () => {
+    const { ui, press, one, back } = load();
+    const offered = () => {
+      press('raf-settings');
+      const shown = !one('raf-settings-guide').hidden;
+      press('raf-settings');
+      return shown;
+    };
+    ui.showTitle();
+    expect(offered()).toBe(false);
+    press('raf-to-guide');
+    back();
+    expect(offered()).toBe(false);
+    ui.showTwoPlayers([]);
+    expect(offered()).toBe(true);
+    ui.showTitle();
+    expect(offered()).toBe(false);
+    ui.showTwoPlayers([]);
+    press('raf-settings');
+    expect(one('raf-settings-guide').hidden).toBe(false);
+    ui.showTitle(); // under the open panel
+    expect([one('raf-settings-dialog').hidden, one('raf-settings-guide').hidden]).toEqual([false, true]);
+  });
+
+  it('is in Settings on every other menu, and closing it returns to where it was', () => {
     const { ui, press, onGuide, back, fromSettings, screen, page } = load();
     const menus = [
-      () => ui.showTitle(),
       () => {
         ui.showTitle();
         press('raf-to-awards');
@@ -142,7 +165,7 @@ describe('the way into the guidebook and back', () => {
 
   it('opens nothing where a match began under the open Settings panel', () => {
     const { ui, press, screen, one, page } = load();
-    ui.showTitle();
+    ui.showTwoPlayers([]);
     press('raf-settings');
     expect(one('raf-settings-guide').hidden).toBe(false);
     ui.showHud(true);
@@ -158,7 +181,7 @@ describe('the way into the guidebook and back', () => {
     ui.showHud();
     press('raf-settings');
     for (const [name, menu] of [
-      ['the result', () => ui.showResult('player')], ['the title', () => ui.showTitle()],
+      ['the result', () => ui.showResult('player')],
       ['the two-player screen', () => ui.showTwoPlayers([])], ['a connection screen', () => ui.showPairing('host')],
       ['the wait', () => ui.versus.showWait(() => {})],
     ] as const) {
@@ -194,10 +217,14 @@ describe('the way into the guidebook and back', () => {
   it('is inert while the page is about to be loaded anew', () => {
     const { ui, press, onGuide, fromSettings } = load();
     ui.showTitle();
+    ui.lock(true);
+    press('raf-to-guide');
+    expect(onGuide()).toBe(false);
+    ui.lock(false);
+    ui.showTwoPlayers([]);
     press('raf-settings');
     ui.lock(true);
     press('raf-settings-guide');
-    press('raf-to-guide');
     expect(onGuide()).toBe(false);
     ui.lock(false);
     fromSettings();
