@@ -67,10 +67,19 @@ import { WeatherView } from './weather';
 
 export { type FireCue, type ResultCue, type SceneCue };
 
+/**
+ * Whether what is to be seen is staged: filmed in slow motion, looked at from close by, or waited for by the rules. With
+ * 'none' everything is shown as it is told, and nothing asks the game to wait.
+ */
+export type Staging = 'full' | 'none';
+
 /** What the scene offers on top of the contract's Renderer. */
 export interface SceneRenderer extends Renderer {
-  /** `laid`: the terrain as the match began, which the surroundings go by; left out, that of the state. */
-  loadMatch(state: MatchState, laid?: Terrain): void;
+  /**
+   * `laid`: the terrain as the match began, which the surroundings go by; left out, that of the state. `staging` holds
+   * until the next match; left out, it is 'full', whatever the match before had.
+   */
+  loadMatch(state: MatchState, laid?: Terrain, staging?: Staging): void;
   /** `real`: the seconds since the last frame, where `dt` is held to a limit; the shake of the camera goes by them. */
   frame(state: MatchState, dt: number, real?: number): void;
   /** True while a slow-motion scene plays, a runner comes apart or a salvo or a train of the map is seen to come. */
@@ -234,6 +243,9 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
   for (const { root } of parts) if (root) scene.add(root);
 
   let loaded = false;
+  let staging: Staging = 'full';
+  /** The one place that says whether anything is staged: a scene, a close look, a machine that is loaded first, a wait of the rules. */
+  const stages = (): boolean => staging === 'full';
   let time = 0;
   let aiming = false;
   /** How far the camera is shaken in this frame. */
@@ -329,6 +341,9 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
     inMap(x, z) && isOverDeck(t, cellAt(x, z), level) ? deckTop(t, cellAt(x, z)) : terrain.shownTop(t, x, z)
   );
 
+  /** Something large comes down, and the rules are to wait for it. */
+  const isCollapsing = (): boolean => stages() && (falling.collapsing || overhead.moving);
+
   /** Films the scene that has just begun. */
   function film(state: MatchState): void {
     filmed = true;
@@ -340,7 +355,7 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
     const side = other(e.side);
     const floor = floorOf(state, state[side].y);
     // A match that ends here shows the final explosion instead.
-    if (e.result !== 'reflected' || state.phase === 'over') return false;
+    if (!stages() || e.result !== 'reflected' || state.phase === 'over') return false;
     if (!cuts.reflect(e, state[side], state[e.side], floor)) return false;
     film(state);
     return true;
@@ -348,7 +363,7 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
 
   /** Shows a shot being shot down as a slow-motion scene; false if it has to be the plain effect. */
   function filmInterception(side: Side, state: MatchState): boolean {
-    if (filmed || killAhead) return false;
+    if (!stages() || filmed || killAhead) return false;
     const v = state[side];
     const floor = floorOf(state, v.y);
     const shot = shots.stopped(state.projectiles, other(side), v.x, v.z);
@@ -359,7 +374,7 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
 
   /** Shows a dodge as a slow-motion scene, unless this shot has or gets another. */
   function filmDodge(side: Side, state: MatchState): void {
-    if (filmed || killAhead || state.phase === 'over') return;
+    if (!stages() || filmed || killAhead || state.phase === 'over') return;
     const v = state[side];
     const floor = floorOf(state, v.y);
     const shot = shots.stopped(state.projectiles, other(side), v.x, v.z, true);
@@ -372,6 +387,7 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
 
   /** Shows the first instant kill of a shot as a slow-motion scene; false if it has to be the plain effect. */
   function filmKill(events: SimEvent[], state: MatchState): boolean {
+    if (!stages()) return false;
     const effect = events.find((e) => e.type === 'procEffect');
     const hurt = events.find((e) => e.type === 'damage' && e.cause === 'kill');
     if (kill || effect?.type !== 'procEffect' || hurt?.type !== 'damage') return false;
@@ -458,10 +474,11 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
     switch (e.type) {
       case 'fired':
         beamLoaded = e.shell === 'beam';
-        firing.start(state[e.side], vehicles[e.side], floorOf(state, state[e.side].y));
+        if (stages()) firing.cancel(); // sides that take turns: the gun of the turn before is at rest by now
+        firing.start(state[e.side], vehicles[e.side], floorOf(state, state[e.side].y), stages());
         if (e.side === 'player') marks.newShot();
         rig.newShot();
-        if (firing.shot) rig.stageGun(firing.shot, state);
+        if (stages() && firing.shot) rig.stageGun(firing.shot, state);
         filmed = false;
         kill = null;
         break;
@@ -773,7 +790,8 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
   }
 
   return {
-    loadMatch(state, start) {
+    loadMatch(state, start, staged = 'full') {
+      staging = staged;
       for (const part of parts) part.clear();
       const theme = THEMES[state.map];
       const [skyColor, sunColor, strength, bounce] = theme.mood;
@@ -972,7 +990,7 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
       swords.hear(events); // all of them: a scene may hold some back, and stand() waits for it
       if (lost) return;
       showDue(state); // of a scene that was cut off since the last frame
-      const comes: (ResultCue | null)[] = mapped.begin(events, state, tracks);
+      const comes: (ResultCue | null)[] = mapped.begin(events, state, tracks, stages());
       for (const e of events) if (e.type === 'salvoLanded' && e.fires) skyShow.launch(e.cells);
       struck.player = struck.computer = false;
       haveStrike = false;
@@ -989,7 +1007,7 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
         e.type === 'sceneryBroken' && e.cause !== 'vehicle' && back >= 0 && i > back && (next < 0 || i < next)
       );
       events.forEach((e, i) => {
-        const parts = e.type === 'transform' && !ends(comes[i]);
+        const parts = stages() && e.type === 'transform' && !ends(comes[i]);
         if (i === at && comes[i] === null) {
           ferry.meet(e);
           killing = filmKill(events, state);
@@ -1005,7 +1023,7 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
         for (const e of heldUntil(stopped, events)) waiting.tell(e, stopped);
       }
       // After the events, so that a shot fired in this batch does not end its own close look.
-      const victim = hitVictim(events.filter((_, i) => comes[i] === null), state);
+      const victim = stages() ? hitVictim(events.filter((_, i) => comes[i] === null), state) : null;
       if (victim) rig.hit(victim);
     },
 
@@ -1033,8 +1051,8 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
     contextLost: () => lost,
     inScene: () => cuts.playing || split.playing || mapped.playing,
     windingUp: () => firing.windingUp,
-    collapsing: () => falling.collapsing || overhead.moving,
-    moving: () => bridge.moving || ferry.moving || barges.moving,
+    collapsing: isCollapsing,
+    moving: () => stages() && (bridge.moving || ferry.moving || barges.moving),
     settle() {
       bridge.settle();
       ferry.settle();
@@ -1044,6 +1062,7 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
       falling.cancel();
       timber.cancel();
       split.cancel();
+      mapped.cancel(); // what runs beside a match that waits for nothing
       scenery.settle();
       dressing.settle();
       overhead.settle();
@@ -1072,7 +1091,7 @@ export const createRenderer = (canvas: Parameters<CreateRenderer>[0], more: read
     },
 
     endScene() {
-      if (!cuts.playing && !firing.windingUp && !falling.collapsing && !overhead.moving && !split.playing && !mapped.playing && !waiting.any) return;
+      if (!cuts.playing && !firing.windingUp && !isCollapsing() && !split.playing && !mapped.playing && !waiting.any) return;
       if (split.playing) split.cancel(); // else only its pieces lie there
       mapped.cancel();
       given.length = 0;

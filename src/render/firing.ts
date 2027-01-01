@@ -2,7 +2,7 @@
 // at the 'released' cue: until then the game holds the rules and the shot is not drawn. The others
 // fire at once and only recoil, the tanks with the whole hull. Every pose is a function of time alone,
 // so a sequence can stop at any moment and leave the model at rest. The crew is drawn only while a
-// sequence plays.
+// sequence plays. Each side has a place of its own for one, with its own crew: both may be at it at once.
 import * as THREE from 'three';
 import type { Side, Vec3, VehicleId, VehicleState } from '../contract';
 import { along, direction } from '../sim/ballistics';
@@ -64,7 +64,7 @@ const spring = (s: number) => (
 interface Figure { group: THREE.Group; body: THREE.Mesh; arms: THREE.Mesh; at: THREE.Vector3 }
 type Item = 'stone' | 'shell';
 
-/** The sequence being played, as the poses see it. */
+/** A sequence being played, as the poses see it. */
 interface Playing {
   v: VehicleState;
   view: VehicleView;
@@ -351,6 +351,15 @@ export const windUpOf = (id: VehicleId): number => ACTS[id].windUp;
 /** Seconds from the release until the vehicle is at rest again. */
 export const settleOf = (id: VehicleId): number => ACTS[id].settle;
 
+/** One in its place, and the seconds since its `fired` event. */
+type Sequence = Playing & { act: Act; t: number };
+const isWinding = (one: Sequence | null): boolean => one !== null && one.t < one.act.windUp;
+const isOnShow = (one: Sequence | null): boolean => one !== null && one.act.windUp > 0 && one.t < one.act.windUp + RELEASE_BEAT;
+const isRecoiling = (one: Sequence | null): boolean => one !== null && one.act.windUp === 0 && one.t < RECOIL_BEAT;
+
+/** The people of one side, and what they carry. */
+interface Crew { figures: Figure[]; items: Record<Item, THREE.Group> }
+
 const MAX_CREW = 2;
 /** Seconds after the release that a loaded machine stays in view, and any other gun after its shot. */
 export const RELEASE_BEAT = 0.25;
@@ -361,19 +370,103 @@ export class Firing {
   readonly root = new THREE.Group();
   /** Told when a shot that was being loaded leaves; a sequence that is cancelled does not tell. */
   onCue: ((cue: FireCue) => void) | null = null;
-  private playing: (Playing & { act: Act }) | null = null;
-  /** Seconds since the `fired` event. */
-  private t = 0;
-  private figures: Figure[] = [];
+  private playing: Record<Side, Sequence | null> = { player: null, computer: null };
+  /** The side that fired last. */
+  private last: Side = 'player';
+  private crews: Record<Side, Crew>;
   private shapes = new Map<number, [THREE.BufferGeometry, THREE.BufferGeometry]>();
-  private items: Record<Item, THREE.Group>;
 
   constructor(private res: Res, private fx: FireFx, private quality: Quality = pickQuality()) {
-    for (let i = 0; i < (quality === 'high' ? MAX_CREW : 1); i++) {
+    this.crews = { player: this.recruit(), computer: this.recruit() };
+  }
+
+  /** True until every shot has left its machine: the rules wait and the shot is not drawn. */
+  get windingUp(): boolean {
+    return isWinding(this.playing.player) || isWinding(this.playing.computer);
+  }
+
+  /** True until the release has been seen: the camera stays on the machine. */
+  get onShow(): boolean {
+    return isOnShow(this.playing.player) || isOnShow(this.playing.computer);
+  }
+
+  /** True while a gun that fired at once has just recoiled: the camera does not leave it yet. */
+  get recoiling(): boolean {
+    return isRecoiling(this.playing.player) || isRecoiling(this.playing.computer);
+  }
+
+  /** What the camera has to show of the machine that fired last, while it is being loaded; null for the others. */
+  get shot(): GunShot | null {
+    const one = this.playing[this.last];
+    const view = one?.act.view;
+    if (!one || !view) return null;
+    const { x, y, z, yaw } = one.v;
+    return { at: new THREE.Vector3(x, y + view[0], z), radius: view[1], yaw, turn: view[2] };
+  }
+
+  /**
+   * `v` has fired: plays its sequence on `view`, in place of any other of its side. `loads`: a machine that has to be
+   * loaded is; else its shot has left already, and the sequence begins with the release, which is not told.
+   */
+  start(v: VehicleState, view: VehicleView, floor: Floor, loads = true): void {
+    this.cancel(v.side);
+    const act = ACTS[v.id];
+    const crew = this.muster(act, v, floor);
+    const item = act.item ? this.crews[v.side].items[act.item] : null;
+    if (item) this.root.add(item);
+    const one: Sequence = { act, v, view, model: view.model, crew, item, t: loads ? 0 : act.windUp };
+    this.playing[v.side] = one;
+    this.last = v.side;
+    if (!isWinding(one)) this.release(one);
+  }
+
+  /** Ends the sequences at once, or only that of this `side`: the model is at rest and the crew gone. */
+  cancel(side?: Side): void {
+    if (!side) {
+      this.cancel('player');
+      this.cancel('computer');
+      return;
+    }
+    const one = this.playing[side];
+    if (!one) return;
+    one.view.rest();
+    for (const { group } of one.crew) this.root.remove(group);
+    if (one.item) this.root.remove(one.item);
+    this.playing[side] = null;
+  }
+
+  update(dt: number): void {
+    this.advance('player', dt);
+    this.advance('computer', dt);
+  }
+
+  private advance(side: Side, dt: number): void {
+    const now = this.playing[side];
+    if (!now) return;
+    if (now.model !== now.view.model) return this.cancel(side); // what stands there now has not fired
+    const { act } = now;
+    const loading = isWinding(now);
+    now.t += dt;
+    const s = now.t - act.windUp;
+    if (s >= act.settle) this.cancel(side);
+    else {
+      const there = between(now.t, 0, CREW_FADE) * (1 - between(s, act.settle - CREW_FADE, act.settle));
+      for (const f of now.crew) f.group.scale.setScalar(CREW_SCALE * Math.max(0.01, there));
+      act.pose(now, now.t, s);
+    }
+    if (!loading || s < 0) return;
+    this.release(now);
+    this.onCue?.('released');
+  }
+
+  /** The figures and the loads of one side, which are in the picture only while they are needed. */
+  private recruit(): Crew {
+    const { res } = this;
+    const figures = Array.from({ length: this.quality === 'high' ? MAX_CREW : 1 }, (): Figure => {
       const body = new THREE.Mesh(res.box, res.voxel());
       const arms = new THREE.Mesh(res.box, res.voxel());
-      this.figures.push({ group: new THREE.Group().add(body, arms), body, arms, at: new THREE.Vector3() });
-    }
+      return { group: new THREE.Group().add(body, arms), body, arms, at: new THREE.Vector3() };
+    });
     const stone = new THREE.Group();
     res.cube(stone, res.solid(0x8d8577), 0.36, 0.3, 0.34);
     res.cube(stone, res.solid(0x6f675b), 0.24, 0.24, 0.24, 0.1, 0.1, -0.08);
@@ -382,75 +475,13 @@ export class Firing {
     res.cube(shell, res.solid(0x3f444c), 0.18, 0.18, 0.2, 0, 0, 0.11);
     res.cube(shell, res.solid(0x596069), 0.1, 0.1, 0.12, 0, 0, 0.25);
     shell.rotation.order = 'YXZ';
-    this.items = { stone, shell };
-  }
-
-  /** True until the shot has left the machine: the rules wait and the shot is not drawn. */
-  get windingUp(): boolean {
-    return this.playing !== null && this.t < this.playing.act.windUp;
-  }
-
-  /** True until the release has been seen: the camera stays on the machine. */
-  get onShow(): boolean {
-    return this.playing !== null && this.playing.act.windUp > 0 && this.t < this.playing.act.windUp + RELEASE_BEAT;
-  }
-
-  /** True while a gun that fired at once has just recoiled: the camera does not leave it yet. */
-  get recoiling(): boolean {
-    return this.playing !== null && this.playing.act.windUp === 0 && this.t < RECOIL_BEAT;
-  }
-
-  /** What the camera has to show of a machine that is being loaded; null for the others. */
-  get shot(): GunShot | null {
-    const view = this.playing?.act.view;
-    if (!this.playing || !view) return null;
-    const { x, y, z, yaw } = this.playing.v;
-    return { at: new THREE.Vector3(x, y + view[0], z), radius: view[1], yaw, turn: view[2] };
-  }
-
-  /** `v` has fired: plays its sequence on `view`, in place of any other. */
-  start(v: VehicleState, view: VehicleView, floor: Floor): void {
-    this.cancel();
-    const act = ACTS[v.id];
-    this.t = 0;
-    const crew = this.muster(act, v, floor);
-    const item = act.item ? this.items[act.item] : null;
-    if (item) this.root.add(item);
-    this.playing = { act, v, view, model: view.model, crew, item };
-    if (act.windUp === 0) this.release(this.playing);
-  }
-
-  /** Ends the sequence at once, or only one of this `side`: the model is at rest and the crew gone. */
-  cancel(side?: Side): void {
-    if (side && this.playing?.v.side !== side) return;
-    this.playing?.view.rest();
-    this.playing = null;
-    this.root.clear();
-  }
-
-  update(dt: number): void {
-    const now = this.playing;
-    if (!now) return;
-    if (now.model !== now.view.model) return this.cancel(); // what stands there now has not fired
-    const { act } = now;
-    const loading = this.windingUp;
-    this.t += dt;
-    const s = this.t - act.windUp;
-    if (s >= act.settle) this.cancel();
-    else {
-      const there = between(this.t, 0, CREW_FADE) * (1 - between(s, act.settle - CREW_FADE, act.settle));
-      for (const f of now.crew) f.group.scale.setScalar(CREW_SCALE * Math.max(0.01, there));
-      act.pose(now, this.t, s);
-    }
-    if (!loading || s < 0) return;
-    this.release(now);
-    this.onCue?.('released');
+    return { figures, items: { stone, shell } };
   }
 
   /** Puts the act's crew in place, facing the machine. */
   private muster(act: Act, v: VehicleState, floor: Floor): Figure[] {
     const posts = act.crew?.(v) ?? [];
-    const crew = this.figures.slice(0, posts.length);
+    const crew = this.crews[v.side].figures.slice(0, posts.length);
     crew.forEach((f, i) => {
       const [angle, distance] = posts[i];
       const post = (a: number) => {
@@ -488,7 +519,7 @@ export class Firing {
   }
 
   /** Flash and smoke at the muzzle, and dust around the machine. */
-  private release({ act, v }: Playing & { act: Act }): void {
+  private release({ act, v }: Sequence): void {
     const high = this.quality === 'high';
     const def = VEHICLES[v.id];
     const dir = direction(v.yaw, v.pitch);

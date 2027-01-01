@@ -12,7 +12,7 @@ import { type Chosen, drawPick, drawsOf } from '../net/draw';
 import { KEEP, type Lockstep } from '../net/lockstep';
 import type { Mode, Screen, UpdateOffer } from '../pwa/update';
 import { takeInvitation } from '../net/signal';
-import { createRenderer, type FireCue, type SceneCue, type SceneRenderer } from '../render';
+import { createRenderer, type FireCue, type SceneCue, type SceneRenderer, type Staging } from '../render';
 import { createPortraits } from '../render/portraits';
 import { THEMES } from '../render/themes';
 import { createSim, landmarkStage, type SoloSim } from '../sim';
@@ -62,6 +62,8 @@ const LAST_TURNS = 10;
 const LOW_HP = 0.3;
 const STOPPED = 0.12; // s without moving before a vehicle counts as standing: the rules step unevenly
 const SIDES = ['player', 'computer'] as const;
+/** The sides take turns, so every match has its scenes, and waits for them (`hold`). */
+const STAGING: Staging = 'full';
 
 interface Match {
   sim: Sim;
@@ -712,7 +714,7 @@ export function startGame(
     created.announcer.sync(sim.state); // a match switched to may be under way
     sound.effect('hush'); // nothing of the match before is heard in this one
     renderer.setView(viewMode(sim.state));
-    renderer.loadMatch(sim.state, laid);
+    renderer.loadMatch(sim.state, laid, STAGING);
     ui.showHud(pvp);
     ui.showMap(sim.state.map);
     onScreen('match', pvp ? 'two' : 'single');
@@ -759,7 +761,7 @@ export function startGame(
       match.resultIn = RESULT_DELAY;
       renderer.endScene();
       renderer.clearFalling();
-      renderer.loadMatch(sim.state, match.laid);
+      renderer.loadMatch(sim.state, match.laid, STAGING);
       sound.effect('hush');
       match.wheels = { player: parked(sim.state.player), computer: parked(sim.state.computer) };
       updateHud(match);
@@ -1048,7 +1050,7 @@ export function startGame(
     ui.peerNotice(null);
     if (!versus || !match) return;
     // The match went on, and the scene has seen nothing of it.
-    renderer.loadMatch(match.sim.state, match.laid);
+    renderer.loadMatch(match.sim.state, match.laid, STAGING);
     match.aimKey = null;
   }
 

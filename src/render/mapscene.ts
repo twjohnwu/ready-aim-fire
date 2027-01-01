@@ -1,6 +1,7 @@
 // What a map does by itself, played out before it is shown: the shells of a salvo come down from the sky, and a
 // train runs over its track. The rules have decided it all already and wait: the events from the salvo or the train
 // on are shown as the shells strike, and as the train reaches what it hits, which is what the two cues say.
+// In a match that waits for nothing the same is drawn and heard beside it, as it goes on: there are no cues then.
 import * as THREE from 'three';
 import { MAP_D, MAP_W, type MatchState, type RunKind, type Side, type SimEvent, type VehicleState } from '../contract';
 import { VEHICLES } from '../sim/data';
@@ -53,21 +54,27 @@ export class MapScene {
   /** Told as each of the two is first seen. */
   onBegin: (stage: MapStage) => void = () => {};
   private t = 0;
+  /** The match goes on meanwhile: what comes of it has been shown, and nothing waits for a cue. */
+  private beside = false;
   /** The shells have yet to strike. */
   private salvo = false;
   private pass: Pass | null = null;
-  /** Seconds after the start at which the train comes in, and at which the whole is over. */
+  /** Seconds after the start at which the last shells begin to fall and the train comes in, and at which the whole is over. */
+  private fallAt = 0;
   private trainAt = 0;
   private length = 0;
-  private stage: MapStage | null = null;
+  /** Whether each of the two has been told of by onBegin. */
+  private isSalvoTold = false;
+  private isTrainTold = false;
   private comes: 'salvo' | 'fireworks' = 'salvo';
   /** The two things of the picture that are its own; of the kinds of runs the one that comes is seen. */
   readonly shells: THREE.InstancedMesh;
   readonly train = new THREE.Group();
   private readonly kinds: Record<RunKind, THREE.Group>;
   private places: { x: number; y: number; z: number }[] = [];
-  /** From where each of them falls, null straight from the sky. */
+  /** From where each of them falls, null straight from the sky, and when it begins to. */
   private starts: ({ x: number; y: number; z: number } | null)[] = [];
+  private falls: number[] = [];
   /** Tells that of the shell of this barrage that strikes there: some are dropped by a helicopter. */
   dropsFrom: (place: { x: number; y: number; z: number }, barrage: string) => { x: number; y: number; z: number } | null = () => null;
   /** A train that has reached what it hits: it and the vehicles it pushed go on to the end of the pass. */
@@ -86,75 +93,93 @@ export class MapScene {
     this.train.visible = false;
   }
 
+  /** True while the match is to wait for it. */
   get playing(): boolean {
+    return !this.beside && this.running;
+  }
+
+  /** Whether anything is on its way, waited for or not. */
+  private get running(): boolean {
     return this.salvo || this.pass !== null || this.t < this.length;
   }
 
   /** The cue that the game has yet to be given; null when there is none. */
   get awaits(): 'landed' | 'passed' | null {
-    return this.salvo ? 'landed' : this.pass ? 'passed' : null;
+    return this.beside ? null : this.salvo ? 'landed' : this.pass ? 'passed' : null;
   }
 
   /**
    * Begins with the salvo and the train among these events, if there are any; `state` is as the rules have left it. Returns
-   * the cue at which each event is seen, null for those before both.
+   * the cue at which each event is seen, null for those before both. `waits`: the match stands still for it; else it goes on,
+   * every event is seen at once, and both come at once, beside what may still be on its way from before.
    */
-  begin(events: readonly SimEvent[], state: MatchState, tracks: readonly Track[]): ('landed' | 'passed' | null)[] {
+  begin(events: readonly SimEvent[], state: MatchState, tracks: readonly Track[], waits = true): ('landed' | 'passed' | null)[] {
     const held = heldUntil('landed', events);
     if (held.length === 0) return events.map(() => null);
     const passed = heldUntil('passed', held);
     const landing = held.slice(0, held.length - passed.length);
-    this.t = 0;
-    this.stage = null;
     const first = passed[0];
     const track = first?.type === 'trainPassed' ? tracks.find(({ id }) => id === first.track) : undefined;
-    this.after = null;
-    this.pass = first?.type === 'trainPassed' && track
+    const pass: Pass | null = first?.type === 'trainPassed' && track
       ? { track, direction: first.direction, ...meeting(passed, state, track, first.direction) } : null;
-    this.salvo = landing.length > 0 || !this.pass; // a train on a track that the map does not have is not drawn
-    // Where the rules have them go off: by now there are craters.
-    this.comes = landing[0]?.type === 'salvoLanded' && landing[0].fires ? 'fireworks' : 'salvo';
-    const shells = landing.flatMap((e) => (e.type === 'impact' && e.barrage !== undefined ? [{ pos: e.pos, barrage: e.barrage }] : []));
-    this.places = shells.map(({ pos }) => pos);
-    this.starts = shells.map(({ pos, barrage }) => this.dropsFrom(pos, barrage));
-    this.trainAt = LEAD + (this.salvo ? FALL_SECONDS + AFTER_FALL : 0);
-    this.length = this.pass ? this.trainAt + PASS_SECONDS : LEAD + FALL_SECONDS + AFTER_FALL;
+    const falls = landing.length > 0 || !pass; // a train on a track that the map does not have is not drawn
+    if (waits || !this.running) this.cancel();
+    this.beside = !waits;
+    if (falls) {
+      this.salvo = true;
+      this.isSalvoTold = false;
+      this.fallAt = this.t + LEAD; // the sound begins before they are seen
+      // Where the rules have them go off: by now there are craters.
+      this.comes = landing[0]?.type === 'salvoLanded' && landing[0].fires ? 'fireworks' : 'salvo';
+      for (const e of landing) {
+        if (e.type !== 'impact' || e.barrage === undefined) continue;
+        this.places.push(e.pos);
+        this.starts.push(this.dropsFrom(e.pos, e.barrage));
+        this.falls.push(this.fallAt);
+      }
+      this.length = Math.max(this.length, this.fallAt + FALL_SECONDS + (waits ? AFTER_FALL : 0));
+    }
+    if (pass) {
+      this.pass = waits ? pass : { ...pass, pushed: {} }; // whom it pushed is there already, and may drive on
+      this.after = null;
+      this.isTrainTold = false;
+      this.trainAt = waits ? LEAD + (falls ? FALL_SECONDS + AFTER_FALL : 0) : this.t;
+      this.length = Math.max(this.length, this.trainAt + PASS_SECONDS);
+    }
+    if (!waits) return events.map(() => null);
     return events.map((_, i) => (
-      i < events.length - held.length ? null : this.pass && i >= events.length - passed.length ? 'passed' : 'landed'
+      i < events.length - held.length ? null : pass && i >= events.length - passed.length ? 'passed' : 'landed'
     ));
   }
 
   /** Moves on by `dt` and draws. */
   update(dt: number): void {
-    if (!this.playing) return;
+    if (!this.running) return;
     this.t += dt;
     if (this.salvo) {
-      if (this.stage === null && this.t > 0) {
-        this.stage = this.comes;
+      if (!this.isSalvoTold && this.t > 0) {
+        this.isSalvoTold = true;
         this.onBegin(this.comes);
       }
-      const down = share(this.t, LEAD, LEAD + FALL_SECONDS);
-      this.drop(this.t < LEAD ? 0 : down);
-      if (down >= 1) {
-        this.salvo = false;
-        this.shells.count = 0;
-        this.onCue('landed');
+      this.drop();
+      if (share(this.t, this.fallAt, this.fallAt + FALL_SECONDS) >= 1) {
+        this.clearShells();
+        if (!this.beside) this.onCue('landed');
       }
     }
-    if (this.pass && this.t >= this.trainAt && !this.salvo) {
-      const kind = this.pass.track.kind ?? 'train';
-      if (this.stage !== kind) {
-        this.stage = kind;
-        this.onBegin(kind);
+    if (this.pass && this.t >= this.trainAt) {
+      if (!this.isTrainTold) {
+        this.isTrainTold = true;
+        this.onBegin(this.pass.track.kind ?? 'train');
       }
       const along = this.run(this.pass);
-      if (along >= this.pass.meets || this.t >= this.length) {
+      if (along >= this.pass.meets || this.t >= this.trainAt + PASS_SECONDS) {
         this.after = this.pass;
         this.pass = null;
-        this.onCue('passed');
+        if (!this.beside) this.onCue('passed');
       }
     } else if (this.after) this.run(this.after);
-    if (this.t >= this.length && !this.salvo && !this.pass) {
+    if (this.after && this.t >= this.trainAt + PASS_SECONDS) {
       this.after = null;
       this.train.visible = false;
     }
@@ -173,26 +198,39 @@ export class MapScene {
 
   /** Ends it at once. */
   cancel(): void {
-    this.salvo = false;
+    this.clearShells();
     this.pass = this.after = null;
     this.length = this.t = 0;
-    this.shells.count = 0;
     this.train.visible = false;
   }
 
-  /** The shells, `down` of their way from the sky. */
-  private drop(down: number): void {
-    const n = down > 0 ? Math.min(MAX_SHELLS, this.places.length) : 0;
-    for (let i = 0; i < n; i++) {
-      const place = this.places[i];
-      const start = this.starts[i] ?? { x: place.x, y: place.y + DROP, z: place.z };
+  private clearShells(): void {
+    this.salvo = false;
+    this.places.length = this.starts.length = this.falls.length = 0;
+    this.shells.count = 0;
+  }
+
+  /** The shells, each as far on its way from the sky as it is by now. */
+  private drop(): void {
+    let n = 0;
+    let kept = 0;
+    for (let i = 0; i < this.places.length; i++) {
+      const falls = this.falls[i];
+      const down = share(this.t, falls, falls + FALL_SECONDS);
+      if (down >= 1 && falls < this.fallAt) continue; // struck before the last ones: its slot goes to the next
+      const place = (this.places[kept] = this.places[i]);
+      const from = (this.starts[kept] = this.starts[i]);
+      this.falls[kept++] = falls;
+      if (down <= 0 || n >= MAX_SHELLS) continue; // not yet, or more than can be drawn
+      const start = from ?? { x: place.x, y: place.y + DROP, z: place.z };
       const x = start.x + (place.x - start.x) * down;
       const z = start.z + (place.z - start.z) * down;
       const height = place.y + (start.y - place.y) * (1 - down * down);
-      this.shells.setMatrixAt(i, this.m.compose(this.at.set(x, height, z), DOWN, this.size));
+      this.shells.setMatrixAt(n++, this.m.compose(this.at.set(x, height, z), DOWN, this.size));
       this.fx.glow.sprite(x, height + 0.4, z, 1.8, 0xffc23c, 0.8);
       this.fx.haze(x, height + 1, z, 0.25, 0xbdb8b0, 0.4, 0.5, 0.2);
     }
+    this.places.length = this.starts.length = this.falls.length = kept;
     this.shells.count = n;
     this.shells.instanceMatrix.needsUpdate = true;
   }
